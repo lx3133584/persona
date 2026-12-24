@@ -879,7 +879,7 @@ func (s *Service) forwardInboxToTodos(ctx context.Context) {
 		}
 	}
 	for _, it := range b.items {
-		if it.VisibilityExcluded || (!it.open() && it.nowKey() != NowDoneMuted) || it.externallyRouted() {
+		if !inPass(ctx, it) || it.VisibilityExcluded || (!it.open() && it.nowKey() != NowDoneMuted) || it.externallyRouted() {
 			continue
 		}
 		if isSelfAuthoredInboxItem(it, owner, ownEmails) {

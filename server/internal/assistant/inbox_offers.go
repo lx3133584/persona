@@ -12,11 +12,11 @@ import (
 )
 
 // What an Inbox item offers the user now, decided here once for every client (#19151, docs/assistant/inbox.md "Item
-// actions"; the rules are internal/assistant/inboxoffer's): can_reply and can_draft on every listed item, actions on its
-// suggestion, and on the item's own page the hand-off presets and targets. The list's kept bytes depend on the item
-// alone (inbox_list_memo.go), so the item's offers read only the item: the live reply policy, the visibility settings
-// and the hub's module flags are still applied when the user acts (POST …/draft re-checks the policy; a client hides a
-// mail's reply while the hub's mail module is off, as for every mail surface).
+// actions"; the rules are internal/assistant/inboxoffer's): can_reply (and can_draft, always
+// false) on every listed item, actions on its suggestion, and on the item's own page the hand-off presets and targets.
+// The list's kept bytes depend on the item alone (inbox_list_memo.go), so the item's offers read only the item: the
+// visibility settings and the hub's module flags are still applied when the user acts (a client hides a mail's reply
+// while the hub's mail module is off, as for every mail surface).
 
 // itemOffers are what listed() writes as the item's can_reply and can_draft.
 func itemOffers(it *InboxItem) assistantwire.InboxItemOffers {
@@ -30,35 +30,7 @@ func itemOffers(it *InboxItem) assistantwire.InboxItemOffers {
 	case it.Mail != nil:
 		r.Mail()
 	}
-	if it.DoneAt != nil {
-		r.Done()
-	}
-	if g := currentSuggestion(it); g != nil {
-		r.Suggestion(g.Kind, g.Handback)
-	}
-	if it.VisibilityExcluded {
-		r.Quarantined()
-	}
-	if route := listedReplyRoute(it); route != "" {
-		r.Policy(route)
-	}
 	return r.Offers()
-}
-
-// listedReplyRoute is the reply policy's route for exactly what the item holds now: the compiled snapshot's, else the
-// legacy classification's, and "" when neither was made for its current content (new messages since, or never
-// classified: the draft route classifies it then).
-func listedReplyRoute(it *InboxItem) string {
-	if snap := it.ReplyPolicy; snap != nil && snap.Route != "" {
-		if snap.ContentVersion == replyPolicyContentVersion(it) {
-			return snap.Route
-		}
-		return ""
-	}
-	if it.ReplyMode != "" && it.ReplyClassifiedOf == replyPolicyContentVersion(it) {
-		return it.ReplyMode
-	}
-	return ""
 }
 
 // suggestionOffers are what listed() writes as the suggestion's actions.

@@ -299,7 +299,7 @@ func postInboxRetryHTTP(t *testing.T, svc *assistant.Service, itemID string) (in
 	return rec.Code, out
 }
 
-func seedOpenInboxItemForCwdTest(t *testing.T, st *failingReconcileStore, itemID, turn string, extra map[string]any) {
+func seedOpenInboxItemForCwdTest(t *testing.T, st *failingReconcileStore, itemID string, extra map[string]any) {
 	t.Helper()
 	now := time.Now().UTC()
 	doc := map[string]any{
@@ -314,20 +314,8 @@ func seedOpenInboxItemForCwdTest(t *testing.T, st *failingReconcileStore, itemID
 		"context":    "Colleague: can you check why the integration build failed?",
 		"started_at": now,
 		"updated_at": now,
-		"handling": map[string]any{
-			"owner":      assistant.HandlingOwner,
-			"state":      assistant.HandlingLooking,
-			"machine_id": "server",
-			"session_id": "s-proc",
-			"since":      now,
-		},
-		"agent": map[string]any{
-			"state":           assistant.AgentRunning,
-			"machine_id":      "server",
-			"session_id":      "s-proc",
-			"of":              "701",
-			"processing_turn": turn,
-		},
+		"handling":   map[string]any{"owner": assistant.HandlingOwner, "state": assistant.HandlingDone, "since": now},
+		"handoffs":   []map[string]any{{"machine_id": "server", "session_id": "s-proc", "at": now, "op": "handed-to-s-proc"}},
 		"chain": []map[string]any{
 			{
 				"id":   "c1",
@@ -358,7 +346,7 @@ func TestServiceInboxSuggestAndConfirmAgentCwdGuard(t *testing.T) {
 			proto.Session{MachineID: "server", SessionID: "ag-linked", Title: "Build helper", Cwd: "/work/app", Agent: "claude", Status: proto.StatusIdle, StartedByPersona: true, Capabilities: &proto.SessionCapabilities{Read: true, Send: true}},
 		)
 		const itemID = "lark:cwd:fallback"
-		seedOpenInboxItemForCwdTest(t, st, itemID, "turn-1", nil)
+		seedOpenInboxItemForCwdTest(t, st, itemID, nil)
 		svc := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return st }, Modules: []modapi.Module{}, Logf: safeTestLogf(t)})
 
 		for _, tc := range []struct {
@@ -372,10 +360,10 @@ func TestServiceInboxSuggestAndConfirmAgentCwdGuard(t *testing.T) {
 			{"explicit machine custom data dir subdir", "worker", "/custom/state/assistant/tmp"},
 		} {
 			payload := map[string]any{
-				"kind":            "agent",
-				"text":            "Inspect build logs and summarize the root cause",
-				"cwd":             tc.cwd,
-				"processing_turn": "turn-1",
+				"item": itemID,
+				"kind": "agent",
+				"text": "Inspect build logs and summarize the root cause",
+				"cwd":  tc.cwd,
 			}
 			if tc.machine != "" {
 				payload["machine"] = tc.machine
@@ -413,11 +401,11 @@ func TestServiceInboxSuggestAndConfirmAgentCwdGuard(t *testing.T) {
 			proto.Session{MachineID: "server", SessionID: "ag-linked", Title: "Build helper", Cwd: "/work/app", Agent: "claude", Status: proto.StatusIdle, StartedByPersona: true, Capabilities: &proto.SessionCapabilities{Read: true, Send: true}},
 		)
 		const itemID = "lark:cwd:space-reject"
-		seedOpenInboxItemForCwdTest(t, st, itemID, "turn-1", nil)
+		seedOpenInboxItemForCwdTest(t, st, itemID, nil)
 		svc := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return st }, Modules: []modapi.Module{}, Logf: safeTestLogf(t)})
 
 		for _, bad := range []string{"~/.persona/tracks/qa-notes", "~/.persona/tracks/qa-notes/scratch", "/home/tester/.persona/health", "/home/tester/.persona/health/reports"} {
-			raw, _ := json.Marshal(map[string]any{"kind": "agent", "text": "Inspect logs", "cwd": bad, "processing_turn": "turn-1"})
+			raw, _ := json.Marshal(map[string]any{"item": itemID, "kind": "agent", "text": "Inspect logs", "cwd": bad})
 			res := svc.Tool(ctx, assistant.ToolCall{MachineID: "server", SessionID: "s-proc", Name: "inbox_suggest", Arguments: raw})
 			if !res.IsError || !strings.Contains(res.Content[0].Text, "protected Space") {
 				t.Fatalf("space path %q should be hard-rejected, got %+v", bad, res)
@@ -429,8 +417,8 @@ func TestServiceInboxSuggestAndConfirmAgentCwdGuard(t *testing.T) {
 
 		// Continuing an existing linked Agent ignores cwd and is never falsely rejected.
 		contRaw, _ := json.Marshal(map[string]any{
-			"kind": "agent", "machine": "server", "session": "ag-linked",
-			"cwd": "~/.persona/health", "text": "Continue build check", "processing_turn": "turn-1",
+			"item": itemID, "kind": "agent", "machine": "server", "session": "ag-linked",
+			"cwd": "~/.persona/health", "text": "Continue build check",
 		})
 		if res := svc.Tool(ctx, assistant.ToolCall{MachineID: "server", SessionID: "s-proc", Name: "inbox_suggest", Arguments: contRaw}); res.IsError {
 			t.Fatalf("continuing existing session should ignore cwd: %+v", res)
@@ -438,7 +426,7 @@ func TestServiceInboxSuggestAndConfirmAgentCwdGuard(t *testing.T) {
 
 		// Valid project directory, permitted <space>/work/..., and omitted cwd pass without fallback notice.
 		for _, okCwd := range []string{"/work/acme-repo", "/home/tester/.persona/tracks/qa-notes/work/job", ""} {
-			raw, _ := json.Marshal(map[string]any{"kind": "agent", "text": "Analyze build logs in repo", "cwd": okCwd, "processing_turn": "turn-1"})
+			raw, _ := json.Marshal(map[string]any{"item": itemID, "kind": "agent", "text": "Analyze build logs in repo", "cwd": okCwd})
 			res := svc.Tool(ctx, assistant.ToolCall{MachineID: "server", SessionID: "s-proc", Name: "inbox_suggest", Arguments: raw})
 			if res.IsError {
 				t.Fatalf("valid cwd %q failed: %+v", okCwd, res)
@@ -460,7 +448,7 @@ func TestServiceInboxSuggestAndConfirmAgentCwdGuard(t *testing.T) {
 					proto.Session{MachineID: "server", SessionID: "s-proc", Assistant: true, Status: proto.StatusIdle, Capabilities: &proto.SessionCapabilities{Read: true, Send: true}},
 				)
 				const itemID = "lark:cwd:legacy-assistant"
-				seedOpenInboxItemForCwdTest(t, st, itemID, "turn-1", map[string]any{
+				seedOpenInboxItemForCwdTest(t, st, itemID, map[string]any{
 					"suggest_seq": 1,
 					"suggestion": map[string]any{
 						"version": 1,
@@ -484,13 +472,13 @@ func TestServiceInboxSuggestAndConfirmAgentCwdGuard(t *testing.T) {
 		}
 	})
 
-	t.Run("legacy card with protected Space cwd fails with 409, surfaces concrete reason in Handling.Error and retry prompt", func(t *testing.T) {
+	t.Run("legacy card with protected Space cwd fails with 409 and surfaces the concrete reason in Handling.Error", func(t *testing.T) {
 		st := &failingReconcileStore{}
 		hub := newCwdTestHub(devices,
 			proto.Session{MachineID: "server", SessionID: "s-proc", Assistant: true, Status: proto.StatusIdle, Capabilities: &proto.SessionCapabilities{Read: true, Send: true}},
 		)
 		const itemID = "lark:cwd:legacy-space-fail"
-		seedOpenInboxItemForCwdTest(t, st, itemID, "turn-1", map[string]any{
+		seedOpenInboxItemForCwdTest(t, st, itemID, map[string]any{
 			"chain":       []map[string]any{},
 			"suggest_seq": 1,
 			"suggestion": map[string]any{
@@ -525,23 +513,6 @@ func TestServiceInboxSuggestAndConfirmAgentCwdGuard(t *testing.T) {
 		if last.Kind != assistant.ChainFailed || !strings.Contains(last.Detail, wantDetail) {
 			t.Fatalf("ChainFailed.Detail lost concrete refusal reason: %+v", last)
 		}
-
-		// User retries -> AI twin receives the concrete failure reason in its retry prompt instead of a blind generic message.
-		retryCode, retryOut := postInboxRetryHTTP(t, svc, itemID)
-		if retryCode != http.StatusOK {
-			t.Fatalf("retry failed: code=%d out=%v", retryCode, retryOut)
-		}
-		wantRetryDetail := strings.TrimSuffix(wantDetail, ".")
-		waitUntil(t, 5*time.Second, "retry prompt delivered with concrete reason", func() bool {
-			hub.mu.Lock()
-			defer hub.mu.Unlock()
-			for _, text := range hub.sentTexts {
-				if strings.Contains(text, wantRetryDetail) {
-					return true
-				}
-			}
-			return false
-		})
 	})
 
 	t.Run("uncontrolled raw launch error does not leak stderr, path, or token into Handling.Error", func(t *testing.T) {
@@ -551,7 +522,7 @@ func TestServiceInboxSuggestAndConfirmAgentCwdGuard(t *testing.T) {
 		)
 		hub.setStartErr(errors.New("fork/exec /opt/private/runner: permission denied token=sk-secret-9999"))
 		const itemID = "lark:cwd:raw-error"
-		seedOpenInboxItemForCwdTest(t, st, itemID, "turn-1", map[string]any{
+		seedOpenInboxItemForCwdTest(t, st, itemID, map[string]any{
 			"chain":       []map[string]any{},
 			"suggest_seq": 1,
 			"suggestion": map[string]any{

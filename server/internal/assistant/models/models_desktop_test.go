@@ -32,12 +32,12 @@ func TestDesktopAppIsAgentsProviderOnly(t *testing.T) {
 	if !slices.Contains(agents.ProviderIDs, "launcher.claude-desktop") {
 		t.Fatalf("Agents does not offer the desktop app: %v", agents.ProviderIDs)
 	}
-	for _, id := range []string{"assistant", PurposeMain, PurposeSupervise, kb.PurposeMeetingRoom, PurposeAgent, PurposeLarkAgent, "kb", "inbox.triage"} {
+	for _, id := range []string{"assistant", PurposeMain, PurposeSupervise, kb.PurposeMeetingRoom, PurposeLarkAgent, "kb", "inbox.triage"} {
 		if p := purposeOf(t, s, id); slices.Contains(p.ProviderIDs, "launcher.claude-desktop") {
 			t.Fatalf("%s offers the desktop app: %v", id, p.ProviderIDs)
 		}
 	}
-	for _, p := range []string{"agent.new", "assistant", PurposeAgent} {
+	for _, p := range []string{"agent.new", "assistant"} {
 		if slices.ContainsFunc(purposeOf(t, s, p).ProviderIDs, func(id string) bool { return id == "launcher.codex-app" }) {
 			t.Fatalf("%s offers the Codex App", p)
 		}
@@ -82,24 +82,27 @@ func TestDesktopAppIsAgentsProviderOnly(t *testing.T) {
 	}
 }
 
-// The Inbox AI twin follows Agents but runs headless: on the desktop app's launcher it runs on Claude Code, and its row
-// says why; set apart it keeps its own choice. Lark /agent's model follows the Conversation defaults instead (#25834).
+// A use that runs headless cannot run in the desktop app: when the choice it follows is that app's launcher it runs on
+// Claude Code, and its row says why; set apart it keeps its own choice. Lark /agent follows the Conversation defaults,
+// not Agents (#25834).
 func TestHeadlessAgentsUsesDoNotFollowTheDesktopApp(t *testing.T) {
 	s, _ := desktopHubM7(t)
 	l := s.RequestCtxLang(context.Background())
-	setModel(t, s, "agent.new", assistantwire.ModelBinding{Provider: "launcher.claude-desktop", Model: "opus"})
-	p := purposeOf(t, s, PurposeAgent)
+	setModel(t, s, "assistant", assistantwire.ModelBinding{Provider: "launcher.claude-desktop", Model: "opus"})
+	p := purposeOf(t, s, PurposeLarkAgent)
 	if p.Effective.Provider != "launcher.claude" || p.Effective.Model != "" || p.InheritedFrom != Mc(l, "source_desktop_fallback") ||
 		p.Status == Mc(l, "status_provider_incompatible") {
-		t.Fatalf("inbox.agent: %+v from %q (%s)", p.Effective, p.InheritedFrom, p.Status)
+		t.Fatalf("lark.agent: %+v from %q (%s)", p.Effective, p.InheritedFrom, p.Status)
 	}
-	if b, err := s.ResolveModel(context.Background(), PurposeAgent); err != nil || b.Provider != "launcher.claude" {
-		t.Fatalf("inbox.agent resolves to %+v %v", b, err)
+	if b, err := s.ResolveModel(context.Background(), PurposeLarkAgent); err != nil || b.Provider != "launcher.claude" {
+		t.Fatalf("lark.agent resolves to %+v %v", b, err)
 	}
-	setModel(t, s, PurposeAgent, assistantwire.ModelBinding{Provider: "launcher.claude", Model: "sonnet"})
-	if p := purposeOf(t, s, PurposeAgent); p.Effective.Model != "sonnet" || p.InheritedFrom != "" {
+	setModel(t, s, PurposeLarkAgent, assistantwire.ModelBinding{Provider: "launcher.claude", Model: "sonnet"})
+	if p := purposeOf(t, s, PurposeLarkAgent); p.Effective.Model != "sonnet" || p.InheritedFrom != "" {
 		t.Fatalf("set apart: %+v from %q", p.Effective, p.InheritedFrom)
 	}
+	setModel(t, s, PurposeLarkAgent, assistantwire.ModelBinding{})
+	setModel(t, s, "assistant", assistantwire.ModelBinding{Provider: "launcher.claude"})
 	setModel(t, s, "agent.new", assistantwire.ModelBinding{Provider: "launcher.other"})
 	if p := purposeOf(t, s, PurposeLarkAgent); p.Effective.Provider != "launcher.claude" || p.InheritedFrom != PurposeName(l, "assistant") {
 		t.Fatalf("Lark /agent after Agents moved: %+v from %q", p.Effective, p.InheritedFrom)

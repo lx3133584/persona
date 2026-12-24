@@ -18,7 +18,7 @@ func TestInboxPostRebaseCoversUnexportedFields(t *testing.T) {
 			unexported = append(unexported, f.Name)
 		}
 	}
-	if want := []string{"externalMoves", "externalChecking", "lastText", "lastTextOf", "lastMentioned", "lastReplyPreview", "lastThreadRootPreview", "lastURLs", "lastRecentContext", "replyClassifySerial", "receivedInCollection"}; !slices.Equal(unexported, want) {
+	if want := []string{"externalMoves", "route", "externalChecking", "inStore", "lastText", "lastTextOf", "lastMentioned", "lastReplyPreview", "lastThreadRootPreview", "lastURLs", "lastRecentContext", "ownText", "ownTextOf", "replyClassifySerial", "receivedInCollection"}; !slices.Equal(unexported, want) {
 		t.Fatalf("InboxItem's unexported fields are %v; rebaseInboxBookkeeping (inbox_post.go) handles %v: rebase the new one there", unexported, want)
 	}
 }
@@ -41,5 +41,12 @@ func TestRebaseInboxBookkeepingKeepsConcurrentChanges(t *testing.T) {
 	rebaseInboxBookkeeping(&live, &before, &latest)
 	if live.receivedInCollection {
 		t.Fatal("a mark cleared while the post was saving came back")
+	}
+	// so does the direction the triage pass gave the row to
+	to := &inboxRoute{}
+	before, latest, live = InboxItem{}, InboxItem{route: to}, InboxItem{}
+	rebaseInboxBookkeeping(&live, &before, &latest)
+	if live.route != to {
+		t.Fatal("the direction given to the row while the post was saving was lost")
 	}
 }

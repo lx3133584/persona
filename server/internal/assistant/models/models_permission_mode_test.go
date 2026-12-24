@@ -32,7 +32,7 @@ func TestModelBindingPermissionModeEditInheritAndValidate(t *testing.T) {
 	putLaunchers(t, s, apiProviderL3(t, s, "direct", "messages"), StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "cc-alt", Model: "alt-model"}})
 
 	// Launcher purposes (except restricted-guest meeting.room) expose permission_mode; direct API purposes do not.
-	for _, id := range []string{"assistant", "agent.new", PurposeSupervise, PurposeAgent, PurposeLarkAgent} {
+	for _, id := range []string{"assistant", "agent.new", PurposeSupervise, PurposeLarkAgent} {
 		p := purposeOf(t, s, id)
 		if !slices.Contains(p.Fields, "permission_mode") {
 			t.Fatalf("launcher purpose %s missing permission_mode in fields: %v", id, p.Fields)
@@ -96,9 +96,6 @@ func TestModelBindingPermissionModeEditInheritAndValidate(t *testing.T) {
 	// Capability validation across claude, codex, agy, omp, and restricted runtime provider.
 	if w := modelRequest(s, http.MethodPatch, "agent.new", `{"revision":0,"permission_mode":"yolo"}`); w.Code != http.StatusBadRequest {
 		t.Fatalf("invalid permission_mode accepted: %d %s", w.Code, w.Body.String())
-	}
-	if w := modelRequest(s, http.MethodPatch, PurposeAgent, `{"revision":0,"permission_mode":"plan"}`); w.Code != http.StatusBadRequest {
-		t.Fatalf("Inbox accepted Plan, which rejects its required Persona MCP calls: %d %s", w.Code, w.Body.String())
 	}
 	if w := modelRequest(s, http.MethodPatch, "agent.new", `{"revision":0,"provider":"launcher.omp","permission_mode":"acceptEdits"}`); w.Code != http.StatusBadRequest {
 		t.Fatalf("omp accepted permission_mode: %d %s", w.Code, w.Body.String())
@@ -472,11 +469,6 @@ func TestModelPurposeEffectivePermissionResolution(t *testing.T) {
 		t.Fatalf("agent.new effective_permission = %+v", ep)
 	}
 
-	setModel(t, s, "agent.new", assistantwire.ModelBinding{Provider: "launcher.claude", PermissionMode: proto.ModeBypass})
-	if ep := purposeOf(t, s, PurposeAgent).EffectivePermission; ep == nil || ep.Mode != proto.ModeDefault || ep.SourceKind != "safety_boundary" {
-		t.Fatalf("inbox.agent with bypass parent = %+v", ep)
-	}
-
 	// 2. Global default set: unset assistant and lark.agent resolve to global_default, while unpinned agent.new still uses launcher default.
 	setSettings(t, s, func(v *rootSettings) { v.DefaultPermissionMode = "acceptEdits" })
 	setModel(t, s, "agent.new", assistantwire.ModelBinding{Provider: "launcher.claude"})
@@ -517,11 +509,7 @@ func TestModelPurposeEffectivePermissionResolution(t *testing.T) {
 		t.Fatalf("assistant.main cross-provider explicit fallback = %+v", ep)
 	}
 
-	// 5. Unsupported modes degrade to safety boundary (inbox.agent) or launcher_default.
-	setModel(t, s, PurposeAgent, assistantwire.ModelBinding{Provider: "launcher.agy-strict", PermissionMode: "acceptEdits"})
-	if ep := purposeOf(t, s, PurposeAgent).EffectivePermission; ep == nil || ep.Mode != proto.ModeDefault || ep.SourceKind != "safety_boundary" {
-		t.Fatalf("inbox.agent unsupported saved mode = %+v", ep)
-	}
+	// 5. Unsupported modes degrade to launcher_default.
 	setSettings(t, s, func(v *rootSettings) { v.DefaultPermissionMode = "auto" })
 	setModel(t, s, "assistant", assistantwire.ModelBinding{Provider: "launcher.agy"})
 	if ep := purposeOf(t, s, "assistant").EffectivePermission; ep == nil || ep.Mode != "" || ep.SourceKind != "launcher_default" {

@@ -13,9 +13,9 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// Every listed item says what it offers (#19151): can_reply follows the reply route's way back to the source, can_draft
-// adds that the item is open, has no suggested reply waiting, is not quarantined and its reply-policy classification
-// for what it holds now does not route it away from an owner draft. Only the item is read, so the list's kept bytes
+// Every listed item says what it offers (#19151): can_reply follows the reply route's way back to the source, and can_draft
+// is written false on every item, whatever it is or was classified as: the AI twin that drafted is retired, and a client
+// that still has the button hides it. Only the item is read, so the list's kept bytes
 // stay right (inboxMemoVerify checks them in every list of this package's tests).
 func TestListedItemsSayWhatTheyOffer(t *testing.T) {
 	at := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
@@ -42,16 +42,16 @@ func TestListedItemsSayWhatTheyOffer(t *testing.T) {
 	for _, c := range []struct {
 		name            string
 		it              func() *InboxItem
-		reply, draft    bool
+		reply           bool
 		wantSuggestions []assistantwire.InboxSuggestionAction
 	}{
-		{name: "Lark chat", it: lark, reply: true, draft: true},
+		{name: "Lark chat", it: lark, reply: true},
 		{name: "mail", it: func() *InboxItem {
 			return &InboxItem{ID: "mail:a:t:1", Source: "mail", Kind: KindMail, Mail: &InboxMail{AccountID: "a", UIDs: []uint32{1}}}
-		}, reply: true, draft: true},
+		}, reply: true},
 		{name: "connector thread that takes replies", it: func() *InboxItem {
 			return &InboxItem{ID: "github:t1", Source: "github", Connector: &InboxConnector{Thread: "t1", CanReply: true}}
-		}, reply: true, draft: true},
+		}, reply: true},
 		{name: "CI run", it: func() *InboxItem {
 			return &InboxItem{ID: "github:t2", Source: "github", Connector: &InboxConnector{Thread: "t2"}}
 		}},
@@ -70,21 +70,21 @@ func TestListedItemsSayWhatTheyOffer(t *testing.T) {
 			it := lark()
 			it.Suggestion = &InboxSuggestion{Version: 1, Kind: SuggestConclusion, Text: "Nothing to do"}
 			return it
-		}, reply: true, draft: true, wantSuggestions: []assistantwire.InboxSuggestionAction{"confirm", "reject", "instruct", "later"}},
+		}, reply: true, wantSuggestions: []assistantwire.InboxSuggestionAction{"confirm", "reject", "instruct", "later"}},
 		{name: "quarantined", it: func() *InboxItem {
 			it := lark()
 			it.VisibilityExcluded = true
 			return it
 		}, reply: true},
 		{name: "classified owner only", it: func() *InboxItem { return classified(ReplyRouteOwnerOnly) }, reply: true},
-		{name: "classified owner draft", it: func() *InboxItem { return classified(ReplyRouteOwnerDraft) }, reply: true, draft: true},
+		{name: "classified owner draft", it: func() *InboxItem { return classified(ReplyRouteOwnerDraft) }, reply: true},
 		{name: "classified before new messages", it: func() *InboxItem {
 			it := classified(ReplyRouteBot)
 			it.Context += "\nAlice: and another thing"
 			return it
-		}, reply: true, draft: true},
+		}, reply: true},
 		{name: "compiled snapshot routes to a bot", it: func() *InboxItem { return compiled(ReplyRouteBot, true) }, reply: true},
-		{name: "compiled snapshot of an earlier content", it: func() *InboxItem { return compiled(ReplyRouteNoReply, false) }, reply: true, draft: true},
+		{name: "compiled snapshot of an earlier content", it: func() *InboxItem { return compiled(ReplyRouteNoReply, false) }, reply: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			it := c.it()
@@ -92,8 +92,8 @@ func TestListedItemsSayWhatTheyOffer(t *testing.T) {
 			if got := l.CanReply.Or(!c.reply); got != c.reply || l.CanReply.IsZero() {
 				t.Errorf("can_reply = %v (%d), want %v", got, l.CanReply, c.reply)
 			}
-			if got := l.CanDraft.Or(!c.draft); got != c.draft || l.CanDraft.IsZero() {
-				t.Errorf("can_draft = %v (%d), want %v", got, l.CanDraft, c.draft)
+			if l.CanDraft != assistantwire.InboxOfferedFalse {
+				t.Errorf("can_draft = %d, want a written false", l.CanDraft)
 			}
 			raw, err := json.Marshal(l)
 			if err != nil {

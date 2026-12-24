@@ -231,23 +231,12 @@ func TestInboxTodoUndoDeleteFailureKeepsRowFiled(t *testing.T) {
 	}
 }
 
-// A to-do suggestion: it needs a readable due, only the processing conversation may make one, and confirming adds the
-// to-do (the user's edited due wins) and files the row.
+// A to-do suggestion came only from the retired AI twin: nobody makes one now, one that is stored is confirmed as before
+// (the user's edited due wins) and files the row.
 func TestSuggestTodoValidation(t *testing.T) {
-	for _, c := range []struct {
-		in suggestIn
-		ok bool
-	}{
-		{suggestIn{Kind: "todo", Text: "Send the numbers", Due: "2026-11-15"}, true},
-		{suggestIn{Kind: "todo", Text: "Send the numbers", Due: "2026-11-15T18:00:00+08:00"}, true},
-		{suggestIn{Kind: "todo", Text: "Send the numbers"}, true},
-		{suggestIn{Kind: "todo", Text: "Send the numbers", Due: "Friday"}, false},
-		{suggestIn{Kind: "reply", Text: "ok", Due: "2026-11-15"}, false},
-		{suggestIn{Kind: "todo", Text: "x", Item: "a"}, true},
-	} {
-		if err := c.in.check(); (err == nil) != c.ok {
-			t.Errorf("%+v: %v", c.in, err)
-		}
+	in := suggestIn{Item: "a", Kind: SuggestTodo, Text: "Send the numbers"}
+	if err := in.check(); err == nil {
+		t.Errorf("%+v was taken", in)
 	}
 }
 

@@ -3,7 +3,6 @@
 package assistant
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -422,7 +421,6 @@ func TestOwnerReplyWithReplyDraftJudgesAndClearsDraft(t *testing.T) {
 			}
 
 			h.settleAndWait()
-			h.Service.deliverNotes(context.Background(), it)
 
 			h.Service.inbox.mu.Lock()
 			open, doneBy, settledOf := it.open(), it.DoneBy, it.SettledOf
@@ -435,9 +433,8 @@ func TestOwnerReplyWithReplyDraftJudgesAndClearsDraft(t *testing.T) {
 			if sug != nil || listed.Suggestion != nil || draft != "" || instr != nil {
 				t.Fatalf("stale draft remained: sug=%+v listed=%+v draft=%q instr=%+v", sug, listed.Suggestion, draft, instr)
 			}
-			wantPrompt := "s1: " + inboxProcessingPrompt("", renderNote(inboxNote{Name: prompts.NoteClosed, Text: "self_replied"}, h.Service.owner(context.Background())))
-			if sent := h.f.sentToAgents(); len(sent) != 1 || sent[0] != wantPrompt {
-				t.Fatalf("tellSoon NoteClosed deliveries=%q, want [%q]", sent, wantPrompt)
+			if sent := h.f.sentToAgents(); len(sent) != 0 {
+				t.Fatalf("the item's old conversation was told: %q", sent)
 			}
 			if e := lastEntry(h, it); e.Kind != ChainSelfReplied || e.Detail != "已答复" {
 				t.Fatalf("chain %+v", e)
@@ -477,16 +474,14 @@ func TestOwnerReplyWithReplyDraftJudgesAndClearsDraft(t *testing.T) {
 		lark.things = []connector.InboxThing{replied(at, "不用了", "2")}
 		collectAndAdmit(h)
 		h.settleAndWait()
-		h.Service.deliverNotes(context.Background(), it)
 		h.Service.inbox.mu.Lock()
 		open, doneBy, sug, draft := it.open(), it.DoneBy, currentSuggestion(it), it.Agent.Draft
 		h.Service.inbox.mu.Unlock()
 		if open || doneBy != doneByManager || sug != nil || draft != "" {
 			t.Fatalf("open=%v doneBy=%q sug=%+v draft=%q", open, doneBy, sug, draft)
 		}
-		wantPrompt := "s1: " + inboxProcessingPrompt("", renderNote(inboxNote{Name: prompts.NoteClosed, Text: "read"}, h.Service.owner(context.Background())))
-		if sent := h.f.sentToAgents(); len(sent) != 1 || sent[0] != wantPrompt {
-			t.Fatalf("tellSoon NoteClosed deliveries=%q, want [%q]", sent, wantPrompt)
+		if sent := h.f.sentToAgents(); len(sent) != 0 {
+			t.Fatalf("the item's old conversation was told: %q", sent)
 		}
 		if e := lastEntry(h, it); e.Kind != ChainDone || e.By != doneByManager {
 			t.Fatalf("chain %+v", e)
@@ -608,7 +603,6 @@ func TestOwnerReactionWithReplyDraftIsJudged(t *testing.T) {
 			lark.things = []connector.InboxThing{reacted(at, "OK")}
 			collectAndAdmit(h)
 			h.settleAndWait()
-			h.Service.deliverNotes(context.Background(), it)
 
 			h.Service.inbox.mu.Lock()
 			open, by, of := it.open(), it.DoneBy, it.SettledOf
@@ -617,9 +611,8 @@ func TestOwnerReactionWithReplyDraftIsJudged(t *testing.T) {
 			if open || by != "replied" || of != "reaction:m1:OK" || sug != nil || draft != "" {
 				t.Fatalf("open=%v by=%q of=%q sug=%+v draft=%q", open, by, of, sug, draft)
 			}
-			wantPrompt := "s1: " + inboxProcessingPrompt("", renderNote(inboxNote{Name: prompts.NoteClosed, Text: "self_replied"}, h.Service.owner(context.Background())))
-			if sent := h.f.sentToAgents(); len(sent) != 1 || sent[0] != wantPrompt {
-				t.Fatalf("tellSoon NoteClosed deliveries=%q, want [%q]", sent, wantPrompt)
+			if sent := h.f.sentToAgents(); len(sent) != 0 {
+				t.Fatalf("the item's old conversation was told: %q", sent)
 			}
 			if e := lastEntry(h, it); e.Kind != ChainSelfReplied || e.Text != "你在Example里点了表情确认" {
 				t.Fatalf("chain %+v", e)
@@ -749,11 +742,11 @@ func TestOwnerResponseProtectsSuggestTodoAndNonReplySuggestions(t *testing.T) {
 	}
 }
 
-// Rejecting SuggestTodo or rejecting/instructing SuggestReply via the real HTTP /suggestion endpoint moves handling to
-// HandlingLooking; subsequent polls repeating the same DoneReplied position must NOT fall through to settleThing and
-// forcibly file the item or kill the active processing conversation.
+// Rejecting SuggestTodo or rejecting/instructing SuggestReply via the real HTTP /suggestion endpoint puts the item back
+// with the owner; subsequent polls repeating the same DoneReplied position must NOT fall through to settleThing and
+// forcibly file the item, and a new reply is judged on its own.
 func TestOwnerReplyRealSuggestionRejectAndInstructNotFiledByRepeat(t *testing.T) {
-	t.Run("reject SuggestTodo via HTTP keeps item open in HandlingLooking", func(t *testing.T) {
+	t.Run("reject SuggestTodo via HTTP keeps item open", func(t *testing.T) {
 		h, lark, m, it, at := ownerHub(t, `{"state":"committed","reason":"答应明天","todo":"明天把初稿发给 Alice"}`)
 		h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
 		h.Service.inbox.mu.Lock()
@@ -771,11 +764,11 @@ func TestOwnerReplyRealSuggestionRejectAndInstructNotFiledByRepeat(t *testing.T)
 		h.Service.inbox.mu.Lock()
 		stateBefore := it.Handling.State
 		h.Service.inbox.mu.Unlock()
-		if stateBefore != HandlingLooking {
-			t.Fatalf("expected HandlingLooking after reject, got %q", stateBefore)
+		if stateBefore != HandlingDone {
+			t.Fatalf("expected HandlingDone after reject, got %q", stateBefore)
 		}
 
-		// Repeating the same DoneReplied report while the rejection turn is running must NOT file the item.
+		// Repeating the same DoneReplied report must NOT file the item.
 		collectAndAdmit(h)
 		h.Service.inbox.mu.Lock()
 		h.Service.inbox.settleAsked = map[string]time.Time{}
@@ -785,36 +778,20 @@ func TestOwnerReplyRealSuggestionRejectAndInstructNotFiledByRepeat(t *testing.T)
 		h.Service.inbox.mu.Lock()
 		open, stateAfter := it.open(), it.Handling.State
 		h.Service.inbox.mu.Unlock()
-		if !open || stateAfter != HandlingLooking || len(m.asked()) != 1 {
+		if !open || stateAfter != HandlingDone || len(m.asked()) != 1 {
 			t.Fatalf("repeat DoneReplied filed rejected SuggestTodo: open=%v state=%q asks=%d", open, stateAfter, len(m.asked()))
 		}
 
-		// A brand-new reply position while HandlingLooking is still active must also NOT file via settleThing:
-		// it queues the new evidence until handling converges, then settleInbox judges it immediately.
+		// A brand-new reply position is judged on its own.
 		m.set(`{"state":"replied","reason":"已发"}`)
 		lark.things = []connector.InboxThing{replied(at, "已经发你了", "3")}
 		collectAndAdmit(h)
 		h.settleAndWait()
 		h.Service.inbox.mu.Lock()
-		openNew, stateNew, evNew := it.open(), it.Handling.State, it.OwnerResponse
-		h.Service.inbox.mu.Unlock()
-		if !openNew || stateNew != HandlingLooking || evNew == nil || evNew.Position != "3" || len(m.asked()) != 1 {
-			t.Fatalf("new DoneReplied during HandlingLooking broke turn: open=%v state=%q ev=%+v asks=%d", openNew, stateNew, evNew, len(m.asked()))
-		}
-
-		h.Service.inbox.mu.Lock()
-		it.Handling.State = HandlingDone
-		it.Agent.State = AgentDrafted
-		it.Agent.Wake, it.Agent.WakeSlot, it.Agent.DeferredAt = false, false, nil
-		it.SuggestSeq++
-		it.Suggestion = &InboxSuggestion{Version: it.SuggestSeq, Kind: SuggestReply, Text: "示例：重写后新草稿"}
-		h.Service.inbox.mu.Unlock()
-		h.settleAndWait()
-		h.Service.inbox.mu.Lock()
 		openDone, byDone, ofDone, sugDone := it.open(), it.DoneBy, it.SettledOf, currentSuggestion(it)
 		h.Service.inbox.mu.Unlock()
 		if openDone || byDone != "replied" || ofDone != "3" || sugDone != nil || len(m.asked()) != 2 {
-			t.Fatalf("new DoneReplied not judged after convergence: open=%v by=%q of=%q sug=%+v asks=%d", openDone, byDone, ofDone, sugDone, len(m.asked()))
+			t.Fatalf("new DoneReplied not judged: open=%v by=%q of=%q sug=%+v asks=%d", openDone, byDone, ofDone, sugDone, len(m.asked()))
 		}
 	})
 
@@ -842,7 +819,7 @@ func TestOwnerReplyRealSuggestionRejectAndInstructNotFiledByRepeat(t *testing.T)
 				t.Fatalf("suggestion %s failed: code=%d out=%+v", tc.name, code, out)
 			}
 
-			// Repeat collect while the rejection / rewrite turn runs: must NOT fall through to settleThing.
+			// Repeat collect after the rejection / instruction: must NOT fall through to settleThing.
 			collectAndAdmit(h)
 			h.Service.inbox.mu.Lock()
 			h.Service.inbox.settleAsked = map[string]time.Time{}
@@ -852,138 +829,20 @@ func TestOwnerReplyRealSuggestionRejectAndInstructNotFiledByRepeat(t *testing.T)
 			h.Service.inbox.mu.Lock()
 			open, state, instr := it.open(), it.Handling.State, it.ReplyInstruction
 			h.Service.inbox.mu.Unlock()
-			if !open || state != HandlingLooking || (instr != nil) != tc.wantReplyInstr || len(m.asked()) != 1 {
+			if !open || state != HandlingDone || (instr != nil) != tc.wantReplyInstr || len(m.asked()) != 1 {
 				t.Fatalf("repeat DoneReplied broke %s: open=%v state=%q instr=%+v asks=%d", tc.name, open, state, instr, len(m.asked()))
 			}
 
-			// A brand-new reply position arriving during the active rejection/rewrite turn must keep HandlingLooking
-			// alive, record position "3", and judge once handling converges back to HandlingDone.
+			// A brand-new reply position is judged on its own.
 			m.set(`{"state":"replied","reason":"已发"}`)
 			lark.things = []connector.InboxThing{replied(at, "已经发你了", "3")}
 			collectAndAdmit(h)
 			h.settleAndWait()
 			h.Service.inbox.mu.Lock()
-			openNew, stateNew, evNew := it.open(), it.Handling.State, it.OwnerResponse
-			h.Service.inbox.mu.Unlock()
-			if !openNew || stateNew != HandlingLooking || evNew == nil || evNew.Position != "3" || len(m.asked()) != 1 {
-				t.Fatalf("new DoneReplied during %s broke turn: open=%v state=%q ev=%+v asks=%d", tc.name, openNew, stateNew, evNew, len(m.asked()))
-			}
-
-			h.Service.inbox.mu.Lock()
-			it.Handling.State = HandlingDone
-			it.Agent.State = AgentDrafted
-			it.Agent.Wake, it.Agent.WakeSlot, it.Agent.DeferredAt = false, false, nil
-			it.SuggestSeq++
-			it.Suggestion = &InboxSuggestion{Version: it.SuggestSeq, Kind: SuggestReply, Text: "示例：重写后新草稿"}
-			h.Service.inbox.mu.Unlock()
-			h.settleAndWait()
-			h.Service.inbox.mu.Lock()
 			openDone, byDone, ofDone, sugDone := it.open(), it.DoneBy, it.SettledOf, currentSuggestion(it)
 			h.Service.inbox.mu.Unlock()
 			if openDone || byDone != "replied" || ofDone != "3" || sugDone != nil || len(m.asked()) != 2 {
-				t.Fatalf("new DoneReplied after %s not judged on convergence: open=%v by=%q of=%q sug=%+v asks=%d", tc.name, openDone, byDone, ofDone, sugDone, len(m.asked()))
-			}
-		})
-	}
-}
-
-// Across every active conversationHandles state, an incoming DoneReplied with a new OwnerResponse position never falls
-// through to settleThing or invokes the model while active; savingRetry avoids mutating open at all, while all other
-// active states keep the evidence so settleInbox judges it as soon as handling converges.
-func TestOwnerReplyConversationHandlesDefersAndJudgesAfterConvergence(t *testing.T) {
-	now := time.Now().UTC()
-	for _, tc := range []struct {
-		name        string
-		savingRetry bool
-		setup       func(*InboxItem)
-		converge    func(*InboxItem)
-	}{
-		{
-			name:     "HandlingLooking",
-			setup:    func(it *InboxItem) { attachReplyDraft(it, "twin"); it.Handling.State = HandlingLooking },
-			converge: func(it *InboxItem) { it.Handling.State = HandlingDone },
-		},
-		{
-			name:     "HandlingAgent",
-			setup:    func(it *InboxItem) { attachReplyDraft(it, "twin"); it.Handling.State = HandlingAgent },
-			converge: func(it *InboxItem) { it.Handling.State = HandlingDone },
-		},
-		{
-			name:     "HandlingWaiting",
-			setup:    func(it *InboxItem) { attachReplyDraft(it, "twin"); it.Handling.State = HandlingWaiting },
-			converge: func(it *InboxItem) { it.Handling.State = HandlingDone },
-		},
-		{
-			name:     "AgentQueued_no_Handling",
-			setup:    func(it *InboxItem) { it.Handling = nil; it.Agent = &InboxAgent{State: AgentQueued} },
-			converge: func(it *InboxItem) { it.Agent.State = AgentSkipped },
-		},
-		{
-			name:     "AgentRunning_no_Handling",
-			setup:    func(it *InboxItem) { it.Handling = nil; it.Agent = &InboxAgent{State: AgentRunning} },
-			converge: func(it *InboxItem) { it.Agent.State = AgentSkipped },
-		},
-		{
-			name:     "Wake",
-			setup:    func(it *InboxItem) { attachReplyDraft(it, "twin"); it.Agent.Wake = true },
-			converge: func(it *InboxItem) { it.Agent.Wake = false },
-		},
-		{
-			name:     "DeferredAt",
-			setup:    func(it *InboxItem) { attachReplyDraft(it, "twin"); it.Agent.DeferredAt = &now },
-			converge: func(it *InboxItem) { it.Agent.DeferredAt = nil },
-		},
-		{
-			name:     "WakeSlot",
-			setup:    func(it *InboxItem) { attachReplyDraft(it, "twin"); it.Agent.WakeSlot = true },
-			converge: func(it *InboxItem) { it.Agent.WakeSlot = false },
-		},
-		{
-			name:        "savingRetry",
-			savingRetry: true,
-			setup:       func(it *InboxItem) { attachReplyDraft(it, "twin"); it.Agent.savingRetry = true },
-			converge:    func(it *InboxItem) { it.Agent.savingRetry = false },
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h, lark, m, it, at := ownerHub(t, `{"state":"replied","reason":"已答复"}`)
-			holdHandPass(t, h)
-			h.Service.inbox.mu.Lock()
-			tc.setup(it)
-			h.Service.inbox.mu.Unlock()
-
-			lark.things = []connector.InboxThing{replied(at, "下午三点给你", "2")}
-			collectAndAdmit(h)
-			h.settleAndWait()
-
-			h.Service.inbox.mu.Lock()
-			openActive, evActive := it.open(), it.OwnerResponse
-			h.Service.inbox.mu.Unlock()
-			if !openActive || len(m.asked()) != 0 {
-				t.Fatalf("active %s penetrated settleThing or called model: open=%v asks=%d", tc.name, openActive, len(m.asked()))
-			}
-			if tc.savingRetry {
-				if evActive != nil {
-					t.Fatalf("savingRetry mutated OwnerResponse: %+v", evActive)
-				}
-			} else if evActive == nil || evActive.Position != "2" {
-				t.Fatalf("active %s did not keep OwnerResponse: %+v", tc.name, evActive)
-			}
-
-			// Once handling converges, settleInbox judges the reply (after next collect for savingRetry).
-			h.Service.inbox.mu.Lock()
-			tc.converge(it)
-			h.Service.inbox.mu.Unlock()
-			if tc.savingRetry {
-				collectAndAdmit(h)
-			}
-			h.settleAndWait()
-
-			h.Service.inbox.mu.Lock()
-			openDone, byDone, ofDone, sugDone := it.open(), it.DoneBy, it.SettledOf, currentSuggestion(it)
-			h.Service.inbox.mu.Unlock()
-			if openDone || byDone != "replied" || ofDone != "2" || sugDone != nil || len(m.asked()) != 1 {
-				t.Fatalf("post-convergence %s failed to settle: open=%v by=%q of=%q sug=%+v asks=%d", tc.name, openDone, byDone, ofDone, sugDone, len(m.asked()))
+				t.Fatalf("new DoneReplied after %s not judged: open=%v by=%q of=%q sug=%+v asks=%d", tc.name, openDone, byDone, ofDone, sugDone, len(m.asked()))
 			}
 		})
 	}
@@ -1208,14 +1067,12 @@ func TestMigratedLarkOwnerResponseAndSettleThingDraftCleanup(t *testing.T) {
 		lark.things = []connector.InboxThing{reactThing}
 		collectAndAdmit(h)
 		h.settleAndWait()
-		h.Service.deliverNotes(context.Background(), it)
 
 		h.Service.inbox.mu.Lock()
 		open, by, of, sug, draft := it.open(), it.DoneBy, it.SettledOf, currentSuggestion(it), it.Agent.Draft
 		h.Service.inbox.mu.Unlock()
-		wantPrompt := "s1: " + inboxProcessingPrompt("", renderNote(inboxNote{Name: prompts.NoteClosed, Text: "self_replied"}, h.Service.owner(context.Background())))
-		if sent := h.f.sentToAgents(); len(sent) != 1 || sent[0] != wantPrompt {
-			t.Fatalf("migrated reaction NoteClosed deliveries=%q, want [%q]", sent, wantPrompt)
+		if sent := h.f.sentToAgents(); len(sent) != 0 {
+			t.Fatalf("the item's old conversation was told: %q", sent)
 		}
 		if open || by != "replied" || of != "reaction:m1:OK" || sug != nil || draft != "" || len(m.asked()) != 1 {
 			t.Fatalf("migrated reaction failed: open=%v by=%q of=%q sug=%+v draft=%q asks=%d", open, by, of, sug, draft, len(m.asked()))
@@ -1426,7 +1283,6 @@ func TestOwnerResponseNegativeGuardsWithReplyDraft(t *testing.T) {
 		}
 	})
 
-	now := time.Now().UTC()
 	for _, tc := range []struct {
 		name  string
 		setup func(*InboxItem)
@@ -1434,10 +1290,6 @@ func TestOwnerResponseNegativeGuardsWithReplyDraft(t *testing.T) {
 		{"HandlingLooking", func(it *InboxItem) { attachReplyDraft(it, "twin"); it.Handling.State = HandlingLooking }},
 		{"HandlingAgent", func(it *InboxItem) { attachReplyDraft(it, "twin"); it.Handling.State = HandlingAgent }},
 		{"HandlingWaiting", func(it *InboxItem) { attachReplyDraft(it, "twin"); it.Handling.State = HandlingWaiting }},
-		{"Wake", func(it *InboxItem) { attachReplyDraft(it, "twin"); it.Agent.Wake = true }},
-		{"DeferredAt", func(it *InboxItem) { attachReplyDraft(it, "twin"); it.Agent.DeferredAt = &now }},
-		{"WakeSlot", func(it *InboxItem) { attachReplyDraft(it, "twin"); it.Agent.WakeSlot = true }},
-		{"savingRetry", func(it *InboxItem) { attachReplyDraft(it, "twin"); it.Agent.savingRetry = true }},
 	} {
 		t.Run("active conversationHandles "+tc.name+" blocks reaction judgment", func(t *testing.T) {
 			h, lark, m, it, at := ownerHub(t, `{"state":"replied","reason":"已确认"}`)

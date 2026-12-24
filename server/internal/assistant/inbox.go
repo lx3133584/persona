@@ -57,29 +57,28 @@ const (
 )
 
 type InboxItem struct {
-	ID           string                          `json:"id"`
-	Source       string                          `json:"source"` // lark | mail
-	SourceLabel  string                          `json:"source_label,omitempty"`
-	Kind         string                          `json:"kind"`
-	Account      string                          `json:"account"`      // "feishu" or a mail account id
-	AccountName  string                          `json:"account_name"` // Lark (Feishu) / the mail address
-	Title        string                          `json:"title"`        // chat name / mail subject
-	Sender       string                          `json:"sender,omitempty"`
-	Avatar       string                          `json:"avatar,omitempty"`
-	AvatarURL    string                          `json:"avatar_url,omitempty"` // listed only, for Feishu; the stored avatar stays readable by older clients
-	Preview      string                          `json:"preview"`
-	Count        int                             `json:"count"`
-	StartedAt    time.Time                       `json:"started_at"`
-	UpdatedAt    time.Time                       `json:"updated_at"`
-	Tier         string                          `json:"tier,omitempty"` // empty until triaged
-	ResponseTier assistantwire.InboxResponseTier `json:"response_tier,omitempty"`
-	Summary      string                          `json:"summary,omitempty"`
-	Body         string                          `json:"body,omitempty"` // an assistant row's text as Markdown (inbox_post.go, #9041)
-	Reason       string                          `json:"reason,omitempty"`
-	Read         bool                            `json:"read,omitempty"` // read somewhere else (Feishu, another mail client)
-	DoneAt       *time.Time                      `json:"done_at,omitempty"`
-	DoneBy       string                          `json:"done_by,omitempty"` // user | dismissed | read | replied | superseded | aged_out | routed
-	Lark         *InboxLark                      `json:"lark,omitempty"`
+	ID          string     `json:"id"`
+	Source      string     `json:"source"` // lark | mail
+	SourceLabel string     `json:"source_label,omitempty"`
+	Kind        string     `json:"kind"`
+	Account     string     `json:"account"`      // "feishu" or a mail account id
+	AccountName string     `json:"account_name"` // Lark (Feishu) / the mail address
+	Title       string     `json:"title"`        // chat name / mail subject
+	Sender      string     `json:"sender,omitempty"`
+	Avatar      string     `json:"avatar,omitempty"`
+	AvatarURL   string     `json:"avatar_url,omitempty"` // listed only, for Feishu; the stored avatar stays readable by older clients
+	Preview     string     `json:"preview"`
+	Count       int        `json:"count"`
+	StartedAt   time.Time  `json:"started_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+	Tier        string     `json:"tier,omitempty"` // empty until triaged
+	Summary     string     `json:"summary,omitempty"`
+	Body        string     `json:"body,omitempty"` // an assistant row's text as Markdown (inbox_post.go, #9041)
+	Reason      string     `json:"reason,omitempty"`
+	Read        bool       `json:"read,omitempty"` // read somewhere else (Feishu, another mail client)
+	DoneAt      *time.Time `json:"done_at,omitempty"`
+	DoneBy      string     `json:"done_by,omitempty"` // user | dismissed | read | replied | superseded | aged_out | routed
+	Lark        *InboxLark `json:"lark,omitempty"`
 	// Conversation is where the item opens in a messaging source (docs/extensions/extension-messaging.md "9", #2138): listed
 	// only, from Lark; an app with the source opens it there, an older one uses Lark.
 	Conversation *wire.MessagingConversationRef `json:"conversation,omitempty"`
@@ -102,7 +101,9 @@ type InboxItem struct {
 	ExternalEvalPending string                            `json:"external_eval_pending,omitempty"`
 	ExternalRoute       *assistantwire.InboxExternalRoute `json:"external_route,omitempty"`
 	externalMoves       []assistantwire.ExternalInboxEvent
+	route               *inboxRoute // the direction the model gave its newest message to (inbox_router.go)
 	externalChecking    bool
+	inStore             inboxRowSum // the row storage was last known to hold of it (inbox_rollback.go)
 	// lastText and the accompanying per-message context fields (reply preview, thread root preview, extracted URLs,
 	// and DM recent context) hold transient cleaned values from connector.InboxThing for that message's external Inbox
 	// event; lastTextOf names the Last they belong to and noteReceived drops them, so they are never stored or listed.
@@ -110,6 +111,9 @@ type InboxItem struct {
 	lastMentioned                           bool
 	lastReplyPreview, lastThreadRootPreview string
 	lastURLs, lastRecentContext             []string
+	// ownText is the text of a composed event's newest batch that is known to be its own ("" none is), at ownTextOf: all
+	// that a direction may be told of it (routeTo). Not stored: after a restart nothing is known to be.
+	ownText, ownTextOf string
 	// Agent is the AI twin's work on the item: judged by model 2, handled and drafted by the agent (inbox_agent.go).
 	Agent *InboxAgent `json:"agent,omitempty"`
 	// TodoForward records deterministic PR/Issue auto-forwarding of this item to a bound open to-do (#12492, inbox_forward.go).
@@ -183,7 +187,7 @@ type InboxItem struct {
 	LastAlias string `json:"last_alias,omitempty"`
 	// Rules are the item's own triage rules, from its connector (InboxThing.Rules): they replace inbox.rules for it.
 	Rules string `json:"rules,omitempty"`
-	// TriageRev is the tier criteria's revision (inboxTriageRev) the model last sorted the item under: an open "Needs
+	// TriageRev is the tier criteria's revision (inboxTriageRev) the item was last sorted under (none: by nobody): an open "Needs
 	// you" item sorted under older criteria is sorted again once (inbox_triage.go retriageStale).
 	TriageRev int `json:"triage_rev,omitempty"`
 	// VisibilityExcluded is a persistent quarantine marker set by the configured source visibility boundary. The
@@ -257,7 +261,6 @@ type InboxItem struct {
 type inboxTaskEventMark struct {
 	TaskID assistantwire.TaskID `json:"task_id"`
 	Key    string               `json:"key"`
-	WakeAt *time.Time           `json:"wake_at,omitempty"`
 }
 
 type InboxLark = assistantwire.InboxLark
@@ -295,28 +298,6 @@ func (it *InboxItem) silentlyRouted() bool {
 // non-silent Layer-1 hard rule for its current cursor.
 func (it *InboxItem) nonSilentLayer1Routed() bool {
 	return it != nil && it.layer1HardRouted() && !it.externalChecking && !it.ExternalRoute.SilentRoute
-}
-
-// blocksClassicAutoReplyLocked reports whether classic processing-agent suggest or
-// classic standing-authorization auto-send must stay closed for this item's current cursor.
-func (it *InboxItem) blocksClassicAutoReplyLocked() bool {
-	if it == nil {
-		return false
-	}
-	return it.externalChecking ||
-		(it.ExternalEvalPending != "" && it.ExternalEvalPending == it.Last) ||
-		it.layer1HardRouted() ||
-		(it.ExternalRoute != nil && it.ExternalRoute.Active)
-}
-
-func (s *Service) inboxBlocksClassicAutoReply(itemID string) bool {
-	if itemID == "" {
-		return false
-	}
-	s.inbox.mu.Lock()
-	blocked := s.inbox.items[itemID].blocksClassicAutoReplyLocked()
-	s.inbox.mu.Unlock()
-	return blocked
 }
 
 // tiered: the item has a tier for what it holds now, the model's (TriagedAt) or, while the model fails on it, the
@@ -436,7 +417,7 @@ func (it *InboxItem) listed() InboxItem {
 		g.Mentions, g.Changes, g.Links, g.Cwd = slices.Clone(g.Mentions), slices.Clone(g.Changes), slices.Clone(g.Links), ""
 		g.RouteOp, g.RouteCursor = "", ""
 		g.MailTarget = nil // the reply's internal conflict check, not a client's target to choose
-		g.Owner, g.SourceOf, g.Drafted, g.ReplyInstruction, g.ToneCard = nil, "", nil, "", proto.ToneCardRef{}
+		g.Owner, g.SourceOf, g.ReplyInstruction, g.ToneCard = nil, "", "", proto.ToneCardRef{}
 		g.OnDemand, g.ReplyPublicationPending, g.ReplyPublicationFailed, g.ComposeAnnotated = false, false, false, false
 		g.ReplyPolicy, g.TelemetryLintReport = nil, nil
 		g.InboxSuggestionOffers = suggestionOffers(&g)
@@ -463,12 +444,7 @@ func (it *InboxItem) listed() InboxItem {
 				a.State = AgentSkipped
 			}
 		}
-		a.Pending, a.Wake, a.SentOf, a.Lost, a.RecoveryAttempts, a.TurnRetries = nil, false, "", nil, 0, 0
-		a.SpawnedTodoIDs = nil
-		a.ProcessingTurn, a.ToneCard, a.TurnSource = "", proto.ToneCardRef{}, draftSource{}
-		a.InterruptedByDisable = false
-		a.DeferredAt, a.WakeSlot = nil, false
-		a.AutoAgentNotify, a.AutoStartOf, a.DebounceUntil = nil, "", time.Time{}
+		a.SentOf, a.SpawnedTodoIDs, a.ToneCard = "", nil, proto.ToneCardRef{}
 		c.Agent = &a
 	}
 	if it.TodoForward != nil {

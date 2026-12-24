@@ -1320,6 +1320,16 @@ type pauseReceiptTrimAndFailNextPut struct {
 }
 
 func (s *pauseReceiptTrimAndFailNextPut) PutInboxItem(ctx context.Context, id string, data []byte, updatedAt time.Time, doneAt *time.Time) error {
+	return s.Store.PutInboxItem(ctx, id, s.next(id, data), updatedAt, doneAt)
+}
+
+func (s *pauseReceiptTrimAndFailNextPut) SaveInboxItemOver(ctx context.Context, row db.InboxRow, holds func([]byte) error) error {
+	row.Data = s.next(row.ID, row.Data)
+	return s.Store.SaveInboxItemOver(ctx, row, holds)
+}
+
+// next is what a plain write of the row, or the worker's guarded one, writes in its turn.
+func (s *pauseReceiptTrimAndFailNextPut) next(id string, data []byte) []byte {
 	if id == s.targetID {
 		s.mu.Lock()
 		if !s.pausedTrim {
@@ -1327,18 +1337,18 @@ func (s *pauseReceiptTrimAndFailNextPut) PutInboxItem(ctx context.Context, id st
 			s.mu.Unlock()
 			close(s.trimInIO)
 			<-s.resumeTrim
-			return s.Store.PutInboxItem(ctx, id, data, updatedAt, doneAt)
+			return data
 		}
 		if s.failNextPut {
 			s.failNextPut = false
 			s.failedOnce = true
 			s.mu.Unlock()
 			// Force a real PostgreSQL write rejection by passing invalid JSON.
-			return s.Store.PutInboxItem(ctx, id, []byte("{"), updatedAt, doneAt)
+			return []byte("{")
 		}
 		s.mu.Unlock()
 	}
-	return s.Store.PutInboxItem(ctx, id, data, updatedAt, doneAt)
+	return data
 }
 
 func TestPhase2ReceiptTrimConcurrentMarkHardRuleDeliveredPG(t *testing.T) {
@@ -1859,6 +1869,16 @@ func (s *pauseSaveExternalAndFailNextPut) SaveExternalInboxItems(ctx context.Con
 }
 
 func (s *pauseSaveExternalAndFailNextPut) PutInboxItem(ctx context.Context, id string, data []byte, updatedAt time.Time, doneAt *time.Time) error {
+	return s.Store.PutInboxItem(ctx, id, s.next(id, data), updatedAt, doneAt)
+}
+
+func (s *pauseSaveExternalAndFailNextPut) SaveInboxItemOver(ctx context.Context, row db.InboxRow, holds func([]byte) error) error {
+	row.Data = s.next(row.ID, row.Data)
+	return s.Store.SaveInboxItemOver(ctx, row, holds)
+}
+
+// next is what a plain write of the row, or the worker's guarded one, writes in its turn.
+func (s *pauseSaveExternalAndFailNextPut) next(id string, data []byte) []byte {
 	if id == s.targetID {
 		s.mu.Lock()
 		s.putCount++
@@ -1875,14 +1895,14 @@ func (s *pauseSaveExternalAndFailNextPut) PutInboxItem(ctx context.Context, id s
 		if pause {
 			close(s.firstPutInIO)
 			<-s.resumePut
-			return s.Store.PutInboxItem(ctx, id, data, updatedAt, doneAt)
+			return data
 		}
 		if fail {
 			// Trigger a real PostgreSQL write rejection via invalid JSON.
-			return s.Store.PutInboxItem(ctx, id, []byte("{"), updatedAt, doneAt)
+			return []byte("{")
 		}
 	}
-	return s.Store.PutInboxItem(ctx, id, data, updatedAt, doneAt)
+	return data
 }
 
 type pauseProjectionAndFailNextPut struct {
@@ -1913,6 +1933,16 @@ func (s *pauseProjectionAndFailNextPut) CommitExternalProjection(ctx context.Con
 }
 
 func (s *pauseProjectionAndFailNextPut) PutInboxItem(ctx context.Context, id string, data []byte, updatedAt time.Time, doneAt *time.Time) error {
+	return s.Store.PutInboxItem(ctx, id, s.next(id, data), updatedAt, doneAt)
+}
+
+func (s *pauseProjectionAndFailNextPut) SaveInboxItemOver(ctx context.Context, row db.InboxRow, holds func([]byte) error) error {
+	row.Data = s.next(row.ID, row.Data)
+	return s.Store.SaveInboxItemOver(ctx, row, holds)
+}
+
+// next is what a plain write of the row, or the worker's guarded one, writes in its turn.
+func (s *pauseProjectionAndFailNextPut) next(id string, data []byte) []byte {
 	if id == s.targetID {
 		s.mu.Lock()
 		fail := s.failNextPut
@@ -1922,10 +1952,10 @@ func (s *pauseProjectionAndFailNextPut) PutInboxItem(ctx context.Context, id str
 		}
 		s.mu.Unlock()
 		if fail {
-			return s.Store.PutInboxItem(ctx, id, []byte("{"), updatedAt, doneAt)
+			return []byte("{")
 		}
 	}
-	return s.Store.PutInboxItem(ctx, id, data, updatedAt, doneAt)
+	return data
 }
 
 func TestPhase2DetachedSaveOrdinaryWriteBaselinePG(t *testing.T) {

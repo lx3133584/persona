@@ -1,9 +1,8 @@
-"""Unit tests for guard_switches_mock.py: the five MOCK_* switches moved out of mock_hub.py in the 2026-12-01
+"""Unit tests for guard_switches_mock.py: the four MOCK_* switches moved out of mock_hub.py in the 2026-12-01
 freeze batch (#19405, freeze #12737).
 
 The whole-domain load on mock_hub.py's own globals is covered by test_mock_domains.py's EndToEndTests (it starts
-mock_hub.py with every DOMAINS module), the MOCK_INBOX_RETRY=old contract by test_inbox_retry_mock.py, and the
-Close Space / Idle Space flows by the Apple and web e2e suites. These tests pin the moved route and feature
+mock_hub.py with every DOMAINS module), and the Close Space / Idle Space flows by the Apple and web e2e suites. These tests pin the moved route and feature
 contracts in isolation, the way test_mock_domains.py's RegistryTests do.
 """
 import json
@@ -83,22 +82,6 @@ class LooseFixturesTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             g.add_loose_fixtures(mock_domains.Registry({"SESSIONS": rows}).hub)
         self.assertEqual(rows, [])
-
-
-class InboxRetryOldTests(unittest.TestCase):
-    def test_old_variant_answers_the_pre_route_404(self):
-        r = mount({})
-        h = FakeHandler("/api/v1/inbox/lark:oc_demo6:600/retry")
-        with patch.dict(os.environ, {"MOCK_INBOX_RETRY": "old"}, clear=True):
-            self.assertTrue(r.http(h, "POST", "/api/v1/inbox/lark:oc_demo6:600/retry", b"{}"))
-        self.assertEqual(h.sent, [(404, {"error": "404 page not found", "code": "not_found"})])
-
-    def test_any_other_value_hands_the_request_to_the_built_in_route(self):
-        r = mount({})
-        h = FakeHandler("/api/v1/inbox/x/retry")
-        with patch.dict(os.environ, {}, clear=True):
-            self.assertFalse(r.http(h, "POST", "/api/v1/inbox/x/retry", b"{}"))
-        self.assertEqual(h.sent, [])
 
 
 class HostLaunchersTests(unittest.TestCase):

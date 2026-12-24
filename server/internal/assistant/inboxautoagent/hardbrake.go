@@ -10,49 +10,30 @@ import (
 
 const (
 	// DefaultHardBrakeSuppressionTTL bounds how long stale tool approval cards are rejected after
-	// an Inbox item closes or an auto-started Agent is hard-braked.
+	// an Inbox item closes.
 	DefaultHardBrakeSuppressionTTL = 5 * time.Minute
 
 	hardBrakeSuppressMaxEntries = 512
 )
 
-// HardBrakeTarget captures the post-commit interrupt and auto-agent stop targets for one closed Inbox item.
+// HardBrakeTarget names the conversation to interrupt once the row that closes its Inbox item is stored.
 // All fields are unexported to satisfy library domain rules.
 type HardBrakeTarget struct {
-	itemID      string
-	why         string
-	twinMachine string
-	twinSession string
-	autoMachine string
-	autoSession string
+	itemID  string
+	machine string
+	session string
 }
 
 // NewHardBrakeTarget constructs a HardBrakeTarget for itemID.
-func NewHardBrakeTarget(itemID, why, twinMachine, twinSession, autoMachine, autoSession string) HardBrakeTarget {
-	return HardBrakeTarget{
-		itemID:      itemID,
-		why:         why,
-		twinMachine: twinMachine,
-		twinSession: twinSession,
-		autoMachine: autoMachine,
-		autoSession: autoSession,
-	}
+func NewHardBrakeTarget(itemID, machine, session string) HardBrakeTarget {
+	return HardBrakeTarget{itemID: itemID, machine: machine, session: session}
 }
 
-func (t HardBrakeTarget) ItemID() string      { return t.itemID }
-func (t HardBrakeTarget) Why() string         { return t.why }
-func (t HardBrakeTarget) TwinMachine() string { return t.twinMachine }
-func (t HardBrakeTarget) TwinSession() string { return t.twinSession }
-func (t HardBrakeTarget) AutoMachine() string { return t.autoMachine }
-func (t HardBrakeTarget) AutoSession() string { return t.autoSession }
-
-// HasWork reports whether t names at least one session to interrupt or suppress.
-func (t HardBrakeTarget) HasWork() bool {
-	return t.itemID != "" && (t.twinSession != "" || t.autoSession != "")
-}
+// HasWork reports whether t names a session to interrupt or suppress.
+func (t HardBrakeTarget) HasWork() bool { return t.itemID != "" && t.session != "" }
 
 // HardBrakeQueue stages post-commit hard-brake targets by item ID and maintains a short-lived suppression
-// ledger so lingering approval cards cannot wake a closed Inbox twin or stopped auto-started Agent.
+// ledger so lingering approval cards cannot wake a closed item's conversation.
 // All fields are unexported to satisfy library domain rules.
 type HardBrakeQueue struct {
 	mu         sync.Mutex
@@ -61,7 +42,7 @@ type HardBrakeQueue struct {
 	inFlight   map[string]int
 }
 
-// Enqueue stages target for itemID, merging with any existing staged target so neither twin nor auto-agent info is lost.
+// Enqueue stages target for its item; the newest session wins and an unnamed machine keeps the one already staged.
 func (q *HardBrakeQueue) Enqueue(target HardBrakeTarget) {
 	if q == nil || !target.HasWork() {
 		return
@@ -72,14 +53,7 @@ func (q *HardBrakeQueue) Enqueue(target HardBrakeTarget) {
 		q.pending = make(map[string]HardBrakeTarget)
 	}
 	if prev, ok := q.pending[target.itemID]; ok {
-		target = HardBrakeTarget{
-			itemID:      target.itemID,
-			why:         cmp.Or(target.why, prev.why),
-			twinMachine: cmp.Or(target.twinMachine, prev.twinMachine),
-			twinSession: cmp.Or(target.twinSession, prev.twinSession),
-			autoMachine: cmp.Or(target.autoMachine, prev.autoMachine),
-			autoSession: cmp.Or(target.autoSession, prev.autoSession),
-		}
+		target.machine = cmp.Or(target.machine, prev.machine)
 	}
 	q.pending[target.itemID] = target
 }
@@ -177,7 +151,7 @@ func (q *HardBrakeQueue) IsSuppressed(machineID, sessionID string, now time.Time
 }
 
 // ClosedSessionInteractionResolution returns the fail-closed denial or dismissal resolution for an interaction
-// arriving from a closed Inbox twin or hard-braked auto-started Agent.
+// arriving from a closed item's conversation.
 func ClosedSessionInteractionResolution(kind string) (proto.Resolution, bool) {
 	no := false
 	switch kind {
@@ -192,54 +166,8 @@ func ClosedSessionInteractionResolution(kind string) (proto.Resolution, bool) {
 	}
 }
 
-// AutoAgentStoppedChainKey selects the localized inbox chain key recording that an auto-started Agent was stopped.
-func AutoAgentStoppedChainKey(why string) string {
-	switch why {
-	case "self_replied", "replied":
-		return "assistant-inbox_chain.auto_agent_stopped_replied"
-	default:
-		return "assistant-inbox_chain.auto_agent_stopped_closed"
-	}
-}
-
-// HardBrakeSettleTrigger maps a closeHandling reason to the spawned-todo settle trigger.
-func HardBrakeSettleTrigger(why string) string {
-	switch why {
-	case "self_replied", "replied":
-		return "replied"
-	default:
-		return "archived"
-	}
-}
-
-// AutoAgentStopEligible enforces the strict provenance and isolation boundary before stopping a downstream Agent.
-func AutoAgentStopEligible(itemOpen, hasAutoSession, sameAsTwin, sharedByOtherOpenItem, sessionReachable, sessionFound, sessionIsAssistant, sessionBusy, hasBlockingTodo bool) bool {
-	return !itemOpen && hasAutoSession && !sameAsTwin && !sharedByOtherOpenItem &&
-		sessionReachable && sessionFound && !sessionIsAssistant && sessionBusy && !hasBlockingTodo
-}
-
-// ExtractCloseHardBrakeTarget builds a HardBrakeTarget from pre-wipe item agent state when at least one
-// twin or auto-started downstream Agent session needs interruption or approval suppression.
-func ExtractCloseHardBrakeTarget(
-	itemID, why, twinMachine, twinSession string,
-	hasAutoNotify, autoStopped bool,
-	autoMachine, autoSession string,
-	handlingAgent bool,
-	latestMachine, latestSession string,
-) (HardBrakeTarget, bool) {
-	am, as := "", ""
-	if hasAutoNotify && !autoStopped {
-		am, as = autoMachine, autoSession
-		if as == "" && handlingAgent && latestSession != "" {
-			am, as = cmp.Or(am, latestMachine), latestSession
-		}
-	}
-	t := NewHardBrakeTarget(itemID, why, twinMachine, twinSession, am, as)
-	return t, t.HasWork()
-}
-
 // FlushHardBrakes drains committed hard-brake targets for items, dropping failed writes
-// and rows that reopened, and suppressing twin sessions immediately upon commit.
+// and rows that reopened, and suppressing their sessions immediately upon commit.
 func FlushHardBrakes[T any](
 	q *HardBrakeQueue,
 	items []T,
@@ -262,9 +190,7 @@ func FlushHardBrakes[T any](
 			continue
 		}
 		if t, ok := q.Take(id); ok {
-			if t.TwinSession() != "" {
-				q.Suppress(t.TwinMachine(), t.TwinSession(), now, DefaultHardBrakeSuppressionTTL)
-			}
+			q.Suppress(t.machine, t.session, now, DefaultHardBrakeSuppressionTTL)
 			plans = append(plans, t)
 		}
 	}
@@ -290,32 +216,14 @@ func RejectMatchingInteractions(
 	return rejected
 }
 
-// SessionBusy reports whether a session snapshot is currently executing or blocked on an interaction.
-func SessionBusy(sess proto.Session) bool {
-	return sess.Status == proto.StatusWorking || sess.Status == proto.StatusBlocked || sess.PendingInteractions > 0
-}
-
-// SessionSharedByOtherOpen reports whether any open item other than itemID references autoSid.
-func SessionSharedByOtherOpen[K comparable, I any](items map[K]I, itemID string, matches func(I) bool) bool {
+// SessionOwnedByOpen reports whether any open item still references the session matches looks for.
+func SessionOwnedByOpen[K comparable, I any](items map[K]I, matches func(I) bool) bool {
 	for _, o := range items {
 		if matches(o) {
 			return true
 		}
 	}
 	return false
-}
-
-// IsSessionBraking reports whether a post-commit hard brake is actively executing for (machineID, sessionID).
-func (q *HardBrakeQueue) IsSessionBraking(machineID, sessionID string) bool {
-	if q == nil || sessionID == "" {
-		return false
-	}
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if q.inFlight[suppressKey(machineID, sessionID)] > 0 {
-		return true
-	}
-	return machineID != "" && q.inFlight[suppressKey("", sessionID)] > 0
 }
 
 func (q *HardBrakeQueue) beginBrake(machineID, sessionID string) {
@@ -344,7 +252,7 @@ func (q *HardBrakeQueue) endBrake(machineID, sessionID string) {
 	q.mu.Unlock()
 }
 
-// RunHardBrakes executes post-commit twin interruptions and auto-started downstream Agent stops via caller hooks.
+// RunHardBrakes interrupts the conversations of closed items via caller hooks. One an open item uses again keeps working.
 func RunHardBrakes(
 	plans []HardBrakeTarget,
 	q *HardBrakeQueue,
@@ -353,53 +261,23 @@ func RunHardBrakes(
 	rejectPending func(machine, session string) bool,
 	probeSession func(machine, session string) (proto.Session, bool, bool),
 	stopSession func(machine, session string, sess proto.Session) bool,
-	checkAutoItem func(itemID, autoMachine, autoSession string) (itemOpen, shared bool),
-	hasBlockingTodo func(itemID, twinSession, autoMachine, autoSession string) bool,
-	recordChainStop func(itemID, why, autoMachine, autoSession string),
-	settleSpawned func(itemID, trigger string),
-	twinOwnedByOpen ...func(itemID, twinMachine, twinSession string) bool,
+	ownedByOpen func(machine, session string) bool,
 ) {
-	var checkTwinOwned func(itemID, twinMachine, twinSession string) bool
-	if len(twinOwnedByOpen) > 0 {
-		checkTwinOwned = twinOwnedByOpen[0]
-	}
 	for _, p := range plans {
-		if sid := p.TwinSession(); sid != "" {
-			machine := cmp.Or(p.TwinMachine(), defaultMachine())
-			q.beginBrake(machine, sid)
-			if checkTwinOwned == nil || !checkTwinOwned(p.ItemID(), machine, sid) {
-				q.Suppress(machine, sid, time.Now(), DefaultHardBrakeSuppressionTTL)
-				rejectPending(machine, sid)
-				if hasHub {
-					if sess, found, reachable := probeSession(machine, sid); reachable && found && !sess.Assistant {
-						if checkTwinOwned == nil || !checkTwinOwned(p.ItemID(), machine, sid) {
-							stopSession(machine, sid, sess)
-						}
-					}
+		if !p.HasWork() {
+			continue
+		}
+		machine := cmp.Or(p.machine, defaultMachine())
+		q.beginBrake(machine, p.session)
+		if !ownedByOpen(machine, p.session) {
+			q.Suppress(machine, p.session, time.Now(), DefaultHardBrakeSuppressionTTL)
+			rejectPending(machine, p.session)
+			if hasHub {
+				if sess, found, reachable := probeSession(machine, p.session); reachable && found && !sess.Assistant && !ownedByOpen(machine, p.session) {
+					stopSession(machine, p.session, sess)
 				}
 			}
-			q.endBrake(machine, sid)
 		}
-		autoSid := p.AutoSession()
-		if autoSid == "" {
-			continue
-		}
-		autoMachine := cmp.Or(p.AutoMachine(), defaultMachine())
-		itemOpen, shared := checkAutoItem(p.ItemID(), autoMachine, autoSid)
-		if itemOpen || shared || autoSid == p.TwinSession() || !hasHub {
-			continue
-		}
-		if hasBlockingTodo(p.ItemID(), p.TwinSession(), autoMachine, autoSid) {
-			continue
-		}
-		sess, found, reachable := probeSession(autoMachine, autoSid)
-		if !AutoAgentStopEligible(itemOpen, true, autoSid == p.TwinSession(), shared, reachable, found, sess.Assistant, SessionBusy(sess), false) {
-			continue
-		}
-		q.Suppress(autoMachine, autoSid, time.Now(), DefaultHardBrakeSuppressionTTL)
-		if stopSession(autoMachine, autoSid, sess) {
-			recordChainStop(p.ItemID(), p.Why(), autoMachine, autoSid)
-			settleSpawned(p.ItemID(), HardBrakeSettleTrigger(p.Why()))
-		}
+		q.endBrake(machine, p.session)
 	}
 }

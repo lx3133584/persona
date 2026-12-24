@@ -90,8 +90,7 @@
         "provider_ids": ["launcher.screening", "launcher.shared", "launcher.claude"],
         "revision": 2,
         "uses": [
-          {"name": "New agents"},
-          {"name": "AI twin runs"}
+          {"name": "New agents"}
         ]
       },
       {
@@ -164,21 +163,6 @@
         "uses": [
           {"name": "Text and mail translation"}
         ]
-      },
-      {
-        "category_id": "agent.new",
-        "effective": {"provider": "launcher.claude"},
-        "fields": ["provider", "model", "effort", "permission_mode"],
-        "group": "Agents",
-        "id": "inbox.agent",
-        "kind": "launcher",
-        "launch": "headless",
-        "machine_id": "inbox",
-        "name": "AI twin runs",
-        "override": {"provider": "launcher.claude"},
-        "parent": "agent.new",
-        "provider_ids": ["launcher.screening", "launcher.shared"],
-        "revision": 3
       },
       {
         "category_id": "assistant",
@@ -330,9 +314,9 @@
   },
   "inheritance": {
     "counts": {
-      "by_root": {"agent.new": 1, "assistant": 5, "kb": 5},
+      "by_root": {"agent.new": 0, "assistant": 5, "kb": 5},
       "plugins": 1,
-      "total": 11
+      "total": 10
     },
     "default_permission_mode": "",
     "layout_version": 1,
@@ -438,8 +422,7 @@
         "provider_ids": ["launcher.screening", "launcher.shared", "launcher.claude"],
         "revision": 2,
         "uses": [
-          {"name": "New agents"},
-          {"name": "AI twin runs"}
+          {"name": "New agents"}
         ]
       },
       {
@@ -574,36 +557,6 @@
         "uses": [
           {"name": "Text and mail translation"}
         ]
-      },
-      {
-        "category_id": "agent.new",
-        "effective": {"provider": "launcher.claude"},
-        "fields": ["provider", "model", "effort", "permission_mode"],
-        "group": "Agents",
-        "id": "inbox.agent",
-        "inheritance": {
-          "kind": "child",
-          "model_state": "overridden",
-          "overridden_fields": ["provider"],
-          "parent_id": "agent.new",
-          "reset": {
-            "compatible": null,
-            "effective_resolved": {"provider": "launcher.unseen", "provider_name": "launcher.unseen"},
-            "reason": "Persona has no saved information confirming that the default can run on this computer.",
-            "reason_code": "capability_unknown",
-            "target_id": "agent.new",
-            "target_kind": "purpose"
-          },
-          "root_id": "agent.new"
-        },
-        "kind": "launcher",
-        "launch": "headless",
-        "machine_id": "inbox",
-        "name": "AI twin runs",
-        "override": {"provider": "launcher.claude"},
-        "parent": "agent.new",
-        "provider_ids": ["launcher.screening", "launcher.shared"],
-        "revision": 3
       },
       {
         "category_id": "assistant",
@@ -876,7 +829,7 @@
         },
         "kind": "api",
         "machine_id": "server",
-        "name": "AI twin judge",
+        "name": "Task judgments",
         "override": {},
         "parent": "inbox.triage",
         "provider_ids": ["launcher.screening", "launcher.shared", "launcher.claude"],
@@ -1734,7 +1687,7 @@
       },
       "kind": "api",
       "machine_id": "server",
-      "name": "AI twin judge",
+      "name": "Task judgments",
       "override": {},
       "parent": "inbox.triage",
       "provider_ids": ["launcher.screening", "launcher.shared", "launcher.claude"],

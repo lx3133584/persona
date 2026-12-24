@@ -41,9 +41,8 @@ type inboxBook struct {
 	triaging              sync.Mutex          // one triage pass at a time (inbox_triage.go)
 	titling               sync.WaitGroup      // merged rows' titles being written (inbox_merge_title.go; tests wait for it)
 	handing               sync.Mutex          // one judge / agent pass at a time (inbox_agent.go)
-	handAgain             atomic.Bool         // a pass is asked for: the goroutine holding handing runs it (handInbox)
 	passHook              func()              // tests: runs as each pass starts
-	waitHook              func()              // tests: replaces the poll sleep while suggestFrom waits for startup
+	handAgain             atomic.Bool         // a pass is asked for: the goroutine holding handing runs it (handInbox)
 	workbenchDraftHook    func()              // tests: runs after Workbench generation and before its card item is reloaded
 	onDemandDraftSaveHook func()              // tests: runs after an on-demand draft save attempt, before its failure tombstone
 	hardRulePathMu        sync.Mutex          // guards hardRulePathState and hardRulePathGen
@@ -127,26 +126,19 @@ type inboxBook struct {
 	externalWake    chan struct{}
 
 	// Deterministic PR/Issue to-do auto-forwarding state (inbox_forward.go).
-	forwarding         sync.Mutex
-	forwardAgain       atomic.Bool
-	forwardStoreMu     sync.Mutex // serializes ledger DB load and save (lock order: forwardStoreMu -> forwardMu)
-	forwardMu          sync.Mutex
-	forwardLoaded      bool
-	forwardGen         uint64
-	forwardLedger      map[string]inboxTodoForwardRecord
-	forwardPending     map[string]inboxTodoForwardRecord
-	forwardInFlight    map[string]bool
-	taskTerm           taskapp.TerminalQueue
-	autoStarting       map[string]bool                  // due auto-start Agent launches in flight by item id, under mu
-	debounceWake       inboxautoagent.WakeAlarm         // single coalesced timer waking handInbox when chat debounce elapses
-	autoStartWake      inboxautoagent.WakeAlarm         // single coalesced timer waking checkInboxAutoAgents for sub-minute delays
-	deliveryWake       inboxautoagent.WakeAlarm         // single coalesced timer waking handInbox when deliveryAfter backoff elapses
-	activeChats        inboxautoagent.ActiveChatTracker // recent owner direct replies per chat for active-chat cooldown
-	closing            inboxreconcile.Closures[*InboxItem]
-	hardBrakes         inboxautoagent.HardBrakeQueue // post-commit interrupt / auto-agent stop queue & approval suppression
-	sessionReuses      inboxautoagent.ChatSessionReuseTracker
-	draftAgentStarting inboxcontext.DraftAgentTracker
-	cards              inboxCards // what the task conversations' cards hear of the items' rows (inbox_drafts.go)
+	forwarding      sync.Mutex
+	forwardAgain    atomic.Bool
+	forwardStoreMu  sync.Mutex // serializes ledger DB load and save (lock order: forwardStoreMu -> forwardMu)
+	forwardMu       sync.Mutex
+	forwardLoaded   bool
+	forwardGen      uint64
+	forwardLedger   map[string]inboxTodoForwardRecord
+	forwardPending  map[string]inboxTodoForwardRecord
+	forwardInFlight map[string]bool
+	taskTerm        taskapp.TerminalQueue
+	closing         inboxreconcile.Closures[*InboxItem]
+	hardBrakes      inboxautoagent.HardBrakeQueue // post-commit interrupt queue & approval suppression
+	cards           inboxCards                    // what the task conversations' cards hear of the items' rows (inbox_drafts.go)
 }
 
 // inboxVia is what the last round said a subscription reads (the connector's id and the source's name), for the AI
@@ -165,7 +157,6 @@ func (b *inboxBook) init() {
 		b.vias = map[string]inboxVia{}
 		b.retriaged, b.settleAsked, b.settleSeen = map[string]bool{}, map[string]time.Time{}, map[string]string{}
 		b.settleNoGroup, b.settleGrouped = map[string]bool{}, map[string]bool{}
-		b.autoStarting = map[string]bool{}
 	})
 }
 
@@ -233,8 +224,6 @@ func (b *inboxBook) drop(id string) {
 	delete(b.items, id)
 	delete(b.cards.closed, id)
 	b.listMemo.forget(id)
-	delete(b.autoStarting, id)
-	b.draftAgentStarting.Drop(id)
 	b.replies.Delete(id)
 	b.telling.Delete(id)
 	b.handingOff.Delete(id)

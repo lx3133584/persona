@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -33,7 +32,7 @@ import (
 // selfSettings are the manager's settings (mail only with mail set up).
 func (h *Manager) selfSettings(ctx context.Context) []selfSetting {
 	l := h.userLang()
-	rulesTitle, agentRulesTitle := ss(l, "title_inbox_rules"), ss(l, "title_agent_rules")
+	rulesTitle := ss(l, "title_inbox_rules")
 	out := append(h.sourceRulesSettings(),
 		selfSetting{key: "inbox.rules", title: rulesTitle,
 			about: "the user's own rules for sorting the inbox (needs you / for your information / noise), in their words; they win over the defaults " +
@@ -42,120 +41,7 @@ func (h *Manager) selfSettings(ctx context.Context) []selfSetting {
 			get:   func(ctx context.Context) (string, error) { return orNone(h.inboxRules(ctx)), nil },
 			set: func(ctx context.Context, v json.RawMessage) (*selfChange, error) {
 				return h.textSetting(ctx, v, rulesTitle, h.inboxRules, "inbox.rules")
-			}},
-		selfSetting{key: "inbox.agent_rules", title: agentRulesTitle,
-			about: "the user's guidance for linking a needs-you inbox item to one of their running tasks; which items the AI twin takes on " +
-				"is set by inbox policies (POST /api/v1/inbox/policies), not here; " + h.twinState(ctx),
-			value: `a string ("" clears it)`,
-			get: func(ctx context.Context) (string, error) {
-				return h.withTwinOff(ctx, orNone(h.inboxAgentRules(ctx))), nil
-			},
-			set: func(ctx context.Context, v json.RawMessage) (*selfChange, error) {
-				c, err := h.textSetting(ctx, v, agentRulesTitle, h.inboxAgentRules, "inbox.agent_rules")
-				if err != nil || c.apply == nil {
-					return c, err
-				}
-				apply := c.apply
-				c.apply = func(ctx context.Context, values map[string]string) (string, error) {
-					out, err := apply(ctx, values)
-					if err != nil {
-						return out, err
-					}
-					return h.withTwinOff(ctx, out), nil
-				}
-				return c, nil
-			}},
-		selfSetting{key: inboxTwinKey, title: ss(l, "title_inbox_twin"),
-			about: "whether the AI twin works on inbox items on this assistant; changes take effect immediately and turning it off returns unfinished work to the user",
-			value: "a boolean (true turns it on, false turns it off)",
-			get: func(ctx context.Context) (string, error) {
-				state, err := h.inboxTwin(ctx)
-				return strconv.FormatBool(state.Enabled), err
-			},
-			set: h.setInboxTwinSetting},
-		selfSetting{key: inboxTwinAutoStartAgentKey, title: ss(l, "title_inbox_twin_auto_start_agent"),
-			about: "whether the AI twin automatically starts suggested Agents after the configured wait window (default off); requires the AI twin to be enabled",
-			value: "a boolean (true turns it on, false turns it off)",
-			get: func(ctx context.Context) (string, error) {
-				state, err := h.inboxTwin(ctx)
-				return strconv.FormatBool(state.AutoStartAgent), err
-			},
-			set: h.setInboxTwinAutoStartAgentSetting},
-		selfSetting{key: inboxTwinAutoStartDelayKey, title: ss(l, "title_inbox_twin_auto_start_delay"),
-			about: "minutes to wait before automatically starting an AI twin Agent suggestion (0 starts immediately; default 5; range 0–60)",
-			value: "an integer from 0 to 60",
-			get: func(ctx context.Context) (string, error) {
-				state, err := h.inboxTwin(ctx)
-				return strconv.Itoa(state.AutoStartDelayMinutes), err
-			},
-			set: h.setInboxTwinAutoStartDelaySetting},
-		selfSetting{key: inboxTwinAutoStartDelaySecondsKey, title: ss(l, "title_inbox_twin_auto_start_delay_seconds"),
-			about: "wait time in seconds before auto-starting a kind=agent suggestion (0 starts immediately; default 300; range 0–3600; syncs with auto_start_delay_minutes)",
-			value: "an integer from 0 to 3600",
-			get: func(ctx context.Context) (string, error) {
-				state, err := h.inboxTwin(ctx)
-				return strconv.Itoa(state.AutoStartDelaySeconds), err
-			},
-			set: h.setInboxTwinAutoStartDelaySecondsSetting},
-		selfSetting{key: inboxTwinAutoStartOffHoursOnlyKey, title: ss(l, "title_inbox_twin_off_hours_only"),
-			about: "whether global AI twin auto-start runs only during off-hours (outside Mon–Fri 09:00–19:00 in the user's timezone; default false)",
-			value: "a boolean (true restricts global auto-start to off-hours, false allows any time)",
-			get: func(ctx context.Context) (string, error) {
-				state, err := h.inboxTwin(ctx)
-				return strconv.FormatBool(state.AutoStartOffHoursOnly), err
-			},
-			set: h.setInboxTwinOffHoursOnlySetting},
-		selfSetting{key: inboxTwinAutoStartOffHoursDelayKey, title: ss(l, "title_inbox_twin_off_hours_delay"),
-			about: "optional wait time in minutes during off-hours before auto-starting an Agent (null uses the normal delay; range 0–60)",
-			value: "an integer from 0 to 60, or null to use the normal delay",
-			get: func(ctx context.Context) (string, error) {
-				state, err := h.inboxTwin(ctx)
-				if state.AutoStartOffHoursDelayMinutes == nil {
-					return ss(l, "none"), err
-				}
-				return strconv.Itoa(*state.AutoStartOffHoursDelayMinutes), err
-			},
-			set: h.setInboxTwinOffHoursDelaySetting},
-		selfSetting{key: inboxTwinConcurrencyKey, title: ss(l, "title_inbox_twin_concurrency"),
-			about: "how many Inbox AI twin conversations or auto-started Agents may run at the same time (default 1; range 1–5)",
-			value: "an integer from 1 to 5",
-			get: func(ctx context.Context) (string, error) {
-				state, err := h.inboxTwin(ctx)
-				return strconv.Itoa(state.Concurrency), err
-			},
-			set: h.setInboxTwinConcurrencySetting},
-		selfSetting{key: inboxTwinGroupDebounceKey, title: ss(l, "title_inbox_twin_group_debounce"),
-			about: "seconds to wait for rapid consecutive group chat messages to settle before starting or waking an AI twin turn (0 disables debounce; range 0–120)",
-			value: "an integer from 0 to 120",
-			get: func(ctx context.Context) (string, error) {
-				state, err := h.inboxTwin(ctx)
-				return strconv.Itoa(state.GroupDebounceSeconds), err
-			},
-			set: h.setInboxTwinGroupDebounceSetting},
-		selfSetting{key: inboxTwinDMDebounceKey, title: ss(l, "title_inbox_twin_dm_debounce"),
-			about: "seconds to wait for rapid consecutive direct chat messages to settle before starting or waking an AI twin turn (0 disables DM debounce; range 0–120)",
-			value: "an integer from 0 to 120",
-			get: func(ctx context.Context) (string, error) {
-				state, err := h.inboxTwin(ctx)
-				return strconv.Itoa(state.DMDebounceSeconds), err
-			},
-			set: h.setInboxTwinDMDebounceSetting},
-		selfSetting{key: inboxTwinActiveChatCooldownKey, title: ss(l, "title_inbox_twin_active_chat_cooldown"),
-			about: "cooldown window in seconds after the owner replies directly in a chat during which new messages wait longer before waking the AI twin (default 180; 0 disables; range 0–1800)",
-			value: "an integer from 0 to 1800",
-			get: func(ctx context.Context) (string, error) {
-				state, err := h.inboxTwin(ctx)
-				return strconv.Itoa(state.ActiveChatCooldownSeconds), err
-			},
-			set: h.setInboxTwinActiveChatCooldownSetting},
-		selfSetting{key: inboxTwinSessionReuseKey, title: ss(l, "title_inbox_twin_session_reuse"),
-			about: "minutes within which consecutive matters in the same chat reuse the healthy AI twin context/session instead of starting from scratch (default 20; 0 disables; range 0–60)",
-			value: "an integer from 0 to 60",
-			get: func(ctx context.Context) (string, error) {
-				state, err := h.inboxTwin(ctx)
-				return strconv.Itoa(state.SessionReuseWindowMinutes), err
-			},
-			set: h.setInboxTwinSessionReuseSetting})
+			}})
 	if h.mailAvailable() {
 		out = append(out, selfSetting{key: "mail.accounts", title: ss(l, "title_mail"),
 			about: "the user's mail accounts: Persona reads them in the inbox and mail_* use them. add connects (IMAP and SMTP) before saving; " +
@@ -412,38 +298,6 @@ func (h *Manager) inboxRules(ctx context.Context) string {
 		fallback = h.cfg.Inbox.Rules
 	}
 	return h.settingText(ctx, "inbox.rules", fallback)
-}
-func (h *Manager) inboxAgentRules(ctx context.Context) string {
-	var fallback string
-	if h.cfg != nil {
-		fallback = h.cfg.Inbox.Agent.Rules
-	}
-	return h.settingText(ctx, "inbox.agent_rules", fallback)
-}
-
-const twinOnState = "the AI twin is on"
-
-// twinState tells the assistant, next to inbox.agent_rules, whether the AI twin runs at all: with it off, a rule
-// written there drafts nothing, yet the assistant told the user drafts would come (#5865).
-func (h *Manager) twinState(ctx context.Context) string {
-	state, err := h.inboxTwin(ctx)
-	if err != nil {
-		return "the AI twin's setting is temporarily unavailable"
-	}
-	if state.Enabled {
-		return twinOnState
-	}
-	return "the AI twin is off on this hub (inbox.agent.enabled is false): it drafts nothing for any item, whatever this setting " +
-		"or the inbox policies say, until the user turns it on"
-}
-
-// withTwinOff adds to what reading or changing inbox.agent_rules returns that the AI twin is off, when it is.
-func (h *Manager) withTwinOff(ctx context.Context, s string) string {
-	state := h.twinState(ctx)
-	if state == twinOnState {
-		return s
-	}
-	return s + "\nNote: " + state + "."
 }
 
 // textSetting changes a text setting kept in the manager's settings under key ("" deletes the override).

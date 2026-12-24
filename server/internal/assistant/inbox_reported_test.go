@@ -4,7 +4,6 @@ package assistant
 
 import (
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -266,7 +265,7 @@ func TestInboxReportedBeforeConclusionDone(t *testing.T) {
 	}
 }
 
-// Every call carrying reported is refused on a filed item without a mutation or a save. A kind alone keeps its old error.
+// Every call carrying reported is refused on a filed item without a mutation or a save.
 func TestInboxReportedFiledRefusal(t *testing.T) {
 	h, _, it := handledHub(t)
 	h.Service.inbox.mu.Lock()
@@ -275,36 +274,29 @@ func TestInboxReportedFiledRefusal(t *testing.T) {
 	before, writes := reportedSnapshot(h, it)
 
 	for _, tc := range []struct {
-		name            string
-		args            map[string]any
-		existingRefusal bool
+		name string
+		args map[string]any
 	}{
 		{"reported only", map[string]any{
 			"reported": map[string]any{"text": "A late step"},
-		}, false},
+		}},
 		{"recap and reported", map[string]any{
 			"recap":    "Must not replace the recap",
 			"reported": map[string]any{"text": "A late step"},
-		}, false},
+		}},
 		{"kind and reported", map[string]any{
 			"kind":     SuggestReply,
 			"text":     "A late reply",
 			"reported": map[string]any{"text": "A late step"},
-		}, true},
+		}},
 		{"follow and reported", map[string]any{
 			"follow":   map[string]any{"next": "Wait for a reply"},
 			"reported": map[string]any{"text": "A late step"},
-		}, true},
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, err := reportedSuggest(t, h, tc.args)
-			if tc.existingRefusal {
-				// Adding reported does not change the established kind/follow-on-filed refusal (#6683).
-				if out != "" || !errors.Is(err, errSuggestFiled) {
-					t.Fatalf("existing filed refusal: output %q, error %v", out, err)
-				}
-			} else if err == nil || !strings.Contains(err.Error(), "already filed") ||
-				!strings.Contains(err.Error(), "reported") || !strings.Contains(err.Error(), "not recorded") {
+			if err == nil || !strings.Contains(err.Error(), "already filed") {
 				t.Fatalf("filed refusal: output %q, error %v", out, err)
 			}
 			if out != "" {
@@ -315,7 +307,7 @@ func TestInboxReportedFiledRefusal(t *testing.T) {
 	}
 
 	out, err := reportedSuggest(t, h, map[string]any{"kind": SuggestReply, "text": "A late reply"})
-	if out != "" || !errors.Is(err, errSuggestFiled) {
+	if out != "" || err == nil || !strings.Contains(err.Error(), "already filed") {
 		t.Fatalf("kind on a filed item: output %q, error %v", out, err)
 	}
 	reportedAssertUnchanged(t, h, it, before, writes)
@@ -468,7 +460,8 @@ func TestInboxReportedWithRefusedChangeKeepsNothing(t *testing.T) {
 	it.Doc = &InboxDoc{Rows: []DocRow{{Ref: "r1", Status: []DocStatus{{Field: "状态", Options: []DocOption{{Name: "完成"}}}}}}}
 	before := len(it.Chain)
 	h.Service.inbox.mu.Unlock()
-	_, refused, _, _, _ := h.Service.suggestFrom(t.Context(), "s1", suggestIn{
+	_, refused, _, _, _ := h.Service.suggestFrom(t.Context(), "server", "s1", suggestIn{
+		Item:     it.ID,
 		Kind:     SuggestReply,
 		Text:     "改好了",
 		Changes:  []DocChange{{Ref: "r1", Field: "状态", Value: "不存在的值"}},
@@ -536,10 +529,7 @@ func TestInboxReportedOnlyKeepsWaiting(t *testing.T) {
 	now := time.Now().UTC()
 	at := now.Add(4 * time.Hour)
 	h.Service.inbox.mu.Lock()
-	h.Service.inbox.waitForOtherSide(it, &InboxFollow{Who: "张三", CheckAt: &at}, ViaAssistant, now, time.UTC, false)
-	// The look the turn came from: the conversation is looking, and its place before was waiting.
-	it.Handling.State = HandlingLooking
-	it.Agent.Back, it.Agent.Wake = HandlingWaiting, true
+	h.Service.inbox.waitForOtherSide(it, &InboxFollow{Who: "张三", CheckAt: &at}, ViaAssistant, now, time.UTC)
 	h.Service.inbox.mu.Unlock()
 	if _, err := reportedSuggest(t, h, map[string]any{
 		"reported": map[string]any{"text": "Called the supplier", "by": ViaAgent},
@@ -549,9 +539,8 @@ func TestInboxReportedOnlyKeepsWaiting(t *testing.T) {
 	if e := reportedLast(t, h, it); e.Kind != ChainReported || e.Detail != "Called the supplier" {
 		t.Fatalf("reported step: %+v", e)
 	}
-	state, wake, back := handlingNow(h, it)
-	if state != HandlingWaiting || wake || back != HandlingWaiting {
-		t.Fatalf("handling %q, wake %v, back %q, want it back to waiting as a recap-only turn leaves it", state, wake, back)
+	if state, _, _ := handlingNow(h, it); state != HandlingWaiting {
+		t.Fatalf("handling %q, want it still waiting", state)
 	}
 	h.Service.inbox.mu.Lock()
 	follow, suggestion := it.Follow, it.Suggestion

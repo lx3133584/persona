@@ -1666,7 +1666,7 @@ itself](#going-on-by-itself-after-a-refusal)).
   continuation holds up what is queued behind it, so it is given up once it was queued for 5 minutes and still cannot be
   told (logged; the conversation stays on the launcher it is on). The answer belongs to the turn it was asked about: what
   a later turn waits for by then stays. A node from before the method, or a session that never had a transcript, is
-  judged by its row. The inbox's redelivery and the missing reply recovery go by the row they are set up with. A
+  judged by its row. The missing reply recovery goes by the row it is set up with. A
   schedule's next round still runs at its time. An error that has no record but tells of a refusal
   in its own words, whatever HTTP status wraps it, counts the same: the node and the manager share one list of those words
   (`assistantwire.SafetyRefusalText`). Ordinary 5xx and throttling recovery is unchanged, and so is everything the user

@@ -1346,6 +1346,9 @@ func (c *Client) JSONRequest(ctx context.Context, req Request, out any) error {
 		}
 		obj, err := FirstObject(r.Text)
 		if err == nil {
+			if o, ok := out.(ReplyObserver); ok {
+				o.ObserveReply(r.Text)
+			}
 			return unmarshalReply([]byte(obj), out)
 		}
 		if !r.Truncated {
@@ -1357,6 +1360,11 @@ func (c *Client) JSONRequest(ctx context.Context, req Request, out any) error {
 		req.MaxTokens *= 2
 	}
 }
+
+// ReplyObserver is an out that is told the whole reply its object is read from. JSONRequest reads leniently (the first
+// object, its escapes repaired); a caller whose answer must be the model's exact word checks the reply itself
+// (StrictObject).
+type ReplyObserver interface{ ObserveReply(text string) }
 
 // ErrNoObject: the reply holds no JSON object at all.
 var ErrNoObject = aiwire.ErrNoObject

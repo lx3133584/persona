@@ -1,5 +1,5 @@
 // Settings v2 polished Automation page (#23508):
-// Organizes proactive runs (routines, watches, lazy AI twin), consolidated conversation/follow-up flow,
+// Organizes proactive runs (routines, watches), consolidated conversation/follow-up flow,
 // task dispatch & trust rules, agent follow-up, flat supervision & orchestration, session triage,
 // and consolidated session compaction & idle release.
 import { Suspense, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
@@ -44,7 +44,6 @@ import {
   type SupervisionDigestState,
 } from "../settings/SupervisionDigestRows";
 
-const InboxTwinSettings = lazyPage(() => import("../settings/InboxTwinSettings").then((m) => m.InboxTwinSettings));
 const WorkspaceNaming = lazyPage(() => import("../../ui/WorkspaceNaming").then((m) => m.WorkspaceNamingSettingsGroup));
 
 interface AutomationProfile extends AgentAutoNamingState, AutoCompactProfile, TodosV2AttentionPrefs, SupervisionDigestState, PromptSlimInfo {
@@ -197,7 +196,6 @@ function AutomationPageInner({
   const [tasks, setTasks] = useState<Task[] | null>(null);
   const [busyField, setBusyField] = useState<string | null>(null);
   const [reload, setReload] = useState(0);
-  const [inboxTwinEnabled, setInboxTwinEnabled] = useState<boolean>();
   const relayHintId = useId();
   const inboxSignalsHintId = useId();
   const triageHintId = useId();
@@ -436,7 +434,6 @@ function AutomationPageInner({
 
   const readOnly = !info || info.manager !== manager;
   const relayNeedsBackground = info?.main_background_folded === false;
-  const inboxSignalsNeedTwin = inboxTwinEnabled === false;
 
   return (
     <>
@@ -449,7 +446,7 @@ function AutomationPageInner({
         </div>
       )}
 
-      {/* 1. On its own: scheduled runs, watches, and lazy AI twin consolidated into one card */}
+      {/* 1. On its own: scheduled runs and watches consolidated into one card */}
       <Group title={t("settings-assistantsettings.proactive_title")} anchor="proactive">
         <Row
           anchor="routines"
@@ -477,11 +474,6 @@ function AutomationPageInner({
           hint={t("assistant-watches.settings_hint")}
           onClick={() => navigate("/routines#watches")}
         />
-        <PageBoundary page="inbox-twin">
-          <Suspense fallback={<div className="px-4 py-3"><Loading /></div>}>
-            <InboxTwinSettings manager={manager} bare onEnabledChange={setInboxTwinEnabled} />
-          </Suspense>
-        </PageBoundary>
       </Group>
 
       <ParkWatchAutoApprove manager={manager} profile={info} onSaved={(saved) => setInfo((current) => current ? { ...current, ...saved } : current)} />
@@ -867,16 +859,14 @@ function AutomationPageInner({
           {typeof info.inbox_signals === "boolean" && (
             <Row
               label={t("settings-assistantsettings.inbox_signals")}
-              hint={t(inboxSignalsNeedTwin ? "settings-assistantsettings.inbox_signals_inactive_hint" : "settings-assistantsettings.inbox_signals_hint")}
+              hint={t("settings-assistantsettings.inbox_signals_hint")}
               hintId={inboxSignalsHintId}
-              muted={inboxSignalsNeedTwin}
               wrapHint
               wrapLabel
             >
               <Switch
                 on={info.inbox_signals}
                 disabled={busyField === "inbox_signals"}
-                className={inboxSignalsNeedTwin ? "opacity-60" : undefined}
                 describedBy={inboxSignalsHintId}
                 onChange={(on) => void patchOptimistic("inbox_signals", { inbox_signals: on })}
                 label={t("settings-assistantsettings.inbox_signals")}

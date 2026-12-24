@@ -46,9 +46,5 @@
   "forward_reason_stopped": "关联的 Agent 已停止",
   "forward_reason_offline": "Agent 所在的电脑已离线",
   "assistant_says": "助手说明",
-  "say_something": "补充说明",
-  "retry": "再试一次",
-  "retry_requested": "已请 AI 重新处理",
-  "retry_failed": "无法重试：{error}",
   "open_kb_chat": "知识库页面"
 }

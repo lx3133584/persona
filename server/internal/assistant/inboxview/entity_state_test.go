@@ -125,7 +125,6 @@ type reconHub struct {
 	fallback     func(json.RawMessage) (json.RawMessage, error)
 	changedCount atomic.Int64
 	changedCh    chan struct{}
-	deviceCallCh chan struct{}
 	notifies     []assistant.NotifyRequest
 	notifyCh     chan assistant.NotifyRequest
 }
@@ -174,12 +173,6 @@ func (h *reconHub) InboxChanged(context.Context, w.InboxChanged) {
 }
 func (*reconHub) CredentialRevoked(context.Context, string) (bool, error) { return false, nil }
 func (h *reconHub) DeviceCall(context.Context, assistant.DeviceCall) (json.RawMessage, error) {
-	if h.deviceCallCh != nil {
-		select {
-		case h.deviceCallCh <- struct{}{}:
-		default:
-		}
-	}
 	return nil, errors.New("no devices in Inbox test")
 }
 func (h *reconHub) NotifyRequest(_ context.Context, req assistant.NotifyRequest) (assistant.NotifyResult, error) {
@@ -677,18 +670,6 @@ func TestInboxPollReplayIdempotencyWakeCircuitBreakerAndProtectionMatrix(t *test
 	sibUnknown := makeSib("keep-unknown")
 	sibUnknown.SuggestionAttempts = []*assistant.InboxSuggestionAttempt{{Version: 1, Status: "unknown", Text: "Uncertain..."}}
 
-	sibWake := makeSib("keep-agent-wake")
-	sibWake.Agent = &assistant.InboxAgent{Wake: true}
-
-	sibDeferred := makeSib("keep-agent-deferred")
-	sibDeferred.Agent = &assistant.InboxAgent{DeferredAt: &since}
-
-	sibRunning := makeSib("keep-agent-running")
-	sibRunning.Agent = &assistant.InboxAgent{State: assistant.AgentRunning}
-
-	sibQueued := makeSib("keep-agent-queued")
-	sibQueued.Agent = &assistant.InboxAgent{State: assistant.AgentQueued}
-
 	sibTaskFollow := makeSib("keep-follow-task")
 	sibTaskFollow.Follow = &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t-1", CheckAt: &future}
 
@@ -729,17 +710,7 @@ func TestInboxPollReplayIdempotencyWakeCircuitBreakerAndProtectionMatrix(t *test
 			Who: "PR #188", Next: "Surface stale", CheckAt: &future, Checks: 1,
 		},
 	}
-	// 3) Active HandlingLooking -> must NOT be interrupted or overwritten to HandlingDone!
-	waitLooking := assistant.InboxItem{
-		ID: "wait-looking", Source: "mail", Tier: assistant.TierAction,
-		Title: "Wait Looking", StartedAt: since, UpdatedAt: since, Last: "w3",
-		Handling: &assistant.InboxHandling{State: assistant.HandlingLooking, Since: &since},
-		Follow: &assistant.InboxFollow{
-			TargetKind: w.FollowTargetExternalEntity, ExternalRef: "github:pr/org/repo#188",
-			Who: "PR #188", Next: "Active turn", CheckAt: &future,
-		},
-	}
-	// 4) Pending Suggestion on wait card -> must NOT be overwritten to HandlingDone!
+	// 3) Pending Suggestion on wait card -> must NOT be overwritten to HandlingDone!
 	waitPendingSug := assistant.InboxItem{
 		ID: "wait-pending-sug", Source: "mail", Tier: assistant.TierAction,
 		Title: "Wait Pending Sug", StartedAt: since, UpdatedAt: since, Last: "w4",
@@ -752,13 +723,12 @@ func TestInboxPollReplayIdempotencyWakeCircuitBreakerAndProtectionMatrix(t *test
 	}
 
 	seedItems(t, base,
-		sibHandback, sibLegacyDraft, sibSending, sibUnknown, sibWake, sibDeferred, sibRunning, sibQueued,
+		sibHandback, sibLegacyDraft, sibSending, sibUnknown,
 		sibTaskFollow, sibCounterparty, sibEligible, canonical,
-		waitTwinOK, waitStaleOf, waitLooking, waitPendingSug,
+		waitTwinOK, waitStaleOf, waitPendingSug,
 	)
 
-	deviceCallCh := make(chan struct{}, 8)
-	hub := &reconHub{inboxCfgJSON: json.RawMessage(`{"agent":{"enabled":true}}`), deviceCallCh: deviceCallCh}
+	hub := &reconHub{inboxCfgJSON: json.RawMessage(`{"agent":{"enabled":true}}`)}
 	s := assistant.New(assistant.Options{
 		Hub:     hub,
 		Store:   func() assistant.Store { return st },
@@ -781,13 +751,6 @@ func TestInboxPollReplayIdempotencyWakeCircuitBreakerAndProtectionMatrix(t *test
 	if err := s.InboxCollected(ctx, round); err != nil {
 		t.Fatalf("Poll 1 InboxCollected: %v", err)
 	}
-	// Wait deterministically for the async handInbox pass triggered by Poll 1 to attempt the Twin wake
-	// before inspecting wake state and resetting counters for Poll 2 (zero time.Sleep).
-	select {
-	case <-deviceCallCh:
-	case <-time.After(10 * time.Second):
-		t.Fatalf("timed out waiting for Poll 1 handInbox Twin wake on wait-twin-ok")
-	}
 	gotEligible := requestLang[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/sib-eligible", "", "", "en", 200)
 	if gotEligible.DoneBy != "superseded" {
 		t.Fatalf("sib-eligible should be superseded: %+v", gotEligible)
@@ -795,7 +758,6 @@ func TestInboxPollReplayIdempotencyWakeCircuitBreakerAndProtectionMatrix(t *test
 	// Assert ALL P1-5 protected items stayed open!
 	for _, id := range []string{
 		"keep-handback", "keep-legacy-draft", "keep-sending", "keep-unknown",
-		"keep-agent-wake", "keep-agent-deferred", "keep-agent-running", "keep-agent-queued",
 		"keep-follow-task", "keep-follow-counterparty",
 	} {
 		got := requestLang[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/"+id, "", "", "en", 200)
@@ -803,21 +765,16 @@ func TestInboxPollReplayIdempotencyWakeCircuitBreakerAndProtectionMatrix(t *test
 			t.Fatalf("protected sibling %s must NOT be superseded: doneBy=%q", id, got.DoneBy)
 		}
 	}
-	// Assert P0-2 + P1-3 wake semantics: CheckAt was pulled immediately WITHOUT resetting Checks=2,
-	// so handInbox incremented Checks from 2 -> 3 (preserving the inboxFollowUpAskChecks=3 circuit breaker)
-	// and transitioned wait-twin-ok into HandlingLooking.
+	// Assert P0-2 + P1-3 semantics: nobody works beside the Inbox any more, so what the item waited for brings it back
+	// to the owner at once, its Checks kept.
 	gotTwinOK := requestLang[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/wait-twin-ok", "", "", "en", 200)
-	if gotTwinOK.Follow == nil || gotTwinOK.Follow.Checks != 3 || gotTwinOK.Follow.Due ||
-		gotTwinOK.Handling == nil || gotTwinOK.Handling.State != assistant.HandlingLooking {
-		t.Fatalf("wait-twin-ok mismatch (must wake Twin and increment Checks 2->3 without reset): follow=%+v handling=%+v", gotTwinOK.Follow, gotTwinOK.Handling)
+	if gotTwinOK.Follow == nil || !gotTwinOK.Follow.Due || gotTwinOK.Follow.CheckAt != nil || gotTwinOK.Follow.Checks != 2 ||
+		gotTwinOK.Handling == nil || gotTwinOK.Handling.State != assistant.HandlingDone {
+		t.Fatalf("wait-twin-ok must surface due+HandlingDone preserving Checks=2: follow=%+v handling=%+v", gotTwinOK.Follow, gotTwinOK.Handling)
 	}
 	gotStale := requestLang[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/wait-stale-of", "", "", "en", 200)
 	if gotStale.Follow == nil || !gotStale.Follow.Due || gotStale.Follow.CheckAt != nil || gotStale.Handling.State != assistant.HandlingDone || gotStale.Follow.Checks != 1 {
 		t.Fatalf("wait-stale-of must surface due+HandlingDone preserving Checks=1: follow=%+v handling=%+v", gotStale.Follow, gotStale.Handling)
-	}
-	gotLooking := requestLang[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/wait-looking", "", "", "en", 200)
-	if gotLooking.Handling == nil || gotLooking.Handling.State != assistant.HandlingLooking || gotLooking.Follow.Due {
-		t.Fatalf("wait-looking active turn must NOT be interrupted: follow=%+v handling=%+v", gotLooking.Follow, gotLooking.Handling)
 	}
 	gotPendingSug := requestLang[assistant.InboxItem](t, s, "GET", "/api/v1/inbox/wait-pending-sug", "", "", "en", 200)
 	if gotPendingSug.Handling == nil || gotPendingSug.Handling.State != assistant.HandlingWaiting || gotPendingSug.Follow.Due {
@@ -849,7 +806,7 @@ func TestInboxPollReplayIdempotencyWakeCircuitBreakerAndProtectionMatrix(t *test
 		t.Fatalf("expected persisted entity dedup mark on wait-twin-ok")
 	}
 	persistedTwin.Handling.State = assistant.HandlingWaiting
-	persistedTwin.Follow.CheckAt = &future
+	persistedTwin.Follow.CheckAt, persistedTwin.Follow.Due = &future, false
 	seedItems(t, base, persistedTwin)
 	sReload := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return st }, Modules: []modapi.Module{}})
 	if err := sReload.InboxCollected(ctx, w.InboxRound{
@@ -865,7 +822,7 @@ func TestInboxPollReplayIdempotencyWakeCircuitBreakerAndProtectionMatrix(t *test
 		t.Fatalf("Poll 3 InboxCollected: %v", err)
 	}
 	gotTwinAgain := requestLang[assistant.InboxItem](t, sReload, "GET", "/api/v1/inbox/wait-twin-ok", "", "", "en", 200)
-	if gotTwinAgain.Follow.CheckAt == nil || !gotTwinAgain.Follow.CheckAt.Equal(future) || gotTwinAgain.Follow.Checks != 3 {
+	if gotTwinAgain.Follow.CheckAt == nil || !gotTwinAgain.Follow.CheckAt.Equal(future) || gotTwinAgain.Follow.Checks != 2 || gotTwinAgain.Follow.Due {
 		t.Fatalf("persisted watermark must block duplicate wake for same (ref, merged): follow=%+v", gotTwinAgain.Follow)
 	}
 

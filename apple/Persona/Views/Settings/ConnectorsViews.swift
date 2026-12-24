@@ -522,7 +522,7 @@ struct ConnectorsSection: View {
     }
 
     private var footer: some View {
-        Text("Data sources Persona can read and act on for you: the assistant, AI twin and agents use them to check your calendar, read messages and send email. Anything done on your behalf asks you first.")
+        Text("Data sources Persona can read and act on for you: the assistant and agents use them to check your calendar, read messages and send email. Anything done on your behalf asks you first.")
     }
 
     private func load() async {
@@ -664,7 +664,7 @@ struct FeishuConnectorView: View {
 
             Section("What Persona Does with Lark") {
                 use(Theme.Icon.inbox, String(localized: "Inbox"), String(localized: "Direct messages, @mentions, group messages and mentions in docs; AI sorts them and drafts replies"))
-                use(Theme.Icon.knowledge, String(localized: "Knowledge"), String(localized: "Chats, people, groups and projects are archived as context for the assistant and AI twin"))
+                use(Theme.Icon.knowledge, String(localized: "Knowledge"), String(localized: "Chats, people, groups and projects are archived as context for the assistant"))
                 use(Theme.Icon.ai, String(localized: "Assistant"), String(localized: "Persona can search messages and read docs; sending messages and other changes ask you on your phone first"))
                 use(Theme.Icon.agents, "/agent", String(localized: "Start a message with /agent anywhere in Lark to have an agent handle it and reply for you"))
                 ModelConfigurationLink(title: String(localized: "/agent Model"), purposeID: "lark.agent", owner: modelOwner)

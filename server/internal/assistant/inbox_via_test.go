@@ -5,7 +5,6 @@ package assistant
 import (
 	"context"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -26,10 +25,6 @@ func TestARoundSaysWhatASubscriptionReads(t *testing.T) {
 	it := &InboxItem{ID: "sub_x:1", Source: "sub_x", Connector: &InboxConnector{Thread: "sub:sub_x:t1"}, Agent: &InboxAgent{}}
 	if got := h.Service.inbox.kbChatOf(it); got != kb.ChatID("sub_x", "tabc") {
 		t.Fatalf("the row's chat: %q", got)
-	}
-	a := h.Service.inbox.inboxAgentFor(it, "示例用户", nil, 1, time.UTC)
-	if c := a.Connector; c == nil || c.Via != "example" || c.ViaSource != "通知" || c.Name != "学校通知" {
-		t.Fatalf("the twin's connector: %+v", a.Connector)
 	}
 	round.Sources[0].Chats = nil
 	if err := h.Service.InboxCollected(ctx, round); err != nil {

@@ -146,30 +146,6 @@ func TestOriginOfARequest(t *testing.T) {
 	}
 }
 
-// The AI twin's conversation is the inbox's, of its item, and named after the item from the start instead of its
-// prompt's first line (the sidebar's "This is an item from the inbox; as…").
-func TestInboxAgentOriginAndTitle(t *testing.T) {
-	h := agentHub(t)
-	h.enableTwin()
-	it := actionItem("lark:f1:11", time.Now())
-	it.Title = "张三问 1013 合了吗"
-	it.Agent = &InboxAgent{State: AgentQueued, Task: "查 1013 是否合入"}
-	h.Service.inbox.items[it.ID] = it
-	h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
-	id := it.Agent.SessionID
-	if o, ref := originOf(h.f, id); o != OriginInbox || ref != it.ID {
-		t.Fatalf("origin %q %q", o, ref)
-	}
-	if got := titleIn(h.f, id); !strings.HasSuffix(got, " | 收件箱 | 张三问 1013 合了吗") {
-		t.Fatalf("title %q", got)
-	}
-	for _, v := range h.f.lastSnapshot().Sessions {
-		if v.SessionID == id && !v.Archived {
-			t.Fatal("a new Inbox handling chat must stay out of the default conversation lists")
-		}
-	}
-}
-
 // The backfill fills what has no origin yet from what the hub still knows, never touches one the start noted, and
 // can run again: nothing changes the second time, and a redo never takes one back to the user's.
 func TestBackfillOrigins(t *testing.T) {

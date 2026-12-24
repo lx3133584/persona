@@ -56,7 +56,7 @@ func (c *Component) patchPurposePool(ctx context.Context, id string, raw json.Ra
 
 // PurposeLaunchPool returns the node execution pool ID that purpose id resolves to, or "" when pools are off or none
 // is bound. agent.new and assistant.supervise inherit assistant.main's pool when they have no pool and no explicit
-// model binding of their own; inbox.agent and lark.agent inherit agent.new's pool under the same rule.
+// model binding of their own; lark.agent inherits agent.new's pool under the same rule.
 func (c *Component) PurposeLaunchPool(ctx context.Context, id string) string {
 	if c.poolPort == nil {
 		return ""
@@ -74,17 +74,13 @@ func (c *Component) PurposeLaunchPool(ctx context.Context, id string) string {
 		}
 		return c.PurposeLaunchPool(ctx, PurposeMain)
 	}
-	parent := ""
-	switch id {
-	case PurposeAgent, PurposeLarkAgent:
-		parent = "agent.new"
-	default:
+	if id != PurposeLarkAgent {
 		return ""
 	}
 	if r, err := c.ModelRecord(ctx, id); err == nil && r.Binding != (assistantwire.ModelBinding{}) {
 		return ""
 	}
-	return c.PurposeLaunchPool(ctx, parent)
+	return c.PurposeLaunchPool(ctx, "agent.new")
 }
 
 func poolWireEffort(res proto.ExecutionPoolResolveResult) string {

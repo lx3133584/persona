@@ -299,12 +299,6 @@ func (c Config) Over(h assistantwire.Hello) assistantwire.Hello {
 		if in.JudgeAI != nil {
 			h.Models.JudgeAI = in.JudgeAI
 		}
-		if m := in.Agent.Machine; m != nil {
-			h.Models.InboxAgentMachine = ""
-			if slices.Contains(h.Assistant.Machines, *m) {
-				h.Models.InboxAgentMachine = *m
-			}
-		}
 	}
 	if m := c.HookTimeoutMinutes; m != nil {
 		minutes := *m

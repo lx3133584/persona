@@ -18,7 +18,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -419,7 +418,6 @@ func handlingItem(h *inboxHub, id string) *InboxItem {
 	defer h.Service.inbox.mu.Unlock()
 	h.Service.inbox.items[id] = it
 	it.Agent = &InboxAgent{State: AgentRunning, MachineID: "server", SessionID: "s1", Of: it.Last, StartedAt: &now}
-	h.Service.inbox.noteHandling(it, "server", "s1")
 	h.Service.inbox.setHandling(it, HandlingLooking, "", now)
 	return it
 }
@@ -449,112 +447,21 @@ func TestInboxRollbackIgnoresReplyPolicyRuntimeFields(t *testing.T) {
 // back. The start is the exception: its conversation is live on a machine.
 func TestInboxSaveFailureRollback(t *testing.T) {
 	ctx := context.Background()
-	t.Run("escalation", func(t *testing.T) {
-		h, st := newBulkFailHub(t)
-		now := time.Now()
-		it := actionItem("a", now)
-		h.Service.inbox.items["a"] = it
-		before := stateOf(h, it)
-		st.failAll = true
-		h.Service.saveWrites(ctx, h.Service.inbox.escalate(now.Add(-time.Hour), now), "its escalation")
-		if stateOf(h, it) != before || it.Agent != nil || it.Handling != nil || st.hasRow("a") || changedTo(h, "a") {
-			t.Fatalf("the failed escalation stuck: agent %+v handling %+v chain %d", it.Agent, it.Handling, len(it.Chain))
-		}
-		st.failAll = false
-		if ws := h.Service.inbox.escalate(now.Add(-time.Hour), now); len(ws) != 1 || len(h.Service.saveWrites(ctx, ws, "")) != 0 || !st.hasRow("a") {
-			t.Fatal("the next pass did not escalate it again")
-		}
-	})
-	t.Run("adoption", func(t *testing.T) {
-		h, st := newBulkFailHub(t)
-		h.enableTwin()
-		it := actionItem("a", time.Now())
-		it.Agent = &InboxAgent{State: AgentQueued, Task: "t"}
-		h.Service.inbox.items["a"] = it
-		before := stateOf(h, it)
-		h.Service.originSet(ctx, "server", "s-found", OriginInbox, it.ID, "")
-		h.f.setSessions("server", proto.Session{SessionID: "s-found", Status: proto.StatusIdle})
-		st.failAll = true
-		h.Service.startInboxAgents(ctx, InboxAgentConfig{Enabled: true})
-		if stateOf(h, it) != before || it.Agent.SessionID != "" || h.f.made != 0 {
-			t.Fatalf("the failed adoption stuck: %+v", it.Agent)
-		}
-		st.failAll = false
-		h.Service.startInboxAgents(ctx, InboxAgentConfig{Enabled: true})
-		if it.Agent.SessionID != "s-found" || !st.hasRow("a") || h.f.made != 0 {
-			t.Fatalf("the next pass did not adopt it: %+v", it.Agent)
-		}
-	})
-	t.Run("start keeps the live conversation", func(t *testing.T) {
-		h, st := newBulkFailHub(t)
-		h.enableTwin()
-		it := actionItem("a", time.Now())
-		it.Agent = &InboxAgent{State: AgentQueued, Task: "t"}
-		h.Service.inbox.items["a"] = it
-		st.failAll = true
-		h.Service.startInboxAgents(ctx, InboxAgentConfig{Enabled: true})
-		// Undone, the next pass would start a second conversation with a fresh attempt budget.
-		if a := it.Agent; a.State != AgentRunning || a.SessionID == "" || a.Attempts != 1 || h.f.made != 1 || st.hasRow("a") {
-			t.Fatalf("the failed start lost the live conversation: %+v (made %d)", a, h.f.made)
-		}
-		st.failAll = false
-		h.Service.startInboxAgents(ctx, InboxAgentConfig{Enabled: true})
-		if h.f.made != 1 {
-			t.Fatalf("the next pass started another conversation: %d", h.f.made)
-		}
-	})
-	t.Run("start refused for now", func(t *testing.T) {
-		h, st := newBulkFailHub(t)
-		h.enableTwin()
-		it := actionItem("a", time.Now())
-		it.Agent = &InboxAgent{State: AgentQueued, Task: "t"}
-		h.Service.inbox.items["a"] = it
-		h.f.mu.Lock()
-		h.f.failAssistant = errors.New("network down") // an unknown result: a conversation may exist
-		h.f.mu.Unlock()
-		st.failAll = true
-		h.Service.startInboxAgents(ctx, InboxAgentConfig{Enabled: true})
-		// Its backoff and spent attempt survive the failed row: the attempt budget holds.
-		if a := it.Agent; a.State != AgentQueued || a.RetryAfter == nil || a.Attempts != 1 {
-			t.Fatalf("the temporary refusal lost its backoff: %+v", a)
-		}
-	})
-	t.Run("sweep", func(t *testing.T) {
-		h, st := newBulkFailHub(t)
-		it := handlingItem(h, "a")
-		old := time.Now().Add(-time.Hour)
-		it.Agent.StartedAt = &old
-		before := stateOf(h, it)
-		st.failAll = true
-		h.Service.sweepInboxAgents(ctx, InboxAgentConfig{}, time.Now())
-		if stateOf(h, it) != before || it.Handling.State != HandlingLooking || st.hasRow("a") {
-			t.Fatalf("the failed timeout stuck: %+v %+v", it.Agent, it.Handling)
-		}
-		st.failAll = false
-		h.Service.sweepInboxAgents(ctx, InboxAgentConfig{}, time.Now())
-		if it.Handling.State != HandlingFailed || !st.hasRow("a") {
-			t.Fatalf("the next sweep did not settle it: %+v", it.Handling)
-		}
-	})
 	t.Run("suggestion", func(t *testing.T) {
 		h, st := newBulkFailHub(t)
 		it := handlingItem(h, "a")
+		it.Handoffs = []InboxHandoff{{MachineID: "server", SessionID: "s1", At: time.Now(), Op: "handed-to-s1"}}
 		agent := it.Agent
 		before := stateOf(h, it)
 		st.failAll = true
-		if _, _, err := h.Service.suggest(ctx, "s1", suggestIn{Kind: SuggestReply, Text: "好的，周五前给"}); !errors.Is(err, errInboxNotPersisted) {
+		if _, _, _, _, err := h.Service.suggestFrom(ctx, "server", "s1", suggestIn{Item: "a", Kind: SuggestReply, Text: "好的，周五前给"}); !errors.Is(err, errInboxNotPersisted) {
 			t.Fatalf("the conversation was not told the suggestion failed: %v", err)
 		}
 		if stateOf(h, it) != before || it.Suggestion != nil || it.Handling.State != HandlingLooking || it.Agent != agent || changedTo(h, "a") {
 			t.Fatalf("the failed suggestion stuck: %+v %+v", it.Suggestion, it.Handling)
 		}
-		// The older inbox_draft says the same, not that the conversation is not an inbox one.
-		if _, err := h.Service.runTool(ctx, "server", "s1", "inbox_draft", json.RawMessage(`{"text":"好的"}`)); err == nil ||
-			strings.Contains(err.Error(), "not started for an inbox item") || stateOf(h, it) != before {
-			t.Fatalf("inbox_draft with the store down: %v", err)
-		}
 		st.failAll = false
-		if _, _, err := h.Service.suggest(ctx, "s1", suggestIn{Kind: SuggestReply, Text: "好的，周五前给"}); err != nil || it.Suggestion == nil || !st.hasRow("a") {
+		if _, _, _, _, err := h.Service.suggestFrom(ctx, "server", "s1", suggestIn{Item: "a", Kind: SuggestReply, Text: "好的，周五前给"}); err != nil || it.Suggestion == nil || !st.hasRow("a") {
 			t.Fatalf("handing it in again: %v %+v", err, it.Suggestion)
 		}
 	})
@@ -670,23 +577,6 @@ func TestInboxSaveFailureRollback(t *testing.T) {
 			t.Fatalf("the next round did not file it: %v open=%v", err, it.open())
 		}
 	})
-	t.Run("task link joins the escalation", func(t *testing.T) {
-		h, st := newBulkFailHub(t)
-		h.in.setModel(fakeModel(t, `{"task_id":"todo_1","evidence":"Fix the login crash"}`))
-		now := time.Now()
-		it := actionItem("a", now)
-		h.Service.inbox.items["a"] = it
-		before := stateOf(h, it)
-		ws := h.Service.inbox.escalate(now.Add(-time.Hour), now)
-		if len(ws) != 1 || !h.Service.linkTaskFor(ctx, it, []prompts.InboxTask{{ID: "todo_1", Title: "Fix the login crash"}}, ws[0]) || it.Agent.TodoID != "" {
-			t.Fatalf("unexpected judge link state: %+v", it.Agent)
-		}
-		st.failAll = true
-		h.Service.saveWrites(ctx, ws, "its escalation")
-		if stateOf(h, it) != before || it.Agent != nil {
-			t.Fatalf("the linked escalation was not undone: %+v", it.Agent)
-		}
-	})
 	t.Run("mute racing a dismiss", func(t *testing.T) {
 		h, st := newBulkFailHub(t)
 		mux := h.routes()
@@ -720,13 +610,12 @@ func TestInboxWriteTakenBackKeepsRecords(t *testing.T) {
 	agent, handling := it.Agent, it.Handling
 	h.Service.inbox.mu.Lock()
 	w := beginWrite(it)
-	h.Service.inbox.tell(it, inboxNote{Name: "new_messages", Context: "x"}, true, time.Now())
 	h.Service.inbox.failHandling(it, "timeout", time.Now())
 	h.Service.inbox.settle(w)
 	h.Service.inbox.mu.Unlock()
 	st.failAll = true
 	failed := h.Service.saveWrites(t.Context(), []*inboxWrite{w}, "its handling")
-	if !failed["a"] || !w.undone || it.Agent != agent || it.Handling != handling || it.Handling.State != HandlingLooking || len(it.Agent.Pending) != 0 || it.Agent.told != 0 {
+	if !failed["a"] || !w.undone || it.Agent != agent || it.Handling != handling || it.Handling.State != HandlingLooking || it.Agent.told != 0 {
 		t.Fatalf("taken back: failed=%v undone=%v agent %+v handling %+v", failed, w.undone, it.Agent, it.Handling)
 	}
 	// Something else changed it since: that is not the change's to undo.

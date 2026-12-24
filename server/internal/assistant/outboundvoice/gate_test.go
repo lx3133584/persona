@@ -77,11 +77,11 @@ func TestAutoFixAndLintMessageSendPolicySeparation(t *testing.T) {
 	if sha != voicelint.DraftSHA256(fixed) {
 		t.Fatalf("sha = %q, want %q", sha, voicelint.DraftSHA256(fixed))
 	}
-	if !HasHardBlocks(proto.OutboundVoiceGateModeStrict, "我直接帮你把配置改掉") || HasHardBlocks(proto.OutboundVoiceGateModeStrict, "今天先看下日志") { // i18n-ignore: Chinese linguistic test fixture
-		t.Fatal("HasHardBlocks did not distinguish commitment from benign draft in strict mode")
+	if !HasHardBlocksWithSource(proto.OutboundVoiceGateModeStrict, "我直接帮你把配置改掉", "") || HasHardBlocksWithSource(proto.OutboundVoiceGateModeStrict, "今天先看下日志", "") { // i18n-ignore: Chinese linguistic test fixture
+		t.Fatal("HasHardBlocksWithSource did not distinguish commitment from benign draft in strict mode")
 	}
-	if HasHardBlocks(proto.OutboundVoiceGateModeOff, "我直接帮你把配置改掉") || HasHardBlocks(proto.OutboundVoiceGateModeAdvisory, "我直接帮你把配置改掉") { // i18n-ignore: Chinese linguistic test fixture
-		t.Fatal("HasHardBlocks must be false in off and advisory modes")
+	if HasHardBlocksWithSource(proto.OutboundVoiceGateModeOff, "我直接帮你把配置改掉", "") || HasHardBlocksWithSource(proto.OutboundVoiceGateModeAdvisory, "我直接帮你把配置改掉", "") { // i18n-ignore: Chinese linguistic test fixture
+		t.Fatal("HasHardBlocksWithSource must be false in off and advisory modes")
 	}
 
 	// Bot-only identity skips auto-fix and soft hints, but still enforces hard blocks in strict mode.

@@ -3,13 +3,11 @@
 package assistant
 
 // "Say anything on an event with no suggestion" (DECISIONS B-3): POST /api/v1/inbox/{id}/suggestion with
-// {"version":0,"action":"instruct","text":"…"} on an open event with no current suggestion records the words, moves the
-// event back to looking, and hands the work to its processing conversation (a new one, within the concurrency limit,
-// when it has none); the disabled AI twin returns it to Needs you with the reason. Everything else stays stale.
+// {"version":0,"action":"instruct","text":"…"} on an open event with no current suggestion records the words and
+// leaves the event with the owner: the AI twin that took it up is retired. Everything else stays stale.
 
 import (
 	"context"
-	"strings"
 	"testing"
 	"time"
 
@@ -53,8 +51,8 @@ func sayItem(t *testing.T, h *inboxHub, id, state string, withConversation bool)
 	return it
 }
 
-// Say something on an event waiting on the other side: accepted at version 0, recorded, back to looking, told and
-// woken.
+// Say something on an event waiting on the other side: accepted at version 0, recorded, and the event is back with the
+// owner; no conversation is told or woken.
 func TestInboxSayAnythingOnWaitingItem(t *testing.T) {
 	h, _ := sayAnythingHub(t)
 	it := sayItem(t, h, "say:waiting", HandlingWaiting, true)
@@ -62,90 +60,39 @@ func TestInboxSayAnythingOnWaitingItem(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("say something with no suggestion: %d %v", code, out)
 	}
-	if out["suggestion"] != nil || out["status"] != StatusWorking || out["handling"].(map[string]any)["state"] != HandlingLooking {
+	if out["suggestion"] != nil || out["status"] != StatusAction || out["handling"].(map[string]any)["state"] != HandlingDone {
 		t.Fatalf("listed after saying something: %v", out)
 	}
 	h.Service.inbox.mu.Lock()
-	e := it.Chain[len(it.Chain)-1]
+	e := it.Chain[len(it.Chain)-2] // then the chain says nobody takes it up
 	state, session, open := it.Handling.State, it.Agent.SessionID, it.open()
 	h.Service.inbox.mu.Unlock()
-	if e.Kind != ChainInstructed || e.Detail != "先问清楚什么时候要" || state != HandlingLooking || session != "s2" || !open {
+	if e.Kind != ChainInstructed || e.Detail != "先问清楚什么时候要" || state != HandlingDone || session != "s2" || !open {
 		t.Fatalf("chain %+v, handling %s, conversation %q, open %v", e, state, session, open)
 	}
-	toldConv(t, h, "先问清楚什么时候要")
+	if sent := h.f.sentToAgents(); len(sent) != 0 {
+		t.Fatalf("a conversation was told: %q", sent)
+	}
 }
 
-// From a failed turn and from a running Agent too: both go back to looking on the same conversation.
+// From a failed turn and from a running Agent too: the event is back with the owner.
 func TestInboxSayAnythingFromFailedAndAgent(t *testing.T) {
 	for _, state := range []string{HandlingFailed, HandlingAgent} {
 		t.Run(state, func(t *testing.T) {
 			h, _ := sayAnythingHub(t)
 			it := sayItem(t, h, "say:"+state, state, true)
 			code, out := suggestionCall(t, h, it.ID, `{"version":0,"action":"instruct","text":"换个问法"}`)
-			if code != 200 || out["status"] != StatusWorking {
+			if code != 200 || out["status"] != StatusAction {
 				t.Fatalf("%s: %d %v", state, code, out)
 			}
 			h.Service.inbox.mu.Lock()
-			next, last := it.Handling.State, it.Chain[len(it.Chain)-1].Kind
+			next, last := it.Handling.State, it.Chain[len(it.Chain)-2].Kind
 			h.Service.inbox.mu.Unlock()
-			if next != HandlingLooking || last != ChainInstructed {
+			if next != HandlingDone || last != ChainInstructed {
 				t.Fatalf("%s: handling %s, chain %v", state, next, last)
 			}
-			toldConv(t, h, "换个问法")
+			checkNoTwinWork(t, h)
 		})
-	}
-}
-
-// With no processing conversation at all: the words queue one (within the concurrency limit) and its first message
-// carries them.
-func TestInboxSayAnythingStartsAConversation(t *testing.T) {
-	h, _ := sayAnythingHub(t)
-	it := sayItem(t, h, "say:none", "", false)
-	// The manager's own passes are held back; each one below is driven by the test.
-	h.Service.inbox.handing.Lock()
-	defer h.Service.inbox.handing.Unlock()
-	code, out := suggestionCall(t, h, it.ID, `{"version":0,"action":"instruct","text":"先问预算"}`)
-	if code != 200 || out["status"] != StatusWorking {
-		t.Fatalf("say something with no conversation: %d %v", code, out)
-	}
-	h.Service.inbox.mu.Lock()
-	queued := it.Agent.State == AgentQueued && it.Agent.SessionID == "" && it.Agent.Wake
-	pending := len(it.Agent.Pending)
-	h.Service.inbox.mu.Unlock()
-	if !queued || pending == 0 {
-		t.Fatalf("not queued for a conversation: %+v", it.Agent)
-	}
-	h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true, Concurrency: 1})
-	h.Service.inbox.mu.Lock()
-	session, state := it.Agent.SessionID, it.Handling.State
-	h.Service.inbox.mu.Unlock()
-	if session == "" || state != HandlingLooking {
-		t.Fatalf("no conversation was started: %q %s", session, state)
-	}
-	first := h.f.lastSend(t)["text"].(string)
-	if !strings.Contains(first, "先问预算") {
-		t.Fatalf("the new conversation was not told the words:\n%s", first)
-	}
-}
-
-// The concurrency limit still holds: with one conversation already looking, a second event saying something queues
-// and starts nothing.
-func TestInboxSayAnythingRespectsConcurrency(t *testing.T) {
-	h, _ := sayAnythingHub(t)
-	busy := sayItem(t, h, "say:busy", HandlingLooking, true)
-	it := sayItem(t, h, "say:queued", "", false)
-	h.Service.inbox.handing.Lock()
-	defer h.Service.inbox.handing.Unlock()
-	if code, out := suggestionCall(t, h, it.ID, `{"version":0,"action":"instruct","text":"同时处理"}`); code != 200 {
-		t.Fatalf("%d %v", code, out)
-	}
-	starts := h.f.startCount()
-	h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true, Concurrency: 1})
-	h.Service.inbox.mu.Lock()
-	session, state, held := it.Agent.SessionID, it.Agent.State, busy.Agent.SessionID
-	h.Service.inbox.mu.Unlock()
-	if h.f.startCount() != starts || session != "" || state != AgentQueued || held != "s2" {
-		t.Fatalf("past the limit: %d starts (was %d), session %q, state %s, busy %q", h.f.startCount(), starts, session, state, held)
 	}
 }
 
@@ -163,7 +110,7 @@ func TestInboxSayAnythingStaleAndDone(t *testing.T) {
 		}
 	}
 	h.Service.inbox.mu.Lock()
-	unchanged := it.Handling.State == HandlingWaiting && len(it.Chain) == 0 && !it.Agent.Wake
+	unchanged := it.Handling.State == HandlingWaiting && len(it.Chain) == 0
 	h.Service.inbox.mu.Unlock()
 	if !unchanged {
 		t.Fatalf("a refused request changed the event: %+v %v", it.Handling, chainKinds(it))
@@ -209,11 +156,9 @@ func TestInboxSayAnythingWatch(t *testing.T) {
 	}
 }
 
-// The AI twin off: saying something returns the event to Needs you with the reason, without waking or starting
-// anything.
-func TestInboxSayAnythingTwinOff(t *testing.T) {
+// Saying something returns the event to Needs you with the reason, without waking or starting anything.
+func TestInboxSayAnythingWakesNobody(t *testing.T) {
 	h, _ := sayAnythingHub(t)
-	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = false })
 	it := sayItem(t, h, "say:off", HandlingFailed, true)
 	words := "先问时间"
 	out, err := h.Service.actOnSuggestion(context.Background(), it.ID, suggestionReq{Version: 0, Action: suggestInstruct, Text: &words}, true)

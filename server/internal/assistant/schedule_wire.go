@@ -578,6 +578,9 @@ func (s *Service) callDevice(ctx context.Context, call DeviceCall) (json.RawMess
 			if call.Params, err = s.bindCarriedLater(ctx, call.Method, call.Params); err != nil {
 				return nil, err
 			}
+			if err = sendLeaves(ctx, call.Method); err != nil {
+				return nil, err
+			}
 			res, ok, err = s.localFleetDeviceCall(ctx, call)
 		}
 		if !ok {

@@ -1674,14 +1674,17 @@
   },
   {
     "name": "inbox_suggest",
-    "description": "Submit recap \u0026 1 suggestion (replaces prior; verbatim on confirm). `kind`: `reply` user draft (no 【…】; unknowns in `note`; Feishu @ `mentions` `{id,name}`+`@name`; sheet `changes`); `agent` prompt `text` (new: `machine`,`cwd`,`tier`,`model`,`readonly`; reuse: `machine`,`session`); `handoff` (`machine`,`session`,`text`; processing chat; main/leader/linked task); `todo` verb `text`, `due` (`2006-01-02`/RFC3339+tz); `conclusion` (`text`,`outcome` `fyi`|`done`). `handback:true` returns here. Pass `recap` (≤600c), `title` (no chats/people; skip mail/docs/PRs/issues), `summary` (1 line, external ask), `note` (1-2 lines), `links` (≤5 `{title,url}` http(s)), `related`. No `kind`: `follow` (`target_kind`: `counterparty`|`task`|`external_entity`; `task_id` def 72h; `external_ref`,`who`,`next`,`check_at`/`check_in` 30m-14d, def 24h). `reported` `{text,by}`: done action (`agent`|`assistant`, ≤120c, open). `task_link`: `confirm`/`reject` (`task_id`), `rebind` (`to_task_id`, `task_id`). Handed-off: `item`. Name issues, tickets, clusters, services, tasks, docs, or code changes by verified title/link without repeating linked IDs; render code/DB enums/fields in plain words unless needed for debugging/search. If unnamed, state role + ID once (never invent names); keep exact IDs for search, logs (`LogID`/`trace_id`), or user requests. In cold-start chat (outside an active thread), anchor the topic and name/link remaining items instead of bare ratios; favor one-glance clarity over telegram brevity. In everyday chat, unpack doc/KB/PRD noun compounds into spoken verb phrases and reuse recent chat wording over KB jargon.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
+    "description": "For an Inbox `item` handed to this conversation (+`event_id` if routed): submit recap \u0026 1 suggestion (replaces prior; sent verbatim). `kind`: `reply` user draft (no 【…】; unknowns in `note`; Feishu `mentions` `{id,name}`+`@name`; `changes`); `agent` prompt `text` (new: `machine`,`cwd`,`tier`,`model`,`readonly`; reuse: `machine`,`session`); `conclusion` (`text`,`outcome` `fyi`|`done`). `handback` returns here. `recap` ≤600c, `title` (no chats/people; skip mail/docs/PRs/issues), `summary` (1-line ask), `note` (1-2 lines), `links` ≤5 `{title,url}` http(s), `related`. No `kind`: `follow` (`target_kind`: `counterparty`|`task`|`external_entity`; `task_id` def 72h; `external_ref`,`who`,`next`,`check_at`/`check_in` 30m-14d, def 24h). `reported` `{text,by}`: done (`agent`|`assistant`, ≤120c, open). Name issues, tickets, clusters, services, tasks, docs, or code changes by verified title/link without repeating linked IDs; render code/DB enums/fields in plain words unless needed for debugging/search. If unnamed, state role + ID once (never invent names); keep exact IDs for search, logs (`LogID`/`trace_id`), or user requests. In cold-start chat (outside an active thread), anchor the topic and name/link remaining items instead of bare ratios; favor one-glance clarity over telegram brevity. In everyday chat, unpack doc/KB/PRD noun compounds into spoken verb phrases and reuse recent chat wording over KB jargon.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
     "input_schema": {
       "type": "object",
+      "required": [
+        "item"
+      ],
       "properties": {
-        "processing_turn": {
+        "item": {
           "type": "string"
         },
-        "item": {
+        "event_id": {
           "type": "string"
         },
         "kind": {
@@ -1689,9 +1692,7 @@
           "enum": [
             "reply",
             "agent",
-            "handoff",
-            "conclusion",
-            "todo"
+            "conclusion"
           ]
         },
         "text": {
@@ -1806,9 +1807,6 @@
         "readonly": {
           "type": "boolean"
         },
-        "due": {
-          "type": "string"
-        },
         "related": {
           "type": "array",
           "items": {
@@ -1834,72 +1832,6 @@
               }
             }
           }
-        },
-        "task_link": {
-          "type": "object",
-          "required": [
-            "action"
-          ],
-          "properties": {
-            "action": {
-              "type": "string",
-              "enum": [
-                "confirm",
-                "reject",
-                "rebind"
-              ]
-            },
-            "task_id": {
-              "type": "string"
-            },
-            "to_task_id": {
-              "type": "string"
-            }
-          }
-        },
-        "changes": {
-          "type": "array",
-          "items": {
-            "type": "object",
-            "required": [
-              "ref",
-              "field",
-              "value"
-            ],
-            "properties": {
-              "ref": {
-                "type": "string"
-              },
-              "field": {
-                "type": "string"
-              },
-              "value": {
-                "type": "string"
-              }
-            }
-          }
-        }
-      }
-    },
-    "defer_loading": true
-  },
-  {
-    "name": "inbox_draft",
-    "description": "Legacy alias of inbox_suggest `reply` (prefer inbox_suggest). Queues a ready-to-send reply draft (no blanks); put findings/omissions in `note` and optional row status moves in `changes`. Call once. Name issues, tickets, clusters, services, tasks, docs, or code changes by verified title/link without repeating linked IDs; render code/DB enums/fields in plain words unless needed for debugging/search. If unnamed, state role + ID once (never invent names); keep exact IDs for search, logs (`LogID`/`trace_id`), or user requests. In cold-start chat (outside an active thread), anchor the topic and name/link remaining items instead of bare ratios; favor one-glance clarity over telegram brevity. In everyday chat, unpack doc/KB/PRD noun compounds into spoken verb phrases and reuse recent chat wording over KB jargon.\n\nタイトル、理由、完了条件、メッセージなど、新たに生成するユーザー向けの引数は、ユーザーが別の言語を求める場合や元の表現が必要な項目を除き、日本語で書いてください。引用した原文、識別子、ツール名と引数名、列挙値、コマンドの接頭辞はそのまま保持してください。言語によって承認要件や権限の範囲が変わることはありません。",
-    "input_schema": {
-      "type": "object",
-      "required": [
-        "text"
-      ],
-      "properties": {
-        "processing_turn": {
-          "type": "string"
-        },
-        "text": {
-          "type": "string"
-        },
-        "note": {
-          "type": "string"
         },
         "changes": {
           "type": "array",

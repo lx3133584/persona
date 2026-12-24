@@ -8,13 +8,11 @@ import (
 	"net/http"
 	"runtime"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
-	"github.com/nwverse/persona/server/internal/prompts"
 )
 
 func TestInboxReplyPolicyCheckedMailCompletedReceiptHonorsExpectationsLegacySchema(t *testing.T) {
@@ -184,26 +182,6 @@ func TestInboxReplyPolicyPublicationCommitCannotReturnReplacedDraftLegacySchema(
 	}
 }
 
-func TestInboxReplyPolicyUnexpectedClassifierKeyFailsClosedLegacySchema(t *testing.T) {
-	h := agentHub(t)
-	h.enableTwin()
-	cfg := legacyReplyPolicyTestConfig()
-	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = cfg })
-	it := actionItem("lark:review10-unexpected-classifier-key", time.Now())
-	it.Source = "lark"
-	it.Agent = &InboxAgent{State: AgentQueued}
-	h.Service.inbox.items[it.ID] = it
-	h.in.setModel(fakeModel(t, `{"category":"ordinary_coordination","review":{"category":"approval_permission"}}`))
-	h.Service.classifyInboxReplyPolicies(t.Context(), cfg)
-	before := len(conversationStarts(h.f))
-	h.Service.startInboxAgents(t.Context(), InboxAgentConfig{Enabled: true})
-	starts := len(conversationStarts(h.f)) - before
-	if it.ReplyCategory != "unknown" || it.ReplyMode != ReplyRouteOwnerOnly || !replyPolicyClassificationCurrent(it, cfg) || starts != 0 {
-		t.Fatalf("classifier response with an unexpected key authorized handling: category=%q mode=%q classified_of=%q revision=%q starts=%d",
-			it.ReplyCategory, it.ReplyMode, it.ReplyClassifiedOf, it.ReplyPolicyRev, starts)
-	}
-}
-
 func TestInboxReplyPolicyFollowMergedLaterRoundIncludesOlderMemberEvidenceLegacySchema(t *testing.T) {
 	h := agentHub(t)
 	cfg := legacyReplyPolicyTestConfig()
@@ -270,124 +248,6 @@ func TestInboxReplyPolicyFollowMergedOlderMemberPreservesSurvivorDisplay(t *test
 	if !survivor.UpdatedAt.Equal(newestDisplay) || survivor.Preview != "newest survivor preview" || survivor.Sender != "survivor sender" {
 		t.Fatalf("older member evidence replaced the survivor display event: updated_at=%s preview=%q sender=%q",
 			survivor.UpdatedAt, survivor.Preview, survivor.Sender)
-	}
-}
-
-func review10BlockingKBStartLegacy(t *testing.T, mutate func(*inboxHub, *InboxItem)) {
-	t.Helper()
-	h, _ := newInboxHubKB(t)
-	h.enableTwin()
-	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = legacyReplyPolicyTestConfig() })
-	it := actionItem("lark:review10-kb-authorization", time.Now())
-	it.Source = "lark"
-	it.Agent = &InboxAgent{State: AgentQueued, ProcessingTurn: "synthetic-old-processing-turn"}
-	it.ReplyCategory, it.ReplyMode = "ordinary_coordination", ReplyRouteOwnerDraft
-	it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
-	h.Service.inbox.items[it.ID] = it
-	blocking := &inboxGroupStateWakeBlockingHelloHub{Hub: h.f, entered: make(chan struct{}), release: make(chan struct{})}
-	h.Service.hub = &hubOver{Hub: h.f, hello: blocking.hello}
-	var configReads atomic.Int32
-	h.in.configHook = func() {
-		if configReads.Add(1) == 2 {
-			// The next blocking preparation is the KB lookup after the prompt and its authorization tuple were built.
-			blocking.armed.Store(true)
-		}
-	}
-	before := len(conversationStarts(h.f))
-	done := make(chan struct{})
-	go func() {
-		h.Service.startInboxAgents(t.Context(), InboxAgentConfig{Enabled: true})
-		close(done)
-	}()
-	select {
-	case <-blocking.entered:
-	case <-time.After(5 * time.Second):
-		close(blocking.release)
-		t.Fatal("queue start did not block in KB preparation")
-	}
-	mutate(h, it)
-	close(blocking.release)
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("queue start did not finish after KB preparation")
-	}
-	if got := len(conversationStarts(h.f)) - before; got != 0 {
-		t.Fatalf("queue started %d conversations with a prompt and authorization captured at different item states", got)
-	}
-	h.Service.inbox.mu.Lock()
-	session := it.Agent.SessionID
-	h.Service.inbox.mu.Unlock()
-	if session != "" {
-		t.Fatalf("stale prompt authorization assigned session %q", session)
-	}
-}
-
-func TestInboxReplyPolicyQueueContentAuthorizationCapturedBeforeKBContextLegacySchema(t *testing.T) {
-	review10BlockingKBStartLegacy(t, func(h *inboxHub, it *InboxItem) {
-		h.Service.inbox.mu.Lock()
-		defer h.Service.inbox.mu.Unlock()
-		it.Last = "synthetic-new-content-during-kb"
-		it.Context = "Synthetic replacement content arriving while the old prompt waits for KB context"
-		// Keep the replacement authorized so only the prompt/version pairing can reject this start.
-		it.ReplyClassifiedOf = replyPolicyContentVersion(it)
-	})
-}
-
-func TestInboxReplyPolicyQueueTurnAuthorizationCapturedBeforeKBContext(t *testing.T) {
-	review10BlockingKBStartLegacy(t, func(h *inboxHub, it *InboxItem) {
-		h.Service.inbox.mu.Lock()
-		it.Agent.ProcessingTurn = "synthetic-replacement-processing-turn"
-		h.Service.inbox.mu.Unlock()
-	})
-}
-
-func TestInboxReplyPolicyDeliverNotesRechecksPolicyAfterHelloLegacySchema(t *testing.T) {
-	h, _, it := handledHub(t)
-	replyPolicyReview8OrdinaryItemLegacy(h, it)
-	const pendingWork = "Synthetic ordinary work waiting across policy activation"
-	h.Service.inbox.mu.Lock()
-	it.Context = pendingWork
-	it.ReplyClassifiedOf = replyPolicyContentVersion(it)
-	it.Agent.Pending = nil
-	it.Agent.queueNote(inboxNote{Name: prompts.NoteNewMessages, Context: pendingWork})
-	it.Agent.Wake = true
-	oldTurn := it.Agent.ProcessingTurn
-	h.Service.inbox.mu.Unlock()
-	blocking := &inboxGroupStateWakeBlockingHelloHub{Hub: h.f, entered: make(chan struct{}), release: make(chan struct{})}
-	blocking.armed.Store(true)
-	h.Service.hub = &hubOver{Hub: h.f, hello: blocking.hello}
-	before := len(h.f.sentToAgents())
-	done := make(chan struct{})
-	go func() {
-		h.Service.deliverNotes(t.Context(), it)
-		close(done)
-	}()
-	select {
-	case <-blocking.entered:
-	case <-time.After(5 * time.Second):
-		close(blocking.release)
-		t.Fatal("deliverNotes did not reach its blocking Hello")
-	}
-	h.setConfig(func(c *assistantwire.InboxConfig) {
-		cfg := legacyReplyPolicyTestConfig()
-		cfg.Routes["ordinary_coordination"] = ReplyRouteOwnerOnly
-		cfg.Revision = "test-v2"
-		c.ReplyPolicy = cfg
-	})
-	close(blocking.release)
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("deliverNotes did not finish after Hello")
-	}
-	after := h.f.sentToAgents()
-	h.Service.inbox.mu.Lock()
-	pending, wake, turn := len(it.Agent.Pending), it.Agent.Wake, it.Agent.ProcessingTurn
-	h.Service.inbox.mu.Unlock()
-	if len(after) != before || strings.Contains(strings.Join(after[before:], "\n"), pendingWork) || pending != 1 || !wake || turn != oldTurn {
-		t.Fatalf("work was delivered with policy captured before Hello: new_messages=%q pending=%d wake=%t processing_turn %q -> %q",
-			strings.Join(after[before:], "\n"), pending, wake, oldTurn, turn)
 	}
 }
 
@@ -657,127 +517,6 @@ func TestInboxReplyPolicyFollowMergedLaterRoundIncludesOlderMemberEvidence(t *te
 	h.Service.inbox.mu.Unlock()
 	if !strings.Contains(survivor.Context, memberMarker) {
 		t.Fatalf("later-round member advancement was skipped because its event was older than the survivor: context=%q", survivor.Context)
-	}
-}
-
-func review10BlockingKBStart(t *testing.T, mutate func(*inboxHub, *InboxItem)) {
-	t.Helper()
-	h, _ := newInboxHubKB(t)
-	h.enableTwin()
-	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
-	it := actionItem("lark:review10-kb-authorization", time.Now())
-	it.Source = "lark"
-	it.Agent = &InboxAgent{State: AgentQueued, ProcessingTurn: "synthetic-old-processing-turn"}
-	{
-		replyPolicyTestSetCategory(it, "ordinary_coordination")
-		replyPolicyTestSetRoute(it, ReplyRouteOwnerDraft)
-	}
-	{
-		replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
-		replyPolicyTestSetPolicyRevision(it, "test-v1")
-	}
-	h.Service.inbox.items[it.ID] = it
-	blocking := &inboxGroupStateWakeBlockingHelloHub{Hub: h.f, entered: make(chan struct{}), release: make(chan struct{})}
-	h.Service.hub = &hubOver{Hub: h.f, hello: blocking.hello}
-	var configReads atomic.Int32
-	h.in.configHook = func() {
-		if configReads.Add(1) == 2 {
-			// The next blocking preparation is the KB lookup after the prompt and its authorization tuple were built.
-			blocking.armed.Store(true)
-		}
-	}
-	before := len(conversationStarts(h.f))
-	done := make(chan struct{})
-	go func() {
-		h.Service.startInboxAgents(t.Context(), InboxAgentConfig{Enabled: true})
-		close(done)
-	}()
-	select {
-	case <-blocking.entered:
-	case <-time.After(5 * time.Second):
-		close(blocking.release)
-		t.Fatal("queue start did not block in KB preparation")
-	}
-	mutate(h, it)
-	close(blocking.release)
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("queue start did not finish after KB preparation")
-	}
-	if got := len(conversationStarts(h.f)) - before; got != 0 {
-		t.Fatalf("queue started %d conversations with a prompt and authorization captured at different item states", got)
-	}
-	h.Service.inbox.mu.Lock()
-	session := it.Agent.SessionID
-	h.Service.inbox.mu.Unlock()
-	if session != "" {
-		t.Fatalf("stale prompt authorization assigned session %q", session)
-	}
-}
-
-func TestInboxReplyPolicyQueueContentAuthorizationCapturedBeforeKBContext(t *testing.T) {
-	review10BlockingKBStart(t, func(h *inboxHub, it *InboxItem) {
-		h.Service.inbox.mu.Lock()
-		defer h.Service.inbox.mu.Unlock()
-		it.Last = "synthetic-new-content-during-kb"
-		it.Context = "Synthetic replacement content arriving while the old prompt waits for KB context"
-		{
-			replyPolicyTestSetContentVersion(
-				// Keep the replacement authorized so only the prompt/version pairing can reject this start.
-				it, replyPolicyContentVersion(it))
-		}
-	})
-}
-
-func TestInboxReplyPolicyDeliverNotesRechecksPolicyAfterHello(t *testing.T) {
-	h, _, it := handledHub(t)
-	replyPolicyReview8OrdinaryItem(h, it)
-	const pendingWork = "Synthetic ordinary work waiting across policy activation"
-	h.Service.inbox.mu.Lock()
-	it.Context = pendingWork
-	{
-		replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
-	}
-	it.Agent.Pending = nil
-	it.Agent.queueNote(inboxNote{Name: prompts.NoteNewMessages, Context: pendingWork})
-	it.Agent.Wake = true
-	oldTurn := it.Agent.ProcessingTurn
-	h.Service.inbox.mu.Unlock()
-	blocking := &inboxGroupStateWakeBlockingHelloHub{Hub: h.f, entered: make(chan struct{}), release: make(chan struct{})}
-	blocking.armed.Store(true)
-	h.Service.hub = &hubOver{Hub: h.f, hello: blocking.hello}
-	before := len(h.f.sentToAgents())
-	done := make(chan struct{})
-	go func() {
-		h.Service.deliverNotes(t.Context(), it)
-		close(done)
-	}()
-	select {
-	case <-blocking.entered:
-	case <-time.After(5 * time.Second):
-		close(blocking.release)
-		t.Fatal("deliverNotes did not reach its blocking Hello")
-	}
-	h.setConfig(func(c *assistantwire.InboxConfig) {
-		cfg := replyPolicyTestConfig()
-		cfg.Categories["ordinary_coordination"] = ReplyRouteOwnerOnly
-		cfg.Revision = "test-v2"
-		c.ReplyPolicy = cfg
-	})
-	close(blocking.release)
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("deliverNotes did not finish after Hello")
-	}
-	after := h.f.sentToAgents()
-	h.Service.inbox.mu.Lock()
-	pending, wake, turn := len(it.Agent.Pending), it.Agent.Wake, it.Agent.ProcessingTurn
-	h.Service.inbox.mu.Unlock()
-	if len(after) != before || strings.Contains(strings.Join(after[before:], "\n"), pendingWork) || pending != 1 || !wake || turn != oldTurn {
-		t.Fatalf("work was delivered with policy captured before Hello: new_messages=%q pending=%d wake=%t processing_turn %q -> %q",
-			strings.Join(after[before:], "\n"), pending, wake, oldTurn, turn)
 	}
 }
 

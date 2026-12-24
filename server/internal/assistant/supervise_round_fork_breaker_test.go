@@ -25,7 +25,7 @@ func TestBackgroundForkedRoundInheritsAuthAndSupervisionTools(t *testing.T) {
 	s.setStore(func() Store { return st })
 	ctx := context.Background()
 	at := time.Now().Add(-time.Hour).UTC()
-	// Use "other" (neither MachineID nor InboxAgentMachine) as BackgroundSupervisorMachineID to verify that moving the
+	// Use "other" (not MachineID) as BackgroundSupervisorMachineID to verify that moving the
 	// background supervisor there does not grant blanket machine authority to unrelated sessions on "other".
 	setSettings(t, s, func(v *Settings) {
 		v.MachineID = "server"

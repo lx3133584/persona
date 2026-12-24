@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"os"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -94,6 +93,12 @@ func (h *terminalTestHub) sendsFor(sessionID string) []string {
 		}
 	}
 	return out
+}
+
+func (h *terminalTestHub) allSends() []sessionSendRecord {
+	h.sendMu.Lock()
+	defer h.sendMu.Unlock()
+	return append([]sessionSendRecord(nil), h.sessionSends...)
 }
 
 func openTerminalTestDB(t *testing.T) (*db.DB, *repositorystore.Store) {
@@ -263,7 +268,6 @@ func TestInboxSuggestFollowTargetsAndValidation(t *testing.T) {
 	for _, row := range []db.TodoRow{
 		{ID: "task_open_conf", Title: "Open Confirmed Task", ItemType: db.ItemTypeTask, CreatedAt: now, UpdatedAt: now},
 		{ID: "task_open_sugg", Title: "Open Suggested Task", ItemType: db.ItemTypeTask, CreatedAt: now, UpdatedAt: now},
-		{ID: "task_open_rebind", Title: "Open Rebind Target", ItemType: db.ItemTypeTask, CreatedAt: now, UpdatedAt: now},
 		{ID: "task_done", Title: "Already Finished Task", ItemType: db.ItemTypeTask, DoneAt: &doneAt, CreatedAt: now, UpdatedAt: now},
 		{ID: "task_cancelled", Title: "Cancelled Task", ItemType: db.ItemTypeTask, DoneAt: &doneAt, DoneBy: db.DoneByCancelled, CreatedAt: now, UpdatedAt: now},
 		{ID: "task_personal", Title: "Personal Task", ItemType: db.ItemTypePersonal, CreatedAt: now, UpdatedAt: now},
@@ -281,8 +285,7 @@ func TestInboxSuggestFollowTargetsAndValidation(t *testing.T) {
 		Summary: "Wait for task", Context: "Please update me when ready",
 		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
 		Lark:     &assistant.InboxLark{AccountID: 1, FeedID: "chat_follow", StartPosition: "1"},
-		Agent:    &assistant.InboxAgent{State: assistant.AgentFailed, Error: "start"},
-		Handling: &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingFailed, Error: "start"},
+		Handoffs: []assistant.InboxHandoff{{MachineID: "dev-box", SessionID: "chat-follow", At: now}},
 	})
 	if _, _, _, err := taskapp.PersistGovernedInboxLink(ctx, store, "task_open_conf", itemID, "lark", "Follow validation", "", "",
 		links.SourceKindManual(), links.AuthorityExplicit(), links.ConfidenceNone(), now); err != nil {
@@ -301,26 +304,13 @@ func TestInboxSuggestFollowTargetsAndValidation(t *testing.T) {
 		sessionCh:   make(chan sessionSendRecord, 8),
 	}
 	svc := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
-	request[assistant.InboxItem](t, svc, "POST", "/api/v1/inbox/"+itemID+"/retry", "full", map[string]any{}, 200)
-	var firstPrompt string
-	select {
-	case firstPrompt = <-hub.sentCh:
-	case <-time.After(10 * time.Second):
-		t.Fatal("timed out waiting for twin startup")
-	}
-	turn := processingTurnRe.FindStringSubmatch(firstPrompt)[1]
-	var detail assistant.InboxItem
-	waitUntil(t, "twin session recorded", func() bool {
-		detail = request[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/"+itemID, "full", nil, 200)
-		return detail.Agent != nil && detail.Agent.SessionID != ""
-	})
-	sid := detail.Agent.SessionID
+	_ = request[map[string]any](t, svc, "GET", "/api/v1/inbox", "full", nil, 200)
 
 	suggest := func(payload map[string]any) proto.ToolResult {
 		t.Helper()
-		payload["processing_turn"] = turn
+		payload["item"] = itemID
 		raw, _ := json.Marshal(payload)
-		return svc.Tool(ctx, assistant.ToolCall{MachineID: "dev-box", SessionID: sid, Name: "inbox_suggest", Arguments: raw})
+		return svc.Tool(ctx, assistant.ToolCall{MachineID: "dev-box", SessionID: "chat-follow", Name: "inbox_suggest", Arguments: raw})
 	}
 
 	// Refused cases: must fail and leave zero dirty writes in task_links or Follow.
@@ -334,28 +324,10 @@ func TestInboxSuggestFollowTargetsAndValidation(t *testing.T) {
 		{"nonexistent task", map[string]any{"recap": "r", "follow": map[string]any{"target_kind": "task", "task_id": "task_missing"}}},
 		{"personal todo", map[string]any{"recap": "r", "follow": map[string]any{"target_kind": "task", "task_id": "task_personal"}}},
 		{"concern todo", map[string]any{"recap": "r", "follow": map[string]any{"target_kind": "task", "task_id": "task_concern"}}},
-		{"already done task with same-call confirm leaves no dirty link", map[string]any{
-			"recap":     "r",
-			"task_link": map[string]any{"action": "confirm", "task_id": "task_done"},
-			"follow":    map[string]any{"target_kind": "task", "task_id": "task_done"},
-		}},
+		{"already done task", map[string]any{"recap": "r", "follow": map[string]any{"target_kind": "task", "task_id": "task_done"}}},
 		{"cancelled task", map[string]any{"recap": "r", "follow": map[string]any{"target_kind": "task", "task_id": "task_cancelled"}}},
-		{"unconfirmed suggested task without confirm", map[string]any{"recap": "r", "follow": map[string]any{"target_kind": "task", "task_id": "task_open_sugg"}}},
-		{"rejected tombstone even with same-call confirm", map[string]any{
-			"recap":     "r",
-			"task_link": map[string]any{"action": "confirm", "task_id": "task_tombstoned"},
-			"follow":    map[string]any{"target_kind": "task", "task_id": "task_tombstoned"},
-		}},
-		{"reject(T1)+follow(T1) combined rejection", map[string]any{
-			"recap":     "r",
-			"task_link": map[string]any{"action": "reject", "task_id": "task_open_conf"},
-			"follow":    map[string]any{"target_kind": "task", "task_id": "task_open_conf"},
-		}},
-		{"rebind(T1->T2)+follow(T1) combined rejection", map[string]any{
-			"recap":     "r",
-			"task_link": map[string]any{"action": "rebind", "task_id": "task_open_conf", "to_task_id": "task_open_rebind"},
-			"follow":    map[string]any{"target_kind": "task", "task_id": "task_open_conf"},
-		}},
+		{"unconfirmed suggested task ", map[string]any{"recap": "r", "follow": map[string]any{"target_kind": "task", "task_id": "task_open_sugg"}}},
+		{"rejected tombstone", map[string]any{"recap": "r", "follow": map[string]any{"target_kind": "task", "task_id": "task_tombstoned"}}},
 	}
 	for _, tc := range refused {
 		res := suggest(tc.payload)
@@ -365,7 +337,7 @@ func TestInboxSuggestFollowTargetsAndValidation(t *testing.T) {
 	}
 	// Verify zero dirty writes: task_done was NOT linked, task_tombstoned stayed rejected, task_open_conf stayed confirmed, item.Follow stayed nil.
 	if row, found, err := store.TaskLinks().GetInboxTaskLinkState(ctx, "task_open_conf", taskapp.InboxLinkID("task_open_conf", w.ExternalInboxItemID(itemID)), itemID); err != nil || !found || row.State != db.TaskLinkStateConfirmed {
-		t.Fatalf("refused reject/rebind mutated task_open_conf: found=%t state=%q err=%v", found, row.State, err)
+		t.Fatalf("a refused follow mutated task_open_conf: found=%t state=%q err=%v", found, row.State, err)
 	}
 	if _, found, err := store.TaskLinks().GetInboxTaskLinkState(ctx, "task_done", taskapp.InboxLinkID("task_done", w.ExternalInboxItemID(itemID)), itemID); err != nil || found {
 		t.Fatalf("dirty write detected on task_done: found=%t err=%v", found, err)
@@ -392,32 +364,7 @@ func TestInboxSuggestFollowTargetsAndValidation(t *testing.T) {
 		t.Fatalf("task follow default CheckAt = %v, want ~72h", d)
 	}
 
-	// Accepted 2: same-call task_link confirm + follow on previously suggested task.
-	if res := suggest(map[string]any{
-		"recap":     "Confirming and waiting on suggested task",
-		"task_link": map[string]any{"action": "confirm", "task_id": "task_open_sugg"},
-		"follow":    map[string]any{"target_kind": "task", "task_id": "task_open_sugg", "who": "Open Suggested Task"},
-	}); res.IsError {
-		t.Fatalf("combined confirm+follow failed: %+v", res.Content)
-	}
-	if row, found, err := store.TaskLinks().GetInboxTaskLinkState(ctx, "task_open_sugg", taskapp.InboxLinkID("task_open_sugg", w.ExternalInboxItemID(itemID)), itemID); err != nil || !found || row.State != db.TaskLinkStateConfirmed {
-		t.Fatalf("task_open_sugg not confirmed: found=%t state=%q err=%v", found, row.State, err)
-	}
-
-	// Accepted 3: same-call task_link rebind + follow on target task.
-	if res := suggest(map[string]any{
-		"recap":     "Rebinding and waiting on target task",
-		"task_link": map[string]any{"action": "rebind", "task_id": "task_open_sugg", "to_task_id": "task_open_rebind"},
-		"follow":    map[string]any{"target_kind": "task", "task_id": "task_open_rebind"},
-	}); res.IsError {
-		t.Fatalf("combined rebind+follow failed: %+v", res.Content)
-	}
-	got = loadPersistedInboxRow(t, database, itemID)
-	if got.Follow == nil || got.Follow.TargetKind != w.FollowTargetTask || got.Follow.TaskID != "task_open_rebind" {
-		t.Fatalf("rebind+follow did not persist target: %+v", got.Follow)
-	}
-
-	// Accepted 4: external_entity with external_ref.
+	// Accepted 2: external_entity with external_ref.
 	if res := suggest(map[string]any{
 		"recap":  "Waiting on external PR",
 		"follow": map[string]any{"target_kind": "external_entity", "external_ref": "github:pr/org/repo#123", "who": "CI"},
@@ -442,7 +389,6 @@ func TestTaskTerminalEndToEndPathsAndGovernance(t *testing.T) {
 		{ID: "t_path_c", Title: "Prepare customer answer", ItemType: db.ItemTypeTask, CreatedAt: now, UpdatedAt: now},
 		{ID: "t_cancel", Title: "Cancelled rollout", ItemType: db.ItemTypeTask, DoneAt: &now, DoneBy: db.DoneByCancelled, DoneReason: "Scope dropped", CreatedAt: now, UpdatedAt: now},
 		{ID: "t_fail", Title: "Failed launcher task", ItemType: db.ItemTypeTask, DoneAt: &now, StartError: "launcher offline", CreatedAt: now, UpdatedAt: now},
-		{ID: "t_cap", Title: "Capacity gated task", ItemType: db.ItemTypeTask, CreatedAt: now, UpdatedAt: now},
 		{ID: "t_inflight", Title: "In-flight turn task", ItemType: db.ItemTypeTask, CreatedAt: now, UpdatedAt: now},
 		{ID: "t_gov", Title: "Governance task", ItemType: db.ItemTypeTask, CreatedAt: now, UpdatedAt: now},
 	} {
@@ -451,7 +397,7 @@ func TestTaskTerminalEndToEndPathsAndGovernance(t *testing.T) {
 		}
 	}
 
-	// Path A: non-replyable item WITH an idle twin session -> 0 LLM deterministic archive + NoteClosed (NOT skipped!).
+	// Path A: non-replyable item an idle conversation of the retired AI twin belongs to -> archived, without a model.
 	seedInboxRow(t, store, assistant.InboxItem{
 		ID: "item:path_a", Source: "example", Kind: assistant.KindBot, Title: "Bot notice",
 		Tier: assistant.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
@@ -459,7 +405,7 @@ func TestTaskTerminalEndToEndPathsAndGovernance(t *testing.T) {
 		Handling: &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
 		Follow:   &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t_path_a", CheckAt: &checkAt},
 	})
-	// Path B: replyable DM (CanReply=true via Connector.CanReply) with explicit task follow + idle twin -> WakeTwinOnce.
+	// Path B: replyable DM (CanReply=true via Connector.CanReply) with explicit task follow -> back with the owner, who owes the reply; nobody is woken.
 	seedInboxRow(t, store, assistant.InboxItem{
 		ID: "item:path_b", Source: "github", Kind: assistant.KindDM, Title: "User asked for fix",
 		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
@@ -468,7 +414,7 @@ func TestTaskTerminalEndToEndPathsAndGovernance(t *testing.T) {
 		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
 		Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t_path_b", Who: "Ship login fix", Next: "Reply with PR link", CheckAt: &checkAt},
 	})
-	// Path C: replyable item with NO twin session and historical Checks=3 -> SurfaceOwnerDue resets Checks=0 (NowCheckDue, NOT NowFollowUpAsk).
+	// Path C: replyable item with historical Checks=3 -> SurfaceOwnerDue resets Checks=0 (NowCheckDue, NOT NowFollowUpAsk).
 	seedInboxRow(t, store, assistant.InboxItem{
 		ID: "item:path_c", Source: "github", Kind: assistant.KindDM, Title: "Customer inquiry",
 		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
@@ -477,7 +423,7 @@ func TestTaskTerminalEndToEndPathsAndGovernance(t *testing.T) {
 		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
 		Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t_path_c", Who: "Prepare customer answer", Checks: 3, CheckAt: &checkAt},
 	})
-	// Cancelled & failed_start items with explicit task follow + no twin -> SurfaceOwnerDue (NEVER archived!).
+	// Cancelled & failed_start items with explicit task follow -> SurfaceOwnerDue (NEVER archived!).
 	seedInboxRow(t, store, assistant.InboxItem{
 		ID: "item:cancel_due", Source: "example", Kind: assistant.KindBot, Title: "Waiting on cancelled task",
 		Tier: assistant.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
@@ -492,7 +438,7 @@ func TestTaskTerminalEndToEndPathsAndGovernance(t *testing.T) {
 		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
 		Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t_fail", CheckAt: &checkAt},
 	})
-	// In-flight item (HandlingLooking) -> defers without stamping dedup or closing live turn.
+	// An item the retired AI twin was looking into when the manager stopped -> released, then settled like the others.
 	seedInboxRow(t, store, assistant.InboxItem{
 		ID: "item:inflight", Source: "example", Kind: assistant.KindBot, Title: "Active turn",
 		Tier: assistant.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
@@ -555,9 +501,6 @@ func TestTaskTerminalEndToEndPathsAndGovernance(t *testing.T) {
 	if n := len(hub.sendsFor("sess_path_a")); n != 0 {
 		t.Fatalf("path A violated 0-LLM invariant: sess_path_a received %d sends", n)
 	}
-	if gotA.Agent != nil && len(gotA.Agent.Pending) > 0 {
-		t.Fatalf("path A left pending notes on idle twin session: %+v", gotA.Agent.Pending)
-	}
 	// Listed view must NOT expose TaskEventMarks.
 	listedA := request[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/item:path_a", "full", nil, 200)
 	if len(listedA.TaskEventMarks) != 0 {
@@ -566,20 +509,13 @@ func TestTaskTerminalEndToEndPathsAndGovernance(t *testing.T) {
 	// Reopen item:path_a manually; a repeat pass must NOT re-archive it (SettledOf guard).
 	request[assistant.InboxItem](t, svc, "POST", "/api/v1/inbox/item:path_a/done", "full", map[string]any{"done": false}, 200)
 
-	// 2. Complete t_path_b -> live edge hook wakes sess_path_b ONCE with sanitized NoteTaskEvent.
+	// 2. Complete t_path_b -> its item is back with the owner, with what to do next kept.
 	request[map[string]any](t, svc, "PATCH", "/api/v1/todos/t_path_b", "full", map[string]any{"done": true}, 200)
-	waitUntil(t, "path B woken once", func() bool {
-		return len(hub.sendsFor("sess_path_b")) == 1
+	waitUntil(t, "path B back with the owner", func() bool {
+		return request[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/item:path_b", "full", nil, 200).Now == assistant.NowCheckDue
 	})
-	wakeText := hub.sendsFor("sess_path_b")[0]
-	if !strings.Contains(wakeText, "t_path_b") || !strings.Contains(wakeText, "Reply with PR link") {
-		t.Fatalf("path B wake missing task id or planned next step:\n%s", wakeText)
-	}
-	if strings.Contains(strings.ToLower(wakeText), "<persona-system>") || strings.Contains(strings.ToLower(wakeText), "</persona-system>") {
-		t.Fatalf("path B wake leaked unsanitized persona delimiter:\n%s", wakeText)
-	}
 	gotB := loadPersistedInboxRow(t, database, "item:path_b")
-	if gotB.DoneAt != nil || gotB.Follow.CheckAt != nil || len(gotB.TaskEventMarks) != 1 {
+	if gotB.DoneAt != nil || gotB.Follow.CheckAt != nil || gotB.Follow.Next != "Reply with PR link" || len(gotB.TaskEventMarks) != 1 {
 		t.Fatalf("path B item mismatch: done=%v follow=%+v marks=%+v", gotB.DoneAt, gotB.Follow, gotB.TaskEventMarks)
 	}
 
@@ -590,24 +526,25 @@ func TestTaskTerminalEndToEndPathsAndGovernance(t *testing.T) {
 		return gotC.Now == assistant.NowCheckDue && gotC.Follow != nil && gotC.Follow.Due && gotC.Follow.CheckAt == nil && gotC.Follow.Checks == 0
 	})
 
-	// 4. Complete t_inflight -> must defer without archiving or clearing HandlingLooking.
+	// 4. Complete t_inflight.
 	request[map[string]any](t, svc, "PATCH", "/api/v1/todos/t_inflight", "full", map[string]any{"done": true}, 200)
 	// 5. Complete t_gov -> suggested & rejected links must stay open and untouched.
 	request[map[string]any](t, svc, "PATCH", "/api/v1/todos/t_gov", "full", map[string]any{"done": true}, 200)
 
 	// Trigger handPass (crash/restart recovery pass) via InboxCollected; verifies:
 	// - t_cancel surfaces item:cancel_due as NowCheckDue (NEVER archived!),
-	// - t_fail wakes sess_fail once,
-	// - reopened item:path_a stays open (SettledOf) and still has 0 LLM sends,
-	// - item:path_b is NOT woken a second time (TaskEventMarks idempotency),
-	// - item:inflight stays open/HandlingLooking,
+	// - t_fail puts item:fail_wake back with the owner,
+	// - reopened item:path_a stays open (SettledOf) and nobody is told,
+	// - item:path_b is not settled a second time (TaskEventMarks idempotency),
+	// - item:inflight is released and archived,
 	// - item:gov_sugg & item:gov_rej remain open.
 	if err := svc.InboxCollected(ctx, w.InboxRound{Epoch: "ep-1", Seq: 1}); err != nil {
 		t.Fatal(err)
 	}
 	waitUntil(t, "handPass settles t_cancel and t_fail", func() bool {
 		cancelView := request[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/item:cancel_due", "full", nil, 200)
-		return cancelView.Now == assistant.NowCheckDue && len(hub.sendsFor("sess_fail")) == 1
+		failView := request[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/item:fail_wake", "full", nil, 200)
+		return cancelView.Now == assistant.NowCheckDue && failView.Now == assistant.NowCheckDue
 	})
 	// Run a second handPass to confirm strict idempotency.
 	if err := svc.InboxCollected(ctx, w.InboxRound{Epoch: "ep-1", Seq: 2}); err != nil {
@@ -619,63 +556,24 @@ func TestTaskTerminalEndToEndPathsAndGovernance(t *testing.T) {
 	if got := loadPersistedInboxRow(t, database, "item:path_a"); got.DoneAt != nil {
 		t.Fatalf("manually reopened item:path_a was re-archived by handPass")
 	}
-	if n := len(hub.sendsFor("sess_path_a")); n != 0 {
-		t.Fatalf("path A sent %d messages across handPass, want 0", n)
+	for _, sid := range []string{"sess_path_a", "sess_path_b", "sess_fail", "sess_inflight"} {
+		if n := len(hub.sendsFor(sid)); n != 0 {
+			t.Fatalf("%s was sent %d message(s), want none", sid, n)
+		}
 	}
-	if n := len(hub.sendsFor("sess_path_b")); n != 1 {
-		t.Fatalf("item:path_b woken %d times, want exactly 1 (dedup failed)", n)
-	}
-	if n := len(hub.sendsFor("sess_fail")); n != 1 {
-		t.Fatalf("item:fail_wake woken %d times, want exactly 1", n)
+	if got := loadPersistedInboxRow(t, database, "item:path_b"); len(got.TaskEventMarks) != 1 || len(got.Chain) != len(gotB.Chain) {
+		t.Fatalf("item:path_b settled again (dedup failed): marks=%+v chain=%+v", got.TaskEventMarks, got.Chain)
 	}
 	if got := loadPersistedInboxRow(t, database, "item:cancel_due"); got.DoneAt != nil {
 		t.Fatalf("cancelled task must never archive item:cancel_due")
 	}
-	if got := loadPersistedInboxRow(t, database, "item:inflight"); got.DoneAt != nil || got.Handling == nil || got.Handling.State != assistant.HandlingLooking || len(got.TaskEventMarks) != 0 {
-		t.Fatalf("in-flight item was mutated instead of deferred: done=%v handling=%+v marks=%+v", got.DoneAt, got.Handling, got.TaskEventMarks)
-	}
+	waitUntil(t, "the released item archived", func() bool {
+		return loadPersistedInboxRow(t, database, "item:inflight").DoneAt != nil
+	})
 	for _, id := range []string{"item:gov_sugg", "item:gov_rej"} {
 		if got := loadPersistedInboxRow(t, database, id); got.DoneAt != nil || len(got.TaskEventMarks) != 0 {
 			t.Fatalf("non-confirmed link %s was touched by terminal task: done=%v marks=%+v", id, got.DoneAt, got.TaskEventMarks)
 		}
-	}
-
-	// 6. Concurrency cap test: set concurrency=1 (already occupied by item:inflight in HandlingLooking),
-	//    complete t_cap -> wake MUST stay deferred, preserve Follow.CheckAt, and fall back to Path C when twin disables!
-	hub.setInboxConfig(json.RawMessage(`{"agent":{"enabled":true,"concurrency":1}}`), nil)
-	seedInboxRow(t, store, assistant.InboxItem{
-		ID: "item:cap", Source: "github", Kind: assistant.KindDM, Title: "Cap gated item",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
-		Connector: &assistant.InboxConnector{Thread: "org/repo#99", CanReply: true},
-		Agent:     &assistant.InboxAgent{State: assistant.AgentSkipped, MachineID: "dev-box", SessionID: "sess_cap", TodoID: "t_cap", Of: "1"},
-		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
-		Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t_cap", Next: "Notify user", CheckAt: &checkAt},
-	})
-	if _, _, _, err := taskapp.PersistGovernedInboxLink(ctx, store, "t_cap", "item:cap", "github", "Cap gated item", "", "",
-		links.SourceKindManual(), links.AuthorityExplicit(), links.ConfidenceNone(), now); err != nil {
-		t.Fatal(err)
-	}
-	svc2 := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
-	_ = request[map[string]any](t, svc2, "GET", "/api/v1/inbox", "full", nil, 200)
-	request[map[string]any](t, svc2, "PATCH", "/api/v1/todos/t_cap", "full", map[string]any{"done": true}, 200)
-	waitUntil(t, "cap-gated item deferred with Follow.CheckAt intact", func() bool {
-		got := loadPersistedInboxRow(t, database, "item:cap")
-		return len(got.TaskEventMarks) == 1 && got.Agent != nil && got.Agent.DeferredAt != nil && got.Follow != nil && got.Follow.CheckAt != nil
-	})
-	if n := len(hub.sendsFor("sess_cap")); n != 0 {
-		t.Fatalf("concurrency=1 cap bypassed: sess_cap got %d immediate sends", n)
-	}
-	// Now turn off the AI twin -> handPass must drop the deferred NoteTaskEvent and fall back to Path C (NowCheckDue)!
-	hub.setInboxConfig(json.RawMessage(`{"agent":{"enabled":false,"concurrency":1}}`), nil)
-	if err := svc2.InboxCollected(ctx, w.InboxRound{Epoch: "ep-cap", Seq: 1}); err != nil {
-		t.Fatal(err)
-	}
-	waitUntil(t, "disabled twin deferred wake falls back to Path C", func() bool {
-		v := request[assistant.InboxItem](t, svc2, "GET", "/api/v1/inbox/item:cap", "full", nil, 200)
-		return v.Now == assistant.NowCheckDue && v.Follow != nil && v.Follow.Due && v.Follow.CheckAt == nil
-	})
-	if n := len(hub.sendsFor("sess_cap")); n != 0 {
-		t.Fatalf("disabled twin sent %d wakes to sess_cap, want 0", n)
 	}
 }
 
@@ -712,11 +610,9 @@ func TestTaskTerminalAdversarialRegressions(t *testing.T) {
 		{ID: "t_personal_term", Title: "Personal task", ItemType: db.ItemTypePersonal, InboxItem: "item:personal_only", DoneAt: &done1, CreatedAt: now, UpdatedAt: done1},
 		// 6. SyncInboxTaskLink reject clears Follow
 		{ID: "t_reject_follow", Title: "Rejected follow task", ItemType: db.ItemTypeTask, CreatedAt: now, UpdatedAt: now},
-		// 7. Reply policy pending defer (no Path C downgrade, no dedup stamp)
+		// 7. An item the reply policy has not sorted yet
 		{ID: "t_policy_pend", Title: "Policy pending task", ItemType: db.ItemTypeTask, CreatedAt: now, UpdatedAt: now},
-		// 8. Deferred -> disable twin -> re-enable twin recovers Path B
-		{ID: "t_reenable", Title: "Re-enable recovery task", ItemType: db.ItemTypeTask, CreatedAt: now, UpdatedAt: now},
-		// 9. Cold-start live edge hook
+		// 8. Cold-start live edge hook
 		{ID: "t_cold", Title: "Cold start live task", ItemType: db.ItemTypeTask, CreatedAt: now, UpdatedAt: now},
 	} {
 		if err := store.CreateTodo(ctx, row); err != nil {
@@ -879,7 +775,7 @@ func TestTaskTerminalAdversarialRegressions(t *testing.T) {
 		return loadPersistedInboxRow(t, database, "item:cold").DoneAt != nil
 	})
 
-	// --- Main adversarial handPass matrix (with reply_policy enabled on source "lark" only so item:policy_pend stays pending!) ---
+	// --- Main adversarial handPass matrix (reply_policy is on for source "lark" only, and nothing sorts item:policy_pend) ---
 	hub := &terminalTestHub{
 		twinTestHub: twinTestHub{sentCh: make(chan string, 16), changedCh: make(chan struct{}, 32)},
 		cfgOverride: json.RawMessage(`{"agent":{"enabled":true,"concurrency":16},"reply_policy":{"enabled":true,"revision":"rev-1","sources":["lark"],"categories":{"routine":"owner_draft","unknown":"owner_only"}}}`),
@@ -888,13 +784,11 @@ func TestTaskTerminalAdversarialRegressions(t *testing.T) {
 	svc := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
 	_ = request[map[string]any](t, svc, "GET", "/api/v1/inbox", "full", nil, 200)
 
-	// Verify replyPolicyQueuePending / missing snapshot defers on live edge hook (NO Path C downgrade, NO dedup stamp).
+	// An item the reply policy has not sorted yet is not held back for it: it comes back to the owner like the others.
 	request[map[string]any](t, svc, "PATCH", "/api/v1/todos/t_policy_pend", "full", map[string]any{"done": true}, 200)
-	polTimer := time.NewTimer(150 * time.Millisecond)
-	<-polTimer.C
-	if pol := loadPersistedInboxRow(t, database, "item:policy_pend"); pol.Follow == nil || pol.Follow.Due || len(pol.TaskEventMarks) != 0 || len(hub.sendsFor("sess_policy_pend")) != 0 {
-		t.Fatalf("pending reply policy item was not deferred cleanly: follow=%+v marks=%+v sends=%d", pol.Follow, pol.TaskEventMarks, len(hub.sendsFor("sess_policy_pend")))
-	}
+	waitUntil(t, "item:policy_pend back with the owner", func() bool {
+		return request[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/item:policy_pend", "full", nil, 200).Now == assistant.NowCheckDue
+	})
 
 	// Run 3 consecutive handPass cycles to expose any dual-task ping-pong or idempotency leak.
 	for seq := uint64(1); seq <= 3; seq++ {
@@ -904,10 +798,10 @@ func TestTaskTerminalAdversarialRegressions(t *testing.T) {
 		if seq == 1 {
 			waitUntil(t, "dual terminal tasks and sibling matrix settled", func() bool {
 				return len(loadPersistedInboxRow(t, database, "item:dual_done").TaskEventMarks) == 2 &&
-					len(hub.sendsFor("sess_dual_cancel")) >= 1 &&
-					len(hub.sendsFor("sess_sib_explicit")) >= 1 &&
-					len(hub.sendsFor("sess_sib_histcan")) >= 1 &&
-					len(hub.sendsFor("sess_reopen")) >= 1 &&
+					len(loadPersistedInboxRow(t, database, "item:dual_cancel").TaskEventMarks) == 1 &&
+					len(loadPersistedInboxRow(t, database, "item:sib_open_explicit").TaskEventMarks) >= 1 &&
+					len(loadPersistedInboxRow(t, database, "item:sib_histcan_b").TaskEventMarks) >= 1 &&
+					len(loadPersistedInboxRow(t, database, "item:reopen").TaskEventMarks) >= 1 &&
 					loadPersistedInboxRow(t, database, "item:sib_sugg").DoneAt != nil &&
 					loadPersistedInboxRow(t, database, "item:sib_rej").DoneAt != nil &&
 					loadPersistedInboxRow(t, database, "item:sib_histcan_a").DoneAt != nil
@@ -931,40 +825,10 @@ func TestTaskTerminalAdversarialRegressions(t *testing.T) {
 	if len(dualDone.TaskEventMarks) != 2 || countChecks(dualDone) != 2 {
 		t.Fatalf("item:dual_done ping-pong detected across 3 handPasses: marks=%d checks=%d chain=%+v", len(dualDone.TaskEventMarks), countChecks(dualDone), dualDone.Chain)
 	}
-	// Assert dual cancelled tasks (Path B): t_dual_can_1 woke once while t_dual_can_2 deferred (in-flight);
-	// finish turn -> next handPass wakes t_dual_can_2 once without re-waking t_dual_can_1; repeat handPass -> 0 ping-pong!
-	if n := len(hub.sendsFor("sess_dual_cancel")); n != 1 {
-		t.Fatalf("sess_dual_cancel initial wakes = %d, want 1 (second task defers while first turn is in flight)", n)
-	}
-	dcTurn := processingTurnRe.FindStringSubmatch(hub.sendsFor("sess_dual_cancel")[0])[1]
-	dcArgs, _ := json.Marshal(map[string]any{"processing_turn": dcTurn, "recap": "Handled cancel 1"})
-	if res := svc.Tool(ctx, assistant.ToolCall{MachineID: "dev-box", SessionID: "sess_dual_cancel", Name: "inbox_suggest", Arguments: dcArgs}); res.IsError {
-		t.Fatalf("dual cancel turn 1 suggest failed: %+v", res.Content)
-	}
-	if err := svc.InboxCollected(ctx, w.InboxRound{Epoch: "ep-adv", Seq: 4}); err != nil {
-		t.Fatal(err)
-	}
-	waitUntil(t, "second cancelled task woke sess_dual_cancel once", func() bool {
-		return len(hub.sendsFor("sess_dual_cancel")) == 2
-	})
-	dcTurn2 := processingTurnRe.FindStringSubmatch(hub.sendsFor("sess_dual_cancel")[1])[1]
-	dcArgs2, _ := json.Marshal(map[string]any{"processing_turn": dcTurn2, "recap": "Handled cancel 2"})
-	if res := svc.Tool(ctx, assistant.ToolCall{MachineID: "dev-box", SessionID: "sess_dual_cancel", Name: "inbox_suggest", Arguments: dcArgs2}); res.IsError {
-		t.Fatalf("dual cancel turn 2 suggest failed: %+v", res.Content)
-	}
-	// Two more handPasses must trigger ZERO additional wakes (no ping-pong between t_dual_can_1 and t_dual_can_2!).
-	for seq := uint64(5); seq <= 6; seq++ {
-		if err := svc.InboxCollected(ctx, w.InboxRound{Epoch: "ep-adv", Seq: seq}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	settle2 := time.NewTimer(150 * time.Millisecond)
-	<-settle2.C
-	if n := len(hub.sendsFor("sess_dual_cancel")); n != 2 {
-		t.Fatalf("sess_dual_cancel ping-ponged: got %d wakes across 6 handPasses, want strictly 2", n)
-	}
-	if dcRow := loadPersistedInboxRow(t, database, "item:dual_cancel"); len(dcRow.TaskEventMarks) != 2 {
-		t.Fatalf("item:dual_cancel TaskEventMarks = %+v, want 2 distinct task marks", dcRow.TaskEventMarks)
+	// Of two cancelled tasks only the one the item follows brings it back; the other says nothing the owner waits for.
+	dualCancel := loadPersistedInboxRow(t, database, "item:dual_cancel")
+	if len(dualCancel.TaskEventMarks) != 1 || countChecks(dualCancel) != 1 || dualCancel.DoneAt != nil {
+		t.Fatalf("item:dual_cancel: marks=%d checks=%d done=%v chain=%+v", len(dualCancel.TaskEventMarks), countChecks(dualCancel), dualCancel.DoneAt, dualCancel.Chain)
 	}
 	// Assert todos.InboxItem + suggested / external_ref tombstone NEVER fire:
 	for _, id := range []string{"item:backlink_sugg", "item:backlink_extrej", "item:sib_open_path_a", "item:personal_only"} {
@@ -972,110 +836,25 @@ func TestTaskTerminalAdversarialRegressions(t *testing.T) {
 			t.Fatalf("%s must stay open and untouched: done=%v marks=%+v", id, got.DoneAt, got.TaskEventMarks)
 		}
 	}
-	// Assert explicit follow(task) with open sibling / historical cancelled sibling / reopened task each woke exactly once:
-	for _, sid := range []string{"sess_sib_explicit", "sess_sib_histcan", "sess_reopen"} {
-		if n := len(hub.sendsFor(sid)); n != 1 {
-			t.Fatalf("%s received %d wakes, want exactly 1", sid, n)
+	// Assert explicit follow(task) with open sibling / historical cancelled sibling / reopened task each came back to the owner exactly once:
+	for _, id := range []string{"item:sib_open_explicit", "item:sib_histcan_b", "item:reopen"} {
+		got := loadPersistedInboxRow(t, database, id)
+		if got.DoneAt != nil || countChecks(got) != 1 {
+			t.Fatalf("%s: done=%v checks=%d, want open and settled once: chain=%+v", id, got.DoneAt, countChecks(got), got.Chain)
+		}
+		if now := request[assistant.InboxItem](t, svc, "GET", "/api/v1/inbox/"+id, "full", nil, 200).Now; now != assistant.NowCheckDue {
+			t.Fatalf("%s: now = %q, want it to need the owner", id, now)
 		}
 	}
-
+	if sent := hub.allSends(); len(sent) != 0 {
+		t.Fatalf("a finished task woke a conversation: %+v", sent)
+	}
 	// Assert SyncInboxTaskLink reject clears Follow(task) and exits HandlingWaiting (P2-1):
 	svc.SyncInboxTaskLink(ctx, "item:reject_follow", "t_reject_follow", "")
 	rejRow := loadPersistedInboxRow(t, database, "item:reject_follow")
 	if rejRow.Follow != nil || rejRow.Handling == nil || rejRow.Handling.State != assistant.HandlingDone {
 		t.Fatalf("SyncInboxTaskLink did not clear Follow(task): follow=%+v handling=%+v", rejRow.Follow, rejRow.Handling)
 	}
-
-	// Assert Deferred at cap -> capacity frees up -> admitInboxSourceWake clears Follow.CheckAt and wakes Path B once (P0-3):
-	seedInboxRow(t, store, assistant.InboxItem{
-		ID: "item:blocker_reenable", Source: "example", Kind: assistant.KindBot, Title: "Active blocker",
-		Tier: assistant.TierFYI, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
-		Agent:    &assistant.InboxAgent{State: assistant.AgentRunning, MachineID: "dev-box", SessionID: "sess_block_re", Of: "1"},
-		Handling: &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingLooking},
-	})
-	seedInboxRow(t, store, assistant.InboxItem{
-		ID: "item:reenable", Source: "github", Kind: assistant.KindDM, Title: "Deferred then admitted",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
-		Connector: &assistant.InboxConnector{Thread: "org/repo#207", CanReply: true},
-		Agent:     &assistant.InboxAgent{State: assistant.AgentSkipped, MachineID: "dev-box", SessionID: "sess_reenable", TodoID: "t_reenable", Of: "1"},
-		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
-		Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: "t_reenable", Next: "Report after capacity frees", CheckAt: &checkAt},
-	})
-	if _, _, _, err := taskapp.PersistGovernedInboxLink(ctx, store, "t_reenable", "item:reenable", "github", "Deferred then admitted", "", "",
-		links.SourceKindManual(), links.AuthorityExplicit(), links.ConfidenceNone(), now); err != nil {
-		t.Fatal(err)
-	}
-	reHub := &terminalTestHub{
-		twinTestHub: twinTestHub{sentCh: make(chan string, 8), changedCh: make(chan struct{}, 16)},
-		cfgOverride: json.RawMessage(`{"agent":{"enabled":true,"concurrency":1}}`),
-		sessionCh:   make(chan sessionSendRecord, 8),
-	}
-	reSvc := assistant.New(assistant.Options{Hub: reHub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
-	_ = request[map[string]any](t, reSvc, "GET", "/api/v1/inbox", "full", nil, 200)
-	request[map[string]any](t, reSvc, "PATCH", "/api/v1/todos/t_reenable", "full", map[string]any{"done": true}, 200)
-	waitUntil(t, "item:reenable deferred at cap with Follow.CheckAt intact", func() bool {
-		got := loadPersistedInboxRow(t, database, "item:reenable")
-		return len(got.TaskEventMarks) == 1 && got.Agent != nil && got.Agent.DeferredAt != nil && got.Follow != nil && got.Follow.CheckAt != nil
-	})
-	// Free capacity above the 4 earlier HandlingLooking rows -> admitInboxSourceWake delivers NoteTaskEvent and clears Follow.CheckAt!
-	reHub.setInboxConfig(json.RawMessage(`{"agent":{"enabled":true,"concurrency":16}}`), nil)
-	if err := reSvc.InboxCollected(ctx, w.InboxRound{Epoch: "ep-re", Seq: 1}); err != nil {
-		t.Fatal(err)
-	}
-	waitUntil(t, "deferred wake admitted and Follow.CheckAt cleared", func() bool {
-		got := loadPersistedInboxRow(t, database, "item:reenable")
-		return len(reHub.sendsFor("sess_reenable")) == 1 && got.Follow != nil && got.Follow.CheckAt == nil
-	})
-
-	// Assert releaseInboxAgent drops undelivered NoteTaskEvent and clears TaskEventMarks so re-enabling twin recovers Path B (P0-3):
-	// Take item:reenable right after admission (while still HandlingLooking) -> disable twin while a second terminal task's
-	// undelivered NoteTaskEvent sits in Pending (or re-seed an item with HandlingLooking + undelivered NoteTaskEvent + TaskEventMarks).
-	if err := store.CreateTodo(ctx, db.TodoRow{
-		ID: "t_drop_recover", Title: "Drop and recover task", ItemType: db.ItemTypeTask, DoneAt: &done1, CreatedAt: now, UpdatedAt: done1,
-	}); err != nil {
-		t.Fatal(err)
-	}
-	// Seed via JSON so unexported inboxNote/inboxTaskEventMark fields match real persisted on-disk shape when an in-flight item holds a deferred NoteTaskEvent.
-	dropRowJSON := fmt.Sprintf(`{
-		"id":"item:drop_recover","source":"github","kind":"dm","title":"Drop and recover","tier":"action",
-		"triaged_at":"1","last":"1","started_at":%q,"updated_at":%q,
-		"connector":{"thread":"org/repo#208","can_reply":true},
-		"handling":{"owner":"ai","state":"looking"},
-		"follow":{"target_kind":"task","task_id":"t_drop_recover","next":"Send update","check_at":%q},
-		"task_event_marks":[{"task_id":"t_drop_recover","key":"stale-or-matching-key"}],
-		"agent":{"state":"running","machine_id":"dev-box","session_id":"sess_drop_recover","todo_id":"t_drop_recover","of":"1",
-			"deferred_at":%q,"pending":[{"name":"inbox/handling/task_event","text":"done","task_id":"t_drop_recover","deferred":true}]}
-	}`, now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano), checkAt.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano))
-	if err := store.PutInboxItem(ctx, "item:drop_recover", []byte(dropRowJSON), now, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, _, _, err := taskapp.PersistGovernedInboxLink(ctx, store, "t_drop_recover", "item:drop_recover", "github", "Drop and recover", "", "",
-		links.SourceKindManual(), links.AuthorityExplicit(), links.ConfidenceNone(), now); err != nil {
-		t.Fatal(err)
-	}
-	dropHub := &terminalTestHub{
-		twinTestHub: twinTestHub{sentCh: make(chan string, 8), changedCh: make(chan struct{}, 16)},
-		cfgOverride: json.RawMessage(`{"agent":{"enabled":false,"concurrency":4}}`),
-		sessionCh:   make(chan sessionSendRecord, 8),
-	}
-	dropSvc := assistant.New(assistant.Options{Hub: dropHub, Store: func() assistant.Store { return store }, Modules: []modapi.Module{}})
-	_ = request[map[string]any](t, dropSvc, "GET", "/api/v1/inbox", "full", nil, 200)
-	// Disabled handPass: fileTaskDone defers on HandlingLooking, then releaseInboxAgents drops Pending NoteTaskEvent & clears TaskEventMarks!
-	if err := dropSvc.InboxCollected(ctx, w.InboxRound{Epoch: "ep-drop", Seq: 1}); err != nil {
-		t.Fatal(err)
-	}
-	waitUntil(t, "releaseInboxAgents cleared undelivered NoteTaskEvent and TaskEventMarks", func() bool {
-		got := loadPersistedInboxRow(t, database, "item:drop_recover")
-		return len(got.TaskEventMarks) == 0 && (got.Agent == nil || len(got.Agent.Pending) == 0) && got.Follow != nil && got.Follow.CheckAt != nil
-	})
-	// Re-enable twin -> next handPass recovers Path B and wakes sess_drop_recover once!
-	dropHub.setInboxConfig(json.RawMessage(`{"agent":{"enabled":true,"concurrency":16}}`), nil)
-	if err := dropSvc.InboxCollected(ctx, w.InboxRound{Epoch: "ep-drop", Seq: 2}); err != nil {
-		t.Fatal(err)
-	}
-	waitUntil(t, "re-enabled twin recovered Path B wake", func() bool {
-		return len(dropHub.sendsFor("sess_drop_recover")) == 1
-	})
 }
 
 func TestTerminalQueueBoundedCoalescingAndConcurrentWait(t *testing.T) {

@@ -34,10 +34,9 @@ const PROVIDERS: ModelProvider[] = [
 
 let agents: ModelPurpose;
 let lark: ModelPurpose;
-let inbox: ModelPurpose;
+let other: ModelPurpose;
 let triage: ModelPurpose;
 let extraPurposes: ModelPurpose[] = [];
-let twinEnabled: boolean;
 let writes: { path: string; body: Record<string, unknown> }[] = [];
 let host: HTMLDivElement;
 let root: Root;
@@ -67,8 +66,8 @@ function makeLark(override: ModelBinding = {}, revision = 5): ModelPurpose {
   };
 }
 
-function makeInbox(override: ModelBinding = {}, revision = 4): ModelPurpose {
-  return { ...makeLark(override, revision), id: "inbox.agent", name: "AI twin runs" };
+function makeOther(override: ModelBinding = {}, revision = 4): ModelPurpose {
+  return { ...makeLark(override, revision), id: "agent.example", name: "Example Agent runs" };
 }
 
 function makeTriage(): ModelPurpose {
@@ -82,10 +81,9 @@ function makeTriage(): ModelPurpose {
 
 async function hub(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const path = String(input).split("?")[0];
-  if (path === "/api/v1/settings/inbox-twin") return json({ enabled: twinEnabled, writable: true });
   if (path === "/api/v1/model-profiles") return json({ error: "not found" }, 404);
   if (path === "/api/v1/execution/catalog") return json({ runtimes: [], channels: [], machines: [] });
-  if (path === "/api/v1/model-config") return json({ purposes: [agents, lark, inbox, triage, ...extraPurposes], providers: PROVIDERS });
+  if (path === "/api/v1/model-config") return json({ purposes: [agents, lark, other, triage, ...extraPurposes], providers: PROVIDERS });
   if (path.endsWith("/models")) {
     const providerId = decodeURIComponent(path.split("/").slice(-2)[0] ?? "");
     const provider = PROVIDERS.find((p) => p.id === providerId);
@@ -93,7 +91,7 @@ async function hub(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
     const catalog = [agyModels, claudeModels, codexModels].find((list) => list.agent === provider?.agent);
     return json(catalog ?? { agent: provider?.agent ?? "claude", models: [{ id: "default", name: "Default", default: true }] });
   }
-  const purpose = [agents, lark, inbox, triage, ...extraPurposes].find((p) => path === `/api/v1/model-config/purposes/${p.id}`);
+  const purpose = [agents, lark, other, triage, ...extraPurposes].find((p) => path === `/api/v1/model-config/purposes/${p.id}`);
   if (purpose && init?.method === "PATCH") {
     const body = JSON.parse(String(init.body)) as Record<string, unknown>;
     if (body.revision !== purpose.revision) return json({ error: "revision conflict" }, 409);
@@ -112,7 +110,7 @@ async function hub(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
       }
     }
     if (purpose.id === "lark.agent") lark = makeLark(next, purpose.revision + 1);
-    else if (purpose.id === "inbox.agent") inbox = makeInbox(next, purpose.revision + 1);
+    else if (purpose.id === "agent.example") other = makeOther(next, purpose.revision + 1);
     else if (purpose.id === "agent.new") agents = makeAgents(next);
     else {
       const at = extraPurposes.findIndex((p) => p.id === purpose.id);
@@ -123,7 +121,7 @@ async function hub(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
         revision: purpose.revision + 1,
       };
     }
-    return json({ purpose: [agents, lark, inbox, triage, ...extraPurposes].find((p) => p.id === purpose.id), providers: PROVIDERS });
+    return json({ purpose: [agents, lark, other, triage, ...extraPurposes].find((p) => p.id === purpose.id), providers: PROVIDERS });
   }
   if (purpose) return json({ purpose, providers: PROVIDERS });
   if (path.startsWith("/api/v1/model-config/purposes/")) return json({ error: "not found" }, 404);
@@ -190,34 +188,15 @@ beforeEach(async () => {
   Object.assign(getState(), { features: [], machines: [], sessions: {}, assistant: undefined });
   agents = makeAgents();
   lark = makeLark();
-  inbox = makeInbox();
+  other = makeOther();
   triage = makeTriage();
   extraPurposes = [];
-  twinEnabled = true;
   writes = [];
   vi.mocked(toast).mockClear();
   vi.stubGlobal("fetch", vi.fn(hub));
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
-});
-
-it.each([false, true])("shows the switch link in the AI twin model and permission editors when enabled=%s", async (enabled) => {
-  twinEnabled = enabled;
-  await render("inbox.agent");
-  await act(async () => vi.dynamicImportSettled());
-  await flush();
-  const link = () => dialog().querySelector<HTMLAnchorElement>('a[href$="#inbox-twin"]');
-  const check = () => {
-    if (enabled) expect(link()).toBeNull();
-    else expect(link()?.getAttribute("href")).toContain("?tab=persona&manager=assistant#inbox-twin");
-  };
-  check();
-  expect(providerSelect().disabled).toBe(false);
-  await act(async () => button("Cancel", dialog()).click());
-  await openSafety("inbox.agent");
-  check();
-  expect(permSelect()?.disabled).toBe(false);
 });
 
 afterEach(async () => {
@@ -257,36 +236,6 @@ describe("Safety & approvals permission mode", () => {
     await act(async () => button(t("common.save"), dialog()).click());
     await flush();
     expect(writes[1].body).toEqual({ revision: 6, permission_mode: null });
-  });
-
-  it("keeps the AI twin on default instead of inheriting Agents bypass and saves only its own choice", async () => {
-    agents = makeAgents({ provider: "launcher.claude", permission_mode: "bypassPermissions" });
-    inbox = makeInbox();
-    await render();
-    await openSafety("inbox.agent");
-    let select = permSelect()!;
-    expect(select.options[0].textContent).toContain(modeTitle("default"));
-    expect(select.options[0].textContent).not.toContain(modeTitle("bypassPermissions"));
-    expect([...select.options].map((o) => o.value)).toEqual(["", "default", "acceptEdits", "auto", "bypassPermissions"]);
-
-    await selectValue(select, "bypassPermissions");
-    expect(dialog().textContent).toContain(bypassWarning());
-    await act(async () => button(t("common.save"), dialog()).click());
-    await flush();
-    expect(writes[0]).toEqual({
-      path: "/api/v1/model-config/purposes/inbox.agent",
-      body: { revision: 4, permission_mode: "bypassPermissions" },
-    });
-
-    await openSafety("inbox.agent");
-    await selectValue(permSelect()!, "");
-    await act(async () => button(t("common.save"), dialog()).click());
-    await flush();
-    expect(writes[1].body).toEqual({ revision: 5, permission_mode: null });
-    await openSafety("inbox.agent");
-    select = permSelect()!;
-    expect(select.options[0].textContent).toContain(modeTitle("default"));
-    expect(select.options[0].textContent).not.toContain(modeTitle("bypassPermissions"));
   });
 
   it("does not promise parent inheritance after the child chose another provider", async () => {
@@ -370,16 +319,6 @@ describe("Safety & approvals permission mode", () => {
     await openSafety("lark.agent");
     expect(permSelect()!.options[0].textContent).toContain(modeTitle("bypassPermissions"));
     expect(permSelect()!.options[0].textContent).not.toContain(modeTitle("acceptEdits"));
-  });
-
-  it("treats a legacy AI-twin Plan override as default and does not offer Plan again", async () => {
-    inbox = makeInbox({ permission_mode: "plan" });
-    await render();
-    await openSafety("inbox.agent");
-    const select = permSelect()!;
-    expect(select.value).toBe("");
-    expect([...select.options].map((o) => o.value)).toEqual(["", "default", "acceptEdits", "auto", "bypassPermissions"]);
-    expect(host.querySelector('[data-safety-purpose="inbox.agent"]')?.textContent).toContain(modeTitle("default"));
   });
 
   it.each([
@@ -532,55 +471,26 @@ describe("Model configuration model and effort", () => {
     expect(writes[0].body).toMatchObject({ model, effort });
   });
 
-  it.each(["save", "provider_change", "reset"])("normalizes a legacy Inbox Plan override on %s", async (action) => {
-    inbox = makeInbox({ permission_mode: "plan" });
-    await render();
-    await openPurpose("inbox.agent");
-    if (action === "provider_change") await selectValue(providerSelect(), "launcher.codex");
-    if (action === "reset") {
-      await act(async () => button(t("settings-modelconfiguration.follow_agents"), dialog()).click());
-    } else {
-      await act(async () => button(t("common.save"), dialog()).click());
-    }
-    await flush();
-    expect(writes[0].body.permission_mode).toBeNull();
-    expect(inbox.override.permission_mode).toBeUndefined();
-  });
-
-  it("saves and resets the Inbox TRAE model without changing its permission policy", async () => {
-    inbox = {
-      ...makeInbox({ permission_mode: "acceptEdits" }),
-      provider_ids: [...(makeInbox().provider_ids ?? []), "launcher.traex"],
+  it("saves and resets the TRAE model of a use of Agents without changing its permission policy", async () => {
+    other = {
+      ...makeOther({ permission_mode: "acceptEdits" }),
+      provider_ids: [...(makeOther().provider_ids ?? []), "launcher.traex"],
     };
     await render();
-    await openPurpose("inbox.agent");
+    await openPurpose("agent.example");
     await selectValue(providerSelect(), "launcher.traex");
     await pickModel("Example Fast");
     await selectValue(effortSelect(), "xhigh");
     expect(dialog().querySelector("[data-permission-mode-select]")).toBeNull();
     await save();
     expect(writes[0].body).toEqual({ revision: 4, provider: "launcher.traex", model: "example-fast", effort: "xhigh", permission_mode: "acceptEdits" });
-    expect(inbox.override.permission_mode).toBe("acceptEdits");
+    expect(other.override.permission_mode).toBe("acceptEdits");
 
-    await openPurpose("inbox.agent");
+    await openPurpose("agent.example");
     await act(async () => button(t("settings-modelconfiguration.follow_agents"), dialog()).click());
     await flush();
     expect(writes[1].body).toEqual({ revision: 5, provider: null, model: null, effort: null, permission_mode: "acceptEdits" });
-    expect(inbox.override.permission_mode).toBe("acceptEdits");
-  });
-
-  it("keeps a legacy Inbox TRAE binding visible as unavailable and allows switching away", async () => {
-    inbox = { ...makeInbox({ provider: "launcher.traex", model: "example-fast", effort: "xhigh" }), status: "Provider unavailable" };
-    await render();
-    await openPurpose("inbox.agent");
-    expect(providerSelect().selectedOptions[0].textContent).toContain("TRAE CLI");
-    expect(dialog().textContent).toContain("Provider unavailable");
-    expect(modelPicker()).toBeNull();
-    expect(button(t("common.save"), dialog()).disabled).toBe(true);
-    await selectValue(providerSelect(), "launcher.codex");
-    expect([...providerSelect().options].map((o) => o.value)).not.toContain("launcher.traex");
-    await save();
-    expect(writes[0].body).toMatchObject({ provider: "launcher.codex", model: null, effort: null });
+    expect(other.override.permission_mode).toBe("acceptEdits");
   });
 
   it("disables effort when a known model offers none", async () => {
@@ -633,7 +543,7 @@ describe("Model configuration model and effort", () => {
         return json({ manager: "assistant", default_permission_mode: globalDefault });
       }
       if (path === "/api/v1/model-config") {
-        return json({ purposes: [agents, lark, inbox, triage, ...extraPurposes], providers: PROVIDERS, default_permission_mode: globalDefault });
+        return json({ purposes: [agents, lark, other, triage, ...extraPurposes], providers: PROVIDERS, default_permission_mode: globalDefault });
       }
       return hub(input, init);
     }));
@@ -715,7 +625,7 @@ describe("Model configuration model and effort", () => {
         return json({ manager: "assistant", default_permission_mode: "plan" });
       }
       if (path === "/api/v1/model-config") {
-        return json({ purposes: [agents, lark, inbox, triage, ...extraPurposes], providers: PROVIDERS, default_permission_mode: "" });
+        return json({ purposes: [agents, lark, other, triage, ...extraPurposes], providers: PROVIDERS, default_permission_mode: "" });
       }
       return hub(input, init);
     }));

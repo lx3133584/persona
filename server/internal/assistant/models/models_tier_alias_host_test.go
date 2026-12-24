@@ -141,14 +141,18 @@ func TestChatSaveMigratesEveryPersistedRecordWithoutExtensionCatalog(t *testing.
 		t.Fatalf("save: %d %s", code, body)
 	}
 	for key, want := range map[string]string{
-		ModelKey("extension.disabled"):         "gw/sonnet",
-		ModelKey("extension.ungranted"):        "gw/fast",
-		ModelKey("unknown.retained"):           "gw/sonnet",
-		ModelKey("inbox.agent"):                "gw/sonnet",
-		ModelOverrideKeyPrefix + "inbox.agent": "gw/fast",
+		ModelKey("extension.disabled"):  "gw/sonnet",
+		ModelKey("extension.ungranted"): "gw/fast",
+		ModelKey("unknown.retained"):    "gw/sonnet",
 	} {
 		if got := aliasRecord(t, st, key); got.Binding.Model != want || got.Revision != 5 {
 			t.Fatalf("%s = %+v, want model %s at revision 5", key, got, want)
+		}
+	}
+	// The retired AI twin's choice has no effect: it is left as it was, and does not stop the save.
+	for key, want := range map[string]string{ModelKey("inbox.agent"): "sonnet", ModelOverrideKeyPrefix + "inbox.agent": "haiku"} {
+		if got := aliasRecord(t, st, key); got.Binding.Model != want || got.Revision != 4 {
+			t.Fatalf("%s = %+v, want it left alone", key, got)
 		}
 	}
 	if got := aliasRecord(t, st, ModelKey("extension.unrelated")); got.Binding.Model != "sonnet" || got.Revision != 4 {

@@ -311,7 +311,7 @@ func TestInteractiveInboxFleetRechecksConversation(t *testing.T) {
 			h.f.setSessions(m.ID, row)
 			n.away = test.Name == "disconnected"
 			in := queuedInboxHandoff{Item: it.ID, Text: "Review", Session: &SessionRef{MachineID: m.ID, SessionID: row.SessionID}}
-			_, err := h.Service.deliverQueuedInboxHandoff(t.Context(), in, handoffClient, "")
+			_, err := h.Service.runQueuedInboxHandoff(t.Context(), in, handoffClient, "")
 			want := test.Name == "resting" || test.Name == "interrupted" || test.Name == "automatic retirement"
 			if (err == nil) != want {
 				t.Fatalf("send wanted %t, error %v", want, err)

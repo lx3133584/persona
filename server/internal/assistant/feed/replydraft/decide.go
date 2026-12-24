@@ -2,6 +2,8 @@ package replydraft
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -95,14 +97,6 @@ func (c *Component) decide(ctx context.Context, id string, draft *string, undoID
 			return Item{}, err
 		} else if !ok {
 			return Item{}, db.ErrTodoNotFound
-		}
-		// The immutable card's generation, not current Agent activity, is what
-		// the user is declining. Only legacy cards need a baseline established.
-		if undoID == "" && b.ProgressVersion == "" {
-			body["progress_version"], _ = json.Marshal(c.progressVersion(ctx, b.TodoID))
-		}
-		if last := c.h.LastMessage(card.Ref); undoID == "" && b.MessageVersion == "" && last != "" {
-			body["message_version"], _ = json.Marshal(last)
 		}
 		decision := c.decision(ctx, *card, b, b.Draft, at)
 		if undoID == "" {
@@ -198,4 +192,10 @@ func applyKept(feed []Item, before Item, body json.RawMessage, decision db.TodoD
 		}
 	}
 	return false
+}
+
+func randomHex() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
 }

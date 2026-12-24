@@ -74,7 +74,7 @@ function supportsPermissionValue(mode: string, providerId: string, providers: Mo
   const agent = providerAgent(provider, providerId);
   // Claude always has all five modes on the hub; its advertised list is not a restriction.
   if (agent === "claude") return permissionModesForLauncher(undefined, agent).some((item) => item.id === mode);
-  if (purpose && (purpose.id === "inbox.agent" || agent === "traex")) return permissionModesForProvider(purpose, provider, agent).some((item) => item.id === mode);
+  if (purpose && agent === "traex") return permissionModesForProvider(purpose, provider, agent).some((item) => item.id === mode);
   if (provider?.permission_modes?.length) return provider.permission_modes.includes(mode);
   return permissionModesForLauncher(provider, agent).some((item) => item.id === mode);
 }

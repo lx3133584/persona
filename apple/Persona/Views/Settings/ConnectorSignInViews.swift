@@ -288,7 +288,7 @@ struct ConnectorFeedsSection: View {
     private var footer: String {
         var lines: [String] = []
         if connector.archive != nil {
-            lines.append(connector.archive == true ? String(localized: "Save to Knowledge: content from \(connector.name) is saved to Knowledge, where the assistant and AI twin can search it. When off, nothing new is saved; what's saved stays.")
+            lines.append(connector.archive == true ? String(localized: "Save to Knowledge: content from \(connector.name) is saved to Knowledge, where the assistant can search it. When off, nothing new is saved; what's saved stays.")
                          : String(localized: "Not saving to Knowledge: nothing new is saved. The Inbox and the assistant's searches of \(connector.name) work as usual."))
         }
         if connector.inbox == false {

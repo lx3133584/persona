@@ -112,18 +112,17 @@ func PatchModel(b assistantwire.ModelBinding, in ModelPatch) (assistantwire.Mode
 }
 
 var (
-	errInboxAgentLauncher = i18n.Err("assistant-models.err_inbox_agent_launcher")
-	errLarkAgentLauncher  = i18n.Err("assistant-models.err_lark_agent_launcher")
+	errLarkAgentLauncher = i18n.Err("assistant-models.err_lark_agent_launcher")
 )
 
 // headlessPurpose reports whether p launches an assistant-style headless conversation (assistant, assistant.main,
-// schedule, task.*, assistant.supervise, meeting.room, inbox.agent, lark.agent).
+// schedule, task.*, assistant.supervise, meeting.room, lark.agent, and a former AI twin conversation).
 func headlessPurpose(p ModelPurpose) bool {
 	return p.Kind == "launcher" && (p.LaunchForm() == "headless" || p.CategoryID == "assistant")
 }
 
 // inboxLauncherCompatible reports whether one machine's launcher entry l (running resolved agent) is allowed to
-// execute the Inbox AI twin (origin:inbox). Only non-runtime Claude Code, Codex, and TRAE CLI launchers, plus a
+// continue a former AI twin conversation (origin:inbox). Only non-runtime Claude Code, Codex, and TRAE CLI launchers, plus a
 // verified built-in Antigravity companion that explicitly advertises InboxPolicy, are permitted.
 func inboxLauncherCompatible(l proto.Launcher, agent string) bool {
 	src := compat.Source(l.Source)
@@ -136,7 +135,8 @@ func inboxLauncherCompatible(l proto.Launcher, agent string) bool {
 	return dispatchcap.NativeInbox(agent)
 }
 
-// inboxProviderCompatible reports whether launcher-kind provider v is compatible with inbox.agent (origin:inbox).
+// inboxProviderCompatible reports whether launcher-kind provider v can continue a former AI twin conversation
+// (origin:inbox).
 func inboxProviderCompatible(p ModelPurpose, v ModelProvider) bool {
 	if !strings.HasPrefix(v.ID, "launcher.") {
 		return false
@@ -263,7 +263,7 @@ func (c *Component) ModelProviderCompatible(p ModelPurpose, v ModelProvider, sto
 		switch p.ID {
 		case kb.PurposeMeetingRoom:
 			// Claude Code only, enforced below by claudeCodeProvider + non-runtime check.
-		case PurposeAgent:
+		case purposeInboxSession:
 			compatible = inboxProviderCompatible(p, v)
 		default:
 			// assistant, assistant.main, schedule, task.*, assistant.supervise, lark.agent.
@@ -340,7 +340,7 @@ func (c *Component) ModelLauncherCompatible(p ModelPurpose, l assistantwire.Conf
 			v.Agent = ""
 		}
 	}
-	if p.ID == PurposeAgent && v.Kind == "launcher" {
+	if p.ID == purposeInboxSession && v.Kind == "launcher" {
 		if runtime || dispatchcap.CompanionAgent(v.Agent) {
 			if !(dispatchcap.CompanionAgent(v.Agent) && l.BuiltinCompanion && l.Assistant && l.InboxPolicy) {
 				return false
@@ -504,8 +504,6 @@ func (c *Component) launcherPermissionModeDetails(ctx context.Context, machine, 
 
 func purposeUnsupportedError(purposeID string) error {
 	switch purposeID {
-	case PurposeAgent:
-		return errInboxAgentLauncher
 	case PurposeLarkAgent:
 		return errLarkAgentLauncher
 	default:
@@ -540,17 +538,6 @@ func (c *Component) purposeProviderTypeCompatible(p ModelPurpose, v ModelProvide
 	switch p.ID {
 	case kb.PurposeMeetingRoom:
 		return claudeCodeProvider(v, stored) || roomGuestProviderCompatible(p, v)
-	case PurposeAgent:
-		if dispatchcap.CompanionAgent(v.Agent) || RuntimeSource(v.Source) {
-			if len(v.inboxMachines) == 0 {
-				return false
-			}
-			if p.MachineID != "" && (slices.Contains(v.Machines, p.MachineID) || slices.Contains(v.assistantCheckedMachines, p.MachineID)) {
-				return slices.Contains(v.inboxMachines, p.MachineID)
-			}
-			return true
-		}
-		return dispatchcap.NativeInbox(v.Agent)
 	default:
 		if dispatchcap.UsesChatModes(v.Agent) {
 			return traexChatPurpose(p.ID) && !RuntimeSource(v.Source) && len(v.assistantMachines) > 0 &&
@@ -570,22 +557,6 @@ func (c *Component) purposeProviderTypeCompatible(p ModelPurpose, v ModelProvide
 		}
 		return true
 	}
-}
-
-func (c *Component) InboxModelCheckAgentAllowed(ctx context.Context, machine, name, agent string) bool {
-	l, ok := c.TargetMachineLauncher(ctx, machine, name)
-	if ok {
-		if src := compat.Source(l.Source); src == proto.SourceClaudeDesktop || src == proto.SourceCodexApp {
-			return false
-		}
-		if RuntimeSource(l.Source) {
-			return dispatchcap.CompanionAgent(agent) && l.BuiltinCompanion && l.Assistant && l.InboxPolicy
-		}
-	}
-	if dispatchcap.CompanionAgent(agent) {
-		return ok && l.BuiltinCompanion && l.Assistant && l.InboxPolicy
-	}
-	return agent != "" && dispatchcap.NativeInbox(agent)
 }
 
 func (c *Component) LarkAgentModelCheckAgentAllowed(ctx context.Context, machine, name, agent string) bool {
@@ -669,16 +640,12 @@ func (s *Component) ValidateModel(ctx context.Context, p ModelPurpose, b assista
 				return i18n.Err("assistant-models.err_provider_missing")
 			}
 		}
-		fitCtx := ctx
-		if p.ID == PurposeAgent {
-			fitCtx = context.WithValue(ctx, InboxAssistantFitKey{}, true)
-		}
-		r := s.MainChatFitState(fitCtx, p.MachineID, name, false)
+		r := s.MainChatFitState(ctx, p.MachineID, name, false)
 		switch r.Fit {
 		case MainChatGone:
 			return i18n.Err("assistant-models.err_provider_missing")
 		case MainChatRefused:
-			if p.ID == PurposeAgent || p.ID == PurposeLarkAgent {
+			if p.ID == PurposeLarkAgent {
 				return purposeUnsupportedError(p.ID)
 			}
 			if r.configRefusal != nil {
@@ -687,9 +654,9 @@ func (s *Component) ValidateModel(ctx context.Context, p ModelPurpose, b assista
 			return r.refusal
 		}
 		// A launcher the machine's list could not confirm still runs an ordinary headless purpose: an unreadable list is
-		// not proof of a miss (#6884). Only the Inbox AI twin and the Lark agent, whose launchers must be checked
-		// compatible, require the purpose's own list to name it (#19060).
-		if !r.Verified && (p.ID == PurposeAgent || p.ID == PurposeLarkAgent) {
+		// not proof of a miss (#6884). Only the Lark agent, whose launcher must be checked compatible, requires the
+		// purpose's own list to name it (#19060).
+		if !r.Verified && p.ID == PurposeLarkAgent {
 			if provider != nil {
 				if !slices.Contains(p.ProviderIDs, b.Provider) {
 					if len(provider.Machines) > 0 && !slices.Contains(provider.Machines, p.MachineID) && s.purposeProviderTypeCompatible(p, *provider, s.StoredLaunchers(ctx)) {
@@ -700,7 +667,7 @@ func (s *Component) ValidateModel(ctx context.Context, p ModelPurpose, b assista
 			} else {
 				check := p
 				check.Effective = b
-				if !s.purposeMachineOffers(ctx, check) {
+				if !s.mainChatOffers(ctx, check) {
 					return purposeUnsupportedError(p.ID)
 				}
 			}
@@ -840,10 +807,6 @@ func (s *Component) ValidateModel(ctx context.Context, p ModelPurpose, b assista
 					return i18n.Err("assistant-models.err_check_model", i18n.Args{"error": i18n.Localize(err, s.RequestCtxLang(ctx))})
 				}
 				switch p.ID {
-				case PurposeAgent:
-					if !s.InboxModelCheckAgentAllowed(ctx, machine, name, result.Agent) {
-						return errInboxAgentLauncher
-					}
 				case PurposeLarkAgent:
 					if !s.LarkAgentModelCheckAgentAllowed(ctx, machine, name, result.Agent) {
 						return errLarkAgentLauncher

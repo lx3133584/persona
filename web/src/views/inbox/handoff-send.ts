@@ -99,7 +99,8 @@ async function deliver(job: HandOffJob<InboxItem>): Promise<void> {
     let pending: ReturnType<typeof notePendingHandoff> | undefined;
     let opened = false;
     const send = () => enqueueInboxTurn(`${itemPath(item.id)}/handoff/queue`, {
-      text, ...withImages, version, session, main: target.kind === "main" || undefined, title: target.kind === "conversation" ? target.title : undefined,
+      text, ...withImages, version, session, main: target.kind === "main" || undefined,
+      preset: target.kind === "main" ? job.preset : undefined, title: target.kind === "conversation" ? target.title : undefined,
       client_id: id, mark_done: job.markDone,
     }, id, itemRequest(item), () => {
       if (!session) return;
@@ -124,7 +125,7 @@ async function deliver(job: HandOffJob<InboxItem>): Promise<void> {
         const to = started.session;
         adoptConversation(item.manager, to.session_id, to.machine_id);
         if (pending) pending(true);
-        else noteSent(to.machine_id, to.session_id, { text, ...withImages, inboxItemId: item.id });
+        else if (!started.reused) noteSent(to.machine_id, to.session_id, { text, ...withImages, inboxItemId: item.id }); // reused: it has its words already
         void refreshAssistant().catch(() => {});
         places.set(job.id, to);
         rememberInboxHandOff(item, storedHandOffTarget(target));

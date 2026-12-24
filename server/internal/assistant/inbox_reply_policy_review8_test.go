@@ -357,77 +357,6 @@ func replyPolicyReview8NonLarkLegacy(t *testing.T) (*inboxHub, *replyPolicyRevie
 	return h, c, it
 }
 
-func TestInboxReplyPolicyOmittedSourcesNonLarkCoverAllStagesLegacySchema(t *testing.T) {
-	t.Run("queue", func(t *testing.T) {
-		h, _, it := replyPolicyReview8NonLarkLegacy(t)
-		it.Agent = &InboxAgent{State: AgentQueued}
-		it.Handling = nil
-		before := len(conversationStarts(h.f))
-		h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
-		if got := len(conversationStarts(h.f)); got != before {
-			t.Errorf("omitted sources excluded a non-Lark restricted queue item: %d conversations started", got-before)
-		}
-		checkPolicyReleased(t, it, h.Service.inbox.userLang())
-	})
-	t.Run("suggestion", func(t *testing.T) {
-		h, _, it := replyPolicyReview8NonLarkLegacy(t)
-		if _, err := suggestTool(t, h, `{"kind":"reply","text":"Restricted non-Lark draft with omitted sources"}`); !errors.Is(err, errReplyPolicyDenied) {
-			t.Errorf("omitted sources excluded non-Lark suggestion authorization: %v", err)
-		}
-		if currentSuggestion(it) != nil {
-			t.Fatalf("restricted non-Lark suggestion was published with omitted sources: %+v", currentSuggestion(it))
-		}
-	})
-	t.Run("send", func(t *testing.T) {
-		h, c, it := replyPolicyReview8NonLarkLegacy(t)
-		authorized := legacyReplyPolicyTestConfig()
-		authorized.Sources = []string{"synthetic"}
-		h.setConfig(func(out *assistantwire.InboxConfig) { out.ReplyPolicy = authorized })
-		it.ReplyCategory, it.ReplyMode = "ordinary_coordination", "owner_draft"
-		it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
-		g := finalReviewInstallMirror(h, it, "Authorized non-Lark mirror before the source list changes")
-		entered := make(chan struct{})
-		once := newInboxReply(func() { close(entered) })
-		once.Lock()
-		unlocked := false
-		defer func() {
-			if !unlocked {
-				once.Unlock()
-			}
-		}()
-		h.Service.inbox.replies.Store(it.ID, once)
-		result := make(chan error, 1)
-		go func() {
-			_, err := h.Service.replyInboxChecked(t.Context(), it.ID, g.Text, recoveryFreshID, false, nil, nil)
-			result <- err
-		}()
-		select {
-		case <-entered:
-		case <-time.After(3 * time.Second):
-			t.Fatal("authorized non-Lark mirror did not reach the reserved-send wait")
-		}
-		// Omitting sources means every source. Change only that list after the early route admitted the mirror, so this
-		// subtest exercises the final physical authorization fence rather than another pre-reservation rejection.
-		omitted := legacyReplyPolicyTestConfig()
-		omitted.Sources = nil
-		h.setConfig(func(out *assistantwire.InboxConfig) { out.ReplyPolicy = omitted })
-		once.Unlock()
-		unlocked = true
-		select {
-		case err := <-result:
-			var rpcErr *rpc.Error
-			if !errors.As(err, &rpcErr) || rpcErr.Code != assistantwire.CodeInboxSendFailed {
-				t.Fatalf("source-list change returned %v, want known non-delivery send failure", err)
-			}
-		case <-time.After(3 * time.Second):
-			t.Fatal("reserved non-Lark send did not finish after the source-list change")
-		}
-		if len(c.calls()) != 0 {
-			t.Fatalf("omitted sources allowed a reserved non-Lark physical send after authorization changed: %+v", c.calls())
-		}
-	})
-}
-
 func TestInboxReplyPolicyWorkbenchPublishedCardSendLegacySchema(t *testing.T) {
 	checkWorkbenchPublishedCardSend(t, legacyReplyPolicySchema)
 }
@@ -698,17 +627,6 @@ func replyPolicyReview8NonLark(t *testing.T) (*inboxHub, *replyPolicyReview8Conn
 }
 
 func TestInboxReplyPolicyOmittedSourcesNonLarkCoverAllStages(t *testing.T) {
-	t.Run("queue", func(t *testing.T) {
-		h, _, it := replyPolicyReview8NonLark(t)
-		it.Agent = &InboxAgent{State: AgentQueued}
-		it.Handling = nil
-		before := len(conversationStarts(h.f))
-		h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
-		if got := len(conversationStarts(h.f)); got != before {
-			t.Errorf("omitted sources excluded a non-Lark restricted queue item: %d conversations started", got-before)
-		}
-		checkReplyPolicyReleased(t, it, h.Service.inbox.userLang())
-	})
 	t.Run("suggestion", func(t *testing.T) {
 		h, _, it := replyPolicyReview8NonLark(t)
 		if _, err := suggestTool(t, h, `{"kind":"reply","text":"Restricted non-Lark draft with omitted sources"}`); !replyPolicyDenied(err) {

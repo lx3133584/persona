@@ -3,9 +3,6 @@
 package assistant
 
 import (
-	"context"
-	"encoding/json"
-	"errors"
 	"reflect"
 	"strings"
 	"sync"
@@ -62,36 +59,14 @@ func TestInboxSuggestKindAfterFiling(t *testing.T) {
 		t.Fatal("a refused late suggestion wrote a row")
 	}
 
-	// The recap alone still saves, and the item stays filed in the store too.
-	if out, err := suggestTool(t, h, `{"recap":"after filing"}`); err != nil || out != "The recap is updated." {
+	// The recap alone is refused the same way, and the item stays filed in the store too.
+	if out, err := suggestTool(t, h, `{"recap":"after filing"}`); err == nil || !strings.Contains(err.Error(), "already filed") || out != "" {
 		t.Fatalf("recap only on a filed item: %q %v", out, err)
 	}
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
-	if it.Recap != "after filing" || len(it.Chain) != chain || it.SuggestSeq != seq || it.Agent != agent || it.Handling != handling {
-		t.Fatalf("recap only: recap %q chain %d seq %d agent %+v handling %+v", it.Recap, len(it.Chain), it.SuggestSeq, it.Agent, it.Handling)
-	}
-	if it.open() {
-		t.Fatal("the recap-only call reopened the item")
-	}
-	if h.st.done[it.ID] == nil {
-		t.Fatal("the recap saved the item open")
-	}
-}
-
-// The old inbox_draft says the same refusal (not "not started for an inbox item"), while a conversation that is no
-// item's still gets the old wording, and a failed save is still reported as a failed save rather than as filed.
-func TestInboxDraftOnAFiledItem(t *testing.T) {
-	h, _, it := handledHub(t)
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.file(it, time.Now(), "user")
-	h.Service.inbox.mu.Unlock()
-	if _, err := h.Service.runTool(context.Background(), "server", "s1", "inbox_draft", json.RawMessage(`{"text":"late"}`)); !errors.Is(err, errSuggestFiled) {
-		t.Fatalf("inbox_draft on a filed item: %v", err)
-	}
-	if _, err := h.Service.runTool(context.Background(), "server", "nobody", "inbox_draft", json.RawMessage(`{"text":"hi"}`)); err == nil ||
-		err.Error() != "this conversation was not started for an inbox item" {
-		t.Fatalf("a conversation no item's: %v", err)
+	if string(itemState(it)) != before || it.open() || it.Agent != agent || it.Handling != handling {
+		t.Fatalf("recap only: %s", itemState(it))
 	}
 }
 
@@ -102,7 +77,7 @@ func TestInboxSuggestFiledNamingTheItem(t *testing.T) {
 	h.Service.inbox.mu.Lock()
 	h.Service.inbox.file(it, time.Now(), "user")
 	h.Service.inbox.mu.Unlock()
-	if _, err := suggestTool(t, h, `{"item":"`+it.ID+`","kind":"reply","text":"late"}`); !errors.Is(err, errSuggestFiled) {
+	if _, err := suggestTool(t, h, `{"item":"`+it.ID+`","kind":"reply","text":"late"}`); err == nil || !strings.Contains(err.Error(), "already filed") {
 		t.Fatalf("own item named: %v", err)
 	}
 	h2, _, it2 := handoffHub(t)

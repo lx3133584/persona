@@ -212,8 +212,6 @@ func unsupportedResetLauncher(p ModelPurpose) assistantwire.ModelResetReason {
 	switch p.ID {
 	case kb.PurposeMeetingRoom:
 		return assistantwire.ModelResetReasonMeetingGuestIsolationRequired
-	case PurposeAgent:
-		return assistantwire.ModelResetReasonInboxLauncherUnsupported
 	case PurposeLarkAgent:
 		return assistantwire.ModelResetReasonLarkLauncherUnsupported
 	}

@@ -1,24 +1,18 @@
 package assistant
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"net/http"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
-	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
-	"github.com/nwverse/persona/server/internal/assistant/models"
-	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
-	"github.com/nwverse/persona/server/internal/assistant/ownerstyle"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connectorwire"
@@ -44,52 +38,19 @@ type handoffReq struct {
 	Kind         string        `json:"kind"`
 	Title        string        `json:"title"`
 	ReusePending bool          `json:"reuse_pending,omitempty"`
-	reused       *bool
-	durable      bool
-	markDone     bool
-	targetSess   *proto.Session
-	version      string
+	// Preset names the one-tap ask the text is. "handle" is Hand to Main Chat, which goes there once for each version of
+	// the item (ownerTake).
+	Preset     assistantwire.InboxHandoffPresetID `json:"preset,omitempty"`
+	reused     *bool                              // nothing new was sent: the conversation has it already
+	durable    bool
+	markDone   bool
+	mention    bool // a bot mention forwarded by itself, not by the owner: no direction ever gets one (mayRoute)
+	targetSess *proto.Session
+	version    string
 }
 
 func (s *Service) inboxHandoffRoutes() {
 	s.handle(assistantwire.RouteQueueInboxHandoff, s.queueInboxHandoff)
-	s.handle("POST /api/v1/inbox/{id}/draft-agent", func(w http.ResponseWriter, r *http.Request) {
-		if !fullRole(r) && r.Header.Get(RoleHeader) != roleExtension {
-			apierr.Write(w, http.StatusForbidden, errAnswerOnly)
-			return
-		}
-		if !inboxItemUp(s, w, r) {
-			return
-		}
-		in, err := inboxcontext.DecodeDraftAgentRequest(http.MaxBytesReader(w, r.Body, 1<<20))
-		if err != nil {
-			apierr.Write(w, http.StatusBadRequest, err)
-			return
-		}
-		ctx, cancel := context.WithTimeout(r.Context(), inboxAgentStartWait)
-		defer cancel()
-		it, to, err := draftReplyWithAgent(s, ctx, r.PathValue("id"), in)
-		var refused *models.PickError
-		if errors.As(err, &refused) {
-			apierr.Write(w, refused.Status, refused.Err)
-			return
-		}
-		status, code, retryable, ok := inboxcontext.DraftAgentHTTPStatus(err, errors.Is(err, errNoInboxItem), errors.Is(err, errInboxItemDone), errors.Is(err, errReplyPolicyBlocked), errors.Is(err, errReplyPolicyDenied), errors.Is(err, errCannotReply))
-		switch {
-		case !ok:
-			apierr.Call(w, err)
-		case err == nil:
-			apierr.WriteJSON(w, map[string]any{"item": it, "session": to})
-		case code != "":
-			msg := err.Error()
-			if code == "inbox_item_done" {
-				msg = i18n.T(i18n.OfWriter(w), "assistant-inbox.item_done")
-			}
-			apierr.WriteBody(w, status, map[string]any{"code": code, "error": msg, "retryable": retryable, "delivered": "none"})
-		default:
-			apierr.Write(w, status, err)
-		}
-	})
 	s.handle("POST /api/v1/inbox/{id}/handoff", func(w http.ResponseWriter, r *http.Request) {
 		var in handoffReq
 		if !inboxItemUp(s, w, r) || !inboxcontext.DecodeHandoffBody(w, r, &in) {
@@ -204,20 +165,45 @@ func (s *Service) handOff(ctx context.Context, id string, in handoffReq) (InboxI
 		return out, to, nil
 	}
 	title := clip(oneLine(it.Title), 80)
-	source := suggestionReplyTarget(it) // captured before I/O: a newer incoming message was not part of this request
+	source, version := suggestionReplyTarget(it), inboxVersion(it) // captured before I/O: a newer incoming message was not part of this request
 	b.mu.Unlock()
-	to, err := s.sendHandoff(ctx, prompts.RenderInboxHandoff(prompts.InboxHandoff{Language: answerLanguage(s.hello(ctx).Locale), ID: id, Title: title, Text: text}), op, in.Images...)
-	if err != nil {
+	var to SessionRef
+	request := inboxHandover{item: id, version: version, op: op, main: true, preset: in.Preset, text: text, mention: in.mention}
+	if err := s.handingOver(ctx, request, func(ctx context.Context, take assistantwire.InboxOwnerTake) (_ SessionRef, err error) {
+		if in.reused != nil && take.As != op {
+			*in.reused = true
+		}
+		op = take.As
+		if take.Arrived { // an earlier tap did, however long ago
+			to = SessionRef{MachineID: take.Machine, SessionID: take.To}
+			return to, nil
+		}
+		b.mu.Lock()
+		h := handoffOp(it, op)
+		if h != nil { // an earlier tap, which went out
+			to = SessionRef{MachineID: h.MachineID, SessionID: h.SessionID}
+		}
+		b.mu.Unlock()
+		if h != nil {
+			return to, nil
+		}
+		to, err = s.sendHandoff(ctx, prompts.RenderInboxHandoff(prompts.InboxHandoff{Language: answerLanguage(s.hello(ctx).Locale), ID: id, Title: title, Text: text}), op, in.Images...)
+		return to, err
+	}); err != nil {
 		return InboxItem{}, SessionRef{}, err
 	}
 	b.mu.Lock()
-	b.noteHandoff(it, to, op, time.Now())
+	b.catchUp(it)
+	if handoffOp(it, op) == nil {
+		b.noteHandoff(it, to, op, time.Now())
+	}
 	if in.ReusePending {
 		if h := handoffOp(it, op); h != nil {
 			g := currentSuggestion(it)
 			h.PendingSuggestion, h.SourceOf = g == nil || g.SourceOf != source, source
 		}
 	}
+	b.catchUp(it) // another manager's row, should memory follow one before the save, does not take it away
 	out := it.listed()
 	b.mu.Unlock()
 	// No rollback: the message is in the conversation. The record stays in memory and the item's next save writes it.
@@ -255,6 +241,11 @@ func (s *Service) recordHandoff(ctx context.Context, id string, in handoffReq) (
 	linkEligible := !it.VisibilityExcluded && !it.externallyRouted() && inboxTaskLinkEligible(it)
 	src, itemTitle, rawURL, prov := inboxItemLinkMeta(it)
 	b.mu.Unlock()
+	if !in.durable { // the client told the conversation itself, so the message can only be taken now
+		if err := s.handingOver(ctx, inboxHandover{item: id, op: op, to: to}, func(context.Context, assistantwire.InboxOwnerTake) (SessionRef, error) { return to, nil }); err != nil {
+			s.logf("inbox: %s was handed to %s, which is not on record as having it: %v", id, short(to.SessionID), err)
+		}
+	}
 
 	now := time.Now().UTC()
 	var linkedTodoID, linkedTitle string
@@ -272,6 +263,7 @@ func (s *Service) recordHandoff(ctx context.Context, id string, in handoffReq) (
 		b.mu.Unlock()
 		return InboxItem{}, SessionRef{}, errNoInboxItem
 	}
+	b.catchUp(it)
 	it.Handoffs = inboxreconcile.AppendHandoff(it.Handoffs, InboxHandoff{MachineID: to.MachineID, SessionID: to.SessionID, At: now, Op: op}, handoffsMax)
 	isAgent, text := taskapp.HandoffRecordChainCopy(b.userLang(), in.Kind, in.Title)
 	chainKind := ChainHandling
@@ -287,6 +279,7 @@ func (s *Service) recordHandoff(ctx context.Context, id string, in handoffReq) (
 	if linkedTodoID != "" && !it.VisibilityExcluded && !it.externallyRouted() && inboxTaskLinkEligible(it) {
 		b.applyHandoffTaskFollowLocked(it, linkedTodoID, linkedTitle, now, in.markDone)
 	}
+	b.catchUp(it)
 	out := it.listed()
 	b.mu.Unlock()
 	// The client already sent the hand-off. The record stays in memory and the item's next save writes it.
@@ -461,7 +454,7 @@ func (s *Service) forwardLarkMentions(ctx context.Context, only ...string) {
 				}
 			}
 		}
-		if _, _, err := s.handOff(ctx, p.id, handoffReq{Text: p.text, ClientID: p.op}); err != nil {
+		if _, _, err := s.handOff(ctx, p.id, handoffReq{Text: p.text, ClientID: p.op, mention: true}); err != nil {
 			s.logf("inbox: bot mention %s handoff failed; retained for the next round: %v", p.id, err)
 		}
 	}
@@ -554,24 +547,19 @@ func handoffToCaller(it *InboxItem, machine, sid string) *InboxHandoff {
 
 func listedHandoffs(hs []InboxHandoff) []InboxHandoff { return inboxreconcile.ListedHandoffs(hs) }
 
-// handedItem is the item inbox_suggest's item names for conversation (machine, sid), under b.mu:
-// the item of its own processing conversation, as without item (from nil), or one handed to
-// (machine, sid) (from: that conversation). A refusal is said so the model answers in the chat instead.
+// handedItem is the item inbox_suggest's item names for conversation (machine, sid), under b.mu: one handed to it (from:
+// that conversation). A refusal is said so the model answers in the chat instead; a conversation the retired AI twin left
+// gets one too.
 func (b *inboxBook) handedItem(id, machine, sid string) (*InboxItem, *SessionRef, error) {
+	if id == "" {
+		return nil, nil, errNotProcessing
+	}
 	it := b.items[id]
 	var h *InboxHandoff
 	if it != nil {
 		h = handoffToCaller(it, machine, sid)
 	}
-	isOwnAgent := it != nil && sid != "" && it.Agent != nil && it.Agent.SessionID == sid &&
-		(machine == "" || it.Agent.MachineID == "" || it.Agent.MachineID == machine)
-	if it != nil && it.layer1HardRouted() && !it.externalChecking && h != nil {
-		// When an active Layer-1 hard rule targets the same (machine, session) as a
-		// retired classic processing agent, resolve the call through the Layer-1 handoff
-		// so event_id checks apply and classic-turn blocking does not reject valid write-back.
-		isOwnAgent = false
-	}
-	ref, errMsg := inboxreconcile.ResolveHandedItem(id, it != nil, it != nil && (it.open() || it.silentlyRouted()), isOwnAgent, h)
+	ref, errMsg := inboxreconcile.ResolveHandedItem(id, it != nil, it != nil && (it.open() || it.silentlyRouted()), h)
 	if errMsg != "" {
 		return nil, nil, errSuggestion{errMsg}
 	}
@@ -592,7 +580,7 @@ func renderHandoffNote(n inboxNote, owner, id, title string) string {
 }
 
 func renderHandoffNoteIn(n inboxNote, owner, id, title, language string) string {
-	return inboxcontext.RenderHandoffNote(n.Name, owner, id, title, language, n.Text, n.Context, n.Machine, n.Session, n.Edited, n.Continued)
+	return inboxcontext.RenderHandoffNote(n.Name, owner, id, title, language, n.Text, n.Machine, n.Session, n.Edited, n.Continued)
 }
 
 // tellHandoff tells the conversation a suggestion came from what the user did with it, in the background (a request
@@ -685,7 +673,6 @@ func (s *Service) actOnHandedSuggestion(ctx context.Context, it *InboxItem, g *I
 		it.ReplyInstruction = nil
 	}
 	var note *inboxNote
-	closed := false
 	switch {
 	case in.Action == suggestReject:
 		it.ReplyInstruction = nil
@@ -701,7 +688,6 @@ func (s *Service) actOnHandedSuggestion(ctx context.Context, it *InboxItem, g *I
 		words := strings.TrimSpace(*in.Text)
 		b.chainAdd(it, instructedEntry(l, words, now))
 		instruction := it.Chain[len(it.Chain)-1]
-		instruction.saidOn("", it.ReplyInstruction)
 		it.ReplyInstruction = &instruction
 		note = &inboxNote{Name: prompts.NoteInstructed, Text: words}
 	case g.Handback:
@@ -710,7 +696,7 @@ func (s *Service) actOnHandedSuggestion(ctx context.Context, it *InboxItem, g *I
 	case g.Kind == SuggestConclusion:
 		b.chainAdd(it, confirmedEntry(l, text, false, now))
 		b.file(it, now, "user")
-		closed = b.closeHandling(it, "user", now) // a processing conversation still on it stops
+		b.closeHandling(it, now)
 	default:
 		b.chainAdd(it, confirmedEntry(l, text, edited, now))
 	}
@@ -721,9 +707,6 @@ func (s *Service) actOnHandedSuggestion(ctx context.Context, it *InboxItem, g *I
 	if !execute {
 		if s.saveWrites(ctx, []*inboxWrite{w}, "the handed suggestion action"); w.undone {
 			return InboxItem{}, errInboxNotPersisted
-		}
-		if closed {
-			s.tellSoon(ctx, it)
 		}
 		if note != nil {
 			s.tellHandoff(ctx, it.ID, title, to, *note)
@@ -781,7 +764,7 @@ func (s *Service) confirmHandedReply(ctx context.Context, it *InboxItem, g *Inbo
 func (s *Service) confirmHandedAgent(ctx context.Context, it *InboxItem, g *InboxSuggestion, text string, edited bool,
 	startNewOverride, readonlyOverride *bool, to SessionRef, title string) (InboxItem, error) {
 	hs := &handoffStart{item: it.ID}
-	continued, machine, session, turnFloor, _, _, err := executeInboxAgentConfirm(ctx, s, it, g, text, to.SessionID, startNewOverride, readonlyOverride, false, s.inboxConfigFresh, hs)
+	continued, machine, session, turnFloor, err := executeInboxAgentConfirm(ctx, s, it, g, text, to.SessionID, startNewOverride, readonlyOverride, s.inboxConfigFresh, hs)
 	b := &s.inbox
 	b.mu.Lock()
 	l, now := b.userLang(), time.Now().UTC()
@@ -805,174 +788,4 @@ func (s *Service) confirmHandedAgent(ctx context.Context, it *InboxItem, g *Inbo
 			Machine: machine, Session: session, Continued: continued})
 	}
 	return out, err
-}
-
-func (b *inboxBook) agentSourceRefLocked(it *InboxItem, larkDefault int) inboxcontext.AgentSourceRef {
-	switch {
-	case it.Lark != nil:
-		return inboxcontext.NewLarkAgentSourceRef(it.Lark.FeedID, larkItemAccount(it), larkDefault)
-	case it.Doc != nil:
-		return inboxcontext.NewDocAgentSourceRef(it.Doc.URL, len(it.Doc.Rows) > 0)
-	case it.Moment != nil:
-		return inboxcontext.NewMomentAgentSourceRef(it.Moment.PostID)
-	case it.Connector != nil:
-		var name, via, viaSource string
-		b.srcMu.RLock()
-		if v, ok := b.vias[it.Source]; ok {
-			name, via, viaSource = b.names[it.Source], v.connector, v.source
-		}
-		b.srcMu.RUnlock()
-		return inboxcontext.NewConnectorAgentSourceRef(it.Source, it.Connector.URL, it.Connector.ReplyTo, name, via, viaSource)
-	case it.Mail != nil && len(it.Mail.UIDs) > 0:
-		return inboxcontext.NewMailAgentSourceRef(it.Mail.AccountID, it.Mail.Mailbox, it.Mail.UIDs[len(it.Mail.UIDs)-1])
-	}
-	return inboxcontext.AgentSourceRef{}
-}
-
-func draftAgentLiveErrLocked(s *Service, b *inboxBook, id string, vis *assistantwire.InboxVisibilityConfig, checkVis bool) (*InboxItem, error) {
-	live := b.items[id]
-	switch {
-	case live == nil:
-		return nil, errNoInboxItem
-	case !live.open():
-		return nil, errInboxItemDone
-	case live.VisibilityExcluded || (checkVis && (inboxVisibilityWithMembersExcludedLocked(b, live, vis) || !s.inboxVisibilityProviderAllowed(vis, live.Source))):
-		return nil, errCannotReply
-	}
-	return live, nil
-}
-
-func draftReplyWithAgent(s *Service, ctx context.Context, id string, in inboxcontext.DraftAgentRequest) (InboxItem, SessionRef, error) {
-	b := &s.inbox
-	if !b.draftAgentStarting.TryBegin(id) {
-		return InboxItem{}, SessionRef{}, inboxcontext.ErrDraftAgentInProgress
-	}
-	defer b.draftAgentStarting.End(id)
-	hello := s.hello(ctx)
-	language := answerLanguage(hello.Locale)
-	initialCfg, policy, err := inboxDraftPolicyInit(s, ctx, id)
-	if err != nil {
-		return InboxItem{}, SessionRef{}, err
-	}
-	b.mu.Lock()
-	it, gateErr := draftAgentLiveErrLocked(s, b, id, nil, false)
-	if gateErr == nil && legacyReplyPolicyConfig(initialCfg.ReplyPolicy) && replyPolicyItemApplies(initialCfg.ReplyPolicy, it) {
-		gateErr = replyPolicySuggestionGate(it, SuggestReply, initialCfg.ReplyPolicy)
-	}
-	if gateErr != nil {
-		b.mu.Unlock()
-		return InboxItem{}, SessionRef{}, gateErr
-	}
-	item, source, title := b.promptItemIn(it, language), suggestionReplyTarget(it), clip(oneLine(it.Title), 80)
-	ref, styleTarget := b.agentSourceRefLocked(it, max(b.larkAccount, 1)), b.ownerStyleTargetLocked(it)
-	styleTarget.TargetLang = outboundvoice.InferTargetLang(it.Context, it.Summary, it.Title, in.Instruction())
-	draftSnap, policyApplied := b.richContextSnapshotLocked(it, styleTarget.KbChat), policy.appliesToItem(it)
-	var policyItem replyPolicyItemData
-	var existingSnap *InboxReplyPolicySnapshot
-	if policyApplied {
-		policyItem, existingSnap = snapshotItemForReplyPolicyLocked(it), cloneReplyPolicySnapshot(it.ReplyPolicy)
-	}
-	b.mu.Unlock()
-	if allowed, vErr := s.inboxVisibilityModelAllowed(ctx, it); vErr != nil {
-		return InboxItem{}, SessionRef{}, errReplyPolicyDenied
-	} else if !allowed {
-		return InboxItem{}, SessionRef{}, errCannotReply
-	}
-	if policyApplied {
-		if _, err := s.gateReplyPolicySuggestion(ctx, policy, policyItem, existingSnap, in.Instruction()); err != nil {
-			return InboxItem{}, SessionRef{}, errReplyPolicyBlocked
-		}
-	}
-	freshCfg, err := s.inboxConfigFresh(ctx)
-	if err != nil {
-		return InboxItem{}, SessionRef{}, errReplyPolicyDenied
-	}
-	freshPolicy := compileReplyPolicy(freshCfg.ReplyPolicy)
-	b.mu.Lock()
-	live, liveErr := draftAgentLiveErrLocked(s, b, id, freshCfg.Visibility, true)
-	policyChanged := live != nil && freshPolicy.enabled && freshPolicy.appliesToItem(live) && (!policyApplied || !reflect.DeepEqual(initialCfg.ReplyPolicy, freshCfg.ReplyPolicy))
-	b.mu.Unlock()
-	if liveErr != nil {
-		if errors.Is(liveErr, errCannotReply) {
-			s.quarantineInboxVisibility(ctx, freshCfg.Visibility)
-		}
-		return InboxItem{}, SessionRef{}, liveErr
-	}
-	if policyChanged {
-		return InboxItem{}, SessionRef{}, errReplyPolicyBlocked
-	}
-	machine, err := inboxcontext.ResolveDraftAgentMachine(in.MachineID(), s.settings(ctx).MachineID, freshCfg.Agent.Machine, func(mid string) (bool, bool) {
-		d, ok := s.device(ctx, mid)
-		return ok, d.Online
-	})
-	if err != nil {
-		return InboxItem{}, SessionRef{}, err
-	}
-	inboxCtx := context.WithValue(ctx, models.InboxAssistantFitKey{}, true)
-	sel, err := inboxcontext.ResolveDraftAgentSelection(machine, in, models.ValidPickEffort,
-		func(tier, launcher, model string) (inboxcontext.DraftAgentTierPick, error) {
-			p, pErr := s.models().PickTierCandidate(ctx, tier, models.TierFacts{Machine: machine, Launcher: launcher, Model: model})
-			if pErr != nil {
-				return inboxcontext.DraftAgentTierPick{}, pErr
-			}
-			return inboxcontext.NewDraftAgentTierPick(p.Name, p.Tier.Launcher, p.Tier.Model, p.Tier.Effort, p.ResolvedModel, p.Bypass), nil
-		},
-		func(launcher string) error {
-			return s.models().ModelPickRefusal(inboxCtx, machine, launcher, s.lang(ctx), false)
-		})
-	if err != nil {
-		return InboxItem{}, SessionRef{}, err
-	}
-	var extContext []prompts.ExtensionContext
-	var bg *prompts.InboxDraftContext
-	var style ownerstyle.Guidance
-	var knowledgeDir string
-	if freshCfg.Agent.ReadProfile == "" {
-		extContext, _, style, _, bg = inboxDraftContextBundle(s, ctx, hello.Owner, language, in.Instruction(), styleTarget, draftSnap, freshCfg.Visibility)
-		extContext = append(extContext, s.inboxMemoryContext(ctx, prompts.RenderInboxDraftInput(prompts.InboxDraftInput{Language: language, Item: item, Instruction: in.Instruction()}))...)
-		knowledgeDir = s.knowledge.Dir()
-	}
-	prompt := inboxcontext.RenderDraftAgentPrompt(language, inboxPromptOwner(hello), id, title, item, ref, bg, s.notes(ctx), extContext, in.Instruction(), knowledgeDir, styleTarget.KbChat, style.Samples, style.Profile, style.Card, ownerstyle.NewTag, ownerstyle.NewProfileTag)
-	sess, err := s.Start(inboxCtx, StartParams{
-		Text: prompt, Purpose: models.PurposeAgent, Launcher: sel.Launcher(), Model: sel.Model(), Effort: sel.Effort(),
-		RequireLauncher: sel.Launcher() != "", MachineID: sel.Machine(), Untitled: true, Origin: OriginInbox, OriginRef: id,
-	})
-	if err != nil {
-		return InboxItem{}, SessionRef{}, err
-	}
-	s.titleFixed(sess.MachineID, sess.SessionID, time.Now(), titleInbox, title)
-	if style.Tone != (proto.ToneCardRef{}) {
-		s.tonecards().Spoke(sess.SessionID, style.Tone)
-	}
-	postCfg, postErr := s.inboxConfigFresh(ctx)
-	now := time.Now().UTC()
-	b.mu.Lock()
-	live, liveErr = draftAgentLiveErrLocked(s, b, id, postCfg.Visibility, postErr == nil)
-	if liveErr != nil {
-		b.draftAgentStarting.End(id)
-		b.mu.Unlock()
-		go executeInboxHardBrakes(context.WithoutCancel(ctx), s, []inboxautoagent.HardBrakeTarget{
-			inboxautoagent.NewHardBrakeTarget(id, "self_replied", sess.MachineID, sess.SessionID, "", ""),
-		})
-		if errors.Is(liveErr, errCannotReply) && postErr == nil {
-			s.quarantineInboxVisibility(ctx, postCfg.Visibility)
-		}
-		return InboxItem{}, SessionRef{}, liveErr
-	}
-	live.Handoffs = inboxreconcile.AppendHandoff(live.Handoffs, InboxHandoff{
-		MachineID: sess.MachineID, SessionID: sess.SessionID, At: now, PendingSuggestion: true, SourceOf: source,
-	}, handoffsMax)
-	b.chainAdd(live, InboxChainEntry{
-		Kind: ChainHandling, At: now, Detail: clip(in.Instruction(), 200), Via: ViaUser,
-		Text: inboxcontext.DraftAgentChainText(b.userLang(), sel.Tier(), cmp.Or(sess.Launcher, sel.Launcher()), cmp.Or(sess.Model, sel.Model())),
-		Link: &InboxChainLink{Type: LinkSession, MachineID: sess.MachineID, SessionID: sess.SessionID},
-	})
-	b.draftAgentStarting.End(id)
-	out := live.listed()
-	b.mu.Unlock()
-	if failed := s.saveInbox(ctx, []*InboxItem{live}); failed[id] {
-		s.logf("inbox: %s draft agent %s started but could not be saved; the live state stays until the next save", id, short(sess.SessionID))
-	}
-	s.publish(ctx)
-	return out, SessionRef{MachineID: sess.MachineID, SessionID: sess.SessionID}, nil
 }

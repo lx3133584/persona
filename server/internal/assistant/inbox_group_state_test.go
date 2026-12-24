@@ -7,13 +7,11 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
-	"github.com/nwverse/persona/server/internal/prompts"
 )
 
 const (
@@ -145,148 +143,6 @@ func requireInboxGroupStateIgnored(t *testing.T, rest []connector.InboxThing, ch
 	}
 }
 
-func requireInboxGroupStatePending(t *testing.T, it *InboxItem, name, text string) {
-	t.Helper()
-	if it.Agent == nil || len(it.Agent.Pending) != 1 {
-		t.Fatalf("pending notes = %+v, want one %s", it.Agent, name)
-	}
-	note := it.Agent.Pending[0]
-	if note.Name != name || note.Text != text || !it.Agent.Wake {
-		t.Fatalf("pending note = %+v, wake = %v; want %s with text %q and wake", note, it.Agent.Wake, name, text)
-	}
-}
-
-// A reply with a processing conversation stays open, records its source position, and wakes that conversation once.
-// Read is also true here to pin replied's precedence over read-only handling.
-func TestInboxGroupStateHandledRepliedNotifiesOnce(t *testing.T) {
-	h := inboxGroupStateTestHub(t, true)
-	h.f.hello.Owner = "示例用户"
-	setSettings(t, h.Service, func(v *Settings) { v.Timezone = "Asia/Shanghai" })
-	it := inboxGroupStateTestItem(h, "event-replied", true)
-	before := inboxGroupStateContentOf(it)
-	report := inboxGroupStateReport(it, true, connector.DoneReplied)
-
-	rest, changed := h.Service.applyGroupStates(context.Background(), inboxGroupStateTestSource(), []connector.InboxThing{report})
-	requireInboxGroupStateChange(t, rest, changed, it)
-	if !it.open() || it.DoneAt != nil || it.DoneBy != "" {
-		t.Fatalf("a handled reply archived the item: %+v", it)
-	}
-	entries := inboxGroupStateSelfReplies(it)
-	if len(entries) != 1 {
-		t.Fatalf("self_replied entries = %+v, want one", entries)
-	}
-	entry := entries[0]
-	if entry.Via != it.Source || entry.Link == nil || entry.Link.Type != LinkSource || entry.Link.Position != inboxGroupStateLast {
-		t.Fatalf("self_replied = %+v, want via %s and a source link at %s", entry, it.Source, inboxGroupStateLast)
-	}
-	if it.Handling == nil || it.Handling.State != HandlingLooking {
-		t.Fatalf("handling = %+v, want looking", it.Handling)
-	}
-	localTime := "2026-11-13 14:30"
-	requireInboxGroupStatePending(t, it, prompts.NoteSelfReplied, localTime)
-
-	// A repeated report neither appends another position marker nor queues another note.
-	rest, changed = h.Service.applyGroupStates(context.Background(), inboxGroupStateTestSource(), []connector.InboxThing{report})
-	requireInboxGroupStateIgnored(t, rest, changed)
-	if len(inboxGroupStateSelfReplies(it)) != 1 {
-		t.Fatalf("repeated report duplicated the chain: %+v", it.Chain)
-	}
-	requireInboxGroupStatePending(t, it, prompts.NoteSelfReplied, localTime)
-
-	h.Service.deliverPending(context.Background())
-	notes := notesOf(h.f, "session-1")
-	if len(notes) != 1 {
-		t.Fatalf("delivered notes = %q, want one", notes)
-	}
-	want := prompts.RenderInboxHandlingNote(prompts.NoteSelfReplied,
-		prompts.InboxHandlingNote{Owner: "示例用户", Text: localTime})
-	if inboxTestNotificationText(notes[0]) != want || !strings.Contains(notes[0], localTime) {
-		t.Fatalf("delivered note = %q, want %q with the source time in the user's zone", notes[0], want)
-	}
-
-	// Delivery does not make a repeated source report new again.
-	rest, changed = h.Service.applyGroupStates(context.Background(), inboxGroupStateTestSource(), []connector.InboxThing{report})
-	requireInboxGroupStateIgnored(t, rest, changed)
-	h.Service.deliverPending(context.Background())
-	if again := notesOf(h.f, "session-1"); len(again) != 1 {
-		t.Fatalf("repeated report delivered another note: %q", again)
-	}
-	assertInboxGroupStateContent(t, before, it)
-}
-
-// The reply's position outlives the chain's cap (#8424): once chainMax later steps at the same Last push its
-// self_replied entry out of the chain, the same report repeated is still not another reply. It adds no entry, note or
-// wake, and leaves the follow-up, the suggestion and the draft the conversation has since as they are.
-func TestInboxGroupStateRepliedOnceAfterChainEviction(t *testing.T) {
-	ctx := context.Background()
-	h := inboxGroupStateTestHub(t, true)
-	setSettings(t, h.Service, func(v *Settings) { v.Timezone = "UTC" })
-	it := inboxGroupStateTestItem(h, "event-replied-evicted", true)
-	report := inboxGroupStateReport(it, false, connector.DoneReplied)
-
-	rest, changed := h.Service.applyGroupStates(ctx, inboxGroupStateTestSource(), []connector.InboxThing{report})
-	requireInboxGroupStateChange(t, rest, changed, it)
-	requireInboxGroupStatePending(t, it, prompts.NoteSelfReplied, "2026-11-13 06:30")
-	h.Service.deliverPending(ctx)
-	if _, _, err := h.Service.suggest(ctx, "session-1", suggestIn{Recap: "Synthetic recap after the source reply", ProcessingTurn: inboxTestProcessingTurn(h, "session-1")}); err != nil {
-		t.Fatal(err)
-	}
-	if notes := notesOf(h.f, "session-1"); len(notes) != 1 {
-		t.Fatalf("delivered notes = %q, want one", notes)
-	}
-
-	// The conversation goes on at the same position: a check made and due, a suggestion with its old-App draft, and
-	// chainMax steps of its own, which push the reply's entry out of the chain.
-	h.Service.inbox.mu.Lock()
-	checkAt := time.Now().UTC().Add(3 * time.Hour).Truncate(time.Second)
-	it.Follow = &InboxFollow{Who: "Example teammate", Next: "Wait for the synthetic answer", CheckAt: &checkAt, Checks: 2, Due: true}
-	it.SuggestSeq++
-	it.Suggestion = &InboxSuggestion{Version: it.SuggestSeq, Kind: SuggestReply, Text: "Later synthetic reply", At: time.Now().UTC()}
-	it.Agent.State, it.Agent.Draft = AgentDrafted, "Later synthetic reply"
-	for i := range chainMax {
-		h.Service.inbox.chainAdd(it, InboxChainEntry{Kind: ChainReported, Via: ViaAssistant, Text: "Synthetic step " + strconv.Itoa(i)})
-	}
-	evicted, last := len(inboxGroupStateSelfReplies(it)) == 0, it.Last
-	pending, wake, deferred := len(it.Agent.Pending), it.Agent.Wake, it.Agent.DeferredAt
-	handling := it.Handling.State
-	before := string(rawJSON(it))
-	h.Service.inbox.mu.Unlock()
-	if !evicted || last != inboxGroupStateLast {
-		t.Fatalf("setup: the reply's entry is still in the chain, or Last moved to %q: %+v", last, it.Chain)
-	}
-
-	rest, changed = h.Service.applyGroupStates(ctx, inboxGroupStateTestSource(), []connector.InboxThing{report})
-	h.Service.inbox.mu.Lock()
-	after := string(rawJSON(it))
-	replies := len(inboxGroupStateSelfReplies(it))
-	pendingAfter, wakeAfter, deferredAfter := len(it.Agent.Pending), it.Agent.Wake, it.Agent.DeferredAt
-	handlingAfter := it.Handling.State
-	follow := *it.Follow
-	suggestion, draft, agentState := currentSuggestion(it), it.Agent.Draft, it.Agent.State
-	h.Service.inbox.mu.Unlock()
-	if replies != 0 {
-		t.Errorf("the repeated report recorded another self_replied step: %d", replies)
-	}
-	if pendingAfter != pending || wakeAfter != wake || (deferredAfter == nil) != (deferred == nil) || handlingAfter != handling {
-		t.Errorf("the repeated report woke the conversation: pending %d -> %d, wake %v -> %v, deferred %v -> %v, handling %q -> %q",
-			pending, pendingAfter, wake, wakeAfter, deferred, deferredAfter, handling, handlingAfter)
-	}
-	if follow.CheckAt == nil || !follow.CheckAt.Equal(checkAt) || follow.Checks != 2 || !follow.Due {
-		t.Errorf("the repeated report reset the follow-up: %+v, want check_at %v, two checks and due", follow, checkAt)
-	}
-	if suggestion == nil || suggestion.Text != "Later synthetic reply" || draft != "Later synthetic reply" || agentState != AgentDrafted {
-		t.Errorf("the repeated report cleared the suggestion or draft: suggestion=%+v draft=%q state=%q", suggestion, draft, agentState)
-	}
-	if after != before {
-		t.Errorf("the repeated report changed the item:\nbefore: %s\nafter:  %s", before, after)
-	}
-	requireInboxGroupStateIgnored(t, rest, changed)
-	h.Service.deliverPending(ctx)
-	if notes := notesOf(h.f, "session-1"); len(notes) != 1 {
-		t.Fatalf("delivered notes = %q, want still one", notes)
-	}
-}
-
 // A "replied" report that is Persona's own confirmed reply is not the owner answering elsewhere: the source cannot tell
 // them apart, so the manager must (the ownSend guard). With or without the read marker the event keeps waiting on the
 // other side, unchanged, with no self_replied step and no note to the conversation.
@@ -306,56 +162,12 @@ func TestInboxGroupStateOwnConfirmedReplyKeepsWaiting(t *testing.T) {
 			if got := string(rawJSON(it)); got != before {
 				t.Fatalf("Persona's own confirmed reply changed the item:\nbefore: %s\nafter:  %s", before, got)
 			}
-			if !it.open() || it.Handling.State != HandlingWaiting || it.Agent.Wake || len(it.Agent.Pending) != 0 ||
+			if !it.open() || it.Handling.State != HandlingWaiting ||
 				len(inboxGroupStateSelfReplies(it)) != 0 {
 				t.Fatalf("Persona's own confirmed reply did not keep waiting: item=%+v agent=%+v", it, it.Agent)
 			}
 		})
 	}
-}
-
-// A read with a processing conversation sets Read and asks it to look, without adding a chain entry.
-func TestInboxGroupStateHandledReadNotifiesOnce(t *testing.T) {
-	h := inboxGroupStateTestHub(t, true)
-	h.f.hello.Owner = "示例用户"
-	it := inboxGroupStateTestItem(h, "event-read", true)
-	before := inboxGroupStateContentOf(it)
-	beforeChain := len(it.Chain)
-	report := inboxGroupStateReport(it, true, "")
-
-	rest, changed := h.Service.applyGroupStates(context.Background(), inboxGroupStateTestSource(), []connector.InboxThing{report})
-	requireInboxGroupStateChange(t, rest, changed, it)
-	if !it.Read || !it.open() || it.DoneAt != nil || it.DoneBy != "" {
-		t.Fatalf("read result = %+v, want read and open", it)
-	}
-	if len(it.Chain) != beforeChain {
-		t.Fatalf("read added a chain entry: %+v", it.Chain)
-	}
-	if it.Handling == nil || it.Handling.State != HandlingLooking {
-		t.Fatalf("handling = %+v, want looking", it.Handling)
-	}
-	requireInboxGroupStatePending(t, it, prompts.NoteSelfRead, "")
-
-	rest, changed = h.Service.applyGroupStates(context.Background(), inboxGroupStateTestSource(), []connector.InboxThing{report})
-	requireInboxGroupStateIgnored(t, rest, changed)
-	if len(it.Chain) != beforeChain {
-		t.Fatalf("repeated read added a chain entry: %+v", it.Chain)
-	}
-	requireInboxGroupStatePending(t, it, prompts.NoteSelfRead, "")
-
-	h.Service.deliverPending(context.Background())
-	notes := notesOf(h.f, "session-1")
-	want := prompts.RenderInboxHandlingNote(prompts.NoteSelfRead, prompts.InboxHandlingNote{Owner: "示例用户"})
-	if len(notes) != 1 || inboxTestNotificationText(notes[0]) != want {
-		t.Fatalf("delivered notes = %q, want %q", notes, want)
-	}
-	rest, changed = h.Service.applyGroupStates(context.Background(), inboxGroupStateTestSource(), []connector.InboxThing{report})
-	requireInboxGroupStateIgnored(t, rest, changed)
-	h.Service.deliverPending(context.Background())
-	if again := notesOf(h.f, "session-1"); len(again) != 1 {
-		t.Fatalf("repeated read delivered another note: %q", again)
-	}
-	assertInboxGroupStateContent(t, before, it)
 }
 
 // New messages clear Read and advance Last. The old read marker must not mark the new version read or wake its chat.
@@ -383,7 +195,7 @@ func TestInboxGroupStateRejectsStaleLast(t *testing.T) {
 			if it.Read || len(it.Chain) != beforeChain || len(inboxGroupStateSelfReplies(it)) != 0 {
 				t.Fatalf("stale state changed the item: %+v", it)
 			}
-			if it.Agent.Wake || len(it.Agent.Pending) != 0 || it.Handling.State != HandlingDone {
+			if it.Handling.State != HandlingDone {
 				t.Fatalf("stale state woke or moved the conversation: agent=%+v handling=%+v", it.Agent, it.Handling)
 			}
 			assertInboxGroupStateContent(t, before, it)
@@ -417,7 +229,7 @@ func TestInboxGroupStateWithoutConversationReplied(t *testing.T) {
 				entries[0].Link.Type != LinkSource || entries[0].Link.Position != inboxGroupStateLast {
 				t.Fatalf("self_replied entries = %+v", entries)
 			}
-			if it.Agent != nil && (it.Agent.Wake || len(it.Agent.Pending) != 0) {
+			if a := it.Agent; a != nil && (a.State == AgentQueued || a.SessionID != "") {
 				t.Fatalf("an item without a processing conversation was woken: %+v", it.Agent)
 			}
 
@@ -536,7 +348,7 @@ func TestInboxGroupStateRejectsInvalidTargets(t *testing.T) {
 			if it.Read || it.open() != wasOpen || it.DoneBy != doneBy || len(it.Chain) != beforeChain {
 				t.Fatalf("invalid target changed the item: %+v", it)
 			}
-			if it.Agent.Wake || len(it.Agent.Pending) != 0 || it.Handling.State != HandlingDone {
+			if it.Handling.State != HandlingDone {
 				t.Fatalf("invalid target woke or moved the conversation: agent=%+v handling=%+v", it.Agent, it.Handling)
 			}
 			if got := string(rawJSON(it)); got != beforeJSON {
@@ -586,12 +398,11 @@ func TestInboxGroupStateProcessesReportWithRules(t *testing.T) {
 	if it.Rules != "Original source rules" {
 		t.Fatalf("item rules changed to %q", it.Rules)
 	}
-	requireInboxGroupStatePending(t, it, prompts.NoteSelfReplied, "2026-11-13 06:30")
 	assertInboxGroupStateContent(t, before, it)
 }
 
-// With the twin off, a reply records and waits without a wake, and a read only sets its flag; neither forces Looking.
-func TestInboxGroupStateTwinDisabledOnlyRecords(t *testing.T) {
+// On an item that waits for the other side, the owner's own reply in the source files it; reading it only sets its flag.
+func TestInboxGroupStateOnAWaitingItem(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		read bool
@@ -612,17 +423,16 @@ func TestInboxGroupStateTwinDisabledOnlyRecords(t *testing.T) {
 			requireInboxGroupStateChange(t, rest, changed, it)
 			if tc.done == connector.DoneReplied {
 				if len(inboxGroupStateSelfReplies(it)) != 1 {
-					t.Fatalf("disabled twin did not record the reply: %+v", it.Chain)
+					t.Fatalf("the reply was not recorded: %+v", it.Chain)
 				}
 			} else if !it.Read || len(it.Chain) != beforeChain {
-				t.Fatalf("disabled twin read = %+v", it)
+				t.Fatalf("read = %+v", it)
 			}
-			if !it.open() || it.Agent.Wake || len(it.Agent.Pending) != 0 || it.Handling.State != HandlingWaiting {
-				t.Fatalf("disabled twin dispatched work or forced looking: agent=%+v handling=%+v", it.Agent, it.Handling)
+			if replied := tc.done == connector.DoneReplied; it.open() == replied || !replied && it.Handling.State != HandlingWaiting {
+				t.Fatalf("after the report: open %v, done_by %q, handling %+v", it.open(), it.DoneBy, it.Handling)
 			}
-			h.Service.deliverPending(context.Background())
 			if notes := notesOf(h.f, "session-1"); len(notes) != 0 {
-				t.Fatalf("disabled twin delivered notes: %q", notes)
+				t.Fatalf("a conversation was told: %q", notes)
 			}
 			assertInboxGroupStateContent(t, before, it)
 		})
@@ -743,13 +553,6 @@ func TestGroupStateHasSelfReplyReadsRepliedOf(t *testing.T) {
 	}
 }
 
-func TestGoldenInboxGroupStateNotes(t *testing.T) {
-	golden(t, "inbox_group_state.self_replied", prompts.RenderInboxHandlingNote(prompts.NoteSelfReplied,
-		prompts.InboxHandlingNote{Owner: "示例用户", Text: "2026-11-13 14:30"}))
-	golden(t, "inbox_group_state.self_read", prompts.RenderInboxHandlingNote(prompts.NoteSelfRead,
-		prompts.InboxHandlingNote{Owner: "示例用户"}))
-}
-
 // The user's reply after Persona's own (a new incoming message cleared SentOf) is theirs and is recorded.
 func TestInboxGroupStateSelfRepliedAfterOwnSend(t *testing.T) {
 	h := inboxGroupStateTestHub(t, true)
@@ -760,7 +563,7 @@ func TestInboxGroupStateSelfRepliedAfterOwnSend(t *testing.T) {
 
 	rest, changed := h.Service.applyGroupStates(context.Background(), inboxGroupStateTestSource(), []connector.InboxThing{report})
 	requireInboxGroupStateChange(t, rest, changed, it)
-	if len(inboxGroupStateSelfReplies(it)) != 1 || it.Handling.State != HandlingLooking {
+	if len(inboxGroupStateSelfReplies(it)) != 1 || it.open() || it.DoneBy != connector.DoneReplied {
 		t.Fatalf("the user's reply was not recorded: %+v / %+v", it.Chain, it.Handling)
 	}
 }
@@ -805,32 +608,6 @@ func TestInboxGroupStateSaveFailureIsUndoneAndRetried(t *testing.T) {
 	}
 }
 
-// A reply from a notification (read false, replied true), then the chat is opened: the read report at the same position
-// must not queue a second note that says the owner did not reply here. The conversation gets one story.
-func TestInboxGroupStateReadAfterRepliedDoesNotRepeatTheNote(t *testing.T) {
-	h := inboxGroupStateTestHub(t, true)
-	h.f.hello.Owner = "示例用户"
-	it := inboxGroupStateTestItem(h, "event-replied-then-read", true)
-	replied := inboxGroupStateReport(it, false, connector.DoneReplied)
-	read := inboxGroupStateReport(it, true, "")
-	if _, changed := h.Service.applyGroupStates(context.Background(), inboxGroupStateTestSource(), []connector.InboxThing{replied}); len(changed) != 1 {
-		t.Fatalf("the reply was not applied: %+v", changed)
-	}
-	handling := it.Handling.State
-	_, _ = h.Service.applyGroupStates(context.Background(), inboxGroupStateTestSource(), []connector.InboxThing{read})
-	h.Service.deliverPending(context.Background())
-	notes := notesOf(h.f, "session-1")
-	if len(notes) != 1 || strings.Contains(notes[0], "看过这件事的最新消息") {
-		t.Fatalf("the conversation got both stories: %q", notes)
-	}
-	if it.Handling.State != handling || it.Agent.Wake {
-		t.Fatalf("the read moved the event again: handling=%+v agent=%+v", it.Handling, it.Agent)
-	}
-	if len(inboxGroupStateSelfReplies(it)) != 1 {
-		t.Fatalf("self_replied entries = %+v", it.Chain)
-	}
-}
-
 // After Persona sends a confirmed reply the chat is no longer unread, so the connector reports the event read at the
 // same position (its own rule). That is not the owner reading in the source: Read is set, but the event keeps waiting
 // on the other side, with no self_read note and no wake.
@@ -843,69 +620,14 @@ func TestInboxGroupStateOwnSendReadIsNotTheOwnersRead(t *testing.T) {
 	report := inboxGroupStateReport(it, true, "")
 
 	_, _ = h.Service.applyGroupStates(context.Background(), inboxGroupStateTestSource(), []connector.InboxThing{report})
-	h.Service.deliverPending(context.Background())
 	if !it.Read {
 		t.Fatalf("the read of Persona's own reply was not recorded: %+v", it)
 	}
-	if it.Handling.State != HandlingWaiting || it.Agent.Wake || len(it.Agent.Pending) != 0 {
+	if it.Handling.State != HandlingWaiting {
 		t.Fatalf("the waiting event was woken and moved: handling=%+v agent=%+v", it.Handling, it.Agent)
 	}
 	if notes := notesOf(h.f, "session-1"); len(notes) != 0 {
 		t.Fatalf("the conversation was told the owner read it: %q", notes)
-	}
-}
-
-func wakeSlotsStateTestConnectorItem(h *inboxHub, id, session string) *InboxItem {
-	it := inboxGroupStateTestItem(h, id, true)
-	h.Service.inbox.mu.Lock()
-	it.Agent.SessionID = session
-	it.Agent.Pending = nil
-	it.Agent.Wake = false
-	it.Agent.Back = ""
-	it.Agent.StartedAt = nil
-	it.Handling.SessionID = session
-	h.Service.inbox.setHandling(it, HandlingDone, "", time.Now().UTC())
-	h.Service.inbox.mu.Unlock()
-	return it
-}
-
-func wakeSlotsStateTestCollect(t *testing.T, s *Service, it *InboxItem, read bool, done string) {
-	t.Helper()
-	src := inboxGroupStateTestSource()
-	src.Things = []connector.InboxThing{inboxGroupStateReport(it, read, done)}
-	if err := s.InboxCollected(context.Background(), assistantwire.InboxRound{Sources: []assistantwire.InboxSource{src}}); err != nil {
-		t.Fatalf("collect the source state: %v", err)
-	}
-}
-
-func wakeSlotsStateTestHandling(s *Service, it *InboxItem) (state string, wake bool, back string) {
-	s.inbox.mu.Lock()
-	defer s.inbox.mu.Unlock()
-	if it.Handling != nil {
-		state = it.Handling.State
-	}
-	if it.Agent != nil {
-		wake, back = it.Agent.Wake, it.Agent.Back
-	}
-	return state, wake, back
-}
-
-func wakeSlotsStateTestPending(t *testing.T, s *Service, it *InboxItem) inboxNote {
-	t.Helper()
-	s.inbox.mu.Lock()
-	defer s.inbox.mu.Unlock()
-	if it.Agent == nil || len(it.Agent.Pending) != 1 {
-		t.Fatalf("pending notes for %s = %+v, want exactly one", it.ID, it.Agent)
-	}
-	return it.Agent.Pending[0]
-}
-
-func wakeSlotsStateTestNoPending(t *testing.T, s *Service, it *InboxItem) {
-	t.Helper()
-	s.inbox.mu.Lock()
-	defer s.inbox.mu.Unlock()
-	if it.Agent != nil && len(it.Agent.Pending) != 0 {
-		t.Fatalf("pending notes for %s after delivery = %+v, want none", it.ID, it.Agent.Pending)
 	}
 }
 
@@ -927,246 +649,4 @@ func wakeSlotsStateTestItem(t *testing.T, s *Service, id string) *InboxItem {
 		t.Fatalf("%s was lost on reload", id)
 	}
 	return it
-}
-
-func wakeSlotsStateTestRelease(t *testing.T, s *Service, it *InboxItem) {
-	t.Helper()
-	s.inbox.mu.Lock()
-	s.inbox.resumeInboxWaiting(it, time.Now().UTC())
-	s.inbox.mu.Unlock()
-	if failed := s.saveInbox(context.Background(), []*InboxItem{it}); failed[it.ID] {
-		t.Fatalf("save the released conversation for %s", it.ID)
-	}
-}
-
-func wakeSlotsStateTestRequireOnlySend(t *testing.T, h *inboxHub, count int, session, text string) {
-	t.Helper()
-	sent := h.f.sentToAgents()
-	if len(sent) != count {
-		t.Fatalf("session sends = %d, want %d: %v", len(sent), count, sent)
-	}
-	last := sent[len(sent)-1]
-	if !strings.HasPrefix(last, session+": ") {
-		t.Fatalf("the latest send went to the wrong conversation: %q, want %s", last, session)
-	}
-	if text != "" && inboxTestNotificationText(last) != session+": "+text {
-		t.Fatalf("the deferred notification changed:\nwant %s: %s\n got %s", session, text, last)
-	}
-}
-
-// A connector report collected during a handoff pass competes with that pass's due follow-up for the same slot. Both
-// replied and read retain their source-state records and their complete notification while deferred, including on reload.
-func TestInboxWakeSlotsStateConnectorAndScheduledCheckCompete(t *testing.T) {
-	for _, tc := range []struct {
-		name          string
-		read          bool
-		done          string
-		note          string
-		deferredState string
-	}{
-		{name: "replied", done: connector.DoneReplied, note: prompts.NoteSelfReplied, deferredState: HandlingWaiting},
-		{name: "read", read: true, note: prompts.NoteSelfRead, deferredState: HandlingDone},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := context.Background()
-			h, due, _ := followCheckHub(t, 0)
-			h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled, c.Agent.Concurrency = true, 1 })
-			reported := wakeSlotsStateTestConnectorItem(h, "state-"+tc.name, "state-session-"+tc.name)
-			beforeChain := len(reported.Chain)
-			if failed := h.Service.saveInbox(ctx, []*InboxItem{due, reported}); len(failed) != 0 {
-				t.Fatalf("save the fixtures: %v", failed)
-			}
-
-			h.Service.inbox.passHook = func() {
-				h.Service.inbox.passHook = nil
-				wakeSlotsStateTestCollect(t, h.Service, reported, tc.read, tc.done)
-			}
-			h.Service.handPass(ctx)
-
-			if f := followOf(h, due); f == nil || f.Checks != 1 || f.CheckAt != nil {
-				t.Fatalf("the due follow-up did not take the pass's slot: %+v", f)
-			}
-			state, _, _ := wakeSlotsStateTestHandling(h.Service, reported)
-			if state != tc.deferredState {
-				t.Fatalf("connector wake at full capacity has handling %q, want deferred %q", state, tc.deferredState)
-			}
-			note := wakeSlotsStateTestPending(t, h.Service, reported)
-			wantText := ""
-			if tc.done == connector.DoneReplied {
-				wantText = inboxGroupStateAt.In(h.Service.location(ctx)).Format("2006-01-02 15:04")
-				entries := inboxGroupStateSelfReplies(reported)
-				if len(entries) != 1 || entries[0].Link == nil || entries[0].Link.Position != reported.Last {
-					t.Fatalf("deferred reply chain = %+v, want one source-position record", entries)
-				}
-			} else {
-				if !reported.Read || len(reported.Chain) != beforeChain {
-					t.Fatalf("deferred read changed the chain or was not recorded: read=%v chain=%+v", reported.Read, reported.Chain)
-				}
-			}
-			if note.Name != tc.note || note.Text != wantText {
-				t.Fatalf("deferred notification = %+v, want %s with text %q", note, tc.note, wantText)
-			}
-			if got := h.f.sentToAgents(); len(got) != 1 || !strings.HasPrefix(got[0], "s1: ") {
-				t.Fatalf("a connector wake shared the slot instead of waiting: %v", got)
-			}
-			if !h.st.saved(reported.ID) {
-				t.Fatal("the deferred connector state was not persisted")
-			}
-
-			// Repeating an undelivered report must not duplicate its chain record or notification.
-			wakeSlotsStateTestCollect(t, h.Service, reported, tc.read, tc.done)
-			if again := wakeSlotsStateTestPending(t, h.Service, reported); again != note {
-				t.Fatalf("repeated report changed the pending notification: before %+v, after %+v", note, again)
-			}
-			if len(reported.Chain) != beforeChain && tc.read || len(inboxGroupStateSelfReplies(reported)) != 1 && !tc.read {
-				t.Fatalf("repeated report duplicated the chain: %+v", reported.Chain)
-			}
-
-			reloaded := wakeSlotsStateTestReload(t, h)
-			dueReloaded := wakeSlotsStateTestItem(t, reloaded, due.ID)
-			reportedReloaded := wakeSlotsStateTestItem(t, reloaded, reported.ID)
-			state, _, _ = wakeSlotsStateTestHandling(reloaded, reportedReloaded)
-			if state != tc.deferredState {
-				t.Fatalf("deferred handling after reload = %q, want %q", state, tc.deferredState)
-			}
-			if kept := wakeSlotsStateTestPending(t, reloaded, reportedReloaded); kept != note {
-				t.Fatalf("notification changed on reload: before %+v, after %+v", note, kept)
-			}
-
-			wakeSlotsStateTestRelease(t, reloaded, dueReloaded)
-			wantNotification := renderNote(note, reloaded.owner(ctx))
-			reloaded.handPass(ctx)
-
-			state, wake, _ := wakeSlotsStateTestHandling(reloaded, reportedReloaded)
-			if state != HandlingLooking || wake {
-				t.Fatalf("admitted connector wake after reload: handling %q, wake %v", state, wake)
-			}
-			wakeSlotsStateTestNoPending(t, reloaded, reportedReloaded)
-			wakeSlotsStateTestRequireOnlySend(t, h, 2, reported.Agent.SessionID, wantNotification)
-			if tc.read && len(reportedReloaded.Chain) != beforeChain {
-				t.Fatalf("read admission added a chain entry: %+v", reportedReloaded.Chain)
-			}
-			if !tc.read && len(inboxGroupStateSelfReplies(reportedReloaded)) != 1 {
-				t.Fatalf("reply admission duplicated its chain entry: %+v", reportedReloaded.Chain)
-			}
-
-			// The source may repeat its report after delivery too; it is still the same read or reply.
-			wakeSlotsStateTestCollect(t, reloaded, reportedReloaded, tc.read, tc.done)
-			reloaded.handPass(ctx)
-			if got := len(h.f.sentToAgents()); got != 2 {
-				t.Fatalf("the delivered source state woke the conversation again: %d sends", got)
-			}
-		})
-	}
-}
-
-// Deferred programmatic wakes retain their arrival order rather than map or item-id order. A restart does not lose
-// their records or notifications, and each newly free slot admits exactly the oldest waiting wake.
-func TestInboxWakeSlotsStateDeferredWakesPersistFIFO(t *testing.T) {
-	ctx := context.Background()
-	h := agentHub(t)
-	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled, c.Agent.Concurrency = true, 1 })
-	now := time.Now().UTC()
-	busy := actionItem("busy-looking", now)
-	busy.Agent = &InboxAgent{State: AgentRunning, MachineID: "server", SessionID: "busy-session", Of: busy.Last}
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[busy.ID] = busy
-	h.Service.inbox.setHandling(busy, HandlingLooking, "", now)
-	h.Service.inbox.mu.Unlock()
-	// The lexically later item arrives first, so sorting deferred items by id cannot accidentally satisfy FIFO.
-	first := wakeSlotsStateTestConnectorItem(h, "z-first-replied", "z-first-session")
-	second := wakeSlotsStateTestConnectorItem(h, "a-second-read", "a-second-session")
-	if failed := h.Service.saveInbox(ctx, []*InboxItem{busy, first, second}); len(failed) != 0 {
-		t.Fatalf("save the fixtures: %v", failed)
-	}
-
-	wakeSlotsStateTestCollect(t, h.Service, first, false, connector.DoneReplied)
-	// Keep the persisted wake timestamps distinct as well as the collection order: the second wake is collected only
-	// once the clock has passed the first one's, which is at once where the clock reads finer than a collection.
-	h.Service.inbox.mu.Lock()
-	firstAt := first.Agent.DeferredAt
-	h.Service.inbox.mu.Unlock()
-	if firstAt == nil {
-		t.Fatal("the first wake was not deferred at full capacity")
-	}
-	waitUntil(t, func() bool { return time.Now().After(*firstAt) })
-	wakeSlotsStateTestCollect(t, h.Service, second, true, "")
-	h.Service.handPass(ctx)
-
-	if got := h.f.sentToAgents(); len(got) != 0 {
-		t.Fatalf("deferred wakes were delivered at full capacity: %v", got)
-	}
-	firstNote := wakeSlotsStateTestPending(t, h.Service, first)
-	secondNote := wakeSlotsStateTestPending(t, h.Service, second)
-	if firstNote.Name != prompts.NoteSelfReplied || secondNote.Name != prompts.NoteSelfRead {
-		t.Fatalf("deferred notes = %+v / %+v", firstNote, secondNote)
-	}
-	if state, _, _ := wakeSlotsStateTestHandling(h.Service, first); state != HandlingWaiting {
-		t.Fatalf("first deferred reply has handling %q, want waiting", state)
-	}
-	if state, _, _ := wakeSlotsStateTestHandling(h.Service, second); state != HandlingDone {
-		t.Fatalf("second deferred read has handling %q, want done", state)
-	}
-	if len(inboxGroupStateSelfReplies(first)) != 1 || !second.Read {
-		t.Fatalf("deferred source records were lost: first chain %+v, second read %v", first.Chain, second.Read)
-	}
-	secondChain := len(second.Chain)
-
-	// Polls keep repeating both states while they wait. Reverse their order to prove idempotence is per item.
-	wakeSlotsStateTestCollect(t, h.Service, second, true, "")
-	wakeSlotsStateTestCollect(t, h.Service, first, false, connector.DoneReplied)
-	if got := wakeSlotsStateTestPending(t, h.Service, first); got != firstNote {
-		t.Fatalf("first pending note changed on a repeated report: %+v", got)
-	}
-	if got := wakeSlotsStateTestPending(t, h.Service, second); got != secondNote {
-		t.Fatalf("second pending note changed on a repeated report: %+v", got)
-	}
-	if len(inboxGroupStateSelfReplies(first)) != 1 || len(second.Chain) != secondChain {
-		t.Fatalf("repeated deferred reports duplicated chain records: %+v / %+v", first.Chain, second.Chain)
-	}
-
-	reloaded := wakeSlotsStateTestReload(t, h)
-	busyReloaded := wakeSlotsStateTestItem(t, reloaded, busy.ID)
-	firstReloaded := wakeSlotsStateTestItem(t, reloaded, first.ID)
-	secondReloaded := wakeSlotsStateTestItem(t, reloaded, second.ID)
-	if got := wakeSlotsStateTestPending(t, reloaded, firstReloaded); got != firstNote {
-		t.Fatalf("first notification changed on reload: %+v", got)
-	}
-	if got := wakeSlotsStateTestPending(t, reloaded, secondReloaded); got != secondNote {
-		t.Fatalf("second notification changed on reload: %+v", got)
-	}
-
-	wakeSlotsStateTestRelease(t, reloaded, busyReloaded)
-	firstNotification := renderNote(firstNote, reloaded.owner(ctx))
-	reloaded.handPass(ctx)
-	if state, wake, _ := wakeSlotsStateTestHandling(reloaded, firstReloaded); state != HandlingLooking || wake {
-		t.Fatalf("oldest deferred wake after reload: handling %q, wake %v", state, wake)
-	}
-	if state, _, _ := wakeSlotsStateTestHandling(reloaded, secondReloaded); state != HandlingDone {
-		t.Fatalf("younger wake was admitted beside the oldest: handling %q", state)
-	}
-	wakeSlotsStateTestNoPending(t, reloaded, firstReloaded)
-	wakeSlotsStateTestRequireOnlySend(t, h, 1, first.Agent.SessionID, firstNotification)
-	if got := wakeSlotsStateTestPending(t, reloaded, secondReloaded); got != secondNote {
-		t.Fatalf("younger notification was lost while waiting: %+v", got)
-	}
-
-	wakeSlotsStateTestRelease(t, reloaded, firstReloaded)
-	secondNotification := renderNote(secondNote, reloaded.owner(ctx))
-	reloaded.handPass(ctx)
-	if state, wake, _ := wakeSlotsStateTestHandling(reloaded, secondReloaded); state != HandlingLooking || wake {
-		t.Fatalf("second deferred wake: handling %q, wake %v", state, wake)
-	}
-	wakeSlotsStateTestNoPending(t, reloaded, secondReloaded)
-	wakeSlotsStateTestRequireOnlySend(t, h, 2, second.Agent.SessionID, secondNotification)
-	if len(inboxGroupStateSelfReplies(firstReloaded)) != 1 || len(secondReloaded.Chain) != secondChain {
-		t.Fatalf("admission duplicated source records: %+v / %+v", firstReloaded.Chain, secondReloaded.Chain)
-	}
-
-	wakeSlotsStateTestCollect(t, reloaded, firstReloaded, false, connector.DoneReplied)
-	wakeSlotsStateTestCollect(t, reloaded, secondReloaded, true, "")
-	reloaded.handPass(ctx)
-	if got := len(h.f.sentToAgents()); got != 2 {
-		t.Fatalf("repeated reports duplicated delivered wakes: %d sends", got)
-	}
 }

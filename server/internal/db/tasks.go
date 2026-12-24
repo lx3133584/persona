@@ -451,54 +451,12 @@ func (d *DB) ClaimUnstartedTaskQueue(ctx context.Context, planID string, index i
 }
 
 func (d *DB) AppendFeed(ctx context.Context, f FeedRow) error {
-	_, err := d.appendDraftFeed(ctx, f, false)
-	return err
-}
-
-// ErrFeedRewriteCame: the draft says it is the rewrite of a card (rewrite_of) whose rewrite has its card already.
-var ErrFeedRewriteCame = errors.New("the rewrite of this draft has its card already")
-
-// AppendDraftFeed suppresses another card for a progress generation the user
-// already dismissed. Insertion and the dismissal decision share the ref lock.
-// The rewrite the user asked for (rewrite_of) is not suppressed: what they
-// dismissed was another draft. That is the first card naming the one it rewrites;
-// for a later one it answers ErrFeedRewriteCame, whether anything was dismissed or not.
-func (d *DB) AppendDraftFeed(ctx context.Context, f FeedRow) (bool, error) {
-	return d.appendDraftFeed(ctx, f, true)
-}
-
-func (d *DB) appendDraftFeed(ctx context.Context, f FeedRow, deduplicate bool) (bool, error) {
-	inserted := false
-	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
+	return pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		if err := lockFeedRef(ctx, tx, f.Kind, f.Ref); err != nil {
 			return err
 		}
-		if deduplicate {
-			var ignored, came bool
-			if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM assistant_feed r
-				WHERE r.body->>'rewrite_of' = $2::jsonb->>'rewrite_of' AND r.kind = 'message' AND r.ref = $1),
-				EXISTS (SELECT 1 FROM assistant_feed d
-				WHERE d.kind = 'message' AND d.ref = $1 AND d.body ? 'dismissal_id'
-				AND d.body->>'todo_id' = $2::jsonb->>'todo_id'
-				AND COALESCE(d.body->>'message_version', '') = COALESCE($2::jsonb->>'message_version', '')
-				AND (COALESCE($2::jsonb->>'progress_version', '') = ''
-					OR d.body->>'progress_version' = $2::jsonb->>'progress_version')
-				AND NOT EXISTS (SELECT 1 FROM assistant_feed r
-					WHERE r.id = $2::jsonb->>'rewrite_of' AND r.kind = 'message' AND r.ref = $1))`, f.Ref, feedBody(f)).Scan(&came, &ignored); err != nil {
-				return err
-			}
-			if came {
-				return ErrFeedRewriteCame
-			}
-			if ignored {
-				return nil
-			}
-		}
-		err := insertFeed(ctx, tx, f)
-		inserted = err == nil
-		return err
+		return insertFeed(ctx, tx, f)
 	})
-	return inserted && err == nil, err
 }
 
 // InsertRoutedFeedOnceTx inserts a routed feed item under its stable delivery ID.

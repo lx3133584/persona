@@ -21,6 +21,7 @@ type externalInboxStore interface {
 	ReleaseExternalWatchHit(context.Context, assistantwire.ExternalWatchID, string, time.Time) error
 	SaveExternalInboxItems(context.Context, []db.InboxRow, []assistantwire.ExternalInboxEvent, time.Time) error
 	ClaimLegacyExternalInbox(context.Context, []assistantwire.ExternalInboxEvent, string, time.Time) (bool, error)
+	SaveRoutedInboxItem(ctx context.Context, row db.InboxRow, holds func(stored []byte) error, routed assistantwire.ExternalInboxEvent, source []assistantwire.ExternalInboxEvent, owner string, now time.Time) error
 	ExternalRoutingConfiguration(context.Context, []assistantwire.ExternalRef) (assistantwire.ExternalRoutingConfiguration, error)
 	AcquireExternalInboxSweepLease(context.Context, string, time.Duration) (*db.ManagerBackgroundLease, error)
 	RenewExternalInboxSweepLease(context.Context, *db.ManagerBackgroundLease, time.Duration) error
@@ -29,6 +30,17 @@ type externalInboxStore interface {
 	LoadExternalInboxItem(context.Context, assistantwire.ExternalInboxItemID) (json.RawMessage, error)
 	RecentExternalInboxOwners(context.Context, assistantwire.ExternalRef, string) ([]assistantwire.ExternalInboxDelivery, error)
 	SaveExternalInboxProgress(context.Context, string, time.Time, *assistantwire.ExternalInboxPlan, bool) error
+	SaveInboxItemOver(ctx context.Context, row db.InboxRow, holds func(stored []byte) error) error
+	TakeInboxItem(ctx context.Context, item assistantwire.ExternalInboxEvent, op string, take assistantwire.InboxOwnerTake) (assistantwire.InboxOwnerTake, error)
+	InboxRouteQueues(ctx context.Context, key string, now time.Time) error
+	InboxItemLeaves(ctx context.Context, item assistantwire.ExternalInboxEvent, op string, take assistantwire.InboxOwnerTake, now time.Time) (first bool, err error)
+	InboxRouteLeaves(ctx context.Context, key string, now time.Time) (first bool, err error)
+	InboxRouteStayed(ctx context.Context, key string) error
+	ReleaseInboxItem(ctx context.Context, key, op string, left bool) error
+	SettleInboxTakes(ctx context.Context, now time.Time) error
+	InboxItemSent(ctx context.Context, key, op, machine, to string) error
+	InboxItemTakes(ctx context.Context, key string) (map[string]assistantwire.InboxOwnerTake, error)
+	TakeRoutedInboxItem(ctx context.Context, key string, plan *assistantwire.ExternalInboxPlan, now time.Time, older func(stored []byte) bool) error
 	DropExternalInboxEvent(context.Context, string, time.Time) error
 	CommitExternalProjection(context.Context, assistantwire.ExternalRoutingConfiguration, []db.FeedRow, *db.InboxRow, string, time.Time, *assistantwire.ExternalInboxPlan) ([]string, error)
 }
@@ -202,12 +214,17 @@ func (s *Service) claimLegacyExternalInbox(ctx context.Context, snap InboxItem, 
 		return true, nil
 	}
 	s.inbox.backfillExternalPath(&snap)
-	events := externalInboxEvents(&snap, assistantwire.ExternalInboxEvent{}, nil)
+	events, owner := legacyInboxClaim(&snap, todo)
 	if len(events) == 0 {
 		return true, nil
 	}
-	owner := namedClientID("legacy Inbox forward\n" + snap.ID + "\n" + snap.Last + "\n" + todo)
 	return store.ClaimLegacyExternalInbox(ctx, events, owner, time.Now().UTC())
+}
+
+// legacyInboxClaim is what an item forwarded to todo claims: the source events of what it holds, and as whom.
+func legacyInboxClaim(it *InboxItem, todo string) (events []assistantwire.ExternalInboxEvent, owner string) {
+	return externalInboxEvents(it, assistantwire.ExternalInboxEvent{}, nil),
+		namedClientID("legacy Inbox forward\n" + it.ID + "\n" + it.Last + "\n" + todo)
 }
 
 func (b *inboxBook) backfillExternalPath(snap *InboxItem) {

@@ -18,7 +18,7 @@
   "target": "指定群 / 会话 ID",
   "all_chats": "此渠道下的所有会话（不限于单个群聊）",
   "scenario": "场景",
-  "inbox_reply": "收件箱建议回复",
+  "inbox_reply": "收件箱建议回复（已停用，不会自动发送）",
   "assistant_message": "助手主动编写的消息",
   "bound_identity": "授权发送身份",
   "request": "申请单次审批",

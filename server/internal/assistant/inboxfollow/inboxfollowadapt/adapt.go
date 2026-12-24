@@ -15,10 +15,9 @@ import (
 )
 
 const (
-	followMaxDuration           = 14 * 24 * time.Hour
-	progressWakeCooldownMinutes = 30
-	doneTitleMaxRunes           = 60
-	chainDetailMax              = 160
+	followMaxDuration = 14 * 24 * time.Hour
+	doneTitleMaxRunes = 60
+	chainDetailMax    = 160
 )
 
 // Record is the storage and projection shape owned by this adapter for InboxFollow persistence
@@ -188,18 +187,10 @@ type TaskProgressCheck struct {
 	waiting            bool
 	hasSuggestion      bool
 	inFlight           bool
-	canReply           bool
 	followTargetKind   assistantwire.InboxFollowTargetKind
 	followTaskID       assistantwire.TaskID
-	followNext         string
 	followChecks       int
-	hasTwinSession     bool
-	twinReady          bool
-	twinPending        bool
 	lastTaskEventKey   string
-	lastWakeAt         instant.Instant
-	now                instant.Instant
-	hasDeferred        bool
 }
 
 // Event records the non-terminal task progress signal being evaluated.
@@ -210,43 +201,25 @@ func (c *TaskProgressCheck) Event(kind inboxfollow.TaskProgressKind, taskID assi
 }
 
 // Item records the strict subscription guards for the Inbox item.
-func (c *TaskProgressCheck) Item(open, visibilityExcluded, externallyRouted, waiting, hasSuggestion, inFlight, canReply bool) {
+func (c *TaskProgressCheck) Item(open, visibilityExcluded, externallyRouted, waiting, hasSuggestion, inFlight bool) {
 	c.open = open
 	c.visibilityExcluded = visibilityExcluded
 	c.externallyRouted = externallyRouted
 	c.waiting = waiting
 	c.hasSuggestion = hasSuggestion
 	c.inFlight = inFlight
-	c.canReply = canReply
 }
 
 // Follow records the item's current InboxFollow subscription and check counter.
-func (c *TaskProgressCheck) Follow(targetKind assistantwire.InboxFollowTargetKind, taskID assistantwire.TaskID, next string, checks int) {
+func (c *TaskProgressCheck) Follow(targetKind assistantwire.InboxFollowTargetKind, taskID assistantwire.TaskID, checks int) {
 	c.followTargetKind = targetKind
 	c.followTaskID = taskID
-	c.followNext = strings.TrimSpace(next)
 	c.followChecks = checks
-}
-
-// Twin records whether a processing conversation exists, whether waking it is currently allowed,
-// and whether a transient/pending authorization check should defer.
-func (c *TaskProgressCheck) Twin(hasSession, ready, pending bool) {
-	c.hasTwinSession = hasSession
-	c.twinReady = ready
-	c.twinPending = pending
 }
 
 // Dedup records the item's persisted per-task event mark for taskID.
 func (c *TaskProgressCheck) Dedup(lastTaskEventKey string) {
 	c.lastTaskEventKey = strings.TrimSpace(lastTaskEventKey)
-}
-
-// Cooldown records the last admitted progress wake timestamp for taskID, the current clock, and
-// whether a deferred task event is already queued to coalesce (bypassing cooldown so coalescing stays live).
-func (c *TaskProgressCheck) Cooldown(lastWakeAt, now instant.Instant, hasDeferred bool) {
-	c.lastWakeAt = lastWakeAt
-	c.now = now
-	c.hasDeferred = hasDeferred
 }
 
 // Decide evaluates the collected facts via inboxfollow.DecideTaskProgressSignal.
@@ -276,39 +249,15 @@ func (c *TaskProgressCheck) Decide() inboxfollow.ProgressDecision {
 		budget = inboxfollow.FollowBudgetExhausted()
 	}
 
-	syncNeed := inboxfollow.ExternalSyncNeedNone()
-	if explicitTaskWait && c.followNext != "" && c.canReply {
-		syncNeed = inboxfollow.ExternalSyncNeedWanted()
-	}
-
-	twinState := inboxfollow.TwinStateAbsent()
-	if c.hasTwinSession {
-		switch {
-		case c.twinPending:
-			twinState = inboxfollow.TwinStatePending()
-		case c.twinReady:
-			twinState = inboxfollow.TwinStateReady()
-		default:
-			twinState = inboxfollow.TwinStateSessionUnavailable()
-		}
-	}
-
 	dedup := inboxfollow.NewTaskProgressDedupKey(taskID, c.kind, inboxfollow.ParseEventStamp(c.transitionKey))
 	settlement := inboxfollow.SettlementStateFresh()
 	if inboxfollow.ParseDedupKey(c.lastTaskEventKey).Equal(dedup) {
 		settlement = inboxfollow.SettlementStateDuplicateEvent()
 	}
 
-	cooldown := inboxfollow.ProgressWakeCooldownReady()
-	if !c.hasDeferred && c.lastWakeAt.Known() && c.now.Known() &&
-		!c.now.Before(c.lastWakeAt) && c.now.Before(c.lastWakeAt.After(instant.ParseMinutes(progressWakeCooldownMinutes))) {
-		cooldown = inboxfollow.ProgressWakeCooldownCoolingDown()
-	}
-
 	ctxVal, ctxFail := outcome.Unpack(
 		inboxfollow.NewProgressContextBuilder(c.kind, eligibility, settlement).
-			Follow(waitLink, budget, syncNeed).
-			Twin(twinState, cooldown).
+			Follow(waitLink, budget).
 			Build(),
 	)
 	if ctxFail != nil {
@@ -527,9 +476,6 @@ type TaskTerminalCheck struct {
 	followTargetKind   assistantwire.InboxFollowTargetKind
 	followTaskID       assistantwire.TaskID
 	followNext         string
-	hasTwinSession     bool
-	twinReady          bool
-	twinPending        bool
 	settledOf          string
 	lastTaskEventKey   string
 	personalTask       bool
@@ -569,14 +515,6 @@ func (c *TaskTerminalCheck) Follow(targetKind assistantwire.InboxFollowTargetKin
 	c.followTargetKind = targetKind
 	c.followTaskID = taskID
 	c.followNext = strings.TrimSpace(next)
-}
-
-// Twin records whether a processing conversation exists, whether waking it is currently allowed,
-// and whether a transient/pending authorization check (such as reply-policy classification) should defer.
-func (c *TaskTerminalCheck) Twin(hasSession, ready, pending bool) {
-	c.hasTwinSession = hasSession
-	c.twinReady = ready
-	c.twinPending = pending
 }
 
 // Settlement records the item's persisted SettledOf and LastTaskEventKey stamps.
@@ -624,18 +562,6 @@ func (c *TaskTerminalCheck) Decide() inboxfollow.TerminalDecision {
 		waitLink = inboxfollow.TaskWaitLinkExplicit()
 	}
 
-	twinState := inboxfollow.TwinStateAbsent()
-	if c.hasTwinSession {
-		switch {
-		case c.twinPending:
-			twinState = inboxfollow.TwinStatePending()
-		case c.twinReady:
-			twinState = inboxfollow.TwinStateReady()
-		default:
-			twinState = inboxfollow.TwinStateSessionUnavailable()
-		}
-	}
-
 	replyObligation := inboxfollow.ReplyObligationOwed()
 	hasTaskFollowNext := explicitTaskWait && c.followNext != ""
 	if !hasTaskFollowNext {
@@ -648,7 +574,7 @@ func (c *TaskTerminalCheck) Decide() inboxfollow.TerminalDecision {
 			replyObligation = inboxfollow.ReplyObligationNone()
 		case c.alreadyReplied:
 			replyObligation = inboxfollow.ReplyObligationNone()
-		case c.itemKind == "group" && c.tier == "" && !c.atMe && !c.hasTwinSession && !explicitTaskWait:
+		case c.itemKind == "group" && c.tier == "" && !c.atMe && !explicitTaskWait:
 			replyObligation = inboxfollow.ReplyObligationNone()
 		}
 	}
@@ -665,7 +591,7 @@ func (c *TaskTerminalCheck) Decide() inboxfollow.TerminalDecision {
 
 	ctxVal, ctxFail := outcome.Unpack(
 		inboxfollow.NewTerminalContextBuilder(c.eventKind, eligibility, settlement).
-			Work(replyObligation, waitLink, twinState).
+			Work(replyObligation, waitLink).
 			Build(),
 	)
 	if ctxFail != nil {

@@ -324,7 +324,7 @@ extension Theme {
         static let moveTo = "rectangle.stack.badge.plus"
         static let mute = "bell.slash"
         static let unmute = "bell"
-        /// An Inbox rule: where a chat's, sender's or repository's items go and what the AI twin does with them.
+        /// An Inbox rule: where a chat's, sender's or repository's items go.
         static let inboxRule = "signpost.right"
         /// Source subscriptions (#2041): what a connector's read-only tools pull into the Inbox or the knowledge base.
         static let subscriptions = "arrow.2.circlepath"

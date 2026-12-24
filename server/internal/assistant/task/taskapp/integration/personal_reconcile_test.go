@@ -50,7 +50,6 @@ func TestPersonalTaskTerminalCheckGuards(t *testing.T) {
 	t.Run("owed human DM reply blocks archiving and never wakes or surfaces due", func(t *testing.T) {
 		chk := makeCheck()
 		chk.Reply(true, assistant.KindDM, "chat", assistant.TierAction, false, false)
-		chk.Twin(true, true, false)
 		if dec := chk.Decide(); !dec.IsNoop() {
 			t.Fatalf("expected Noop when human DM reply is owed")
 		}

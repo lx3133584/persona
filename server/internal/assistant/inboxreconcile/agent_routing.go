@@ -58,18 +58,18 @@ func ValidateAgentSuggestion(kind, session, tier, model string, readonly bool) (
 
 // CheckSuggestCore validates core inbox_suggest fields (kind, text, outcome, session, machine, due, changes,
 // mentions, reported, tier, model, readonly) and returns normalized values.
-func CheckSuggestCore(kind, text, outcome, machine, session, item, due, recap, tier, model string,
-	handback, readonly, hasFollow, hasTaskLink, hasChanges, hasMentions bool,
-	hasReported bool, reportedText, reportedBy string, validateTaskLink func() error, placeholder func(string) string) (
-	normKind, normText, normOutcome, normMachine, normSession, normDue, normTier, normModel, normRepText, normRepBy string, err error) {
+func CheckSuggestCore(kind, text, outcome, machine, session, recap, tier, model string,
+	handback, readonly, hasFollow, hasChanges, hasMentions bool,
+	hasReported bool, reportedText, reportedBy string, placeholder func(string) string) (
+	normKind, normText, normOutcome, normMachine, normSession, normTier, normModel, normRepText, normRepBy string, err error) {
 	normKind, normText, normOutcome = strings.TrimSpace(kind), strings.TrimSpace(text), strings.TrimSpace(outcome)
-	normMachine, normSession, normDue = strings.TrimSpace(machine), strings.TrimSpace(session), strings.TrimSpace(due)
+	normMachine, normSession = strings.TrimSpace(machine), strings.TrimSpace(session)
 	normTier, normModel, err = ValidateAgentSuggestion(normKind, normSession, tier, model, readonly)
 	if err != nil {
 		return
 	}
 	if normKind != "" && hasFollow {
-		err = errors.New("give either kind (reply, agent, handoff, conclusion or todo) or follow, not both: follow says this turn only waits on the other side")
+		err = errors.New("give either kind (reply, agent or conclusion) or follow, not both: follow says this turn only waits on the other side")
 		return
 	}
 	if hasReported {
@@ -88,25 +88,20 @@ func CheckSuggestCore(kind, text, outcome, machine, session, item, due, recap, t
 			return
 		}
 	}
-	if hasTaskLink && validateTaskLink != nil {
-		if err = validateTaskLink(); err != nil {
-			return
-		}
-	}
 	switch normKind {
 	case "":
-		if strings.TrimSpace(recap) == "" && !hasReported && !hasTaskLink && !hasFollow {
-			err = errors.New("give kind (reply, agent, handoff, conclusion or todo) with text, at least recap, a reported step, follow, or task_link")
+		if strings.TrimSpace(recap) == "" && !hasReported && !hasFollow {
+			err = errors.New("give kind (reply, agent or conclusion) with text, at least recap, a reported step, follow, or task_link")
 			return
 		}
 		if normSession != "" {
-			err = errors.New("session goes with kind handoff or agent only")
+			err = errors.New("session goes with kind agent only")
 			return
 		}
 		return
-	case "reply", "agent", "handoff", "conclusion", "todo":
+	case "reply", "agent", "conclusion":
 	default:
-		err = fmt.Errorf("kind %q: one of reply, agent, handoff, conclusion, todo", normKind)
+		err = fmt.Errorf("kind %q: one of reply, agent, conclusion", normKind)
 		return
 	}
 	if normText == "" {
@@ -119,25 +114,8 @@ func CheckSuggestCore(kind, text, outcome, machine, session, item, due, recap, t
 			return
 		}
 	}
-	if normKind == "handoff" {
-		if strings.TrimSpace(item) != "" {
-			err = errors.New("a handoff is suggested by the conversation that processes the item, not one it was handed to")
-			return
-		}
-		if normMachine == "" || normSession == "" {
-			err = errors.New("handoff requires both machine and session: choose an eligible conversation listed in the prompt, or fall back to reply/agent")
-			return
-		}
-	} else if normKind != "agent" && normSession != "" {
-		err = errors.New("session goes with kind handoff or agent only")
-		return
-	}
-	if normKind == "todo" {
-		if err = CheckSuggestedDue(normDue); err != nil {
-			return
-		}
-	} else if normDue != "" {
-		err = errors.New("due goes with a to-do only")
+	if normKind != "agent" && normSession != "" {
+		err = errors.New("session goes with kind agent only")
 		return
 	}
 	if normKind != "reply" && hasChanges {
@@ -498,28 +476,17 @@ func AgentConfirmFailKey(continued bool) string {
 }
 
 // SuggestionChainText formats the localized handling-chain entry for a newly saved non-conclusion suggestion.
-func SuggestionChainText(l i18n.Lang, kind string, handback, handoffMain bool, handoffTitle, agentSessionID, agentTargetTitle string) string {
+func SuggestionChainText(l i18n.Lang, kind string, handback bool, agentSessionID, agentTargetTitle string) string {
 	switch {
 	case handback:
 		return i18n.T(l, "assistant-inbox_chain.suggested_handback")
-	case kind == "handoff":
-		if handoffMain {
-			return i18n.T(l, "assistant-inbox_chain.suggested_handoff_main")
+	case kind == "agent" && agentSessionID != "":
+		if title := textfmt.Clip(textfmt.OneLine(agentTargetTitle), 40); title != "" {
+			return i18n.T(l, "assistant-inbox_chain.suggested_agent_continue_named", i18n.Args{"title": title})
 		}
-		if title := textfmt.Clip(textfmt.OneLine(handoffTitle), 40); title != "" {
-			return i18n.T(l, "assistant-inbox_chain.suggested_handoff", i18n.Args{"title": title})
-		}
-		return i18n.T(l, "assistant-inbox_chain.suggested_handoff_generic")
+		return i18n.T(l, "assistant-inbox_chain.suggested_agent_continue")
 	case kind == "agent":
-		if agentSessionID != "" {
-			if title := textfmt.Clip(textfmt.OneLine(agentTargetTitle), 40); title != "" {
-				return i18n.T(l, "assistant-inbox_chain.suggested_agent_continue_named", i18n.Args{"title": title})
-			}
-			return i18n.T(l, "assistant-inbox_chain.suggested_agent_continue")
-		}
 		return i18n.T(l, "assistant-inbox_chain.suggested_agent")
-	case kind == "todo":
-		return i18n.T(l, "assistant-inbox_chain.suggested_todo")
 	default:
 		return i18n.T(l, "assistant-inbox_chain.suggested_reply")
 	}
@@ -629,14 +596,12 @@ func AppendHandoff(hs []assistantwire.InboxHandoff, h assistantwire.InboxHandoff
 	return hs
 }
 
-// ResolveHandedItem checks whether conversation sid can write back to inbox item id via its own processing session
-// or a recorded hand-off, returning the hand-off SessionRef (nil for own agent) or a refusal message.
-func ResolveHandedItem(id string, exists, open, isOwnAgent bool, handoff *assistantwire.InboxHandoff) (*assistantwire.SessionRef, string) {
+// ResolveHandedItem checks whether a conversation can write back to inbox item id via a recorded hand-off, returning the
+// hand-off SessionRef or a refusal message.
+func ResolveHandedItem(id string, exists, open bool, handoff *assistantwire.InboxHandoff) (*assistantwire.SessionRef, string) {
 	switch {
 	case !exists:
 		return nil, fmt.Sprintf("there is no inbox item %q (it may have been cleaned up): answer in the chat instead", id)
-	case isOwnAgent:
-		return nil, ""
 	case handoff == nil:
 		return nil, fmt.Sprintf("inbox item %q was not handed to this conversation: only a conversation it was handed to can write back to it", id)
 	case !open:
@@ -716,27 +681,6 @@ func MergeSortedFailed(existing []string, failed map[string]bool) []string {
 	return existing
 }
 
-// SelectNewestLiveOrigins chooses the newest non-deleted session reference per origin ref.
-func SelectNewestLiveOrigins[C any, R any](
-	cands []C,
-	refOf func(C) string,
-	atOf func(C) time.Time,
-	deleted func(C) bool,
-	build func(C) R,
-) map[string]R {
-	out, at := map[string]R{}, map[string]time.Time{}
-	for _, c := range cands {
-		if deleted(c) {
-			continue
-		}
-		ref, ts := refOf(c), atOf(c)
-		if at[ref].IsZero() || ts.After(at[ref]) {
-			out[ref], at[ref] = build(c), ts
-		}
-	}
-	return out
-}
-
 // ClassifySuggestionRouteError maps known suggestion API sentinel errors to HTTP status, wire code,
 // localized key, and whether the response carries a structured retryable/delivered/item payload.
 func ClassifySuggestionRouteError(
@@ -798,40 +742,9 @@ func DispatchAgentConfirm(
 	return false, machine, "", nil, sendStart(args)
 }
 
-// ReplayDeferredNotes replays deferred source notes in order via caller hooks, clearing deferred markers.
-func ReplayDeferredNotes[N any](
-	pending []N,
-	isDeferred func(*N) bool,
-	clearDeferred func(*N),
-	handle func(N, *bool),
-) {
-	progressChecked := false
-	for i := range pending {
-		if !isDeferred(&pending[i]) {
-			continue
-		}
-		handle(pending[i], &progressChecked)
-		clearDeferred(&pending[i])
-	}
-}
-
 // ReplaceableReplyDraft reports whether a suggestion is a replaceable reply draft.
 func ReplaceableReplyDraft(hasSuggestion bool, kind, suggestReplyKind string, handback, pubPending, pubFailed, hasBlockingAttempt bool) bool {
 	return hasSuggestion && kind == suggestReplyKind && !handback && !pubPending && !pubFailed && !hasBlockingAttempt
-}
-
-// ConversationActivelyHandles reports whether an item's handling/agent state indicates active twin ownership.
-func ConversationActivelyHandles(hasHandling bool, handlingState, looking, agent, waiting string, hasAgent bool, agentState, queued, running string, wake, hasDeferred, wakeSlot, savingRetry bool) bool {
-	if hasHandling && (handlingState == looking || handlingState == agent || handlingState == waiting) {
-		return true
-	}
-	if hasAgent {
-		if !hasHandling && (agentState == queued || agentState == running) {
-			return true
-		}
-		return wake || hasDeferred || wakeSlot || savingRetry
-	}
-	return false
 }
 
 // FirstNonBlank returns the first non-empty trimmed string from texts.
@@ -895,36 +808,4 @@ func ResolveCachedOrStored[T any](
 		}
 	}
 	return nil
-}
-
-// MatchJudgedTask validates the model's chosen task ID against tasks, evidence, PR delivery, and routing confidence:
-// an item about pull requests prs goes only to a task delivering one of them.
-func MatchJudgedTask[T any](
-	tasks []T,
-	idOf func(T) string,
-	chosenID, evidence, confidence, eventQuote, eventText string,
-	prs []string,
-	routing bool,
-	minQuoteRunes int,
-	evidenceOK func(T, string) bool,
-	prDelivers func(taskID, pr string) bool,
-	onNoEvidence func(taskID string),
-) (taskID, conf string, high bool, err error) {
-	chosenID = strings.TrimSpace(chosenID)
-	for _, t := range tasks {
-		id := idOf(t)
-		if id != chosenID {
-			continue
-		}
-		if !evidenceOK(t, evidence) {
-			onNoEvidence(id)
-			return "", "", false, nil
-		}
-		if len(prs) > 0 && !slices.ContainsFunc(prs, func(pr string) bool { return prDelivers(id, pr) }) {
-			return "", "", false, nil
-		}
-		high = routing && confidence == "high" && len([]rune(eventQuote)) >= minQuoteRunes && strings.Contains(eventText, eventQuote)
-		return id, confidence, high, nil
-	}
-	return "", "", false, nil
 }

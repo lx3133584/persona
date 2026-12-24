@@ -37,8 +37,8 @@ func TestNewConversationStartsInTheMainChatsProfile(t *testing.T) {
 		// An extension's /agent inherits from Agents but uses the main chat's profile.
 		{"lark.agent", StartParams{Purpose: "lark.agent"}, legacy, false, []any{legacy}},
 		{"lark.agent guest", StartParams{Purpose: "lark.agent", GuestTools: []string{}}, legacy, false, []any{nil}},
-		// The Inbox AI twin must stay out of the user's profile.
-		{"inbox.agent", StartParams{Purpose: models.PurposeAgent, Origin: OriginInbox}, legacy, false, []any{nil}},
+		// A former AI twin conversation must stay out of the user's profile.
+		{"origin inbox", StartParams{Origin: OriginInbox}, legacy, false, []any{nil}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newFakeHub().withMachine()

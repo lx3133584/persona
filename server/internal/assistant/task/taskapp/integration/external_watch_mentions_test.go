@@ -60,6 +60,10 @@ func (*watchEventStore) ClaimLegacyExternalInbox(context.Context, []w.ExternalIn
 	return false, nil
 }
 
+func (*watchEventStore) SaveRoutedInboxItem(context.Context, db.InboxRow, func([]byte) error, w.ExternalInboxEvent, []w.ExternalInboxEvent, string, time.Time) error {
+	return nil
+}
+
 func (*watchEventStore) ExternalRoutingConfiguration(context.Context, []w.ExternalRef) (w.ExternalRoutingConfiguration, error) {
 	return w.ExternalRoutingConfiguration{}, nil
 }
@@ -98,6 +102,34 @@ func (*watchEventStore) DropExternalInboxEvent(context.Context, string, time.Tim
 
 func (*watchEventStore) CommitExternalProjection(context.Context, w.ExternalRoutingConfiguration, []db.FeedRow, *db.InboxRow, string, time.Time, *w.ExternalInboxPlan) ([]string, error) {
 	return nil, nil
+}
+
+func (*watchEventStore) SaveInboxItemOver(context.Context, db.InboxRow, func([]byte) error) error {
+	return nil
+}
+func (*watchEventStore) TakeInboxItem(_ context.Context, _ w.ExternalInboxEvent, op string, take w.InboxOwnerTake) (w.InboxOwnerTake, error) {
+	return take.Among(op, nil), nil
+}
+func (*watchEventStore) InboxItemLeaves(context.Context, w.ExternalInboxEvent, string, w.InboxOwnerTake, time.Time) (bool, error) {
+	return true, nil
+}
+func (*watchEventStore) InboxRouteQueues(context.Context, string, time.Time) error {
+	return nil
+}
+func (*watchEventStore) InboxRouteLeaves(context.Context, string, time.Time) (bool, error) {
+	return true, nil
+}
+func (*watchEventStore) InboxRouteStayed(context.Context, string) error               { return nil }
+func (*watchEventStore) SettleInboxTakes(context.Context, time.Time) error            { return nil }
+func (*watchEventStore) ReleaseInboxItem(context.Context, string, string, bool) error { return nil }
+func (*watchEventStore) InboxItemSent(context.Context, string, string, string, string) error {
+	return nil
+}
+func (*watchEventStore) InboxItemTakes(context.Context, string) (map[string]w.InboxOwnerTake, error) {
+	return nil, nil
+}
+func (*watchEventStore) TakeRoutedInboxItem(context.Context, string, *w.ExternalInboxPlan, time.Time, func([]byte) bool) error {
+	return nil
 }
 
 func TestExternalWatchMatchesConnectorOwnerMentionsAndDirectChats(t *testing.T) {

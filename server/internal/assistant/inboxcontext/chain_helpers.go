@@ -357,14 +357,6 @@ func SourceLinkURL(connURL, docURL string) string {
 	return docURL
 }
 
-// HandlingChainKey returns the localized chain key for starting or reusing a handling conversation.
-func HandlingChainKey(reused []bool) string {
-	if len(reused) > 0 && reused[0] {
-		return "assistant-inbox_chain.handling_reused"
-	}
-	return "assistant-inbox_chain.handling"
-}
-
 // NormalizeClientOp returns the lowercased trimmed clientID when valid, else named(fallbackSeed).
 func NormalizeClientOp(clientID, fallbackSeed string, valid func(string) bool, named func(string) string) string {
 	op := strings.ToLower(strings.TrimSpace(clientID))
@@ -375,13 +367,13 @@ func NormalizeClientOp(clientID, fallbackSeed string, valid func(string) bool, n
 }
 
 // RenderHandoffNote formats a handling note wrapped in an inbox handoff header.
-func RenderHandoffNote(name, owner, id, title, language, text, ctxText, machine, session string, edited, continued bool) string {
+func RenderHandoffNote(name, owner, id, title, language, text, machine, session string, edited, continued bool) string {
 	if title == "" {
 		title = id
 	}
 	note := prompts.RenderInboxHandlingNote(name, prompts.InboxHandlingNote{
 		Language: language, Owner: owner, Text: text, Edited: edited,
-		Context: ctxText, Machine: machine, Session: session, Continued: continued, Handoff: true,
+		Machine: machine, Session: session, Continued: continued,
 	})
 	return prompts.RenderInboxHandoffNote(prompts.InboxHandoffNote{Language: language, ID: id, Title: title, Note: note})
 }

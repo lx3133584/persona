@@ -490,52 +490,6 @@ func connectorMessage(target, text string) connector.InboxReply {
 	return connector.InboxReply{Thread: "larkcli:chat:" + target, Text: text}
 }
 
-// Called only after the suggestion has been persisted. Its normal version and
-// send-once guards still decide whether this exact draft can be consumed.
-func (s *Service) autoSendSuggestion(ctx context.Context, id string, version int) (bool, error) {
-	b := &s.inbox
-	b.mu.Lock()
-	it := b.items[id]
-	var target, machine, session, text string
-	var hasHardBlocks bool
-	if it != nil && it.open() && !it.blocksClassicAutoReplyLocked() && it.Source == "larkcli" && it.Connector != nil && it.Connector.CanReply {
-		g := currentSuggestion(it)
-		if g != nil && g.Version == version && g.Kind == SuggestReply && g.Conversation == nil && !g.Handback && len(g.Changes) == 0 {
-			target = messageTarget(it.Connector.Thread)
-			text = g.Text
-			hasHardBlocks = g.LintReport != nil && len(g.LintReport.HardBlocks) > 0
-			if it.Agent != nil {
-				machine, session = it.Agent.MachineID, it.Agent.SessionID
-			}
-		}
-	}
-	b.mu.Unlock()
-	if target == "" {
-		return false, nil
-	}
-	if hasHardBlocks || outboundvoice.HasHardBlocks(outboundVoiceGateMode(s, ctx), text) {
-		return false, nil // leave the draft and its voice-gate warnings in the Inbox for owner review
-	}
-	// Re-read the grant before transport if screening waited for the model.
-	identity, err := s.outboundIdentity(ctx)
-	if err != nil {
-		return false, err
-	}
-	grant, err := s.messageGrant(ctx, "larkcli", target, "inbox_reply", identity)
-	if err != nil || grant == nil {
-		return false, err
-	}
-	if s.outboundPrivacyNeedsOwner(ctx, text) {
-		return false, nil // leave the existing draft and its owner approval in the Inbox
-	}
-	s.standingMu.Lock()
-	defer s.standingMu.Unlock()
-	ctx = context.WithValue(ctx, outboundApprovalKey{}, outboundApproval{ID: grant.ID, Kind: "standing_authorization",
-		Scenario: "inbox_reply", Identity: identity, Machine: machine, Session: session})
-	_, err = s.actOnSuggestion(ctx, id, suggestionReq{Version: version, Action: suggestConfirm}, true)
-	return true, err
-}
-
 func (s *Service) lookupOutboundChatTitle(ctx context.Context, channel, target string) string {
 	if channel == "" || target == "" {
 		return ""

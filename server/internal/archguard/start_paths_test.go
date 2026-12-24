@@ -32,8 +32,6 @@ var startWrappers = map[string]string{
 	// The hub's automatic retry of a planned task's start after a passing failure (start_auto_retry.go), called only by
 	// runPlanTaskStart.
 	"autoRetryStart": "a planned task's automatic start retry (start_auto_retry.go), called by runPlanTaskStart",
-	// Captures the legacy authorization tuple before forwarding to the policy-authorized start below.
-	"startInboxAgent": "an inbox event's authorization-capturing wrapper, forwarding to startInboxAgentAuthorized",
 	// The app's first turn of a new conversation (#22192): the POST route runs it at once, the queued turn later, and a
 	// queued inbox handoff to a new conversation reuses it. Each caller says whose start it is.
 	"launchAppConversation": "an app's new conversation start (start.go), called by startRoutes, executeInteractiveTurn and deliverQueuedInboxHandoff",
@@ -86,8 +84,6 @@ var startOptOuts = map[string]string{
 	"deliverQueuedInboxHandoff": "the owner's confirmed inbox handoff to a new conversation, queued (inbox_handoff_queue.go): before #22192 the app opened it with POST /api/v1/assistant/conversations",
 	"startChatAgent":            "the Lark bot's start card: the user started the Agent by hand in the chat",
 	"handoffMain":               "the machine handoff reserves the user's own main conversation on a fresh installation, without a turn: the main conversation is the supervisor",
-	"startInboxAgentAuthorized": "an inbox event's policy-authorized agent: its result is the draft in the inbox, which the user reviews",
-	"draftReplyWithAgent":       "an inbox event's on-demand drafting agent: its result is the draft in the inbox, which the user reviews",
 	"runTaskOnce":               "a scheduled task's own conversation: its runs report through notify_user, and the schedule follows them (schedule/schedule.go)",
 	"runAutoReview":             "an independent reviewer of a supervised task: the review is part of that task's supervision",
 	"startSessionReview":        "an explicit independent reviewer: its source session's owner asked for it and answers its result card",

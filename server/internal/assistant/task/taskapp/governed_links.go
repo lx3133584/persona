@@ -230,14 +230,12 @@ func InboxTaskLinkConfirmedForFollow(ctx context.Context, store platform.Store, 
 }
 
 // ValidateFollowTaskTarget validates that follow(target_kind="task", task_id=taskID) targets an existing,
-// non-personal, non-concern, open task that is already confirmed for inboxItemID (or being confirmed/rebound
-// in the same call without reviving a rejected tombstone).
+// non-personal, non-concern, open task that is already confirmed for inboxItemID.
 func ValidateFollowTaskTarget(
 	ctx context.Context,
 	store platform.Store,
 	taskID, inboxItemID, currentTodoID string,
 	exists, ineligible, terminal, legacyBacklink bool,
-	tl *wire.TwinTaskLinkInput,
 ) error {
 	taskID, inboxItemID = strings.TrimSpace(taskID), strings.TrimSpace(inboxItemID)
 	if !exists || ineligible {
@@ -246,28 +244,8 @@ func ValidateFollowTaskTarget(
 	if terminal {
 		return fmt.Errorf("follow.task_id %q is already finished or cancelled; do not wait on a terminal task", taskID)
 	}
-	if tl != nil {
-		action := wire.TwinTaskLinkAction(strings.ToLower(strings.TrimSpace(string(tl.Action))))
-		if action == "unlink" {
-			action = wire.TwinTaskLinkReject
-		}
-		tlTask := strings.TrimSpace(string(tl.TaskID))
-		tlTo := strings.TrimSpace(string(tl.ToTaskID))
-		if action == wire.TwinTaskLinkReject && tlTask == taskID {
-			return fmt.Errorf("follow.task_id %q cannot target the task being rejected in task_link", taskID)
-		}
-		if action == wire.TwinTaskLinkRebind && tlTask == taskID && tlTo != taskID {
-			return fmt.Errorf("follow.task_id %q cannot target the task being rebound away in task_link", taskID)
-		}
-		if (action == wire.TwinTaskLinkConfirm && tlTask == taskID) || (action == wire.TwinTaskLinkRebind && tlTo == taskID) {
-			if InboxLinkBlockedByTombstone(ctx, store, taskID, inboxItemID) {
-				return fmt.Errorf("follow.task_id %q was previously rejected for this item; only the owner can restore a rejected link", taskID)
-			}
-			return nil
-		}
-	}
 	if !InboxTaskLinkConfirmedForFollow(ctx, store, taskID, inboxItemID, legacyBacklink || currentTodoID == taskID) {
-		return fmt.Errorf("follow.task_id %q is not a confirmed link for this item; confirm it with task_link first", taskID)
+		return fmt.Errorf("follow.task_id %q is not a confirmed link for this item", taskID)
 	}
 	return nil
 }

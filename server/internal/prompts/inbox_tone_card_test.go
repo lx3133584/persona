@@ -91,45 +91,6 @@ func TestInboxDraftToneCard(t *testing.T) {
 	}
 }
 
-// With no card the AI twin's first message is the one before cards in every language and with or without the
-// knowledge base, samples and profile; a card is its own section after the style sections, one blank line apart.
-func TestInboxAgentToneCard(t *testing.T) {
-	kb := &KBContext{ChatID: "lark-f1", ChatName: "Sync", Summary: "Context summary."}
-	for _, lang := range []string{"", "English", "日本語"} {
-		base := InboxAgent{Language: lang, Owner: "Alex", EventID: "lark:f1:1", Title: "Sync",
-			Item: InboxItem{Language: lang, Kind: "dm", Context: "Ready?"}}
-		withSamples := base
-		withSamples.OwnerStyleSamples, withSamples.OwnerStyleTag = []string{"on it"}, "owner-style-samples-fedcba9876543210"
-		withProfile := base
-		withProfile.OwnerStyleProfile, withProfile.OwnerStyleProfileTag = "short", "owner-style-profile-fedcba9876543210"
-		withKB := base
-		withKB.KB = kb
-		withAll := withSamples
-		withAll.KB, withAll.OwnerStyleProfile, withAll.OwnerStyleProfileTag = kb, "short", "owner-style-profile-fedcba9876543210"
-		for _, a := range []InboxAgent{base, withSamples, withProfile, withKB, withAll} {
-			before := renderWithout(t, "inbox/agent", agentToneCard, a)
-			if got := RenderInboxAgent(a); got != before {
-				t.Fatalf("lang %q: no card changed the message:\n%s\nwant\n%s", lang, got, before)
-			}
-			a.ToneCard = testToneBlock
-			got := RenderInboxAgent(a)
-			if !strings.HasPrefix(got, before) || !strings.HasSuffix(got, "\n\n"+testToneBlock) {
-				t.Fatalf("lang %q: the card is not a section after the message:\n%s", lang, got)
-			}
-			section := got[len(before):]
-			if !strings.HasPrefix(section, "\n\n## ") && !(a.KB != nil && a.OwnerStyleSamples == nil && a.OwnerStyleProfile == "" && strings.HasPrefix(section, "\n## ")) {
-				t.Fatalf("lang %q: the card's section is not one blank line apart:\n%q", lang, section)
-			}
-			if strings.Contains(got, "\n\n\n") {
-				t.Fatalf("lang %q: a double blank line:\n%s", lang, got)
-			}
-			if !strings.Contains(section, "inbox_suggest") {
-				t.Fatalf("lang %q: the section does not say the reply's text is what the card words:\n%s", lang, section)
-			}
-		}
-	}
-}
-
 // With no card the tone adaptation's prompt is the one before cards in both directions; a card is added only when
 // the draft is rewritten into the owner's voice, at the end, and named in the rules that bound the rewrite.
 func TestOutboundToneAdaptToneCard(t *testing.T) {

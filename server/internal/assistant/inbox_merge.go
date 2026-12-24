@@ -196,7 +196,7 @@ func (b *inboxBook) mergeMember(it *InboxItem, survivor string, now time.Time) {
 	if a := it.Agent; a != nil && it.open() {
 		b.closing.Begin(it, inboxConversationRunning(it))
 		if a.SessionID != "" {
-			b.closing.Stage(it, inboxautoagent.NewHardBrakeTarget(it.ID, "merged", a.MachineID, a.SessionID, "", ""))
+			b.closing.Stage(it, inboxautoagent.NewHardBrakeTarget(it.ID, a.MachineID, a.SessionID))
 		}
 	}
 	it.detachTurn()

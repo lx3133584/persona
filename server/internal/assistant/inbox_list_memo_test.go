@@ -24,7 +24,7 @@ func memoItems(now time.Time) []*InboxItem {
 	return []*InboxItem{
 		{ID: "lark-1", Source: "lark", Kind: KindDM, Title: "<b>Tom</b> & Jerry", Preview: "line\u2028next\u2029end", Last: "m1",
 			Lark: &InboxLark{FeedID: "oc_1", AccountID: 2, OLAccount: 2, IsGroup: true, SenderID: "ou_1"}, Sender: "Tom",
-			Agent:   &InboxAgent{State: AgentDrafted, Draft: "ok <sure>", DraftedAt: &drafted, Pending: []inboxNote{{Name: "x"}}, Wake: true},
+			Agent:   &InboxAgent{State: AgentDrafted, Draft: "ok <sure>", DraftedAt: &drafted},
 			Context: "not listed", Rules: "not listed", Meta: json.RawMessage(`{"a":1}`)},
 		{ID: "mail-1", Source: "mail", Kind: KindMail, Title: "Invoice \xff bad", Summary: "a\x00b", Last: "uid9",
 			Mail:         &InboxMail{AccountID: "acc", UIDs: []uint32{7, 9}, From: MailAddress{Name: "Ann", Email: "Ann@Example.com"}},
@@ -207,31 +207,6 @@ func TestInboxChangesAreListedBeforeTheirSave(t *testing.T) {
 			h.Service.handoffAgentStarted(&handoffStart{item: it.ID}, "m1", "sess-handed", "look into it")
 			return listed()
 		}, chained(ChainAgent, "sess-handed")},
-		{"event's conversation being started", func(t *testing.T, h *inboxHub, c *replyRacingConnector, it *InboxItem, listed func() InboxItem) InboxItem {
-			// Like a handling pass, own starts while observing them; collection can now queue a pass with the twin off.
-			h.Service.inbox.handing.Lock()
-			defer h.Service.inbox.handing.Unlock()
-			h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
-			h.Service.inbox.mu.Lock()
-			it.Agent = &InboxAgent{State: AgentQueued, Task: "look"}
-			h.Service.inbox.mu.Unlock()
-			h.Service.saveInbox(context.Background(), []*InboxItem{it})
-			listed()
-			var during InboxItem
-			hook := func(*fakeHub, map[string]any) {
-				if during.ID == "" {
-					during = listed()
-				}
-			}
-			h.f.mu.Lock()
-			h.f.onStart, h.f.onAssistantSend = hook, hook
-			h.f.mu.Unlock()
-			h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
-			h.f.mu.Lock()
-			h.f.onStart, h.f.onAssistantSend = nil, nil
-			h.f.mu.Unlock()
-			return during
-		}, func(x InboxItem) bool { return x.Agent != nil && x.Agent.State == AgentRunning }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newInboxHub(t)

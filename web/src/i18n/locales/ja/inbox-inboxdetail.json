@@ -46,9 +46,5 @@
   "forward_reason_stopped": "紐づいているエージェントが停止しています",
   "forward_reason_offline": "エージェントのコンピューターがオフラインです",
   "assistant_says": "アシスタントによると",
-  "say_something": "ひとこと伝える",
-  "retry": "もう一度試す",
-  "retry_requested": "AIに再試行を依頼しました",
-  "retry_failed": "再試行できませんでした：{error}",
   "open_kb_chat": "ナレッジのページ"
 }

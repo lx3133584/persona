@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/externalsourcestore"
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
@@ -662,6 +663,10 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 					}
 				}
 			}
+			if !stale && msg.InboxKey != "" && !msg.TriedAt.IsZero() {
+				// The owner's hand-off has it now: the conversation's own queue lets it go too, so there is nothing to look for.
+				stale = errors.Is(s.inboxRouteHeld(ctx, msg.InboxKey), externalsourcestore.ErrOwnerHasInboxItem)
+			}
 			var err error
 			var retry time.Duration
 			landed := false
@@ -743,7 +748,10 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 					stale, suppressed, keep, retry, err = true, true, false, 0, nil // leaves unsent: nothing replayed, nobody pushed
 				} else if errors.Is(err, errSupervisionConfirmExhausted) {
 					ending = supervisequeue.ErrUnconfirmed
-				} else if errors.Is(err, errStandalonePermissionStale) {
+				} else if errors.Is(err, externalsourcestore.ErrInboxItemGoesOut) {
+					// Whose it is has not been settled yet: nothing was tried, so it is no failure and counts for none.
+					keep, retry, err = true, relayRetryGap, nil
+				} else if errors.Is(err, errStandalonePermissionStale) || errors.Is(err, externalsourcestore.ErrOwnerHasInboxItem) {
 					stale, err = true, nil
 				}
 			}

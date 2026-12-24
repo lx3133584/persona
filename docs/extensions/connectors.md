@@ -199,7 +199,7 @@ Every write that went out through the gate is kept in the ledger `sent_as_user` 
 The connector provides `InboxThing` (one thing: `Thread` is its key, `Kind` its own kind, `Tier` / `Why` the tier chosen by its rules, and `Done` means it observed completion).
 For a GitHub pull request, `thread_state` records the observed PR state (`open`, `closed` or `merged`) independently of Inbox filing.
 each round, the hub hands candidates to the manager (`inbox.collected` on the bus, `docs/assistant/inbox.md` ("Ownership: the manager owns the Inbox")). The manager (`applyConnector` in `assistant/inbox_connectors.go`)
-merges subsequent activity for the same `Thread` into an open item. Classification, AI twin, completion and retention then belong to the manager and are the same for every source; replies, `Settle` and tools derived from events
+merges subsequent activity for the same `Thread` into an open item. Classification, completion and retention then belong to the manager and are the same for every source; replies, `Settle` and tools derived from events
 are still dispatched to connectors by the hub (the manager asks through `app.call inbox.*`). Items use a generic block (`InboxConnector`), so the App can render them without knowing the source.
 
 The optional `InboxThing.owner_assigned` is retained as `connector.owner_assigned`. The built-in `larkcli` source sets it only when the selected interactive card explicitly assigns the current user a responsibility role. For this source only, the manager ignores sender mutes for that item; chat mutes, all other sources and handled-state protection are unchanged. The flag is recomputed for each source move, never inherited from topic context.

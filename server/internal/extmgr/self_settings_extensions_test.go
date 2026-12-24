@@ -103,7 +103,7 @@ func TestSettingsV2ExtensionCatalog(t *testing.T) {
 		key    string
 	}{
 		{assistantwire.SettingsFilter{Category: " EXTENSION ", Query: "EXAMPLE-BARE"}, "extension.example-bare.enabled"},
-		{assistantwire.SettingsFilter{Category: "inbox", Query: "agent_rules"}, "inbox.agent_rules"},
+		{assistantwire.SettingsFilter{Category: "inbox", Query: "agent_rules"}, ""}, // the retired AI twin's
 		{assistantwire.SettingsFilter{Category: "inbox", Query: "example-bare"}, ""},
 		{assistantwire.SettingsFilter{Category: "extension", Query: "example-fixed"}, ""},
 	} {

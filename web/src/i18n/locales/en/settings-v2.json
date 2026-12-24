@@ -29,7 +29,7 @@
   "hint_assistant": "Avatar, multiple assistants, and runtime environment",
   "hint_memory": "About me, automatic memories, curation policies, and direction notes",
   "hint_knowledge": "Topic organization, chat and document rules, and retention",
-  "hint_automation": "AI twin, session triage, routines, watches, and task dispatch",
+  "hint_automation": "Session triage, routines, watches, and task dispatch",
   "hint_safety": "Default permissions, approval confirmations, outbound rules, and standing grants",
   "hint_models": "Providers, runtimes, execution channels, and model routing",
   "hint_agents": "Agent preferences, list display, CLI engines, hidden folders, and named sessions",

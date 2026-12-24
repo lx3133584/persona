@@ -33,13 +33,6 @@ func closings() []closing {
 			return 200
 		}, reopen},
 		{"done by hand", func(d *desk) int { return d.file(true) }, reopen},
-		{"settled by the AI twin", func(d *desk) int {
-			args, _ := json.Marshal(map[string]string{"kind": "conclusion", "outcome": "done", "text": "The release answers it.", "processing_turn": oldTurn})
-			if r := d.svc.Tool(d.t.Context(), assistant.ToolCall{Name: "inbox_suggest", Arguments: args, MachineID: machine, SessionID: twin}); r.IsError {
-				return 503
-			}
-			return 200
-		}, reopen},
 		{"merged", func(d *desk) int {
 			code, _ := d.call("POST", "/api/v1/inbox/merge", map[string]any{"items": []map[string]string{{"id": itemID}, {"id": otherID}}})
 			return code
@@ -67,14 +60,11 @@ const (
 // since.
 func newDeskWithADraft(t *testing.T) (d *desk, c card, since time.Time) {
 	t.Helper()
-	d = newDesk(t)
+	d, _ = newDesk(t)
 	d.putItem(&assistant.InboxItem{ID: otherID, Source: "example", Kind: assistant.KindDM, Last: "k1", TriagedAt: "k1", UpdatedAt: time.Now().UTC(),
 		Connector: &assistant.InboxConnector{Thread: otherThread, CanReply: true}})
 	d.hangBell()
-	d.mustDraft(oldTurn, firstTry)
-	c = d.lastCard()
-	d.pushes()
-	return d, c, time.Now()
+	return d, d.card("feed_first"), time.Now()
 }
 
 // hangBell puts a row in with a card of its own, in another conversation, for ring.
@@ -266,27 +256,6 @@ func TestCardOfAnItemWhoseClosingWasStoredUnheard(t *testing.T) {
 				}
 			})
 		}
-	}
-}
-
-// The draft is on its way into the conversation while its item is closed: its card is told and read as closed.
-func TestCardThatComesAsItsItemIsClosed(t *testing.T) {
-	d := newDesk(t)
-	d.hangBell()
-	d.st.set(func() {
-		d.st.beforeCard = func() {
-			if code := d.file(true); code != 200 {
-				t.Errorf("done: %d", code)
-			}
-			d.ring() // what the closing had to tell is told, and the card was not among it
-		}
-	})
-	d.mustDraft(oldTurn, firstTry)
-	if told := d.ring(); len(told) == 0 || told[len(told)-1].FiledAt == nil {
-		t.Errorf("the apps still have the card waiting: %+v", told)
-	}
-	if c := d.lastCard(); c.FiledAt == nil {
-		t.Errorf("the card is read as waiting: %+v", c)
 	}
 }
 

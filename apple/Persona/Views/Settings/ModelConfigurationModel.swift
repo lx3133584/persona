@@ -119,12 +119,6 @@ nonisolated enum ModelSettingsOwner: Equatable, Sendable {
     }
 
     private func accept(_ detail: ModelPurposeDetail) {
-        var detail = detail
-        // Legacy Plan and unknown Inbox values behave as default on the hub; do not present them as a valid current choice.
-        if detail.purpose.id == "inbox.agent", let mode = detail.purpose.override.permissionMode,
-           mode == "plan" || !SessionModes.permissionModes.contains(where: { $0.id == mode }) {
-            detail.purpose.override.permissionMode = nil
-        }
         purpose = detail.purpose
         providers = detail.providers
         candidateProviders = Self.directProviders(in: detail)
@@ -142,17 +136,10 @@ nonisolated enum ModelSettingsOwner: Equatable, Sendable {
     }
 
     var isLarkAgent: Bool { purpose?.id == "lark.agent" }
-    var isInboxAgent: Bool { purpose?.id == "inbox.agent" }
 
-    /// The value the hub actually applies. An untouched AI twin never displays the parent Agents' permission as its own.
+    /// The permission mode the hub actually applies.
     static func permissionModeInEffect(_ p: ModelPurpose) -> String? {
-        guard p.kind == "launcher" else { return nil }
-        if p.id == "inbox.agent" {
-            guard let mode = p.override.permissionMode, mode != "plan",
-                  SessionModes.permissionModes.contains(where: { $0.id == mode }) else { return "default" }
-            return mode
-        }
-        return p.effective.permissionMode
+        p.kind == "launcher" ? p.effective.permissionMode : nil
     }
 
     var permissionModeInEffect: String? { purpose.map(Self.permissionModeInEffect) ?? nil }
@@ -162,20 +149,13 @@ nonisolated enum ModelSettingsOwner: Equatable, Sendable {
         guard let purpose, purpose.supports("permission_mode") else { return [] }
         let id = draft.provider ?? purpose.effective.provider
         let provider = providers.first { $0.id == id }
-        let modes: [SessionModes.Option]
         if let listed = provider?.permissionModes, !listed.isEmpty {
             guard listed.count >= 2 else { return [] }
-            modes = listed.map(SessionModes.listedOption)
-        } else {
-            let agent = provider?.agent ?? Self.providerAgent(provider)
-            if ["omp", "traex", "pi"].contains(agent) { return [] }
-            if agent == "cursor" {
-                modes = SessionModes.assistantModes.filter { $0.id != "auto" }
-            } else {
-                modes = SessionModes.assistantModes
-            }
+            return listed.map(SessionModes.listedOption)
         }
-        return isInboxAgent ? modes.filter { $0.id != "plan" } : modes
+        let agent = provider?.agent ?? Self.providerAgent(provider)
+        if ["omp", "traex", "pi"].contains(agent) { return [] }
+        return agent == "cursor" ? SessionModes.assistantModes.filter { $0.id != "auto" } : SessionModes.assistantModes
     }
 
     private static func providerAgent(_ provider: ModelProvider?) -> String {
@@ -189,22 +169,15 @@ nonisolated enum ModelSettingsOwner: Equatable, Sendable {
         }
     }
 
-    var permissionModeDefaultLabel: String {
-        isInboxAgent ? String(localized: "Default Permissions") : String(localized: "Default [Model Configuration View a44f9f]")
-    }
-
     var permissionModeHint: String? {
         guard purpose?.supports("permission_mode") == true else { return nil }
-        if isInboxAgent {
-            return String(localized: "Only the AI twin's own choice applies. Default permissions asks before edits or commands. New chats and stopped chats use the choice when they resume; a running chat keeps its current mode.")
-        }
         guard let mode = draft.permissionMode else { return nil }
         return SessionModes.assistantModes.first { $0.id == mode }?.detail
     }
 
-    /// A use of Agents the hub lets the user set apart: fields of its own, following Agents while empty. That is the
-    /// Inbox's AI twin, and Lark /agent on a hub from before #25947, whose catalog still lists it under agent.new; a
-    /// current hub lists Lark /agent under Conversation defaults (`followsConversationDefaults`).
+    /// A use of Agents the hub lets the user set apart: fields of its own, following Agents while empty. That is Lark
+    /// /agent on a hub from before #25947, whose catalog still lists it under agent.new; a current hub lists it under
+    /// Conversation defaults (`followsConversationDefaults`).
     static func followsAgents(_ p: ModelPurpose) -> Bool {
         p.parent == "agent.new" && p.hasWritableFields
     }

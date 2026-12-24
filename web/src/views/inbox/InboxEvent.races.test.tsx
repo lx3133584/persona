@@ -36,7 +36,6 @@ type RequestOptions = { method?: string; json?: unknown; headers?: unknown };
 const calls = vi.hoisted(() => ({
   list: [] as ({ path: string } & RequestOptions)[],
   suggestion: undefined as (() => Promise<unknown>) | undefined,
-  retry: undefined as (() => Promise<unknown>) | undefined,
 }));
 
 vi.mock("../../lib/api", async (orig) => ({
@@ -45,7 +44,6 @@ vi.mock("../../lib/api", async (orig) => ({
     calls.list.push({ path, method: init?.method, json: init?.json, headers: init?.headers });
     if (path.startsWith("/inbox?")) return Promise.resolve({ items: [] });
     if (path.endsWith("/suggestion")) return calls.suggestion?.() ?? Promise.resolve({});
-    if (path.endsWith("/retry")) return calls.retry?.() ?? Promise.resolve({});
     return Promise.resolve({});
   },
 }));
@@ -71,8 +69,6 @@ settleRosterDefault();
 
 const fixture = JSON.parse(readFileSync(join(__dirname, "../../../../scripts/mock/inbox_events.json"), "utf8")) as { items: InboxItem[] };
 const byId = (id: string) => fixture.items.find((x) => x.id === id)!;
-const open = { ...byId("lark:oc_demo3:300") };
-const failed = { ...byId("lark:oc_demo6:600") };
 const withSuggestion = { ...byId("lark:oc_demo1:100") };
 
 let host: HTMLDivElement;
@@ -98,7 +94,6 @@ const pressButton = async (label: string) => {
 };
 
 const sentSuggestions = () => calls.list.filter((c) => c.path.endsWith("/suggestion"));
-const sentRetries = () => calls.list.filter((c) => c.path.endsWith("/retry"));
 
 beforeEach(() => {
   resetInboxForTests();
@@ -106,7 +101,6 @@ beforeEach(() => {
   Object.assign(getState(), { sessions: {} });
   calls.list = [];
   calls.suggestion = undefined;
-  calls.retry = undefined;
   host = document.createElement("div");
   document.body.replaceChildren(host);
   root = createRoot(host);
@@ -145,64 +139,6 @@ describe("InboxEvent edit preservation, IME, StrictMode, keying, and double-subm
     expect(host.querySelector("[data-suggestion-text]")?.textContent).toBe("Server re-pushed text");
     await pressButton(t("inbox-inboxevent.edit"));
     expect(host.querySelector<HTMLTextAreaElement>("[data-suggestion-editor]")?.value).toBe("Server re-pushed text");
-  });
-
-  it("ignores Safari/WKWebView compositionend->Enter(13) and keyCode 229, then submits after tail in HandlingLine under StrictMode", async () => {
-    let now = 1_000;
-    vi.spyOn(performance, "now").mockImplementation(() => now);
-    let resolveReq!: (v: unknown) => void;
-    calls.suggestion = () => new Promise((resolve) => { resolveReq = resolve; });
-
-    await act(async () =>
-      root.render(
-        <StrictMode>
-          <EventBody item={open} onSource={() => {}} />
-        </StrictMode>,
-      ),
-    );
-    await pressButton(t("inbox-inboxdetail.say_something"));
-    const input = host.querySelector<HTMLInputElement>("[data-event-say-input]")!;
-    await setInputValue(input, "Check timeline");
-
-    // Safari IME keyCode 229 and active compositionstart..compositionend Enter must not submit.
-    await act(async () => {
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true }));
-      input.dispatchEvent(new Event("compositionstart", { bubbles: true }));
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true }));
-      input.dispatchEvent(new Event("compositionend", { bubbles: true }));
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 229, bubbles: true }));
-    });
-    expect(sentSuggestions()).toHaveLength(0);
-
-    // Immediately after compositionend, rapid double Enter submits exactly once and disables the input.
-    now += 10;
-    await act(async () => {
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true }));
-      input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true }));
-    });
-    expect(sentSuggestions()).toHaveLength(1);
-    expect(input.disabled).toBe(true);
-
-    resolveReq({ ...open, handling: { owner: "manager", state: "looking" } });
-    await flush();
-    // StrictMode double-mount must leave mountedRef true so state closes cleanly on success.
-    expect(host.querySelector("[data-event-say]")).toBeNull();
-  });
-
-  it("prevents synchronous double-click retry in HandlingLine", async () => {
-    let resolveRetry!: (v: unknown) => void;
-    calls.retry = () => new Promise((resolve) => { resolveRetry = resolve; });
-
-    await act(async () => root.render(<EventBody item={failed} onSource={() => {}} />));
-    const retryBtn = host.querySelector<HTMLButtonElement>('[data-testid="inbox-retry"]')!;
-    await act(async () => {
-      retryBtn.click();
-      retryBtn.click();
-    });
-    expect(sentRetries()).toHaveLength(1);
-
-    resolveRetry({ ...failed, handling: { owner: "manager", state: "looking" } });
-    await flush();
   });
 
   it("guards active IME composition and Safari keyCode 229, disables editor while busy, preserves draft on confirm failure, and unlocks retry", async () => {
@@ -271,7 +207,7 @@ describe("InboxEvent edit preservation, IME, StrictMode, keying, and double-subm
     expect(host.querySelector("[data-suggestion-editor]")).toBeNull();
   });
 
-  it("resets edit and say state when switching managers on the same item id or direct SuggestionCard props", async () => {
+  it("resets the edit when switching managers on the same item id or direct SuggestionCard props", async () => {
     const m1: InboxItem = {
       ...withSuggestion,
       manager: "m-one",
@@ -296,13 +232,6 @@ describe("InboxEvent edit preservation, IME, StrictMode, keying, and double-subm
     await act(async () => root.render(<SuggestionCard item={m2} suggestion={m2.suggestion!} />));
     expect(host.querySelector("[data-suggestion-editor]")).toBeNull();
     expect(host.querySelector("[data-suggestion-text]")?.textContent).toBe("Manager two draft");
-
-    // HandlingLine also resets open say draft when switching managers on the same item id.
-    await act(async () => root.render(<EventBody item={{ ...open, manager: "m-one" }} onSource={() => {}} />));
-    await pressButton(t("inbox-inboxdetail.say_something"));
-    await setInputValue(host.querySelector<HTMLInputElement>("[data-event-say-input]")!, "Note for m-one");
-    await act(async () => root.render(<EventBody item={{ ...open, manager: "m-two" }} onSource={() => {}} />));
-    expect(host.querySelector("[data-event-say]")).toBeNull();
   });
 
   it("prevents synchronous double-click confirm in TodoSuggestion", async () => {
@@ -325,56 +254,11 @@ describe("InboxEvent edit preservation, IME, StrictMode, keying, and double-subm
     await flush();
   });
 
-  it("EventBody and TextSuggestion say fields: Ctrl+Enter inserts a newline without submitting, plain Enter sends on desktop, and coarse-only mobile keeps Return as newline", async () => {
+  it("the suggestion's instruction field: Ctrl+Enter inserts a newline without submitting, plain Enter sends on desktop, and coarse-only mobile keeps Return as newline", async () => {
     mediaState.fine = true;
     mediaState.coarse = false;
     document.documentElement.removeAttribute("data-kb");
 
-    // 1. HandlingLine ("Say something")
-    calls.suggestion = () => Promise.resolve({ ...open, handling: { owner: "manager", state: "looking" } });
-    await act(async () => root.render(<EventBody item={open} onSource={() => {}} />));
-    await pressButton(t("inbox-inboxdetail.say_something"));
-    const eventSay = host.querySelector<HTMLTextAreaElement>("[data-event-say-input]")!;
-    await setInputValue(eventSay, "先确认时间再回复");
-    eventSay.setSelectionRange(5, 5);
-
-    const ctrlEv = new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, ctrlKey: true, bubbles: true, cancelable: true });
-    await act(async () => { eventSay.dispatchEvent(ctrlEv); });
-    await flush();
-    expect(sentSuggestions()).toHaveLength(0);
-    expect(eventSay.tagName).toBe("TEXTAREA");
-    expect(ctrlEv.defaultPrevented).toBe(true);
-    expect(eventSay.value).toBe("先确认时间\n再回复");
-    expect([eventSay.selectionStart, eventSay.selectionEnd]).toEqual([6, 6]);
-
-    // Shift+Enter, Alt+Enter, and Mod+Alt/Shift+Enter never submit.
-    for (const mods of [{ shiftKey: true }, { altKey: true }, { ctrlKey: true, altKey: true }, { metaKey: true, shiftKey: true }]) {
-      const ev = new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true, cancelable: true, ...mods });
-      await act(async () => { eventSay.dispatchEvent(ev); });
-      expect(ev.defaultPrevented).toBe(false);
-    }
-    expect(sentSuggestions()).toHaveLength(0);
-
-    // Coarse-only mobile keeps unmodified Return as newline without submitting.
-    mediaState.fine = false;
-    mediaState.coarse = true;
-    const mobileEv = new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true, cancelable: true });
-    await act(async () => { eventSay.dispatchEvent(mobileEv); });
-    expect(mobileEv.defaultPrevented).toBe(false);
-    expect(sentSuggestions()).toHaveLength(0);
-
-    // Back on desktop, plain Enter sends the multi-line instruction once.
-    mediaState.fine = true;
-    mediaState.coarse = false;
-    const sendEv = new KeyboardEvent("keydown", { key: "Enter", keyCode: 13, bubbles: true, cancelable: true });
-    await act(async () => { eventSay.dispatchEvent(sendEv); });
-    await flush();
-    expect(sendEv.defaultPrevented).toBe(true);
-    expect(sentSuggestions()).toHaveLength(1);
-    expect(sentSuggestions()[0].json).toMatchObject({ action: "instruct", text: "先确认时间\n再回复" });
-
-    // 2. TextSuggestion edit-mode instruction input ("data-suggestion-say")
-    calls.list = [];
     const replyItem: InboxItem = {
       ...withSuggestion,
       suggestion: { version: 3, kind: "reply", text: "Original reply", at: "2026-01-01T09:00:00Z" },

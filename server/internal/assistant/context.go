@@ -481,7 +481,7 @@ func (s *Service) takeSnapshot(done chan struct{}) {
 				return facts
 			}, func(id string) string { return s.originDisplayName(ctx, s.settings(ctx), id) })...)
 	}
-	snap.FollowingEnabled = s.inboxConfig(ctx).Agent.Enabled && s.inboxReady(ctx) == nil
+	snap.FollowingEnabled = s.inboxReady(ctx) == nil
 	if snap.FollowingEnabled {
 		snap.Following, snap.FollowingTotal = s.snapshotFollowing(ctx, loc)
 	}

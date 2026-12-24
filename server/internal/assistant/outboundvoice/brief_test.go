@@ -78,8 +78,8 @@ func TestValidateAndNormalizeBrief(t *testing.T) {
 func TestHasHardBlocksWithSourceAndLintMessageSendBrief(t *testing.T) {
 	polaritySrc := BuildLintSource([]string{"deviceModel 存的是设备型号，不是电话号码"}) // i18n-ignore: Chinese polarity fixture
 	inverted := "deviceModel 存的是设备型号和电话号码"                                 // i18n-ignore: Chinese polarity inversion fixture
-	if HasHardBlocks(proto.OutboundVoiceGateModeStrict, inverted) {
-		t.Fatal("standalone HasHardBlocks without source should not flag polarity flip")
+	if HasHardBlocksWithSource(proto.OutboundVoiceGateModeStrict, inverted, "") {
+		t.Fatal("HasHardBlocksWithSource without source should not flag polarity flip")
 	}
 	if !HasHardBlocksWithSource(proto.OutboundVoiceGateModeStrict, inverted, polaritySrc) {
 		t.Fatal("HasHardBlocksWithSource must catch polarity inversion against source_facts in strict mode")

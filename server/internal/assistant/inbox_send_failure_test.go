@@ -102,6 +102,7 @@ func TestInboxSuggestionSendFailureReasons(t *testing.T) {
 			if _, err := suggestTool(t, h, `{"kind":"reply","text":"好的"}`); err != nil {
 				t.Fatal(err)
 			}
+			twinDraft(h, it)
 			status, raw, retryAfter := sendFailureCall(t, h, "/api/v1/inbox/"+it.ID+"/suggestion", `{"version":1,"action":"confirm"}`)
 			var out map[string]any
 			if err := json.Unmarshal([]byte(raw), &out); err != nil {

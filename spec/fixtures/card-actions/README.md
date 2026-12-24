@@ -27,8 +27,10 @@ Only the actions beside the answer: putting the card aside (`later`, `dismiss`),
 (View in Chat, Open in Inbox), a client's own second confirmation and recovery (retry, reopen) are not actions here.
 A decision's fixed answers (`decide_yourself`, `not_what_i_asked`, `explain_first`) stay in its `responses`.
 
-`reject` is a reply draft's: the owner turns it down with a reason, on the card, through `POST /api/v1/inbox/{id}/suggestion`
-(`action: instruct` with `card`); the draft's conversation writes another, which comes as a new card.
+`reject` was a reply draft's: the owner turned it down with a reason, on the card, through `POST /api/v1/inbox/{id}/suggestion`
+(`action: instruct` with `card`), and the draft's conversation wrote another. That conversation was the Inbox's AI twin,
+which is retired, so no case has it. The apps still draw it for a manager from before, and the manager answers an app that
+still sends it 422 `inbox_agent_off`: the draft stays.
 
 `ask_in_direction` is offered only on a task decision or a reply draft whose owning to-do resolves to a **current conversation-backed
 direction leader** (the explicit `direction_id`, else the supervising conversation, else the origin, accepted by the
@@ -77,5 +79,5 @@ What the clients do with what the hub declares:
 | Task decision | `later` and `dismiss` in the ⋯, Put it aside (Needs you tray only); `ask_in_main` in the ⋯, Answer another way, with the fixed answers of `responses` and the options past the fourth; `write_other` a row under the options |
 | An Agent's question | On web, `skip` beside the answer controls; `hand_back` in the card's header; `write_other` the last option row |
 | An Agent's other cards (plan, permission, terminal, form, command input, tool loop check) | `hand_back` under the body; `skip`, where there is one, in the ⋯ |
-| Reply draft | `later` and `dismiss` in the ⋯, Put it aside; `reject`, `ask_in_main` and `ask_in_direction` in the ⋯, Answer another way |
+| Reply draft | `later` and `dismiss` in the ⋯, Put it aside; `ask_in_main` and `ask_in_direction` in the ⋯, Answer another way |
 | Write-back | `later` in the ⋯, Put it aside |

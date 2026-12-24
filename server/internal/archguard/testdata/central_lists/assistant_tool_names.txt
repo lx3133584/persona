@@ -37,7 +37,6 @@
 "decisions_query"
 "delete_routine"
 "direction_name"
-"inbox_draft"
 "inbox_folders"
 "inbox_move"
 "inbox_post"

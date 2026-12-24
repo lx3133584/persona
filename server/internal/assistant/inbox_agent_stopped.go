@@ -1,16 +1,12 @@
 package assistant
 
 import (
-	"cmp"
 	"context"
 	"slices"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
-	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -56,110 +52,37 @@ func (s *Service) inboxAgentStopState(sess proto.Session) (settled, failed bool,
 	return inboxreconcile.AgentStopState(sess, turnError, s.queuedFor(sess.SessionID), backgroundRunning(sess))
 }
 
-// recordInboxAgentStops records sess's current stop once on every open item that links it. Each item has its own
-// marker and notification: two matters may deliberately share an Agent. A save that is undone does not wake anyone.
-// False means it stopped being settled, or a write was undone; sweep must wait for the next pass rather than turn an
-// unrecorded stop into a timeout. Task supervision notices are independent and never replace the Inbox wake.
+// recordInboxAgentStops records sess's current stop once on every open item that links it, each with its own marker: two
+// matters may deliberately share an Agent. False means it stopped being settled, or a write was undone.
 func (s *Service) recordInboxAgentStops(ctx context.Context, sess proto.Session) bool {
 	settled, failed, detail := s.inboxAgentStopState(sess)
 	if !settled {
 		return false
 	}
-	agentCfg := s.inboxConfig(ctx).Agent
 	b := &s.inbox
 	now := time.Now().UTC()
 	var writes []*inboxWrite
-	fresh := map[*InboxItem]bool{}
-	deliver := map[*inboxWrite]bool{}
-	var autoNotifies map[*inboxWrite]assistantwire.Notification
 	b.mu.Lock()
 	for _, it := range b.items {
 		linked, duplicate := inboxAgentStopDuplicate(it, sess)
-		a := it.Agent
-		if !it.open() || !linked || a != nil && a.savingRetry {
-			continue
-		}
-		latest := inboxLatestAgentLink(it)
-		current := latest != nil && latest.MachineID == sess.MachineID && latest.SessionID == sess.SessionID
-		retry := agentCfg.Enabled && current && a != nil && a.hasRetryNote() && it.Handling != nil && it.Handling.State == HandlingAgent
-		if duplicate && !retry {
+		if !it.open() || !linked || duplicate {
 			continue
 		}
 		w := beginWrite(it)
-		reuseSlot := inboxConversationRunning(it)
-		if !duplicate {
-			turnAt := sess.UpdatedAt.UTC()
-			key := "assistant-inbox_chain.agent_stopped"
-			if failed {
-				key += "_failed"
-			}
-			b.chainAdd(it, InboxChainEntry{Kind: ChainAgentStopped, At: inboxAgentStopDisplayTime(it, sess, now), TurnAt: &turnAt,
-				Text: i18n.T(b.userLang(), key), Detail: detail, Via: ViaAgent,
-				Link: &InboxChainLink{Type: LinkSession, MachineID: sess.MachineID, SessionID: sess.SessionID}})
+		turnAt := sess.UpdatedAt.UTC()
+		key := "assistant-inbox_chain.agent_stopped"
+		if failed {
+			key += "_failed"
 		}
-		note := inboxNote{Name: prompts.NoteAgentStopped, Text: detail, Failed: failed,
-			Machine: sess.MachineID, Session: sess.SessionID}
-		if retry {
-			b.tell(it, note, false, now)
-			b.wakeInboxRetry(it, now)
-			deliver[w] = true
-		} else if agentCfg.Enabled && a != nil && a.SessionID != "" && !(current && it.Handling != nil && it.Handling.State == HandlingFailed) {
-			if current {
-				// A stopped current Agent is never a state to restore; an earlier waiting restoration point stays intact.
-				// HandlingAgent or waiting remains visible until admission, so a held stop consumes no looking slot.
-				if a.Back == HandlingAgent {
-					a.Back = ""
-				}
-				b.queueInboxWake(it, note, reuseSlot, now)
-				fresh[it] = a.DeferredAt != nil
-			} else {
-				// An older Agent's result is informational only and neither flushes a held wake nor reserves capacity.
-				b.tell(it, note, false, now)
-			}
-			deliver[w] = true
-		}
-		if a != nil && a.AutoAgentNotify != nil && inboxautoagent.MatchesStoppedAgent(a.AutoAgentNotify.MachineID, a.AutoAgentNotify.SessionID, sess.MachineID, sess.SessionID, current) {
-			if failed {
-				if autoNotifies == nil {
-					autoNotifies = map[*inboxWrite]assistantwire.Notification{}
-				}
-				autoNotifies[w] = inboxautoagent.BuildFailedNotification(b.userLang(), it.ID, it.Title, detail,
-					cmp.Or(a.MachineID, sess.MachineID), cmp.Or(a.SessionID, sess.SessionID), a.AutoAgentNotify.TriggerVersion)
-				a.AutoAgentNotify = nil
-			} else if deliver[w] {
-				a.AutoAgentNotify.AgentStopped, a.AutoAgentNotify.AgentFailed = true, false
-			} else {
-				if autoNotifies == nil {
-					autoNotifies = map[*inboxWrite]assistantwire.Notification{}
-				}
-				autoNotifies[w] = inboxautoagent.BuildReadyNotification(b.userLang(), it.ID, it.Title, detail, "",
-					cmp.Or(a.MachineID, sess.MachineID), cmp.Or(a.SessionID, sess.SessionID), a.AutoAgentNotify.TriggerVersion)
-				a.AutoAgentNotify = nil
-			}
-		}
+		b.chainAdd(it, InboxChainEntry{Kind: ChainAgentStopped, At: inboxAgentStopDisplayTime(it, sess, now), TurnAt: &turnAt,
+			Text: i18n.T(b.userLang(), key), Detail: detail, Via: ViaAgent,
+			Link: &InboxChainLink{Type: LinkSession, MachineID: sess.MachineID, SessionID: sess.SessionID}})
+		b.settle(w)
 		writes = append(writes, w)
 	}
-	b.admitFreshInboxWakes(agentCfg, now, fresh)
-	for _, w := range writes {
-		b.settle(w)
-	}
 	b.mu.Unlock()
-
 	s.saveWrites(ctx, writes, "an Agent's stop")
-	saved := true
-	for _, w := range writes {
-		if w.undone {
-			saved = false
-			continue
-		}
-		if deliver[w] {
-			s.tellSoon(ctx, w.it)
-		}
-		if n, ok := autoNotifies[w]; ok {
-			sendInboxAutoAgentNotification(ctx, s, n)
-		}
-	}
-	return saved
+	return !slices.ContainsFunc(writes, func(w *inboxWrite) bool { return w.undone })
 }
 
 // inboxItemLinksAgent: an agent entry, not merely a handling or agent_stopped entry, links machine/session.

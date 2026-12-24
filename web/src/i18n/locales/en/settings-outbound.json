@@ -18,7 +18,7 @@
   "target": "Exact group / chat ID",
   "all_chats": "All chats in this channel (not just one group)",
   "scenario": "Scenario",
-  "inbox_reply": "Suggested Inbox replies",
+  "inbox_reply": "Suggested Inbox replies (retired, sends nothing)",
   "assistant_message": "Assistant-authored messages",
   "bound_identity": "Authorized sender",
   "request": "Request one-time approval",

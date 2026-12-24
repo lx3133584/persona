@@ -13,7 +13,7 @@ import (
 
 // Under inboxBook.mu, publishItem covers membership and replacement. Mutations forget
 // the item at touched, at commitInbox (before waiting, on capture and once the outcome is in),
-// and before intervening calls (chainAdd, putEvent, startInboxAgents). All invalidate both
+// and before intervening calls (chainAdd, putEvent). All invalidate both
 // the row bytes and the ordered list, including a list still encoding outside the lock.
 func (b *inboxBook) publishItem(id string, it *InboxItem) {
 	if prev := b.items[id]; prev != nil && prev != it {

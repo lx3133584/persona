@@ -80,16 +80,6 @@ func NewRecoveryEvent(taskID, title, legacyInboxItem string, eventAt time.Time) 
 	}
 }
 
-// IsTaskProgressToken reports whether token names a non-terminal progress signal ("blocked" or "needs_owner").
-func IsTaskProgressToken(token string) bool {
-	switch strings.ToLower(strings.TrimSpace(token)) {
-	case "blocked", "needs_owner":
-		return true
-	default:
-		return false
-	}
-}
-
 // NewTodoTerminalEvent builds a TerminalEvent directly from raw Todo fields, picking the canonical
 // terminal timestamp and summary consistently across live hooks and handPass recovery.
 func NewTodoTerminalEvent(
@@ -611,29 +601,22 @@ func ReconcileFollowUpAskTasks(
 // DecideItemProgress evaluates inboxfollowadapt.TaskProgressCheck for one Inbox item against a task progress event.
 func DecideItemProgress(
 	ev TerminalEvent,
-	open, visExcluded, external, handlingWaiting, hasSuggestion, inFlight, canReply bool,
+	open, visExcluded, external, handlingWaiting, hasSuggestion, inFlight bool,
 	hasFollow bool,
 	targetKind wire.InboxFollowTargetKind,
 	followTaskID wire.TaskID,
-	followNext string,
 	followChecks int,
-	hasSession, twinReady, twinPending bool,
 	lastKey string,
-	wakeAt *time.Time,
-	now time.Time,
-	hasDeferred bool,
-) (wake, surfaceDue, surfaceAsk, chainOnly bool) {
+) (surfaceDue, surfaceAsk, chainOnly bool) {
 	var chk inboxfollowadapt.TaskProgressCheck
 	chk.Event(ev.ProgressKind(), wire.TaskID(ev.TaskID()), ev.TransitionKey())
-	chk.Item(open, visExcluded, external, handlingWaiting, hasSuggestion, inFlight, canReply)
+	chk.Item(open, visExcluded, external, handlingWaiting, hasSuggestion, inFlight)
 	if hasFollow {
-		chk.Follow(targetKind, followTaskID, followNext, followChecks)
+		chk.Follow(targetKind, followTaskID, followChecks)
 	}
-	chk.Twin(hasSession, twinReady, twinPending)
 	chk.Dedup(lastKey)
-	chk.Cooldown(InstantFromPtr(wakeAt), instant.At(now), hasDeferred)
 	dec := chk.Decide()
-	return dec.IsWakeTwinOnce(), dec.IsSurfaceOwnerDue(), dec.IsSurfaceFollowUpAsk(), dec.IsRecordChainOnly()
+	return dec.IsSurfaceOwnerDue(), dec.IsSurfaceFollowUpAsk(), dec.IsRecordChainOnly()
 }
 
 // ShouldSelfHealItem evaluates the 7-guard recovery matrix for one Inbox item linked to taskID.
@@ -681,19 +664,6 @@ func InstantFromPtr(at *time.Time) instant.Instant {
 	return instant.At(*at)
 }
 
-// MergeTaskEventMark combines a new key and/or wake timestamp with a prior mark so key updates
-// preserve any prior WakeAt and wake stamps preserve any prior dedup Key.
-func MergeTaskEventMark(prevKey string, prevWake *time.Time, key string, wakeAt *time.Time) (string, *time.Time) {
-	if key == "" && wakeAt != nil {
-		key = prevKey
-	}
-	if wakeAt == nil && prevWake != nil {
-		t := *prevWake
-		wakeAt = &t
-	}
-	return key, wakeAt
-}
-
 // UpsertTaskEventMark replaces any existing mark matching pred, builds the updated mark from the prior value
 // (or nil when absent), appends it at the tail, and enforces maxMarks FIFO retention.
 func UpsertTaskEventMark[M any](marks []M, maxMarks int, match func(M) bool, build func(prev *M) M) []M {
@@ -723,43 +693,6 @@ func DeleteTaskEventMark[M any](marks []M, match func(M) bool) []M {
 		return nil
 	}
 	return marks
-}
-
-// QueueDeferredTaskEventNote coalesces an incoming deferred task-event note in place against an existing
-// deferred note for the same task, rejecting progress overwrites of an already-deferred terminal note.
-func QueueDeferredTaskEventNote[N any](
-	pending []N,
-	incoming N,
-	isSameDeferredTask func(N) bool,
-	incomingProgress bool,
-	existingIsProgress func(N) bool,
-	markDeferred func(N) N,
-) (next []N, coalesced, rejected bool) {
-	for i := range pending {
-		cur := pending[i]
-		if !isSameDeferredTask(cur) {
-			continue
-		}
-		if incomingProgress && !existingIsProgress(cur) {
-			return pending, false, true
-		}
-		pending[i] = markDeferred(incoming)
-		return pending, true, false
-	}
-	return pending, false, false
-}
-
-// DropDeferredTaskProgressNotes removes deferred progress notes matching isDeferredProgress and reports
-// whether any deferred note remains in pending.
-func DropDeferredTaskProgressNotes[N any](pending []N, isDeferredProgress, isAnyDeferred func(N) bool) ([]N, bool) {
-	if len(pending) == 0 {
-		return pending, false
-	}
-	pending = slices.DeleteFunc(pending, isDeferredProgress)
-	if len(pending) == 0 {
-		return nil, false
-	}
-	return pending, slices.ContainsFunc(pending, isAnyDeferred)
 }
 
 // CollectMapped maps items into a result slice, keeping only entries where fn returns ok=true.

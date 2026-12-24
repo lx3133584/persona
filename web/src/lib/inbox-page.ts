@@ -18,7 +18,7 @@ import { displayInteractionTitle } from "./interaction-title";
 import type { Route } from "./router";
 import { getSession, getState } from "./store";
 import type { Interaction, Session } from "./types";
-import { type DocChange, type InboxDoc, type InboxItem, type InboxMute, type InboxMuteOption, type InboxParent, type InboxParentKind, type InboxPolicy, type InboxTree, type InboxTriage, type LarkMention, type LarkMessage, type LarkPart, type MailAccount, type MomentContent, type PolicyAutoAgent, type PolicyTier, type PolicyTwin, agentDraft, connectorReference, docTypeName, isLark, isLarkSource, itemKey, itemPath, itemRequest, itemRoute, sourceMailbox, unsentReplies } from "./inbox";
+import { type DocChange, type InboxDoc, type InboxItem, type InboxMute, type InboxMuteOption, type InboxParent, type InboxParentKind, type InboxPolicy, type InboxTree, type InboxTriage, type LarkMention, type LarkMessage, type LarkPart, type MailAccount, type MomentContent, type PolicyTier, agentDraft, connectorReference, docTypeName, isLark, isLarkSource, itemKey, itemPath, itemRequest, itemRoute, sourceMailbox, unsentReplies } from "./inbox";
 import { kindLabel } from "./inbox-list";
 
 const AT_ME = t("lib-inbox.kind_at_me");
@@ -116,6 +116,12 @@ export function openInboxConversation(mid: string, sid: string, manager?: string
 export function canDraft(it: InboxItem): boolean {
   if (typeof it.can_draft === "boolean") return it.can_draft;
   return !it.connector || !!it.connector.can_reply;
+}
+
+/** Whether "Reply" is offered, to write one by hand: it can go out (`can_reply`, #19151) and the item's page has no place of
+ *  its own to type it, as a chat's and a mail's have. An older hub offers its draft instead (canDraft). */
+export function canWriteReply(it: InboxItem): boolean {
+  return it.can_reply === true && !canDraft(it) && Boolean(it.doc || it.moment || (it.connector && it.source !== "larkcli"));
 }
 
 /** The button that opens a connector item's `open_url`, where the user answers it. */
@@ -384,23 +390,9 @@ export function policyTierName(tier: PolicyTier): string {
   return t(tier === "action" ? "lib-inbox-page.policy_tier_action" : tier === "fyi" ? "lib-inbox-page.policy_tier_fyi" : tier === "noise" ? "lib-inbox-page.policy_tier_noise" : "lib-inbox-page.policy_tier_none");
 }
 
-/** A policy twin's words: "AI twin first" / "AI twin never"; "" is "As set". */
-export function policyTwinName(twin: PolicyTwin): string {
-  return t(twin === "first" ? "lib-inbox-page.policy_twin_first" : twin === "never" ? "lib-inbox-page.policy_twin_never" : "lib-inbox-page.policy_twin_none");
-}
-
-/** A policy auto-agent rule's words: "Always auto-start" / "Proposal only"; "" is "Follow global". */
-export function policyAutoAgentName(autoAgent: PolicyAutoAgent): string {
-  return t(autoAgent === "auto" ? "lib-inbox-page.policy_auto_agent_auto" : autoAgent === "manual" ? "lib-inbox-page.policy_auto_agent_manual" : "lib-inbox-page.policy_auto_agent_none");
-}
-
-/** What a policy does, for people: "Always Needs you · AI twin first · Always auto-start". */
-export function policySummary(p: Pick<InboxPolicy, "tier" | "twin" | "auto_agent">): string {
-  const parts: string[] = [];
-  if (p.tier) parts.push(policyTierName(p.tier));
-  if (p.twin) parts.push(policyTwinName(p.twin));
-  if (p.auto_agent) parts.push(policyAutoAgentName(p.auto_agent));
-  return parts.join(" · ");
+/** What a policy does, for people: "Always Needs you". One left with only the retired AI twin's choices does nothing. */
+export function policySummary(p: Pick<InboxPolicy, "tier">): string {
+  return p.tier ? policyTierName(p.tier) : t("lib-inbox-page.policy_no_effect");
 }
 
 /** The policies, newest first. `manager`: whose rules (named even when it is the default, which may move before a

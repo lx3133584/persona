@@ -3,11 +3,13 @@
 package assistant
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -245,6 +247,196 @@ func (s *layer1TestStore) ClaimLegacyExternalInbox(_ context.Context, events []w
 	return true, nil
 }
 
+// SaveRoutedInboxItem holds the stored row to holds, and the source events to their claim, before it writes anything, as
+// the one transaction does.
+func (s *layer1TestStore) SaveRoutedInboxItem(ctx context.Context, row db.InboxRow, holds func(stored []byte) error, routed w.ExternalInboxEvent, source []w.ExternalInboxEvent, owner string, now time.Time) error {
+	s.imu.Lock()
+	stored := bytes.Clone(s.rows[row.ID])
+	s.imu.Unlock()
+	if err := holds(stored); err != nil {
+		return err
+	}
+	s.extMu.Lock()
+	for _, ev := range source {
+		if e := s.events[layer1EventSlot(ev.Ref, ev.EventID)]; e != nil && e.legacyBy != owner && (!e.work.WatchOnly || e.legacyBy != "") {
+			s.extMu.Unlock()
+			return externalsourcestore.ErrExternalReceiptTaken
+		}
+	}
+	if rec := s.byKey[routed.Key]; rec != nil {
+		if len(rec.work.OwnerTook) != 0 || rec.directionTold() {
+			s.extMu.Unlock()
+			return map[bool]error{true: externalsourcestore.ErrOwnerHasInboxItem, false: externalsourcestore.ErrExternalReceiptTaken}[len(rec.work.OwnerTook) != 0]
+		}
+		delete(s.byKey, routed.Key) // nobody has the message: it is queued anew
+		delete(s.events, layer1EventSlot(rec.work.Ref, rec.work.EventID))
+	}
+	s.extMu.Unlock()
+	if err := s.SaveExternalInboxItems(ctx, []db.InboxRow{row}, []w.ExternalInboxEvent{routed}, now); err != nil {
+		return err
+	}
+	_, err := s.ClaimLegacyExternalInbox(ctx, source, owner, now)
+	return err
+}
+
+// The record of who has a message, as externalsourcestore/inbox_holder.go keeps it.
+
+func (rec *layer1StoredEvent) directionTold() bool {
+	p := rec.work.Plan
+	return p != nil && p.Owner != nil && (p.Owner.Tried || p.Owner.Delivered)
+}
+
+func (s *layer1TestStore) TakeInboxItem(_ context.Context, item w.ExternalInboxEvent, op string, take w.InboxOwnerTake) (w.InboxOwnerTake, error) {
+	s.extMu.Lock()
+	defer s.extMu.Unlock()
+	rec := s.byKey[item.Key]
+	if rec == nil {
+		rec = &layer1StoredEvent{work: w.ExternalInboxWork{ExternalInboxEvent: item, ReceivedAt: take.At}, completed: true}
+		s.byKey[item.Key], s.events[layer1EventSlot(item.Ref, item.EventID)] = rec, rec
+	}
+	take = take.Among(op, rec.work.OwnerTook)
+	if _, had := rec.work.OwnerTook[op]; had {
+		return take, nil
+	}
+	rec.setTaken(op, &take)
+	rec.completed = rec.completed && !rec.directionTold()
+	return take, nil
+}
+
+// setTaken changes the entry of op in a map of its own: the ones handed out stay as they were. nil: it goes.
+func (rec *layer1StoredEvent) setTaken(op string, take *w.InboxOwnerTake) {
+	took := maps.Clone(rec.work.OwnerTook)
+	if took == nil {
+		took = map[string]w.InboxOwnerTake{}
+	}
+	if delete(took, op); take != nil {
+		took[op] = *take
+	}
+	rec.work.OwnerTook = took
+}
+
+func (s *layer1TestStore) InboxItemLeaves(ctx context.Context, item w.ExternalInboxEvent, op string, take w.InboxOwnerTake, now time.Time) (bool, error) {
+	if item.Key == "" {
+		return false, nil
+	}
+	if _, err := s.TakeInboxItem(ctx, item, op, take); err != nil {
+		return false, err
+	}
+	s.extMu.Lock()
+	defer s.extMu.Unlock()
+	rec := s.byKey[item.Key]
+	had := rec.work.OwnerTook[op]
+	first := had.LeftAt.IsZero()
+	if first {
+		had.LeftAt = now
+		rec.setTaken(op, &had)
+	}
+	return first, nil
+}
+
+func (*layer1TestStore) InboxRouteQueues(context.Context, string, time.Time) error {
+	return nil
+}
+func (s *layer1TestStore) InboxRouteLeaves(_ context.Context, key string, now time.Time) (bool, error) {
+	s.extMu.Lock()
+	defer s.extMu.Unlock()
+	rec := s.byKey[key]
+	if rec == nil {
+		return false, nil
+	}
+	if took := slices.Collect(maps.Values(rec.work.OwnerTook)); len(took) != 0 {
+		if slices.ContainsFunc(took, func(take w.InboxOwnerTake) bool { return take.Sent }) {
+			return false, externalsourcestore.ErrOwnerHasInboxItem
+		}
+		return false, externalsourcestore.ErrInboxItemGoesOut
+	}
+	first := rec.work.RoutedLeftAt.IsZero()
+	if first {
+		rec.work.RoutedLeftAt = now
+	}
+	return first, nil
+}
+
+func (s *layer1TestStore) InboxRouteStayed(_ context.Context, key string) error {
+	s.extMu.Lock()
+	defer s.extMu.Unlock()
+	if rec := s.byKey[key]; rec != nil {
+		rec.work.RoutedLeftAt = time.Time{}
+	}
+	return nil
+}
+
+// SettleInboxTakes is what a manager that stopped leaves behind, which no test of this store has.
+func (s *layer1TestStore) SettleInboxTakes(context.Context, time.Time) error { return nil }
+
+func (s *layer1TestStore) ReleaseInboxItem(_ context.Context, key, op string, left bool) error {
+	s.extMu.Lock()
+	defer s.extMu.Unlock()
+	if rec := s.byKey[key]; rec != nil {
+		if take := rec.work.OwnerTook[op]; take.Sent || !take.LeftAt.IsZero() && !left {
+			return nil
+		}
+		rec.setTaken(op, nil)
+		p := rec.work.Plan
+		rec.completed = rec.completed || len(rec.work.OwnerTook) == 0 && p != nil && p.Owner != nil && p.Owner.Delivered
+	}
+	return nil
+}
+
+func (s *layer1TestStore) InboxItemSent(_ context.Context, key, op, machine, to string) error {
+	s.extMu.Lock()
+	defer s.extMu.Unlock()
+	if rec := s.byKey[key]; rec != nil {
+		if take, ok := rec.work.OwnerTook[op]; ok {
+			if take.Sent = true; to != "" {
+				take.Arrived, take.Machine, take.To = true, machine, to
+			}
+			rec.setTaken(op, &take)
+		}
+	}
+	return nil
+}
+
+func (s *layer1TestStore) InboxItemTakes(_ context.Context, key string) (map[string]w.InboxOwnerTake, error) {
+	s.extMu.Lock()
+	defer s.extMu.Unlock()
+	if rec := s.byKey[key]; rec != nil {
+		return rec.work.OwnerTook, nil
+	}
+	return nil, nil
+}
+
+func (s *layer1TestStore) TakeRoutedInboxItem(ctx context.Context, key string, plan *w.ExternalInboxPlan, now time.Time, older func(stored []byte) bool) error {
+	s.extMu.Lock()
+	rec := s.byKey[key]
+	if rec == nil {
+		s.extMu.Unlock()
+		return externalsourcestore.ErrOwnerHasInboxItem
+	}
+	s.imu.Lock()
+	stored := bytes.Clone(s.rows[string(rec.work.InboxID)])
+	s.imu.Unlock()
+	if len(rec.work.OwnerTook) == 0 && len(stored) != 0 && older(stored) {
+		rec.setTaken("recorded", &w.InboxOwnerTake{At: now, Sent: true})
+	}
+	refused := rec.completed || len(rec.work.OwnerTook) != 0
+	s.extMu.Unlock()
+	if refused {
+		return externalsourcestore.ErrOwnerHasInboxItem
+	}
+	return s.SaveExternalInboxProgress(ctx, key, now, plan, false)
+}
+
+func (s *layer1TestStore) SaveInboxItemOver(ctx context.Context, row db.InboxRow, holds func(stored []byte) error) error {
+	s.imu.Lock()
+	stored := bytes.Clone(s.rows[row.ID])
+	s.imu.Unlock()
+	if err := holds(stored); err != nil {
+		return err
+	}
+	return s.PutInboxItem(ctx, row.ID, row.Data, row.UpdatedAt, row.DoneAt)
+}
+
 func (s *layer1TestStore) ExternalRoutingConfiguration(_ context.Context, path []w.ExternalRef) (w.ExternalRoutingConfiguration, error) {
 	s.extMu.Lock()
 	hook := s.onRoutingConfig
@@ -301,7 +493,9 @@ func (s *layer1TestStore) ReadyExternalInboxEvents(_ context.Context, now time.T
 	defer s.extMu.Unlock()
 	var out []w.ExternalInboxWork
 	for _, rec := range s.events {
-		if rec.completed || rec.nextAt.After(now) {
+		sent := func(take w.InboxOwnerTake) bool { return take.Sent }
+		if rec.completed || len(rec.work.OwnerTook) == 0 && rec.nextAt.After(now) ||
+			len(rec.work.OwnerTook) != 0 && !slices.ContainsFunc(slices.Collect(maps.Values(rec.work.OwnerTook)), sent) {
 			continue
 		}
 		work := rec.work
@@ -381,7 +575,7 @@ func (s *layer1TestStore) SaveExternalInboxProgress(_ context.Context, key strin
 	rec := s.byKey[key]
 	if rec != nil {
 		rec.nextAt = nextAt
-		rec.completed = completed
+		rec.completed = completed && (plan == nil || len(rec.work.OwnerTook) == 0)
 		if plan != nil {
 			p := *plan
 			if p.Owner != nil {
@@ -1435,6 +1629,7 @@ func TestSilentRouteShortCircuitsGroupAndTriage(t *testing.T) {
 		}
 		hW.addConnector(connW, true)
 		hW.collectInbox(ctx, w.RoundFull)
+		WaitInbox(hW.Service) // there is no model: the tier that stands in for its answer must not hold the owner's rule back
 		if err := hW.Service.sweepExternalInbox(ctx, now.Add(time.Second)); err != nil {
 			t.Fatalf("sweepExternalInbox watch+nonsilent: %v", err)
 		}
@@ -2142,21 +2337,20 @@ func TestSilentRouteShortCircuitsGroupAndTriage(t *testing.T) {
 				break
 			}
 		}
-		open8, doneBy8, active8, pending8, blocked8 := it8 != nil && it8.open(), "", false, "", false
+		open8, doneBy8, active8, pending8 := it8 != nil && it8.open(), "", false, ""
 		if it8 != nil {
 			doneBy8 = it8.DoneBy
 			active8 = it8.ExternalRoute != nil && it8.ExternalRoute.Active
 			pending8 = it8.ExternalEvalPending
-			blocked8 = it8.blocksClassicAutoReplyLocked()
 		}
 		h8.Service.inbox.mu.Unlock()
 		if !open8 || doneBy8 != "" || active8 {
 			t.Fatalf("H8 failed to revoke stale pre-registration on pre-send abort: open=%v doneBy=%q active=%v", open8, doneBy8, active8)
 		}
 		// R9-H2: Between reschedule revocation and the next authoritative sweep, ExternalEvalPending
-		// MUST be re-armed for the current cursor so classic auto-reply stays closed without a gap.
-		if pending8 != "om_h8_1" || !blocked8 {
-			t.Fatalf("R9-H2 reschedule left classic auto-reply protection gap before re-evaluation: pending=%q blocked=%v", pending8, blocked8)
+		// MUST be re-armed for the current cursor so nothing else takes the item without a gap.
+		if pending8 != "om_h8_1" {
+			t.Fatalf("R9-H2 reschedule left a gap before re-evaluation: pending=%q", pending8)
 		}
 		// Once the rescheduled sweep completes with no hard rule, ExternalEvalPending clears cleanly.
 		if err := h8.Service.sweepExternalInbox(ctx, now8.Add(2*time.Second)); err != nil {
@@ -2164,10 +2358,9 @@ func TestSilentRouteShortCircuitsGroupAndTriage(t *testing.T) {
 		}
 		h8.Service.inbox.mu.Lock()
 		pending8After := it8.ExternalEvalPending
-		blocked8After := it8.blocksClassicAutoReplyLocked()
 		h8.Service.inbox.mu.Unlock()
-		if pending8After != "" || blocked8After {
-			t.Fatalf("R9-H2 rescheduled zero-rule sweep failed to clear ExternalEvalPending: pending=%q blocked=%v", pending8After, blocked8After)
+		if pending8After != "" {
+			t.Fatalf("R9-H2 rescheduled zero-rule sweep failed to clear ExternalEvalPending: pending=%q", pending8After)
 		}
 
 		// R5-H6: Rule deletion occurring DURING durable Tried=true SaveExternalInboxProgress persistence
@@ -3566,7 +3759,7 @@ func TestSilentRouteReopenSuggestConfirmAndReject(t *testing.T) {
 			Preview: "ping", Context: "alice: ping", Last: "om_m5_1", UpdatedAt: nowM5, ArrivedAt: nowM5,
 			ExternalRouteOf: "om_m5_1",
 			Connector:       &InboxConnector{Thread: "larkcli:chat:oc_r5m5", CanReply: true},
-			Agent:           &InboxAgent{MachineID: "server", SessionID: "s_shared", ProcessingTurn: "old_turn"},
+			Agent:           &InboxAgent{MachineID: "server", SessionID: "s_shared"},
 		}
 		hM5.Service.inbox.mu.Lock()
 		applyHardRulePreRegistrationLocked(itM5, externalDelivery{
@@ -4040,7 +4233,7 @@ func TestHardRuleNoDoubleWakeWithLegacyForward(t *testing.T) {
 		}}
 		// Step 1 (R5-H1): ExternalRoutingConfiguration fails during prepareExternalInbox ->
 		// it.externalChecking becomes false (journal saves), it.externalEvalPending == "om_r5h1_1",
-		// and classic processing agent MUST stay blocked across suggest, autoSendSuggestion, and connectorReply!
+		// and classic processing agent MUST stay blocked across suggest and connectorReply!
 		st2.extMu.Lock()
 		st2.routingConfigErr = errors.New("temporary routing config read outage")
 		st2.extMu.Unlock()
@@ -4053,7 +4246,7 @@ func TestHardRuleNoDoubleWakeWithLegacyForward(t *testing.T) {
 				Path: path2, InboxID: "item_r5h1", Title: "R5H1 Chat", Summary: "hi",
 			}},
 			Connector: &InboxConnector{Thread: "larkcli:chat:oc_r5h1", CanReply: true},
-			Agent:     &InboxAgent{MachineID: "server", SessionID: "s_classic_proc", ProcessingTurn: "turn_old_1"},
+			Agent:     &InboxAgent{MachineID: "server", SessionID: "s_classic_proc"},
 		}
 		if err := h2.Service.inboxReady(ctx); err != nil {
 			t.Fatal(err)
@@ -4106,9 +4299,6 @@ func TestHardRuleNoDoubleWakeWithLegacyForward(t *testing.T) {
 			Owner: &SessionRef{MachineID: "server", SessionID: "s_classic_proc"}, SourceOf: suggestionReplyTarget(reloaded),
 		}
 		h2Restart.Service.inbox.mu.Unlock()
-		if sent, err := h2Restart.Service.autoSendSuggestion(ctx, reloaded.ID, 1); err != nil || sent {
-			t.Fatalf("R6-H1 autoSendSuggestion after restart during eval outage = (%v, %v), want (false, nil)", sent, err)
-		}
 		classicCtx := context.WithValue(ctx, outboundApprovalKey{}, outboundApproval{
 			ID: classicGrant.ID, Kind: "standing_authorization", Scenario: "inbox_reply", Identity: "bot",
 		})
@@ -4153,13 +4343,17 @@ func TestHardRuleNoDoubleWakeWithLegacyForward(t *testing.T) {
 			t.Fatalf("R6-H1 ExternalEvalPending resurrected after second Manager restart: %q", got)
 		}
 		reloaded2.Suggestion = nil
+		reloaded2.Handoffs = append(reloaded2.Handoffs, InboxHandoff{MachineID: "server", SessionID: "s_classic_proc", At: now2, Op: "handed-to-classic"})
 		h2Restart2.Service.inbox.mu.Unlock()
 		okArgs, _ := json.Marshal(map[string]any{"item": reloaded2.ID, "kind": SuggestReply, "text": "Classic positive control after zero-rule recovery", "processing_turn": "turn_old_1"})
 		if _, err := callInboxSuggestTool(ctx, h2Restart2.Service, "server", "s_classic_proc", okArgs); err != nil {
 			t.Fatalf("R6-H1 classic positive control failed after zero-rule recovery + restart: %v", err)
 		}
-		if conn2.sentCount() != 1 {
-			t.Fatalf("R6-H1 classic positive control sends = %d, want 1", conn2.sentCount())
+		h2Restart2.Service.inbox.mu.Lock()
+		waiting := reloaded2.Suggestion != nil
+		h2Restart2.Service.inbox.mu.Unlock()
+		if !waiting || conn2.sentCount() != 0 {
+			t.Fatalf("R6-H1 classic positive control: card waiting %v, sends = %d, want the owner's card and no send", waiting, conn2.sentCount())
 		}
 	})
 

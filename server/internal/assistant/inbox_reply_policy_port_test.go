@@ -36,7 +36,7 @@ func checkReplyPolicyReleased(t *testing.T, it *InboxItem, lang i18n.Lang) {
 	if !it.open() || it.handled() || it.status() != it.Tier || it.Handling == nil || it.Handling.State != HandlingDone || it.Handling.Error != "" {
 		t.Fatalf("item was not returned to its tier: tier=%s status=%s handling=%+v", it.Tier, it.status(), it.Handling)
 	}
-	if a := it.Agent; a == nil || a.State != AgentSkipped || a.SessionID != "" || a.Error != "" || len(a.Pending) != 0 || a.Wake || a.Back != "" || a.RetryAfter != nil {
+	if a := it.Agent; a == nil || a.State != AgentSkipped || a.SessionID != "" || a.Error != "" {
 		t.Fatalf("released item kept queued work: %+v", a)
 	}
 	if len(it.Chain) == 0 || it.Chain[len(it.Chain)-1].Kind != ChainConcluded || it.Chain[len(it.Chain)-1].Text != want {

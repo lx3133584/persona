@@ -21,17 +21,12 @@
   "mute_tag_repo": "リポジトリ",
   "mute_tag_chat": "チャット",
   "mute_tag_sender": "送信者",
+  "policy_no_effect": "無効です：AI 分身は廃止されました",
   "policy_repo": "このリポジトリのルール…",
   "policy_chat": "この会話のルール…",
   "policy_sender": "この送信者のルール…",
   "policy_tier_none": "仕分けに任せる",
   "policy_tier_action": "常に要対応",
   "policy_tier_fyi": "参考",
-  "policy_tier_noise": "折りたたみ",
-  "policy_twin_none": "設定どおり",
-  "policy_twin_first": "分身を優先",
-  "policy_twin_never": "分身は触れない",
-  "policy_auto_agent_none": "全体設定に従う",
-  "policy_auto_agent_auto": "常に自動起動",
-  "policy_auto_agent_manual": "提案のみ"
+  "policy_tier_noise": "折りたたみ"
 }

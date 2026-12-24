@@ -45,12 +45,12 @@ func callInboxAPI(t *testing.T, svc *assistant.Service, method, path, body strin
 }
 
 // A policy holds an item in "Needs you" only where it sets the item's tier: a lark-cli main-chat handoff under a chat
-// policy with tier action and twin first waits the cooldown; a sender policy outranks a repository one, and a policy
+// policy with tier action (and an old AI twin choice, which does nothing) waits the cooldown; a sender policy outranks a repository one, and a policy
 // whose tier is cleared, or one grading FYI, sorts nothing at once, and FYI group chatter under it is kept by rule.
 func TestAPolicySortsAtOnceOnlyWhereItSetsTheTier(t *testing.T) {
 	t.Run("bot_handoff_under_chat_action_and_twin_first", func(t *testing.T) {
 		e := newEnv(t, nil,
-			assistant.InboxPolicy{ID: "p-bh", Source: "larkcli", Tag: connector.TagChat, Value: "oc_bh", Name: "BH", Tier: "action", Twin: assistant.TwinFirst},
+			assistant.InboxPolicy{ID: "p-bh", Source: "larkcli", Tag: connector.TagChat, Value: "oc_bh", Name: "BH", Tier: "action", Twin: "first"},
 		)
 		e.model.set(func(m *model) { m.tier = func(string) string { return "action" } })
 		bh := e.thread("larkcli", "oc_bh:handoff:1", "bot_handoff", "fyi")

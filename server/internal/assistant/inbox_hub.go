@@ -16,7 +16,6 @@ import (
 
 const ( // The model configuration's purposes the inbox uses; Sorting's operations are assistantwire.TriageOperations.
 	purposeTriage = "inbox.triage" // model 1: Sorting's other uses (reply policy, folders…), and its operations' default
-	purposeJudge  = "inbox.judge"  // model 2: which "Needs you" items the AI twin takes
 	purposeDraft  = "inbox.draft"  // "AI draft reply"
 )
 const purposeTriageRecheck, purposeTriageTitle = assistantwire.PurposeInboxTriageRecheck, assistantwire.PurposeInboxTriageTitle
@@ -155,11 +154,12 @@ func (s *Service) connectorReply(ctx context.Context, source string, r connector
 		return false, i18n.Err("assistant-outbound.scope_changed")
 	}
 	if automatic && approval.Kind == "standing_authorization" {
-		if r.ItemID != "" && s.inboxBlocksClassicAutoReply(r.ItemID) {
+		// The twin that answered items under a grant is retired: an item's reply goes out only on the owner's Send,
+		// whatever an old inbox_reply grant says.
+		if r.ItemID != "" {
 			return false, i18n.Err("assistant-outbound.scope_changed")
 		}
-		// Collection may have updated the item after its suggestion was checked.
-		// Authorize the actual recipient at the transport boundary, not the snapshot.
+		// Authorize the actual recipient at the transport boundary, not an earlier check.
 		grant, err := s.messageGrant(ctx, source, messageTarget(r.Thread), approval.Scenario, approval.Identity)
 		if err != nil {
 			return false, err
@@ -189,9 +189,6 @@ func (s *Service) connectorReply(ctx context.Context, source string, r connector
 		}
 	}
 	send := func() (bool, string, error) {
-		if automatic && approval.Kind == "standing_authorization" && r.ItemID != "" && s.inboxBlocksClassicAutoReply(r.ItemID) {
-			return false, "", i18n.Err("assistant-outbound.scope_changed")
-		}
 		err := s.appCall(ctx, AppInbox, inboxReplyMethod, params, &sent)
 		return sent.Already, sent.MessageRef, err
 	}
@@ -200,12 +197,6 @@ func (s *Service) connectorReply(ctx context.Context, source string, r connector
 	if automatic {
 		approval.Thread = r.Thread
 		params["sender_identity"] = approval.Identity
-		if approval.Kind == "standing_authorization" && approval.Scenario == "inbox_reply" {
-			// Rewording a failed/uncertain draft must not turn it into a new
-			// automatic attempt against the same incoming message.
-			sendID = "auto-reply:" + namedClientID(source+"\n"+r.Thread+"\n"+r.Last+"\n"+approval.Identity)
-			params["send_id"] = sendID
-		}
 		already, err = s.auditedMessage(ctx, source, messageTarget(r.Thread), r.Text, sendID, approval, send)
 		if errors.Is(err, errOutboundAuditUnrecorded) {
 			return false, unrecordedSuggestionReply()

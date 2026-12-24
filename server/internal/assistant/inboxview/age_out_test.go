@@ -142,7 +142,6 @@ func TestInboxNoiseAgeOutKeepsIneligibleItems(t *testing.T) {
 		{"handling", func(it *assistant.InboxItem) {
 			it.Handling = &assistant.InboxHandling{State: assistant.HandlingWaiting}
 		}},
-		{"deferred", func(it *assistant.InboxItem) { it.Agent = &assistant.InboxAgent{DeferredAt: &now} }},
 		{"task-agent", func(it *assistant.InboxItem) { it.Agent = &assistant.InboxAgent{TodoID: "task"} }},
 		{"task-forward", func(it *assistant.InboxItem) { it.TodoForward = &assistant.InboxTodoForward{TodoID: "task"} }},
 		{"task-parent", func(it *assistant.InboxItem) {

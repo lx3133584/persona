@@ -11,8 +11,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/kb"
-	"github.com/nwverse/persona/server/internal/prompts"
 )
 
 func TestGoldenInboxTriage(t *testing.T) {
@@ -71,88 +69,6 @@ func TestInboxDraftUsesEditedAboutMe(t *testing.T) {
 	if !strings.Contains(system, "notes edited in the app") || strings.Contains(system, "config file notes") {
 		t.Fatalf("the draft should know About me as edited in the app:\n%s", system)
 	}
-}
-
-func TestGoldenInboxJudge(t *testing.T) {
-	ctx := context.Background()
-	items := goldenItems(t)
-	for _, c := range []struct{ name, item, owner, rules string }{
-		{"summary_rules", "dm", "示例用户", " 告警都不用交 "},
-		{"plain", "dm", "", ""}, // the direct human Lark message remains eligible
-	} {
-		h := goldenInbox(t)
-		model, calls := captureModel(t, `{"handle":false,"reason":"r"}`)
-		h.in.model = model
-		h.f.hello.Owner = c.owner
-		h.setConfig(func(cfg *assistantwire.InboxConfig) { cfg.AgentRules = strings.TrimSpace(c.rules) }) // the hub trims them
-		it := *items[c.item]
-		h.Service.inbox.items[it.ID] = &it
-		it.Agent = &InboxAgent{State: AgentQueued}
-		h.Service.linkTask(ctx, &it, []prompts.InboxTask{{ID: "todo_1", Title: "修登录崩溃", State: "在做", Last: "测试通过",
-			Notes: "客户端发版群反馈登录后崩溃，修好后回复陈晓。"}})
-		goldenCall(t, "inbox_judge."+c.name, onlyCall(t, calls()))
-	}
-}
-
-func TestGoldenInboxAgentPrompt(t *testing.T) {
-	items := goldenItems(t)
-	ctx := context.Background()
-	for _, name := range []string{"dm", "doc_rows", "doc_plain", "moment", "mail_direct", "github_review", "imessage_dm"} {
-		h := goldenInbox(t)
-		h.f.hello.Owner = "示例用户"
-		golden(t, "inbox_agent."+name, h.Service.inbox.inboxAgentPrompt(items[name], h.Service.owner(ctx), h.Service.knowledge.ChatContext(ctx, h.Service.inbox.kbChatOf(items[name]))))
-	}
-	// With the knowledge base (the assistant's own): the chat's summary and projects follow.
-	h, e := newInboxHubKB(t)
-	h.Service.inboxReady(ctx)
-	goldenKB(t, e)
-	it := *items["mention"]
-	golden(t, "inbox_agent.mention_kb", h.Service.inbox.inboxAgentPrompt(&it, h.Service.owner(ctx), h.Service.knowledge.ChatContext(ctx, h.Service.inbox.kbChatOf(&it))))
-	// A chat in another Feishu account than lark.account: the prompt names it for lark_messages.
-	it = *items["dm"]
-	it.Lark = &InboxLark{AccountID: 2, FeedID: "f2"}
-	golden(t, "inbox_agent.dm_second_account", h.Service.inbox.inboxAgentPromptFor(&it, "示例用户", nil, nil, 1, time.UTC))
-	it = *items["mail_direct"]
-	it.Mail = &InboxMail{AccountID: "acc1", Mailbox: "INBOX", UIDs: []uint32{3}, From: MailAddress{Email: "Sender@Example.com"}}
-	golden(t, "inbox_agent.mail_kb", h.Service.inbox.inboxAgentPrompt(&it, "", h.Service.knowledge.ChatContext(ctx, h.Service.inbox.kbChatOf(&it))))
-
-	// A subscription's row (#6222): the subscription and the connector it reads, its link, and no reply line when it
-	// can't be replied to; its knowledge-base chat while its knowledge base is on.
-	h = goldenInbox(t)
-	h.f.hello.Owner = "示例用户"
-	h.Service.inbox.srcMu.Lock()
-	h.Service.inbox.names["sub_x"], h.Service.inbox.names["sub_gh"] = "学校通知", "我的 PR"
-	h.Service.inbox.vias["sub_x"] = inboxVia{connector: "example", source: "通知", chats: map[string]string{"sub:sub_x:t1": "tabc"}}
-	h.Service.inbox.vias["sub_gh"] = inboxVia{connector: "github", source: "通知"}
-	h.Service.inbox.srcMu.Unlock()
-	it = *items["github_review"]
-	it.ID, it.Source, it.Kind, it.Title, it.Context = "sub_x:1", "sub_x", "sub_notice", "下周的答疑改到周三", "【下周的答疑改到周三】\n示例：地点不变"
-	it.Connector = &InboxConnector{Thread: "sub:sub_x:t1", Label: "学校通知", URL: "https://notices.example.com/n1", RuleTier: TierFYI}
-	golden(t, "inbox_agent.subscription", h.Service.inbox.inboxAgentPrompt(&it, h.Service.owner(ctx), nil))
-	if got := h.Service.inbox.kbChatOf(&it); got != kb.ChatID("sub_x", "tabc") {
-		t.Errorf("a subscription's chat: %q", got)
-	}
-	gh := *items["github_review"]
-	gh.ID, gh.Source = "sub_gh:1", "sub_gh"
-	gh.Connector = &InboxConnector{Thread: "sub:sub_gh:example-org/example-repo#12", URL: gh.Connector.URL, ReplyTo: gh.Connector.ReplyTo, CanReply: true}
-	golden(t, "inbox_agent.subscription_github", h.Service.inbox.inboxAgentPrompt(&gh, h.Service.owner(ctx), nil))
-	if got := h.Service.inbox.kbChatOf(&gh); got != "" {
-		t.Errorf("a subscription whose knowledge base is off has a chat: %q", got)
-	}
-	// A connector's row that says nothing of replies: no empty reply line.
-	quiet := *items["imessage_dm"]
-	quiet.Connector = &InboxConnector{Thread: quiet.Connector.Thread, OpenURL: quiet.Connector.OpenURL}
-	golden(t, "inbox_agent.connector_no_reply", h.Service.inbox.inboxAgentPrompt(&quiet, h.Service.owner(ctx), nil))
-}
-
-// An item about one of the user's tasks: the judge's input lists the tasks, the AI twin is told the linked one.
-func TestGoldenInboxTask(t *testing.T) {
-	items := goldenItems(t)
-	b := newInbox()
-	task := prompts.InboxTask{ID: "todo_1", Title: "修登录崩溃", State: "在做", Last: "测试通过 42/42"}
-	golden(t, "inbox_judge_input.with_task", prompts.RenderInboxJudgeInput(prompts.InboxJudgeInput{Summary: "张三问修复进度",
-		Item: b.promptItem(items["dm"]), Tasks: []prompts.InboxTask{task}}))
-	golden(t, "inbox_agent.with_task", b.inboxAgentPromptFor(items["dm"], "示例用户", nil, &task, 1, time.UTC))
 }
 
 // Relating a batch to events: the first call (rules, the connector's meta description, the events) and the call after

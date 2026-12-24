@@ -1,7 +1,7 @@
 # Knowledge base (`~/.persona/data`)
 
-For Persona and the AI twin to "work in my place", they first need to know as much as I do: who is who, what each group does, where each project stands, and what concerns me.
-This doc explains how Lark and email data become a knowledge base with **files as the primary store and a database as the index**, shared by Persona, the AI twin and Agents.
+For Persona to "work in my place", it first needs to know as much as I do: who is who, what each group does, where each project stands, and what concerns me.
+This doc explains how Lark and email data become a knowledge base with **files as the primary store and a database as the index**, shared by Persona and Agents.
 (Direction decided 2026-10-30: all data ultimately settles in `.persona`; files first, database for indexing; text retained 365 days, attachments 30 days.)
 Since 2026-11-04 the knowledge base belongs to the manager (the assistant process `personad assistant`); since 2026-11-05 sources (connectors) also belong to the manager and feed the knowledge base in the same process (`server/internal/extmgr`, `docs/extensions/extensions.md` ("Who owns what")); see below.
 
@@ -46,7 +46,7 @@ As part of moving hub business logic into managers (`docs/assistant/assistant.md
   - `kb_*` tools fail like the assistant's other tools; app `/api/v1/kb…` returns `503 assistant_offline`, "The assistant is temporarily unreachable; try again later";
     "Delete stored data", "Delete stored knowledge content", and `DELETE /api/v1/imessage/data` return the same 503, leaving the knowledge data undeleted (the connector / "Include in knowledge base" is already disabled; tap again);
     Inbox items are deleted normally (without waiting on the knowledge base). For a very large source deletion the hub waits up to 10 minutes.
-  - The Inbox AI twin cannot start (the assistant is unreachable anyway); triage prompts carry no project name; the plugin's `/agent` cannot get chat context (503).
+  - Triage prompts carry no project name; the plugin's `/agent` cannot get chat context (503).
 - **Timezone**: when opening (above), the knowledge base places archives according to the manager's stored user timezone (`timezone` in `assistant` settings; it does not open if unreadable), so restarting does not reorganize everything;
   every archive round rechecks it. If settings cannot be read (database did not respond), that round neither archives nor moves files.
 - **Visible differences**: only those under "disconnected" above. The old connector interface the hub read one chat at a time (`connector.Chats`; no connector implements it since the Lark gateway path was removed)
@@ -180,7 +180,7 @@ Exclusions are case-insensitive. Directory paths are relative to the configured 
 
 ## Why files
 
-- Files and grep are natural for Claude Code: the assistant, AI twin and Agents in herdr need no new API; `rg keyword ~/.persona/data` searches directly.
+- Files and grep are natural for Claude Code: the assistant and Agents in herdr need no new API; `rg keyword ~/.persona/data` searches directly.
 - People can read and edit directly too (an edited `summary.md` is treated as existing context on the next compression).
 - Postgres holds only the index needed for sorting and filtering (`kb_entities`: type, name, importance, relevance, tags, path, updated time); it can be rebuilt from files if lost.
 - The full-text search index is files as well (`.search/` in the data directory, "Search index" below): worked out from the files, built again from them when it is lost, and gone when they go.
@@ -1460,7 +1460,7 @@ the other, and the lane sends `{"kind": "topics", "id": "greenhouse", "expected_
   short transcripts, windowed reads, and explicit pagination get no index, so their output stays unchanged.
 - **Main chat**: hub settings `assistant.main` stores its session id (set by `POST /api/v1/assistant/conversations` with `main: true`,
   cleared by `PUT /api/v1/assistant {"main":"-"}`). When requesting a snapshot per message, node passes the session id to `assistant.context`; main-chat snapshots start with "This is the main chat".
-- **AI twin**: Agent prompts end with this chat's profile and its first 3 projects (`<persona-context>`), requiring new conclusions to be written back to the project timeline through `kb_update`.
+- **Hand-offs**: the block that hands an item over names it; the conversation reads the chat and its projects with the knowledge-base tools.
 - **Scheduled tasks** (morning briefing, evening review and user-created): every run's prompt ends with instructions to review important projects first, report by project and record new progress.
 - **Agent finishes**: after an Agent in herdr ends a turn (before notification decisions), its final words go into the timeline of the project owning its directory,
   or of the projects the session was placed in ("Placing Agent sessions in projects" below)
@@ -1666,7 +1666,7 @@ A person's summary.md (`WritePersonSummary`) is written from what is known: the 
 
 | Conversation | Origin | Reads |
 | --- | --- | --- |
-| The inbox's AI twin (drafts and sends replies) | `inbox` | Facts and commitments only |
+| The inbox's AI twin (retired; its stored conversations) | `inbox` | Facts and commitments only |
 | Lark `/agent` (answers in chats other people read) | `lark_agent` | Facts and commitments only |
 | Any conversation an extension opens (its answers go to the extension, which may send them on) | `extension`, or any origin with `opened_by` | Facts and commitments only |
 | The main conversation, the user's other conversations, a channel's (the owner's private chat) | `user`, `channel`, … | Everything |

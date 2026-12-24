@@ -10,13 +10,11 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
-	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -27,12 +25,9 @@ func filingItem(h *inboxHub, id string) *InboxItem {
 	now := time.Now().UTC()
 	changes := []DocChange{{Field: "status", Value: "complete"}}
 	it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingLooking, Since: &now}
-	it.Agent = &InboxAgent{State: AgentDrafted, Wake: true, Draft: "Keep this draft", Note: "Keep this context",
-		Changes: changes, DraftedAt: &now, StartedAt: &now, Back: HandlingWaiting, Lost: []string{"old-session"}}
+	it.Agent = &InboxAgent{State: AgentDrafted, Draft: "Keep this draft", Note: "Keep this context",
+		Changes: changes, DraftedAt: &now, StartedAt: &now}
 	it.Suggestion = &InboxSuggestion{Version: 7, Kind: SuggestReply, Text: it.Agent.Draft, Note: it.Agent.Note, Changes: changes, At: now}
-	for i := range 20 {
-		it.Agent.queueNote(inboxNote{Name: prompts.NoteInstructed, Text: fmt.Sprintf("pending-%d", i)})
-	}
 	it.Chain = make([]InboxChainEntry, 1, chainMax+1)
 	it.Chain[0] = InboxChainEntry{ID: "c1", Kind: ChainReceived, Text: "Original message", At: now,
 		Link:     &InboxChainLink{Type: LinkSource, URL: "https://example.com/message"},
@@ -59,6 +54,7 @@ func TestInboxFilingFailurePreservesHandling(t *testing.T) {
 	for _, bulk := range []bool{false, true} {
 		t.Run(fmt.Sprint("bulk=", bulk), func(t *testing.T) {
 			h, st := newBulkFailHub(t)
+			holdHandPass(t, h) // the pass would release the turn these items still name
 			it := filingItem(h, "item")
 			before, told := stateOf(h, it), it.Agent.told
 			storedBefore, err := json.Marshal(it)
@@ -93,7 +89,7 @@ func TestInboxFilingFailurePreservesHandling(t *testing.T) {
 			var row InboxItem
 			err = json.Unmarshal(st.rows[it.ID], &row)
 			st.imu.Unlock()
-			if err != nil || row.open() || row.Suggestion != nil || row.Agent.Wake || row.Agent.Draft != "" || row.Handling.State != HandlingDone {
+			if err != nil || row.open() || row.Suggestion != nil || row.Agent.Draft != "" || row.Handling.State != HandlingDone {
 				t.Fatalf("successful retry did not persist the complete closure: %s, %v", stateOf(h, &row), err)
 			}
 		})
@@ -104,6 +100,7 @@ func TestInboxFilingRollbackPrecedesQueuedHandlingSave(t *testing.T) {
 	for _, bulk := range []bool{false, true} {
 		t.Run(fmt.Sprint("bulk=", bulk), func(t *testing.T) {
 			h, st := newBulkFailHub(t)
+			holdHandPass(t, h) // the pass would release the turn these items still name
 			it := filingItem(h, "item")
 			st.failOnce = map[string]bool{it.ID: true}
 			queued, saved := make(chan struct{}), make(chan struct{})
@@ -111,7 +108,6 @@ func TestInboxFilingRollbackPrecedesQueuedHandlingSave(t *testing.T) {
 				go func() {
 					h.Service.inbox.mu.Lock()
 					it.Title = "Concurrent title"
-					it.Agent.queueNote(inboxNote{Name: prompts.NoteNewMessages, Text: "Queued update"})
 					h.Service.inbox.mu.Unlock()
 					close(queued)
 					h.Service.saveInbox(context.Background(), []*InboxItem{it})
@@ -135,8 +131,8 @@ func TestInboxFilingRollbackPrecedesQueuedHandlingSave(t *testing.T) {
 			var row InboxItem
 			err := json.Unmarshal(st.rows[it.ID], &row)
 			st.imu.Unlock()
-			if err != nil || !row.open() || row.Suggestion == nil || !row.Agent.Wake || row.Agent.Draft != "Keep this draft" ||
-				row.Handling.State != HandlingLooking || row.Title != "Concurrent title" || len(row.Agent.Pending) != 20 || row.Agent.Pending[19].Text != "Queued update" ||
+			if err != nil || !row.open() || row.Suggestion == nil || row.Agent.Draft != "Keep this draft" ||
+				row.Handling.State != HandlingLooking || row.Title != "Concurrent title" ||
 				stateOf(h, &row) != stateOf(h, it) {
 				t.Fatalf("the queued save kept a failed closure or lost concurrent handling: %s, %v", stateOf(h, &row), err)
 			}
@@ -148,6 +144,7 @@ func TestInboxFilingFailureKeepsConcurrentUpdates(t *testing.T) {
 	for _, bulk := range []bool{false, true} {
 		t.Run(fmt.Sprint("bulk=", bulk), func(t *testing.T) {
 			h, st := newBulkFailHub(t)
+			holdHandPass(t, h) // the pass would release the turn these items still name
 			it := filingItem(h, "item")
 			other := filingItem(h, "other")
 			agent, suggestion := it.Agent, it.Suggestion
@@ -157,7 +154,6 @@ func TestInboxFilingFailureKeepsConcurrentUpdates(t *testing.T) {
 				defer h.Service.inbox.mu.Unlock()
 				it.Title, it.Recap = "Concurrent title", "Concurrent recap"
 				suggestion.Changes[0].Value = "review"
-				agent.queueNote(inboxNote{Name: prompts.NoteNewMessages, Text: "Concurrent message"})
 				it.Parent = &InboxParent{Kind: ParentInbox, ID: other.ID, By: ParentByUser}
 				h.Service.inbox.touched(it.ID) // a parent edit has its own ownership, separate from filing
 				h.Service.inbox.chainAdd(it, InboxChainEntry{Kind: ChainInstructed, Text: "Concurrent instruction"})
@@ -167,9 +163,8 @@ func TestInboxFilingFailureKeepsConcurrentUpdates(t *testing.T) {
 				t.Fatal("filing did not report the failed row")
 			}
 			if !it.open() || it.Title != "Concurrent title" || it.Recap != "Concurrent recap" || other.Title != "Unrelated update" ||
-				it.Agent != agent || it.Suggestion != suggestion || !agent.Wake || agent.State != AgentDrafted ||
-				len(agent.Changes) != 1 || agent.Changes[0].Value != "review" || suggestion.Changes[0].Value != "review" ||
-				len(agent.Pending) != 20 || agent.Pending[19].Text != "Concurrent message" || agent.told != 21 {
+				it.Agent != agent || it.Suggestion != suggestion || agent.State != AgentDrafted ||
+				len(agent.Changes) != 1 || agent.Changes[0].Value != "review" || suggestion.Changes[0].Value != "review" {
 				t.Fatalf("failure lost a concurrent update or retained closure: %s", stateOf(h, it))
 			}
 			if !reflect.DeepEqual(agent.Changes, suggestion.Changes) {
@@ -195,9 +190,10 @@ func TestInboxFilingDoesNotDeliverBeforeCommit(t *testing.T) {
 	for _, bulk := range []bool{false, true} {
 		t.Run(fmt.Sprint("bulk=", bulk), func(t *testing.T) {
 			h, st := newBulkFailHub(t)
+			holdHandPass(t, h) // the pass would release the turn these items still name
 			it := filingItem(h, "item")
 			filingConversation(h, it, "filing-session")
-			it.Agent.Pending, it.Agent.told = nil, 0
+			it.Agent.told = 0
 			h.f.failSend = errors.New("synthetic offline conversation")
 			st.failAll = true
 			st.before = func(_ string, data []byte) {
@@ -205,13 +201,10 @@ func TestInboxFilingDoesNotDeliverBeforeCommit(t *testing.T) {
 				if err := json.Unmarshal(data, &candidate); err != nil {
 					t.Fatal(err)
 				}
-				if candidate.Suggestion != nil || candidate.Agent.Draft != "" || candidate.Handling.State != HandlingDone ||
-					len(candidate.Agent.Pending) != 1 || candidate.Agent.Pending[0].Name != prompts.NoteClosed {
+				if candidate.Suggestion != nil || candidate.Agent.Draft != "" || candidate.Handling.State != HandlingDone {
 					t.Fatalf("the row did not stage the whole closure: %s", data)
 				}
-				// This pass runs while the candidate write is still in progress. A failed send avoids a nested save,
-				// letting the test observe even the old implementation's premature closure delivery deterministically.
-				h.Service.deliverNotes(context.Background(), it)
+				// The candidate write is still in progress: nothing may leave for the item's old conversation.
 				h.f.mu.Lock()
 				defer h.f.mu.Unlock()
 				for _, c := range h.f.calls {
@@ -223,22 +216,21 @@ func TestInboxFilingDoesNotDeliverBeforeCommit(t *testing.T) {
 			if !filingRequest(h, bulk, it.ID) {
 				t.Fatal("the failed candidate did not surface as a failure")
 			}
-			// An explicit pass removes scheduling luck from the negative delivery assertion after rollback too.
-			h.Service.deliverNotes(context.Background(), it)
-			if len(h.f.sentToAgents()) != 0 || it.Suggestion == nil || !it.Agent.Wake {
+			if len(h.f.sentToAgents()) != 0 || it.Suggestion == nil {
 				t.Fatal("the failed candidate leaked into live handling")
 			}
 		})
 	}
 }
 
-func TestInboxBulkFilingPartialSuccessDeliversOnlyCommittedRows(t *testing.T) {
+func TestInboxBulkFilingPartialSuccessCommitsOnlySavedRows(t *testing.T) {
 	h, st := newBulkFailHub(t)
+	holdHandPass(t, h) // the pass would release the turn these items still name
 	var items []*InboxItem
 	for _, id := range []string{"a", "b", "c"} {
 		it := filingItem(h, id)
 		filingConversation(h, it, "conversation-"+id)
-		it.Agent.Pending, it.Agent.told = nil, 0
+		it.Agent.told = 0
 		items = append(items, it)
 	}
 	beforeFailed := stateOf(h, items[1])
@@ -255,47 +247,35 @@ func TestInboxBulkFilingPartialSuccessDeliversOnlyCommittedRows(t *testing.T) {
 		h.Service.inbox.mu.Lock()
 		defer h.Service.inbox.mu.Unlock()
 		it := h.Service.inbox.items[id]
-		if it.Suggestion == nil || it.Agent.Draft == "" || !it.Agent.Wake || len(it.Agent.Pending) != 0 {
+		if it.Suggestion == nil || it.Agent.Draft == "" {
 			t.Errorf("%s exposed its closure before persistence: %s", id, itemState(it))
-		}
-	}
-	closedText := inboxProcessingPrompt("", renderNote(inboxNote{Name: prompts.NoteClosed, Text: "user"}, h.Service.owner(context.Background())))
-	h.f.onSend = func(_ *fakeHub, p map[string]any) {
-		sid := p["session_id"].(string)
-		id := strings.TrimPrefix(sid, "conversation-")
-		st.imu.Lock()
-		defer st.imu.Unlock()
-		var row InboxItem
-		if err := json.Unmarshal(st.rows[id], &row); err != nil || row.open() || row.Suggestion != nil || row.Handling.State != HandlingDone ||
-			len(row.Agent.Pending) != 1 || row.Agent.Pending[0].Name != prompts.NoteClosed || p["text"] != closedText {
-			t.Errorf("delivery preceded the complete durable closure of %s: %s, %v", id, st.rows[id], err)
 		}
 	}
 	res := h.Service.setInboxDoneBulk(context.Background(), []inboxBulkTarget{{ID: "a"}, {ID: "b"}, {ID: "c"}, {ID: "a"}}, true, time.Now())
 	if !slices.Equal(res.Failed, []string{"b"}) || len(res.Changed) != 2 || res.Changed[0].ID != "a" || res.Changed[1].ID != "c" {
 		t.Fatalf("partial filing result: %+v", res)
 	}
-	for _, it := range items {
-		h.Service.deliverNotes(context.Background(), it) // serialize with tellSoon and drain each successful note
-	}
-	sent := h.f.sentToAgents()
-	slices.Sort(sent)
-	if len(sent) != 2 || sent[0] != "conversation-a: "+closedText || sent[1] != "conversation-c: "+closedText {
-		t.Fatalf("closure deliveries: %q", sent)
+	for _, id := range []string{"a", "c"} {
+		st.imu.Lock()
+		var row InboxItem
+		err := json.Unmarshal(st.rows[id], &row)
+		st.imu.Unlock()
+		if err != nil || row.open() || row.Suggestion != nil || row.Handling.State != HandlingDone {
+			t.Errorf("the durable closure of %s is not complete: %s, %v", id, st.rows[id], err)
+		}
 	}
 	if stateOf(h, items[1]) != beforeFailed || st.hasRow("b") || changedTo(h, "b") {
 		t.Fatal("the failed row changed or was announced")
 	}
 	for _, it := range []*InboxItem{items[0], items[2]} {
-		if it.Suggestion != nil || it.Agent.Wake || it.Agent.Draft != "" || it.Handling.State != HandlingDone || !changedTo(h, it.ID) {
+		if it.Suggestion != nil || it.Agent.Draft != "" || it.Handling.State != HandlingDone || !changedTo(h, it.ID) {
 			t.Fatalf("successful filing did not commit its closure: %s", stateOf(h, it))
 		}
 	}
 	// Retrying the same bulk operation leaves the successes alone and closes only the recovered failed row.
 	st.fail = nil
 	res = h.Service.setInboxDoneBulk(context.Background(), []inboxBulkTarget{{ID: "a"}, {ID: "b"}, {ID: "c"}}, true, time.Now())
-	h.Service.deliverNotes(context.Background(), items[1])
-	if len(res.Failed) != 0 || len(res.Changed) != 1 || res.Changed[0].ID != "b" || len(h.f.sentToAgents()) != 3 {
+	if len(res.Failed) != 0 || len(res.Changed) != 1 || res.Changed[0].ID != "b" || len(h.f.sentToAgents()) != 0 {
 		t.Fatalf("retry did not close only b once: %+v, %q", res, h.f.sentToAgents())
 	}
 }
@@ -304,6 +284,7 @@ func TestInboxFilingFailureRestoresCappedChain(t *testing.T) {
 	for _, bulk := range []bool{false, true} {
 		t.Run(fmt.Sprint("bulk=", bulk), func(t *testing.T) {
 			h, st := newBulkFailHub(t)
+			holdHandPass(t, h) // the pass would release the turn these items still name
 			it := filingItem(h, "item")
 			for len(it.Chain) < chainMax {
 				h.Service.inbox.chainAdd(it, InboxChainEntry{Kind: ChainInstructed, Text: "Existing instruction"})
@@ -317,7 +298,7 @@ func TestInboxFilingFailureRestoresCappedChain(t *testing.T) {
 	}
 }
 
-func TestInboxFilingSuccessPersistsAndTellsOnce(t *testing.T) {
+func TestInboxFilingSuccessPersistsOnce(t *testing.T) {
 	for _, tc := range []struct {
 		name, method, path, body, why string
 	}{
@@ -328,30 +309,22 @@ func TestInboxFilingSuccessPersistsAndTellsOnce(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, st := newBulkFailHub(t)
+			holdHandPass(t, h) // the pass would release the turn these items still name
 			it := filingItem(h, "item")
 			filingConversation(h, it, "filing-session")
-			closedText := inboxProcessingPrompt("", renderNote(inboxNote{Name: prompts.NoteClosed, Text: tc.why}, h.Service.owner(context.Background())))
-			h.f.onSend = func(_ *fakeHub, p map[string]any) {
-				st.imu.Lock()
-				defer st.imu.Unlock()
-				var row InboxItem
-				if err := json.Unmarshal(st.rows[it.ID], &row); err != nil || row.open() || row.DoneBy != tc.why || row.Suggestion != nil ||
-					row.Agent.Wake || row.Agent.Draft != "" || row.Handling.State != HandlingDone ||
-					p["session_id"] != "filing-session" || p["text"] != closedText {
-					t.Errorf("closure delivery did not match the durable row: %s, %v", st.rows[it.ID], err)
-				}
-			}
 			mux := h.routes()
 			if code, _ := inboxCall(t, mux, tc.method, tc.path, tc.body); code != 200 {
 				t.Fatalf("filing status: %d", code)
 			}
-			h.Service.deliverNotes(context.Background(), it)
 			if code, _ := inboxCall(t, mux, tc.method, tc.path, tc.body); code != 200 {
 				t.Fatalf("idempotent retry status: %d", code)
 			}
-			h.Service.deliverNotes(context.Background(), it)
-			if got := h.f.sentToAgents(); len(got) != 1 || got[0] != "filing-session: "+closedText {
-				t.Fatalf("closure deliveries: %q", got)
+			st.imu.Lock()
+			var row InboxItem
+			err := json.Unmarshal(st.rows[it.ID], &row)
+			st.imu.Unlock()
+			if err != nil || row.open() || row.DoneBy != tc.why || row.Suggestion != nil || row.Agent.Draft != "" || row.Handling.State != HandlingDone || len(h.f.sentToAgents()) != 0 {
+				t.Fatalf("the durable closure is not complete, or an old conversation was told: %s, %q, %v", st.rows[it.ID], h.f.sentToAgents(), err)
 			}
 			if len(it.Chain) != 2 || it.Chain[1].Kind != ChainDone || it.ChainSeq != 2 || st.doneAt(it.ID) == nil {
 				t.Fatalf("filing/retry changed the chain or lost the row: %+v", it.Chain)
@@ -364,9 +337,10 @@ func TestInboxFilingSuccessKeepsNewerHandling(t *testing.T) {
 	for _, bulk := range []bool{false, true} {
 		t.Run(fmt.Sprint("bulk=", bulk), func(t *testing.T) {
 			h, st := newBulkFailHub(t)
+			holdHandPass(t, h) // the pass would release the turn these items still name
 			it := filingItem(h, "item")
 			filingConversation(h, it, "old-conversation")
-			newAgent := &InboxAgent{State: AgentDrafted, MachineID: "server", SessionID: "new-conversation", Draft: "New draft", Wake: true}
+			newAgent := &InboxAgent{State: AgentDrafted, MachineID: "server", SessionID: "new-conversation", Draft: "New draft"}
 			newSuggestion := &InboxSuggestion{Version: 8, Kind: SuggestReply, Text: "New draft", At: time.Now().UTC()}
 			var once sync.Once
 			st.before = func(string, []byte) {
@@ -382,8 +356,7 @@ func TestInboxFilingSuccessKeepsNewerHandling(t *testing.T) {
 			}
 			// The writer that replaced handling owns its following save, queued after the filing row.
 			h.Service.saveInbox(context.Background(), []*InboxItem{it})
-			h.Service.deliverNotes(context.Background(), it)
-			if it.Agent != newAgent || it.Suggestion != newSuggestion || it.Agent.Draft != "New draft" || !it.Agent.Wake ||
+			if it.Agent != newAgent || it.Suggestion != newSuggestion || it.Agent.Draft != "New draft" ||
 				it.Handling.State != HandlingLooking || len(h.f.sentToAgents()) != 0 {
 				t.Fatalf("an older closure stopped newer handling: %s", stateOf(h, it))
 			}
@@ -406,9 +379,10 @@ func TestInboxFilingConcurrentOutcomes(t *testing.T) {
 					name := fmt.Sprintf("bulk=%v/firstFail=%v/secondFail=%v/reopen=%v", bulk, firstFail, secondFail, reopen)
 					t.Run(name, func(t *testing.T) {
 						h, st := newBulkFailHub(t)
+						holdHandPass(t, h) // the pass would release the turn these items still name
 						it := filingItem(h, "item")
 						filingConversation(h, it, "filing-session")
-						it.Agent.Pending, it.Agent.told = nil, 0
+						it.Agent.told = 0
 						before := stateOf(h, it)
 						second := make(chan error, 1)
 						var once sync.Once
@@ -439,7 +413,6 @@ func TestInboxFilingConcurrentOutcomes(t *testing.T) {
 						case <-time.After(5 * time.Second):
 							t.Fatal("the second filing did not finish")
 						}
-						h.Service.deliverNotes(context.Background(), it)
 						wantDone := !reopen
 						if secondFail {
 							wantDone = !firstFail
@@ -449,18 +422,14 @@ func TestInboxFilingConcurrentOutcomes(t *testing.T) {
 						}
 						closed := !firstFail || (!secondFail && !reopen)
 						if closed {
-							if it.Suggestion != nil || it.Agent.Wake || it.Agent.Draft != "" || it.Handling.State != HandlingDone {
+							if it.Suggestion != nil || it.Agent.Draft != "" || it.Handling.State != HandlingDone {
 								t.Fatalf("a committed filing lost its closure: %s", stateOf(h, it))
 							}
 						} else if got := stateOf(h, it); got != before {
 							t.Fatalf("uncommitted filings changed handling or chain:\nbefore %s\nafter %s", before, got)
 						}
-						wantDeliveries := 0
-						if closed {
-							wantDeliveries = 1
-						}
-						if got := h.f.sentToAgents(); len(got) != wantDeliveries {
-							t.Fatalf("closure deliveries = %q, want %d", got, wantDeliveries)
+						if got := h.f.sentToAgents(); len(got) != 0 {
+							t.Fatalf("a filing told the item's old conversation: %q", got)
 						}
 						if !firstFail || !secondFail {
 							st.imu.Lock()
@@ -478,67 +447,11 @@ func TestInboxFilingConcurrentOutcomes(t *testing.T) {
 	}
 }
 
-func TestInboxFilingCommitsDuringEarlierDelivery(t *testing.T) {
-	for _, bulk := range []bool{false, true} {
-		t.Run(fmt.Sprint("bulk=", bulk), func(t *testing.T) {
-			h, st := newBulkFailHub(t)
-			it := filingItem(h, "item")
-			filingConversation(h, it, "filing-session")
-			h.Service.inbox.lang = nil // avoid the fake node's held lock also blocking the chain's locale lookup
-			sent, release := make(chan struct{}), make(chan struct{})
-			var once, releaseOnce sync.Once
-			releaseSend := func() { releaseOnce.Do(func() { close(release) }) }
-			defer releaseSend()
-			h.f.onSend = func(_ *fakeHub, _ map[string]any) {
-				once.Do(func() {
-					close(sent)
-					select {
-					case <-release:
-					case <-time.After(5 * time.Second):
-						t.Error("the earlier delivery was not released")
-					}
-				})
-			}
-			delivered := make(chan struct{})
-			go func() {
-				h.Service.deliverNotes(context.Background(), it)
-				close(delivered)
-			}()
-			select {
-			case <-sent:
-			case <-time.After(5 * time.Second):
-				t.Fatal("the earlier delivery never started")
-			}
-			var writeOnce sync.Once
-			st.before = func(string, []byte) {
-				writeOnce.Do(func() {
-					releaseSend()
-					waitForItem(t, h, it.ID, func(it *InboxItem) bool { return len(it.Agent.Pending) == 0 && !it.Agent.Wake })
-				})
-			}
-			if filingRequest(h, bulk, it.ID) {
-				t.Fatal("filing failed")
-			}
-			select {
-			case <-delivered:
-			case <-time.After(5 * time.Second):
-				t.Fatal("the earlier delivery's queued save never finished")
-			}
-			h.Service.deliverNotes(context.Background(), it)
-			closedText := inboxProcessingPrompt("", renderNote(inboxNote{Name: prompts.NoteClosed, Text: "user"}, h.Service.owner(context.Background())))
-			got := h.f.sentToAgents()
-			if len(got) != 2 || got[1] != "filing-session: "+closedText || it.Suggestion != nil || it.Agent.Draft != "" ||
-				it.Agent.Wake || it.Handling.State != HandlingDone || len(it.Agent.Pending) != 0 {
-				t.Fatalf("earlier delivery lost the committed closure: %q / %s", got, stateOf(h, it))
-			}
-		})
-	}
-}
-
 func TestInboxUnrelatedSaveExcludesPendingFilings(t *testing.T) {
 	for _, count := range []int{1, 2} {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
 			h, st := newBulkFailHub(t)
+			holdHandPass(t, h) // the pass would release the turn these items still name
 			it := filingItem(h, "item")
 			var writes []*inboxFiling
 			// Hold the requests just before their save turn, without relying on mutex waiter scheduling.
@@ -557,7 +470,7 @@ func TestInboxUnrelatedSaveExcludesPendingFilings(t *testing.T) {
 			var row InboxItem
 			err := json.Unmarshal(st.rows[it.ID], &row)
 			st.imu.Unlock()
-			if err != nil || !row.open() || row.Title != "Unrelated saved title" || row.Suggestion == nil || !row.Agent.Wake ||
+			if err != nil || !row.open() || row.Title != "Unrelated saved title" || row.Suggestion == nil ||
 				row.Agent.Draft != "Keep this draft" || len(row.Chain) != 1 || row.ChainSeq != 1 {
 				t.Fatalf("unrelated save made a pending filing durable: %s, %v", stateOf(h, &row), err)
 			}
@@ -576,6 +489,7 @@ func TestInboxUnrelatedSaveExcludesPendingFilings(t *testing.T) {
 
 func TestInboxNewerFilingCommitSupersedesOlderPendingWrite(t *testing.T) {
 	h, st := newBulkFailHub(t)
+	holdHandPass(t, h) // the pass would release the turn these items still name
 	it := filingItem(h, "item")
 	var writes []*inboxFiling
 	h.Service.inbox.mu.Lock()
@@ -608,6 +522,7 @@ func TestInboxFilingPreservesHandlingChangedBeforeSave(t *testing.T) {
 	for _, fail := range []bool{false, true} {
 		t.Run(fmt.Sprint("fail=", fail), func(t *testing.T) {
 			h, st := newBulkFailHub(t)
+			holdHandPass(t, h) // the pass would release the turn these items still name
 			it := filingItem(h, "item")
 			filingConversation(h, it, "old-conversation")
 			h.Service.inbox.mu.Lock()
@@ -616,7 +531,7 @@ func TestInboxFilingPreservesHandlingChangedBeforeSave(t *testing.T) {
 			w.close = true
 			h.Service.inbox.settleFiling(w)
 			// A newer result lands after the request's action, before its row snapshot can acquire saving.
-			it.Agent = &InboxAgent{State: AgentDrafted, MachineID: "server", SessionID: "new-conversation", Draft: "New draft", Wake: true}
+			it.Agent = &InboxAgent{State: AgentDrafted, MachineID: "server", SessionID: "new-conversation", Draft: "New draft"}
 			it.Suggestion = &InboxSuggestion{Version: 8, Kind: SuggestReply, Text: "New draft", At: time.Now().UTC()}
 			it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingLooking, MachineID: "server", SessionID: "new-conversation"}
 			h.Service.inbox.mu.Unlock()
@@ -624,9 +539,7 @@ func TestInboxFilingPreservesHandlingChangedBeforeSave(t *testing.T) {
 			if failed := h.Service.saveInboxFilings(context.Background(), []*inboxFiling{w}); failed[it.ID] != fail {
 				t.Fatalf("failed ids = %v, want failure %v", failed, fail)
 			}
-			h.Service.deliverNotes(context.Background(), it)
-			if it.open() != fail || it.Suggestion == nil || it.Suggestion.Version != 8 || it.Agent.Draft != "New draft" ||
-				!it.Agent.Wake || it.Handling.State != HandlingLooking || len(h.f.sentToAgents()) != 0 {
+			if it.open() != fail || it.Suggestion == nil || it.Suggestion.Version != 8 || it.Agent.Draft != "New draft" || it.Handling.State != HandlingLooking || len(h.f.sentToAgents()) != 0 {
 				t.Fatalf("filing closed newer handling before its own save: %s", stateOf(h, it))
 			}
 		})

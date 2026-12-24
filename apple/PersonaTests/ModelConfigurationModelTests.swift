@@ -5,16 +5,11 @@ import PersonaWire
 
 @MainActor
 struct ModelConfigurationModelTests {
-    private static let purpose = #"{"id":"agent.new","category_id":"agent.new","uses":[{"name":"AI 分身执行"}],"name":"Agents","group":"默认模型","kind":"launcher","override":{},"effective":{"provider":"launcher.strong","model":"model-a"},"revision":0,"fields":["provider","model"],"provider_ids":["launcher.strong"],"inherited_from":"助手"}"#
+    private static let purpose = #"{"id":"agent.new","category_id":"agent.new","uses":[{"name":"飞书 /agent"}],"name":"Agents","group":"默认模型","kind":"launcher","override":{},"effective":{"provider":"launcher.strong","model":"model-a"},"revision":0,"fields":["provider","model"],"provider_ids":["launcher.strong"],"inherited_from":"助手"}"#
     private static let providers = #"[{"id":"launcher.strong","name":"strong","kind":"launcher","model":"model-a"},{"id":"legacy.ai","name":"hub API","kind":"api","model":"model-b"}]"#
     private static let detail = #"{"purpose":\#(purpose),"providers":\#(providers)}"#
     private static let lark = #"{"id":"lark.agent","category_id":"agent.new","parent":"agent.new","name":"飞书 /agent","group":"Agents","kind":"launcher","override":{},"effective":{"provider":"launcher.strong","model":"model-a","effort":"medium"},"revision":7,"fields":["provider","model","effort"],"provider_ids":["launcher.strong","legacy.ai"],"inherited_from":"Agents"}"#
     private static let larkDetail = #"{"purpose":\#(lark),"providers":\#(providers)}"#
-    /// The Inbox's AI twin as a hub that lets it be set apart sends it (#4232).
-    private static let twin = lark.replacingOccurrences(of: "lark.agent", with: "inbox.agent").replacingOccurrences(of: "飞书 /agent", with: "AI 分身执行")
-        .replacingOccurrences(of: #""revision":7"#, with: #""revision":0"#)
-    private static let twinDetail = #"{"purpose":\#(twin),"providers":\#(providers)}"#
-
     private func make(_ hub: FakeHub) -> ModelConfigurationModel { .init(deps: .init(api: { hub.client })) }
 
     @Test func loadsCategoriesAndReadOnlyScopeFromTheServer() async {
@@ -24,7 +19,7 @@ struct ModelConfigurationModelTests {
         await page.load()
         #expect(page.loaded && page.error == nil)
         #expect(page.categories.map(\.id) == ["agent.new"])
-        #expect(page.categories.first?.uses?.first?.name == "AI 分身执行")
+        #expect(page.categories.first?.uses?.first?.name == "飞书 /agent")
         #expect(page.summary(page.purposes[0]) == "strong · model-a")
         #expect(page.modelSummary(page.purposes[0]) == "model-a")
     }
@@ -155,71 +150,41 @@ struct ModelConfigurationModelTests {
         #expect(hub.sent("PATCH", "/api/v1/model-config/purposes/agent.new").isEmpty)
     }
 
-    /// The AI twin is set apart like Lark /agent: listed beside it, its own record and revision, Follow Agents to reset.
-    @Test func theAITwinIsAnotherIndependentUseOfAgents() async throws {
+    /// A hub from before the Inbox's AI twin was retired still lists its use: it is no setting here, and Lark /agent beside
+    /// it stays one.
+    @Test func anOlderHubsTwinUseIsNotListed() async {
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/model-config", json: #"{"purposes":[\#(Self.purpose),\#(Self.twin),\#(Self.lark)],"providers":\#(Self.providers)}"#)
-        hub.on("GET", "/api/v1/model-config/purposes/inbox.agent", json: Self.twinDetail)
-        var saved = try JSON.decoder.decode(ModelPurposeDetail.self, from: Data(Self.twinDetail.utf8))
-        hub.on("PATCH", "/api/v1/model-config/purposes/inbox.agent") { req in
-            let body = try JSONSerialization.jsonObject(with: req.body ?? Data()) as! [String: Any]
-            #expect(body["revision"] as? Int == saved.purpose.revision)
-            if body["provider"] is NSNull {
-                saved.purpose.override = .init()
-                saved.purpose.inheritedFrom = "Agents"
-            } else {
-                saved.purpose.override = .init(provider: body["provider"] as? String, model: body["model"] as? String, effort: body["effort"] as? String)
-                saved.purpose.inheritedFrom = nil
-            }
-            saved.purpose.revision += 1
-            let purpose = String(decoding: try JSON.encoder.encode(saved.purpose), as: UTF8.self)
-            return Data(#"{"purpose":\#(purpose),"providers":\#(Self.providers)}"#.utf8)
-        }
+        let twin = Self.lark.replacingOccurrences(of: "lark.agent", with: "inbox.agent")
+        hub.on("GET", "/api/v1/model-config", json: #"{"purposes":[\#(Self.purpose),\#(twin),\#(Self.lark)],"providers":\#(Self.providers)}"#)
         let page = make(hub)
         await page.load()
+        #expect(page.loaded && page.error == nil)
         #expect(page.categories.map(\.id) == ["agent.new"])
-        #expect(page.independentPurposes.map(\.id) == ["inbox.agent", "lark.agent"])
+        #expect(page.independentPurposes.map(\.id) == ["lark.agent"])
         #expect(page.independentPurposes.allSatisfy(ModelConfigurationModel.followsAgents))
-        #expect(!ModelConfigurationModel.followsAgents(page.categories[0]))
-        await page.load(purposeID: "inbox.agent")
-        let twin = try #require(page.purpose)
-        #expect(twin.id == "inbox.agent" && twin.revision == 0 && page.isAgentsOverride && !page.isLarkAgent)
-        #expect(page.inheritanceStatus(twin) == String(localized: "Follow Agents"))
-        page.chooseProvider("launcher.strong")
-        page.draft.model = "twin-model"
-        page.draft.effort = "low"
-        #expect(await page.save())
-        #expect(page.purpose?.revision == 1)
-        #expect(page.inheritanceStatus(try #require(page.purpose)) == String(localized: "Separately configured"))
-        page.restoreInheritance()
-        #expect(await page.save())
-        let reset = try #require(page.purpose)
-        #expect(reset.revision == 2 && reset.override.isEmpty)
-        #expect(page.inheritanceStatus(reset) == String(localized: "Follow Agents"))
-        #expect(hub.sent("PATCH", "/api/v1/model-config/purposes/inbox.agent").count == 2)
-        #expect(hub.sent("PATCH", "/api/v1/model-config/purposes/agent.new").isEmpty)
-        #expect(hub.sent("PATCH", "/api/v1/model-config/purposes/lark.agent").isEmpty)
+        #expect(!page.purposes.contains { $0.id == "inbox.agent" })
     }
 
-    /// The AI twin's own permission is part of the same Model Configuration record. Saving another field must not drop it,
-    /// and restoring the inherited model settings clears it explicitly so the hub applies the Inbox's safe default.
-    @Test func inboxPermissionOverrideSurvivesSavingAndResetWritesExplicitNull() async throws {
-        let twin = Self.twin
+    /// A use's own permission is part of the same Model Configuration record. Saving another field must not drop it, and
+    /// restoring the inherited settings clears it explicitly.
+    @Test func aPermissionOverrideSurvivesSavingAndResetWritesExplicitNull() async throws {
+        let lark = Self.lark
             .replacingOccurrences(of: #""override":{}"#, with: #""override":{"permission_mode":"bypassPermissions"}"#)
             .replacingOccurrences(of: #""effort":"medium"}"#, with: #""effort":"medium","permission_mode":"bypassPermissions"}"#)
             .replacingOccurrences(of: #"["provider","model","effort"]"#, with: #"["provider","model","effort","permission_mode"]"#)
-        let detail = #"{"purpose":\#(twin),"providers":\#(Self.providers)}"#
+        let detail = #"{"purpose":\#(lark),"providers":\#(Self.providers)}"#
         let hub = FakeHub()
-        hub.on("GET", "/api/v1/model-config/purposes/inbox.agent", json: detail)
+        hub.on("GET", "/api/v1/model-config/purposes/lark.agent", json: detail)
         var bodies: [[String: Any]] = []
-        hub.on("PATCH", "/api/v1/model-config/purposes/inbox.agent") { req in
+        hub.on("PATCH", "/api/v1/model-config/purposes/lark.agent") { req in
             bodies.append(try JSONSerialization.jsonObject(with: req.body ?? Data()) as! [String: Any])
             return Data(detail.utf8)
         }
         let page = make(hub)
-        await page.load(purposeID: "inbox.agent")
+        await page.load(purposeID: "lark.agent")
         #expect(!page.draft.isEmpty, "the saved permission override must survive decoding")
-        page.draft.model = "twin-model"
+        #expect(page.permissionModeInEffect == "bypassPermissions")
+        page.draft.model = "lark-model"
         #expect(await page.save())
         page.restoreInheritance()
         #expect(await page.save())
@@ -227,40 +192,6 @@ struct ModelConfigurationModelTests {
         #expect(bodies.first?["permission_mode"] as? String == "bypassPermissions")
         #expect(bodies.last?["permission_mode"] is NSNull, "reset must write permission_mode: null, not omit it")
         #expect(hub.sent("PATCH", "/api/v1/model-config/purposes/agent.new").isEmpty)
-    }
-
-    @Test func inboxUnsetPermissionDoesNotInheritAgentsAndPlanIsNotOffered() async throws {
-        let hub = FakeHub()
-        let twin = Self.twin
-            .replacingOccurrences(of: #""effort":"medium"}"#, with: #""effort":"medium","permission_mode":"bypassPermissions"}"#)
-            .replacingOccurrences(of: #"["provider","model","effort"]"#, with: #"["provider","model","effort","permission_mode"]"#)
-        hub.on("GET", "/api/v1/model-config/purposes/inbox.agent", json: #"{"purpose":\#(twin),"providers":\#(Self.providers)}"#)
-        let page = make(hub)
-        await page.load(purposeID: "inbox.agent")
-        #expect(page.permissionModeInEffect == "default")
-        #expect(page.draft.permissionMode == nil && !page.dirty)
-        #expect(page.permissionModes.map(\.id) == ["default", "acceptEdits", "auto", "bypassPermissions"])
-        #expect(page.permissionModeDefaultLabel == String(localized: "Default Permissions"))
-
-        let legacyPlan = twin.replacingOccurrences(of: #""override":{}"#, with: #""override":{"permission_mode":"plan"}"#)
-        hub.on("GET", "/api/v1/model-config/purposes/inbox.agent", json: #"{"purpose":\#(legacyPlan),"providers":\#(Self.providers)}"#)
-        await page.load(purposeID: "inbox.agent")
-        #expect(page.permissionModeInEffect == "default")
-        #expect(page.draft.permissionMode == nil && !page.dirty)
-    }
-
-    /// A hub from before #4232 keeps the twin a read-only use: it is not listed apart and opens Agents.
-    @Test func anOlderHubsTwinStaysAUseOfAgents() async {
-        let hub = FakeHub()
-        let readOnly = Self.twin.replacingOccurrences(of: #"["provider","model","effort"]"#, with: "[]")
-        hub.on("GET", "/api/v1/model-config", json: #"{"purposes":[\#(Self.purpose),\#(Self.lark)],"providers":\#(Self.providers)}"#)
-        hub.on("GET", "/api/v1/model-config/purposes/inbox.agent", json: #"{"purpose":\#(readOnly),"providers":\#(Self.providers)}"#)
-        hub.on("GET", "/api/v1/model-config/purposes/agent.new", json: Self.detail)
-        let page = make(hub)
-        await page.load()
-        #expect(page.independentPurposes.map(\.id) == ["lark.agent"])
-        await page.load(purposeID: "inbox.agent")
-        #expect(page.purpose?.id == "agent.new" && !page.isAgentsOverride)
     }
 
     @Test func independentConflictRetainsAllDraftFieldsAndBlocksAnotherWrite() async {

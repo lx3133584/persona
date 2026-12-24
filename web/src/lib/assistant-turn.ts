@@ -15,10 +15,12 @@ type TurnReceipt = {
   state?: "queued" | "running" | "recording" | "done" | "failed" | "unknown" | "pending";
   session?: Session;
   launcher_note?: string;
+  /** The conversation had this hand-off already: nothing was sent again. */
+  reused?: boolean;
   error?: Record<string, unknown>;
 };
 
-type Started = { session: Session; launcher_note?: string };
+type Started = { session: Session; launcher_note?: string; reused?: boolean };
 
 function uncertain(): ApiError {
   return new ApiError(502, t("lib-api.computer_dropped"), { code: "assistant_in_doubt", delivered: "unknown" });

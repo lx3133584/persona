@@ -8,8 +8,8 @@ import { Group, SettingsHint, settingsInputClass } from "./SettingsParts";
 type Identity = "bot" | "user";
 const privacyModes = ["rules_and_model", "rules_only", "model_only"] as const;
 type Privacy = typeof privacyModes[number];
-type Scope = { channel: "larkcli"; target: string; scenario: "inbox_reply" | "assistant_message"; identity: Identity };
-type Registry = { revision: number; authorizations: { id: string; messages?: Scope }[] };
+type Scope = { channel: "larkcli"; target: string; scenario: "assistant_message"; identity: Identity };
+type Registry = { revision: number; authorizations: { id: string }[] };
 type OutboundState = { identity: Identity; privacy?: Privacy; agent_communication?: boolean; approval_id?: string };
 type Change = { agent_communication: boolean } | { identity: Identity } | { privacy: Privacy } | { revision: number; scope: Scope };
 type Approval = { approval_id?: string; status: "pending" | "approved" | "declined" | "failed" | "unchanged" };
@@ -24,7 +24,6 @@ export function OutboundMessages({ manager, changed }: { manager: string; change
   const [registry, setRegistry] = useState<Registry | null>(null);
   const [target, setTarget] = useState("");
   const [all, setAll] = useState(false);
-  const [scenario, setScenario] = useState<Scope["scenario"]>("inbox_reply");
   const [submitting, setSubmitting] = useState(false);
   const [approvalID, setApprovalID] = useState("");
   const busy = submitting || approvalID !== "";
@@ -119,7 +118,7 @@ export function OutboundMessages({ manager, changed }: { manager: string; change
       setSubmitting(false);
     }
   };
-  const scope: Scope = { channel: "larkcli", target: all ? "" : target.trim(), scenario, identity: identity ?? "bot" };
+  const scope: Scope = { channel: "larkcli", target: all ? "" : target.trim(), scenario: "assistant_message", identity: identity ?? "bot" };
   return <Group anchor="outbound-messages" title={t("settings-outbound.title")} footer={t("settings-outbound.footer")}>
     <SettingsHint>{t("settings-outbound.description")}</SettingsHint>
     {!identity && !notice ? <div className="p-4"><Loading /></div> : <>
@@ -163,13 +162,7 @@ export function OutboundMessages({ manager, changed }: { manager: string; change
           <input type="checkbox" className="accent-[var(--accent)]" checked={all} disabled={busy} onChange={e => setAll(e.target.checked)} />
           {t("settings-outbound.all_chats")}
         </label>
-        <label className="block space-y-2 text-meta text-ink">
-          <span>{t("settings-outbound.scenario")}</span>
-          <select aria-label={t("settings-outbound.scenario")} className={settingsInputClass} value={scenario} disabled={busy} onChange={e => setScenario(e.target.value as Scope["scenario"])}>
-            <option value="inbox_reply">{t("settings-outbound.inbox_reply")}</option>
-            <option value="assistant_message">{t("settings-outbound.assistant_message")}</option>
-          </select>
-        </label>
+        <p className="text-meta text-ink-3">{t("settings-outbound.scenario")}: {t("settings-outbound.assistant_message")}</p>
         <p className="text-meta text-ink-3">{t("settings-outbound.bound_identity")}: {t(`settings-outbound.${identity ?? "bot"}`)}</p>
         <Button className="min-h-11" disabled={busy || !identity || !registry || (!all && !/^oc_[A-Za-z0-9_]+$/.test(scope.target))} onClick={() => { if (registry) void request({ revision: registry.revision, scope }); }}>{t("settings-outbound.request")}</Button>
       </div>

@@ -75,7 +75,6 @@ type InboxReplyPolicyConfig = assistantwire.InboxReplyPolicyConfig
 // reported.
 type inboxSources struct {
 	settings inboxsettings.Cache
-	twinMu   sync.Mutex
 	once     sync.Once
 	kick     chan struct{}
 

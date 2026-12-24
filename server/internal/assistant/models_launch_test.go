@@ -65,13 +65,18 @@ func TestConversationStartRequiresHeadless(t *testing.T) {
 	if f.sent() != 0 {
 		t.Fatal("a rejected purpose reached the node")
 	}
-	for _, id := range []string{"", "inbox.agent", "lark.agent", "schedule"} {
+	for _, id := range []string{"", "lark.agent", "schedule"} {
 		if _, err := s.startOn(context.Background(), "server", StartParams{Purpose: id}, false); err != nil {
 			t.Fatalf("%s: %v", id, err)
 		}
 		if send := f.lastSend(t); send["launch"] != "headless" {
 			t.Fatalf("%s: headless launch missing: %v", id, send)
 		}
+	}
+	// The AI twin is retired: its purpose is unknown, so nothing starts under it.
+	sent := f.sent()
+	if _, err := s.startOn(context.Background(), "server", StartParams{Purpose: "inbox.agent"}, false); err == nil || f.sent() != sent {
+		t.Fatalf("the retired AI twin's purpose still starts a conversation: err=%v, %d sent", err, f.sent()-sent)
 	}
 }
 

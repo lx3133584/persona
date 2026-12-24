@@ -35,7 +35,7 @@ func TestInboxBulkFilterIncludesIntermediatePendingOpen(t *testing.T) {
 						h, st := newBulkFailHub(t)
 						it := filingItem(h, "item")
 						h.Service.inbox.file(it, time.Now().Add(-time.Minute), "user")
-						h.Service.inbox.closeHandling(it, "user", time.Now().Add(-time.Minute))
+						h.Service.inbox.closeHandling(it, time.Now().Add(-time.Minute))
 						if depth == 8 {
 							for len(it.Chain) < chainMax {
 								h.Service.inbox.chainAdd(it, InboxChainEntry{Kind: ChainInstructed, Text: "Existing instruction"})
@@ -190,7 +190,7 @@ func TestInboxBulkFilterKeepsOlderPendingAfterNewerFailure(t *testing.T) {
 			h, st := newBulkFailHub(t)
 			it := filingItem(h, "item")
 			h.Service.inbox.file(it, time.Now().Add(-time.Minute), "user")
-			h.Service.inbox.closeHandling(it, "user", time.Now().Add(-time.Minute))
+			h.Service.inbox.closeHandling(it, time.Now().Add(-time.Minute))
 			if failed := h.Service.saveInbox(context.Background(), []*InboxItem{it}); len(failed) != 0 {
 				t.Fatal("seeding the closed row failed")
 			}

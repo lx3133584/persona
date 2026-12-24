@@ -102,9 +102,8 @@ func (c *Component) MainChatFitState(ctx context.Context, machine, name string, 
 	if proto.IsExternalLauncher(name) {
 		if inboxFit {
 			return MainChatFitResult{
-				Fit:           MainChatRefused,
-				refusal:       c.inboxLauncherRefusal(ctx, name),
-				configRefusal: errInboxAgentLauncher,
+				Fit:     MainChatRefused,
+				refusal: c.inboxLauncherRefusal(ctx, name),
 			}
 		}
 		_, err := c.ExternalTarget(ctx, machine, name)
@@ -124,7 +123,7 @@ func (c *Component) MainChatFitState(ctx context.Context, machine, name string, 
 		if m.Kind == "api" || m.Agent != "agy" {
 			purposeID := "assistant"
 			if inboxFit {
-				purposeID = PurposeAgent
+				purposeID = purposeInboxSession
 			}
 			allowed, err := c.purposeProviders(ctx, machine, purposeID, nil)
 			if err != nil || allowed[name] {
@@ -132,9 +131,8 @@ func (c *Component) MainChatFitState(ctx context.Context, machine, name string, 
 			}
 			if inboxFit {
 				return MainChatFitResult{
-					Fit:           MainChatRefused,
-					refusal:       c.inboxLauncherRefusal(ctx, cmp.Or(m.DisplayName, name)),
-					configRefusal: errInboxAgentLauncher,
+					Fit:     MainChatRefused,
+					refusal: c.inboxLauncherRefusal(ctx, cmp.Or(m.DisplayName, name)),
 				}
 			}
 			return MainChatFitResult{
@@ -183,18 +181,16 @@ func (c *Component) MainChatFitState(ctx context.Context, machine, name string, 
 			}
 			if idx := slices.IndexFunc(picker, named); idx >= 0 {
 				return MainChatFitResult{
-					Fit:           MainChatRefused,
-					refusal:       c.inboxLauncherRefusal(ctx, launcherLabel(picker[idx])),
-					configRefusal: errInboxAgentLauncher,
-					Launchers:     fits,
+					Fit:       MainChatRefused,
+					refusal:   c.inboxLauncherRefusal(ctx, launcherLabel(picker[idx])),
+					Launchers: fits,
 				}
 			}
 			if knownNonInboxLauncherName(name) {
 				return MainChatFitResult{
-					Fit:           MainChatRefused,
-					refusal:       c.inboxLauncherRefusal(ctx, name),
-					configRefusal: errInboxAgentLauncher,
-					Launchers:     fits,
+					Fit:       MainChatRefused,
+					refusal:   c.inboxLauncherRefusal(ctx, name),
+					Launchers: fits,
 				}
 			}
 		}
@@ -212,10 +208,9 @@ func (c *Component) MainChatFitState(ctx context.Context, machine, name string, 
 		label := launcherLabel(picker[slices.IndexFunc(picker, named)])
 		if inboxFit {
 			return MainChatFitResult{
-				Fit:           MainChatRefused,
-				refusal:       c.inboxLauncherRefusal(ctx, label),
-				configRefusal: errInboxAgentLauncher,
-				Launchers:     fits,
+				Fit:       MainChatRefused,
+				refusal:   c.inboxLauncherRefusal(ctx, label),
+				Launchers: fits,
 			}
 		}
 		instead, _ := assistantFor(fits, name)
@@ -302,23 +297,9 @@ func (c *Component) WaitMainChatLauncher(ctx context.Context, machine, name stri
 // the picker and mainChatFit run the provider, so its own compatibility is the answer. A hidden one is still offered,
 // as mainChatFit has it: hiding takes it out of the pickers only.
 func (c *Component) mainChatOffers(ctx context.Context, p ModelPurpose) bool {
-	if !headlessPurpose(p) || p.ID == kb.PurposeMeetingRoom || p.ID == PurposeAgent || p.MachineID == "" {
-		return false
-	}
-	return c.purposeMachineOffersFor(ctx, p, "assistant")
-}
-
-func (c *Component) purposeMachineOffers(ctx context.Context, p ModelPurpose) bool {
 	if !headlessPurpose(p) || p.ID == kb.PurposeMeetingRoom || p.MachineID == "" {
 		return false
 	}
-	if p.ID == PurposeAgent {
-		return c.purposeMachineOffersFor(ctx, p, PurposeAgent)
-	}
-	return c.purposeMachineOffersFor(ctx, p, "assistant")
-}
-
-func (c *Component) purposeMachineOffersFor(ctx context.Context, p ModelPurpose, purposeID string) bool {
 	name, ok := strings.CutPrefix(p.Effective.Provider, "launcher.")
 	if !ok || name == "" || proto.IsExternalLauncher(name) {
 		return false
@@ -335,7 +316,7 @@ func (c *Component) purposeMachineOffersFor(ctx context.Context, p ModelPurpose,
 	if !slices.ContainsFunc(picker, func(l assistantwire.ConfiguredLauncher) bool { return l.Name == name }) {
 		return false
 	}
-	allowed, err := c.purposeProviders(ctx, p.MachineID, purposeID, picker)
+	allowed, err := c.purposeProviders(ctx, p.MachineID, "assistant", picker)
 	return err == nil && allowed[name]
 }
 
@@ -621,10 +602,6 @@ type UnavailableLauncher struct {
 // own sign-in. Hidden launchers stay out, and so does a provider that would run here but is not listed for another
 // reason (a failed health check, a list that has not come yet): nothing here refuses it.
 func (c *Component) mainChatUnavailable(ctx context.Context, machine string, picker, fits []assistantwire.ConfiguredLauncher, lang i18n.Lang) []UnavailableLauncher {
-	return c.purposeUnavailable(ctx, machine, "assistant", picker, fits, lang)
-}
-
-func (c *Component) purposeUnavailable(ctx context.Context, machine, purpose string, picker, fits []assistantwire.ConfiguredLauncher, lang i18n.Lang) []UnavailableLauncher {
 	ctx = WithSettingsMemo(ctx)
 	out := []UnavailableLauncher{}
 	seen := map[string]bool{}
@@ -644,13 +621,8 @@ func (c *Component) purposeUnavailable(ctx context.Context, machine, purpose str
 	}
 	d, _ := c.host.Device(ctx, machine)
 	where := textfmt.FirstNonEmpty(d.Name, machine)
-	inboxOnly := purpose == PurposeAgent
 	incompatCode := UnavailableNotMainChat
 	incompatReason := i18n.T(lang, "assistant-model_pick.unavailable_not_main_chat", i18n.Args{"machine": where})
-	if inboxOnly {
-		incompatCode = proto.CodeLauncherIncompatible
-		incompatReason = i18n.T(lang, "rpc-errors.inbox_launcher_unsupported")
-	}
 	for _, l := range picker {
 		if seen[l.Name] {
 			continue
@@ -663,23 +635,19 @@ func (c *Component) purposeUnavailable(ctx context.Context, machine, purpose str
 			if l.External != nil {
 				u.DisplayName = cmp.Or(l.External.Name, l.DisplayName)
 			}
-			if !inboxOnly {
-				if err := c.externalLauncherRefusal(ctx, l.Launcher); err != nil {
-					u.Reason = i18n.Localize(err, lang)
-				}
+			if err := c.externalLauncherRefusal(ctx, l.Launcher); err != nil {
+				u.Reason = i18n.Localize(err, lang)
 			}
 		}
 		if m, ok := managed(l.Name); ok {
 			u.DisplayName = m.DisplayName
-		} else if !inboxOnly {
-			if f, ok := assistantFor(fits, l.Name); ok { // the launcher set up to run the assistant for this one
-				u.Instead = f.Name
-				u.Reason = i18n.T(lang, "assistant-model_pick.unavailable_not_main_chat_instead", i18n.Args{"machine": where, "instead": launcherLabel(f)})
-			}
+		} else if f, ok := assistantFor(fits, l.Name); ok { // the launcher set up to run the assistant for this one
+			u.Instead = f.Name
+			u.Reason = i18n.T(lang, "assistant-model_pick.unavailable_not_main_chat_instead", i18n.Args{"machine": where, "instead": launcherLabel(f)})
 		}
 		out = append(out, u)
 	}
-	p, err := c.ModelPurposeDef(ctx, purpose)
+	p, err := c.ModelPurposeDef(ctx, "assistant")
 	p.MachineID = "" // what the provider is, its scope apart: that is the next reason
 	for _, l := range stored {
 		if seen[l.Name] {

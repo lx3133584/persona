@@ -41,12 +41,6 @@ func TestInboxConfirmedAgentIsSupervisedByMainAndKeepsRecap(t *testing.T) {
 	if todo.Origin != "s1" || todo.Supervision == nil || todo.Supervision.Supervisor != "conv1" {
 		t.Fatalf("confirmed Inbox Agent ownership = origin %q, supervision %+v; want supervisor conv1", todo.Origin, todo.Supervision)
 	}
-	h.Service.inbox.mu.Lock()
-	if it.Handling == nil || it.Handling.State != HandlingAgent {
-		h.Service.inbox.mu.Unlock()
-		t.Fatalf("confirmed Agent handling = %+v, want HandlingAgent", it.Handling)
-	}
-	h.Service.inbox.mu.Unlock()
 	toldConv(t, h, "Inspect the request and report the result")
 
 	h.f.setSessions("server",
@@ -56,14 +50,13 @@ func TestInboxConfirmedAgentIsSupervisedByMainAndKeepsRecap(t *testing.T) {
 			LastText: "The request is resolved", UpdatedAt: time.Now().UTC()},
 	)
 	h.Service.inboxAgentTurnSettled(ctx, "server", "agent1000001")
-	told := toldConv(t, h, "The request is resolved")
-	if !strings.Contains(told, "inbox_suggest") {
-		t.Fatalf("Agent stop did not ask the Inbox conversation for a recap:\n%s", told)
-	}
 	snapshot := inboxAgentStoppedSnapshot(t, h, it)
-	if snapshot.Handling == nil || snapshot.Handling.State != HandlingLooking || inboxAgentStoppedCount(&snapshot) != 1 {
-		t.Fatalf("Agent stop bookkeeping = handling %+v, stops %d; want HandlingLooking and one stop",
+	if snapshot.handlingActive() || inboxAgentStoppedCount(&snapshot) != 1 {
+		t.Fatalf("Agent stop bookkeeping = handling %+v, stops %d; want one stop and nothing under way",
 			snapshot.Handling, inboxAgentStoppedCount(&snapshot))
+	}
+	if all := strings.Join(h.f.sentToAgents(), "\n"); strings.Contains(all, "The request is resolved") {
+		t.Fatalf("the Agent's stop woke a conversation:\n%s", all)
 	}
 	if !inboxItemLinksAgent(&snapshot, "server", "agent1000001") {
 		t.Fatal("the Inbox item lost its Agent chain link")

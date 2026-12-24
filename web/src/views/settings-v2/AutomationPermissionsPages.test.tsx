@@ -164,7 +164,7 @@ const modelConfigPayload = {
 
 function installApiMock(
   onPut?: (url: string, body: Record<string, unknown>) => unknown,
-  { inboxTwinEnabled = true, profile = fullAssistantProfile } = {},
+  { profile = fullAssistantProfile } = {},
 ) {
   const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const raw = String(input);
@@ -182,10 +182,6 @@ function installApiMock(
           { id: "t1", title: "Morning brief", enabled: true, cron: "0 9 * * *" },
         ],
       });
-    }
-    if (path.endsWith("/settings/inbox-twin")) {
-      if (method === "PUT") inboxTwinEnabled = JSON.parse(String(init?.body)).enabled;
-      return json({ enabled: inboxTwinEnabled, writable: true });
     }
     if (path.endsWith("/agents/triage")) {
       return json({ enabled: true, auto_continue: false, wake: false, decide: true, reply_reminder: true });
@@ -302,14 +298,9 @@ describe("Settings v2 lazy chunk boundaries", () => {
     expect(target?.style.boxShadow).toContain("var(--accent)");
   });
 
-  it("keeps InboxTwinSettings, OutboundMessages, and StandingAuthorizations behind dynamic imports and PageBoundary + Suspense", () => {
-    const automationSrc = readFileSync("src/views/settings-v2/AutomationPage.tsx", "utf8");
+  it("keeps OutboundMessages and StandingAuthorizations behind dynamic imports and PageBoundary + Suspense", () => {
     const permissionsSrc = readFileSync("src/views/settings-v2/PermissionsPage.tsx", "utf8");
     const categorySrc = readFileSync("src/views/settings-v2/CategoryContent.tsx", "utf8");
-
-    expect(automationSrc).not.toMatch(/^import[^;]*from\s+["'][^"']*InboxTwinSettings["']/m);
-    expect(automationSrc).toMatch(/import\(\s*["']\.\.\/settings\/InboxTwinSettings["']\s*\)/);
-    expect(automationSrc).toMatch(/<PageBoundary page="inbox-twin">[\s\S]*?<Suspense[\s\S]*?<InboxTwinSettings /);
 
     expect(permissionsSrc).not.toMatch(/^import[^;]*from\s+["'][^"']*OutboundMessages["']/m);
     expect(permissionsSrc).not.toMatch(/^import[^;]*from\s+["'][^"']*StandingAuthorizations["']/m);
@@ -374,27 +365,6 @@ describe("Settings v2 prerequisites", () => {
     expect(child.classList.contains("opacity-60")).toBe(false);
     expect(child.getAttribute("aria-checked")).toBe("true");
     expect(description(child)?.textContent).toBe(t("settings-assistantsettings.relay_replies_footer"));
-  });
-
-  it("updates the Inbox sync hint when AI twin changes without changing the sync choice", async () => {
-    const writes: Record<string, unknown>[] = [];
-    installApiMock((_path, patch) => { writes.push(patch); }, { inboxTwinEnabled: false });
-    await open();
-    const child = namedToggle("settings-assistantsettings.inbox_signals");
-    expect(child.disabled).toBe(false);
-    expect(child.getAttribute("aria-checked")).toBe("true");
-    expect(child.classList.contains("opacity-60")).toBe(true);
-    expect(description(child)?.textContent).toBe(t("settings-assistantsettings.inbox_signals_inactive_hint"));
-
-    await act(async () => toggle("inbox-twin").click());
-    expect(child.classList.contains("opacity-60")).toBe(false);
-    expect(description(child)?.textContent).toBe(t("settings-assistantsettings.inbox_signals_hint"));
-    expect(child.getAttribute("aria-checked")).toBe("true");
-
-    await act(async () => toggle("inbox-twin").click());
-    expect(child.classList.contains("opacity-60")).toBe(true);
-    await act(async () => child.click());
-    expect(writes).toEqual([{ inbox_signals: false }]);
   });
 
   it.each(["idle-auto-compact", "agy-idle-auto-compact"])("softens the two fields below %s while keeping release available", async (anchor) => {
@@ -488,7 +458,7 @@ describe("Settings v2 AutomationPage", () => {
     expect(host.querySelector('[data-settings-group="proactive"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-row="routines"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-row="watches"]')).not.toBeNull();
-    expect(host.querySelector('[data-settings-row="inbox-twin"]')).not.toBeNull();
+    expect(host.querySelector('[data-settings-row="inbox-twin"]')).toBeNull(); // the retired AI twin's switch
     expect(host.querySelector('[data-settings-group="conversation-flow"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-row="quiet-tasks"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-row="follow-up-behavior"]')).not.toBeNull();
@@ -737,7 +707,6 @@ describe("Settings v2 AutomationPage", () => {
         return json({ ...fullAssistantProfile, workspace_cleanup_retention: currentRetention });
       }
       if (path.endsWith("/assistant/tasks")) return json({ tasks: [] });
-      if (path.endsWith("/settings/inbox-twin")) return json({ enabled: false, writable: true });
       if (path.endsWith("/agents/triage")) return json({ enabled: false });
       if (path.endsWith("/managers")) return json({ default: "assistant", managers: [{ id: "assistant", name: "Personal" }] });
       return json({});
@@ -840,7 +809,6 @@ describe("Settings v2 AutomationPage", () => {
       }
       if (path.endsWith("/assistant")) return json(currentProfile);
       if (path.endsWith("/assistant/tasks")) return json({ tasks: [] });
-      if (path.endsWith("/settings/inbox-twin")) return json({ enabled: false, writable: true });
       if (path.endsWith("/agents/triage")) return json({ enabled: false });
       if (path.endsWith("/managers")) return json({ default: "assistant", managers: [{ id: "assistant", name: "Personal" }] });
       return json({});
@@ -944,7 +912,6 @@ describe("Settings v2 AutomationPage", () => {
       const path = String(input).split("?")[0];
       if (path.endsWith("/assistant")) return json(legacyProfile);
       if (path.endsWith("/assistant/tasks")) return json({ tasks: [] });
-      if (path.endsWith("/settings/inbox-twin")) return json({ enabled: false, writable: true });
       if (path.endsWith("/agents/triage")) return json({ enabled: false });
       if (path.endsWith("/managers")) return json({ default: "assistant", managers: [{ id: "assistant", name: "Personal" }] });
       return json({});
@@ -976,7 +943,6 @@ describe("Settings v2 AutomationPage", () => {
       const path = String(input).split("?")[0];
       if (path.endsWith("/assistant")) return json({ ...fullAssistantProfile, tasks_kernel: false });
       if (path.endsWith("/assistant/tasks")) return json({ tasks: [] });
-      if (path.endsWith("/settings/inbox-twin")) return json({ enabled: false, writable: true });
       if (path.endsWith("/agents/triage")) return json({ enabled: false });
       if (path.endsWith("/managers")) return json({ default: "assistant", managers: [{ id: "assistant", name: "Personal" }] });
       return json({});

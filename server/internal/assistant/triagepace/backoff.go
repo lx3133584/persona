@@ -8,13 +8,9 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 )
 
-// The backoffs of failed asks. Admission: a new item the hub holds back because the model failed on it and it has no
-// rule tier to stand in is asked again in the next collection round once (a blip passes unnoticed), then AdmitLeast
-// later, doubling up to AdmitMost, instead of every round. Routing: an external routing event that failed is tried
-// again RouteLeast later, doubling up to RouteMost, each stage of its route on its own run.
+// The backoff of failed routing: an external routing event that failed is tried again RouteLeast later, doubling up to
+// RouteMost, each stage of its route on its own run.
 const (
-	AdmitLeast = time.Minute
-	AdmitMost  = 30 * time.Minute
 	RouteLeast = time.Minute
 	RouteMost  = 30 * time.Minute
 )
@@ -44,61 +40,14 @@ func Backoff(fails int, least, most time.Duration, jitter float64) time.Duration
 	return min(wait+time.Duration((jitter-0.5)*0.2*float64(wait)), most)
 }
 
-// unpaced turns the admission and routing backoffs off (Unpace).
+// unpaced turns the routing backoff off (Unpace).
 var unpaced atomic.Bool
 
-// Unpace turns the backoffs of held-back new items and of external routing events off until restore is called: every
-// held item is asked again every round and a failed routing event is tried again RouteLeast later, as the Inbox did
-// before them, so a replay can measure the two side by side. For tests, like SetClock.
+// Unpace turns the backoff of external routing events off until restore is called: a failed routing event is tried again
+// RouteLeast later, as the Inbox did before it, so a replay can measure the two side by side. For tests, like SetClock.
 func Unpace() (restore func()) {
 	prev := unpaced.Swap(true)
 	return func() { unpaced.Store(prev) }
-}
-
-// AdmitHeld says whether held-back new item id still waits out the backoff of its failed asks at now, with the last
-// failure's state and words, which the hub keeps showing for it (GET /api/v1/inbox triage) meanwhile.
-func (b *Book) AdmitHeld(id string, now time.Time) (state, why string, held bool) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	h, ok := b.held.get(id)
-	if !ok || !now.Before(h.until) || unpaced.Load() {
-		return "", "", false
-	}
-	return h.state, h.why, true
-}
-
-// Held records that new item id is held back after the model was asked about it at now (asked; one held by its
-// backoff, or with no model or a held connection, made no call and changes nothing) and failed or was too slow
-// (inboxcontext.TriageFailed, TriageTimeout): it is asked again the next round the first time in a row, then waits
-// AdmitLeast, doubling up to AdmitMost. Only an item that is held back counts: one a rule tier let in is not.
-func (b *Book) Held(id, state, why string, asked bool, now time.Time) {
-	if !asked || state != inboxcontext.TriageFailed && state != inboxcontext.TriageTimeout {
-		return
-	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	h, _ := b.held.get(id)
-	h = fail(h, now, AdmitMost, "", state, why)
-	h.until = now // the first failure in a row: the next round asks again
-	if h.fails > 1 {
-		h.until = now.Add(Backoff(h.fails-1, AdmitLeast, AdmitMost, b.draw()))
-	}
-	b.held.put(id, h)
-}
-
-// Admitted is the commit of new item id's admission, run once its row is saved: its backoff ends, and when sorted (the
-// model answered about seen, what it was shown: Saw) that is its first sort (Sort). Admitted by a rule tier or
-// unsorted, it records no sort.
-func (b *Book) Admitted(id string, seen Seen, sorted bool) (commit func()) {
-	sort := b.Sort(id, seen)
-	return func() {
-		b.mu.Lock()
-		b.held.del(id)
-		b.mu.Unlock()
-		if sorted {
-			sort()
-		}
-	}
 }
 
 // Route records how stage (selection, watch, triage, plan, deliver, or a later step's own name) of external routing
@@ -127,7 +76,7 @@ func (b *Book) RouteRetry(key, stage string, err error, now time.Time) time.Time
 		return now.Add(RouteLeast)
 	}
 	h, _ := b.routed.get(key)
-	h = fail(h, now, RouteMost, stage, "", "")
+	h = fail(h, now, RouteMost, stage)
 	h.until = now.Add(Backoff(h.fails, RouteLeast, RouteMost, b.draw()))
 	b.routed.put(key, h)
 	return h.until
@@ -192,12 +141,12 @@ func (b *Book) ModelRead(connector, thread string) func(pos string) bool {
 
 // fail is h after one more failure at now in stage, whose wait the caller sets. A run whose last wait ended more than
 // most ago, or whose failures were in another stage, is over: this failure is the first of a new one.
-func fail(h hold, now time.Time, most time.Duration, stage, state, why string) hold {
+func fail(h hold, now time.Time, most time.Duration, stage string) hold {
 	if h.stage != stage || !h.until.IsZero() && now.Sub(h.until) > most {
 		h = hold{}
 	}
 	h.fails++
-	h.stage, h.state, h.why = stage, state, why
+	h.stage = stage
 	return h
 }
 

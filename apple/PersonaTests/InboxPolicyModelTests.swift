@@ -47,12 +47,12 @@ struct InboxPolicyModelTests {
     @Test func policiesDecodeAndReadForPeople() throws {
         let list = try Self.list()
         #expect(list.map(\.tier) == [.noise, .action, .unset, .unset]) // "later": a tier a newer hub added
-        #expect(list.map(\.twin) == [.unset, .first, .never, .unset])
-        #expect(list[1].summary == "始终需要你 · 分身优先")
+        #expect(list[1].summary == "始终需要你") // the retired AI twin's part is not shown beside a tier that works
         #expect(list[0].detail == "飞书 · 会话 · 收起")
         #expect(list[2].sourceName == nil && list[2].name == "u1") // empty: the source's id, the value
-        #expect(list[2].detail == "mail · 发件人 · 分身不碰")
-        #expect(list[3].detail == "github · 仓库")
+        #expect(list[2].detail == "mail · 发件人 · 已不起作用：AI 分身已停用")
+        #expect(list[3].detail == "github · 仓库") // a newer hub's tier still works there: nothing is said of it
+        #expect(list.map(\.hasNoEffect) == [false, false, true, false])
         #expect(list[0].createdAt != nil && list[2].createdAt == nil)
         let it = try Self.item("i")
         #expect(it.mutes?.map(\.policyTitle) == ["为这个会话设规则…", "为这个发件人设规则…"])
@@ -91,7 +91,7 @@ struct InboxPolicyModelTests {
         m.tier = .noise
         #expect(m.canSave)
         #expect(await m.save())
-        #expect(body == ["item_id": "a", "tag": "chat", "tier": "noise", "twin": ""])
+        #expect(body == ["item_id": "a", "tag": "chat", "tier": "noise"])
         // Only the open, triaged items of that chat the AI is not on moved at once.
         #expect(inbox.items.map(\.tier) == ["noise", "noise", "fyi", "fyi", nil, "fyi"])
         #expect(inbox.items[0].status == "noise" && inbox.items[0].reason == "按你的规则：周末徒步群" && inbox.items[0].urgent == false)
@@ -104,7 +104,7 @@ struct InboxPolicyModelTests {
         let it = try Self.item("a")
         let m = InboxPolicyModel(target: InboxPolicyTarget(item: it, option: try #require(it.mutes?.first)), deps: deps(hub, Inbox([it])))
         await m.load()
-        #expect(m.loaded && m.policy == nil && m.tier == .unset && m.twin == .unset)
+        #expect(m.loaded && m.policy == nil && m.tier == .unset)
     }
 
     @Test func anExistingRulePatchesAndRemoves() async throws {
@@ -119,14 +119,14 @@ struct InboxPolicyModelTests {
         let inbox = Inbox([it])
         let m = InboxPolicyModel(target: InboxPolicyTarget(item: it, option: try #require(it.mutes?.first)), deps: deps(hub, inbox))
         await m.load()
-        #expect(m.policy?.id == "p1" && m.tier == .noise && m.twin == .unset)
-        m.twin = .never
+        #expect(m.policy?.id == "p1" && m.tier == .noise)
+        m.tier = .fyi
         #expect(await m.save())
         #expect(await m.save(remove: true))
-        #expect(bodies == [["tier": "noise", "twin": "never"], ["tier": "", "twin": ""]])
+        #expect(bodies == [["tier": "fyi"], ["tier": "", "twin": "", "auto_agent": ""]])
         #expect(hub.sent("POST", "/api/v1/inbox/policies").isEmpty)
         #expect(inbox.toasts.map(\.message) == ["已为“周末徒步群”保存规则", "已移除“周末徒步群”的规则"])
-        #expect(inbox.items[0].tier == "noise") // removing a rule leaves the tier it gave
+        #expect(inbox.items[0].tier == "fyi") // removing a rule leaves the tier it gave
     }
 
     @Test func anEditFromTheRulesListNeedsNoReadAndCanSaveNeither() async throws {
@@ -134,11 +134,10 @@ struct InboxPolicyModelTests {
         hub.on("PATCH", "/api/v1/inbox/policies/p2", json: #"{"applied":0}"#)
         let p2 = try #require(try Self.list().first { $0.id == "p2" })
         let m = InboxPolicyModel(target: InboxPolicyTarget(policy: p2), deps: deps(hub, Inbox([])))
-        #expect(m.loaded && m.tier == .action && m.twin == .first)
+        #expect(m.loaded && m.tier == .action)
         await m.load()
         #expect(hub.sent("GET", "/api/v1/inbox/policies").isEmpty)
         m.tier = .unset
-        m.twin = .unset
         #expect(m.canSave) // an existing rule set to neither: Save removes it
         #expect(await m.save())
         #expect(hub.sent("PATCH", "/api/v1/inbox/policies/p2").count == 1)

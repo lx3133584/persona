@@ -279,6 +279,7 @@ func (s *Service) restoreInbox(ctx context.Context, ids []string) {
 			continue
 		}
 		b.stored(&it)
+		it.inStore = sumOf(raw, false)
 		b.publishItem(it.ID, &it)
 	}
 }

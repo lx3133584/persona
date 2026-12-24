@@ -143,6 +143,7 @@ func TestInboxVisibilityLegacyMirroredFinalSend(t *testing.T) {
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"Synthetic old-client mirrored reply"}`); err != nil {
 		t.Fatal(err)
 	}
+	twinDraft(h, it)
 	g := mirroredLegacyReply(it)
 	if g == nil {
 		t.Fatal("test setup did not expose an old-client mirrored draft")
@@ -210,63 +211,6 @@ func TestInboxVisibilityTaskNotificationsFailClosed(t *testing.T) {
 			}
 			if got := f.notices(); len(got) != 0 {
 				t.Fatalf("excluded task content produced notices: %q", got)
-			}
-		})
-	}
-}
-
-func TestInboxVisibilityPendingDeliveryAfterQuarantineRollback(t *testing.T) {
-	defer func() {
-		if recovered := recover(); recovered != nil {
-			t.Fatalf("quarantine rollback/pending-delivery authorization panicked: %v", recovered)
-		}
-	}()
-	h, _, it := handledHub(t)
-	it.Source = "lark"
-	it.Lark.FeedID = "synthetic-private"
-	h.Service.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.tell(it, inboxNote{Name: prompts.NoteNewMessages, Context: "SECRET-ROLLED-BACK-PENDING-NOTE"}, true, time.Now())
-	h.Service.inbox.mu.Unlock()
-	h.setConfig(func(c *assistantwire.InboxConfig) { c.Visibility = visibilityTestConfig() })
-	h.st.imu.Lock()
-	h.st.down = errors.New("synthetic inbox write outage")
-	h.st.imu.Unlock()
-
-	// The failed quarantine write restores the old session and pending notes. Keep the store failing so the delivery
-	// pass reaches its own authorization check rather than being saved by a later successful quarantine.
-	h.Service.quarantineInboxVisibility(t.Context(), visibilityTestConfig())
-	if it.VisibilityExcluded || it.Agent.SessionID == "" || len(it.Agent.Pending) == 0 {
-		t.Fatalf("test setup did not exercise rollback: excluded=%v agent=%+v", it.VisibilityExcluded, it.Agent)
-	}
-	h.Service.deliverNotes(t.Context(), it)
-	if got := notesOf(h.f, "s1"); len(got) != 0 {
-		t.Fatalf("rolled-back private pending notes were delivered: %q", got)
-	}
-}
-
-func TestInboxVisibilityOrdinaryTaskJudgeFailsClosed(t *testing.T) {
-	for _, persistent := range []bool{false, true} {
-		t.Run(map[bool]string{false: "current configuration", true: "persistent marker"}[persistent], func(t *testing.T) {
-			h := agentHub(t)
-			model, calls := captureModel(t, `{"task_id":"synthetic-task","evidence":"Synthetic task evidence"}`)
-			h.in.setModel(model)
-			it := actionItem("lark:synthetic-private:ordinary-judge", time.Now())
-			it.Source = "lark"
-			it.Lark.FeedID = "synthetic-private"
-			it.Context = "SECRET-ORDINARY-TASK-JUDGE-CONTEXT"
-			it.Agent = &InboxAgent{State: AgentQueued}
-			it.VisibilityExcluded = persistent
-			h.Service.inbox.items[it.ID] = it
-			if !persistent {
-				h.setConfig(func(c *assistantwire.InboxConfig) { c.Visibility = visibilityTestConfig() })
-			}
-			id, err := h.Service.judgeInboxTask(t.Context(), it, []prompts.InboxTask{{ID: "synthetic-task", Title: "Synthetic task evidence", State: "active"}})
-			if err != nil || id != "" {
-				t.Fatalf("excluded ordinary judge returned id=%q err=%v", id, err)
-			}
-			if got := len(calls()); got != 0 {
-				t.Fatalf("excluded ordinary item reached the task judge %d times", got)
 			}
 		})
 	}

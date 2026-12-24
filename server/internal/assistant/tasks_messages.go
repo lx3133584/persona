@@ -9,7 +9,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/feed/replydraft"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/prompts"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // ---- messages about a task ----
@@ -24,11 +23,6 @@ type draftHost struct {
 }
 
 var _ replydraft.Host = draftHost{}
-
-func (h draftHost) Append(ctx context.Context, id string, once bool, conversation, ref string, body MessageCard) error {
-	_, _, err := h.s.appendFeedItem(ctx, id, once, conversation, feedMessage, ref, body, time.Now())
-	return err
-}
 
 // push tells the apps of a card; an error when nobody can say now whether they have it.
 func (h draftHost) push(ctx context.Context, it FeedItem) error {
@@ -53,19 +47,7 @@ func (h draftHost) Kept(do func(map[string][]FeedItem)) {
 
 func (h draftHost) Task(ctx context.Context, id string) (replydraft.Task, bool, error) {
 	t, ok, err := h.s.todo(ctx, id)
-	return replydraft.TaskOf(t.Origin, t.DoneAt != nil, t.DirectionID, supervisorOf(t)), ok, err
-}
-
-func (h draftHost) Progress(ctx context.Context, todoID string) ([]proto.Session, bool) {
-	t, _ := h.s.todoNow(todoID)
-	expected := 0
-	for _, a := range t.Agents {
-		if a.ReleasedAt == nil && a.DismissedAt == nil {
-			expected++
-		}
-	}
-	agents := h.s.taskAgents(ctx, t)
-	return agents, len(agents) == expected
+	return replydraft.TaskOf(t.Origin, t.DirectionID, supervisorOf(t)), ok, err
 }
 
 func (h draftHost) Leads(ctx context.Context, conversation string) bool {

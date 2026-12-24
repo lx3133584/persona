@@ -28,32 +28,51 @@ func defaultInboxFollow(now time.Time) *InboxFollow {
 	return &InboxFollow{CheckAt: &at}
 }
 
-// ensureInboxFollowCheckAt keeps a waiting matter scheduled (72h safety window for task waits, 24h otherwise).
-func ensureInboxFollowCheckAt(it *InboxItem, now time.Time) {
-	if it.Follow == nil {
-		it.Follow = defaultInboxFollow(now)
-	} else if it.Follow.CheckAt == nil {
-		at := inboxfollowadapt.DefaultFollow(it.Follow.TargetKind, instant.At(now)).CheckAt
-		it.Follow.CheckAt = &at
-	}
-}
-
 func resetInboxFollowChecks(it *InboxItem) {
 	if it.Follow != nil {
 		it.Follow.Checks, it.Follow.Due = 0, false
 	}
 }
 
+// waiting: a confirmed action went out and the item waits for the other side.
+func (it *InboxItem) waiting() bool {
+	return it.Handling != nil && it.Handling.State == HandlingWaiting
+}
+
+// movedSinceWait: what the item holds came in after it began to wait (or it does not wait). Under b.mu.
+func (it *InboxItem) movedSinceWait() bool {
+	return !it.waiting() || it.Handling.Since == nil || it.arrivedAfter(*it.Handling.Since)
+}
+
+// asksOwner: a new message sorted to verdict ("" nobody could sort it) is for the owner; a policy of theirs has the last
+// word. Only this ends a wait early: a model that cannot answer does not, and the look at CheckAt stays due. Under b.mu.
+func (b *inboxBook) asksOwner(it *InboxItem, verdict string) bool {
+	if p := tierPolicy(it, b.policyOf(it)); p != nil {
+		verdict = p.Tier
+	}
+	return verdict == TierAction
+}
+
+// endWait: something new asks for the owner, so the item no longer waits for the other side. Under b.mu.
+func (b *inboxBook) endWait(it *InboxItem, now time.Time) {
+	if !it.waiting() {
+		return
+	}
+	if it.Follow != nil {
+		it.Follow.CheckAt, it.Follow.Due = nil, false
+	}
+	b.setHandling(it, HandlingDone, "", now)
+}
+
 // waitForOtherSide records what the item waits on and a server-written chain entry. Under b.mu.
-func (b *inboxBook) waitForOtherSide(it *InboxItem, follow *InboxFollow, via string, now time.Time, loc *time.Location, clearTurn bool) {
+func (b *inboxBook) waitForOtherSide(it *InboxItem, follow *InboxFollow, via string, now time.Time, loc *time.Location) {
 	if it.Follow != nil {
 		follow.Checks = it.Follow.Checks
 	}
 	follow.Due, it.Follow = false, follow
-	if clearTurn && it.Agent != nil {
-		it.Agent.Wake, it.Agent.Back = false, ""
-	}
 	b.setHandling(it, HandlingWaiting, "", now)
+	since := now.UTC()
+	it.Handling.Since = &since // a wait set again covers what came in under the one before (movedSinceWait)
 	key, args := "waiting_reply", i18n.Args{"at": follow.CheckAt.In(loc).Format("01-02 15:04")}
 	if follow.Who != "" {
 		key, args["who"] = "waiting_who", follow.Who

@@ -10,7 +10,7 @@ import { initI18n, t } from "../../i18n";
 import { setToken } from "../../lib/api";
 import { handOffSourceKey, rememberHandOff } from "../../lib/handoff-memory";
 import type { InboxItem } from "../../lib/inbox";
-import { resetTypedAsksForTests } from "../../lib/inbox-handoff";
+import { handOffPresets, resetTypedAsksForTests } from "../../lib/inbox-handoff";
 import { resetManagerChoice, settleRosterDefault } from "../../lib/manager-choice";
 import { getState } from "../../lib/store";
 import { InboxDetail } from "./InboxDetail";
@@ -91,6 +91,7 @@ const flush = async () => {
   for (let i = 0; i < 6; i++) await act(async () => { await Promise.resolve(); });
 };
 const chip = (id: string) => host.querySelector<HTMLButtonElement>(`[data-handoff-chip="${id}"]`);
+const mainButton = () => host.querySelector<HTMLButtonElement>('[data-testid="inbox-hand-to-main"]');
 const field = () => host.querySelector<HTMLTextAreaElement>("[data-handoff-field]")!;
 const toast = () => host.querySelector<HTMLElement>("[data-handoff-toast]");
 const toastButton = (label: string) => [...(toast()?.querySelectorAll("button") ?? [])].find((b) => b.textContent === label)!;
@@ -181,7 +182,8 @@ describe("the item's hand-off bar", () => {
     expect(target.getAttribute("aria-expanded")).toBe("false");
     expect(target.compareDocumentPosition(field()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(field().compareDocumentPosition(quick) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect([...quick.querySelectorAll("[data-handoff-chip]")]).toEqual([chip("summarize"), chip("background"), chip("handle")]);
+    expect([...quick.querySelectorAll("[data-handoff-chip]")]).toEqual([chip("summarize"), chip("background")]);
+    expect(quick.querySelector("[data-testid], button")).toBe(mainButton()); // the primary action, first
     expect(quick.contains(chip("draft"))).toBe(false);
     expect(chip("draft")?.getAttribute("aria-keyshortcuts")).toBe("R");
     typeAsk("Check the dates");
@@ -190,7 +192,7 @@ describe("the item's hand-off bar", () => {
 
   it("hands off in the manager's words five seconds after a chip, and stays on the page", async () => {
     await draw();
-    expect([chip("summarize"), chip("background"), chip("handle")].map((c) => c?.textContent)).toEqual(["Sum up", "Dig in", "Do it"]);
+    expect([chip("summarize"), chip("background")].map((c) => c?.textContent)).toEqual(["Sum up", "Dig in"]);
     act(() => chip("background")!.click());
     expect(toast()?.textContent).toContain(t("inbox-quick.handing", { target: t("inbox-quick.target_main"), what: "Dig in" }));
     await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
@@ -206,11 +208,42 @@ describe("the item's hand-off bar", () => {
     expect(location.pathname).toBe("/inbox/gh:o%2Fr%237");
   });
 
+  it("hands the item to the main chat with one press, whatever the composer's destination", async () => {
+    await draw();
+    expect(mainButton()?.textContent).toBe(t("inbox-quick.hand_to_main"));
+    expect(chip("handle")).toBeNull(); // the same ask, to the same place
+    act(() => root.unmount());
+    root = createRoot(host);
+    const chat = { machine_id: "studio", session_id: "notes", title: "Project notes", active_at: "2026-11-30T00:00:00Z" };
+    page = { ...item, handoff: { ...handoff, conversations: [chat] } };
+    rememberHandOff(handOffSourceKey(item.source, item.mutes)!, "conversation:studio/notes");
+    await draw();
+    expect(host.querySelector("[data-handoff-target]")?.getAttribute("aria-label")).toBe("Hand to: Project notes");
+    expect(chip("handle")?.textContent).toBe("Do it");
+    act(() => mainButton()!.click());
+    expect(toast()?.textContent).toContain(t("inbox-quick.handing", { target: t("inbox-quick.target_main"), what: "Do it" }));
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    await flush();
+    expect(handOffPosts()).toHaveLength(1);
+    expect(handOffPosts()[0].path).toBe("/inbox/gh:o/r#7/handoff");
+    expect(handOffPosts()[0].body.session).toBeUndefined(); // no other conversation named: the main one
+    expect(String(handOffPosts()[0].body.text).trim().endsWith("HUB: handle it")).toBe(true);
+  });
+
+  it("uses this client's own words for the main chat when an older hub lists no such ask", async () => {
+    page = { ...item, handoff: { ...handoff, presets: handoff.presets.slice(0, 2) } };
+    await draw();
+    act(() => mainButton()!.click());
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    await flush();
+    expect(String(handOffPosts()[0].body.text)).toContain(handOffPresets().find((p) => p.id === "handle")!.ask);
+  });
+
   it("announces sending with a spinner until the hand-off response arrives", async () => {
     let finish!: () => void;
     handoffResponse = new Promise((resolve) => { finish = resolve; });
     await draw();
-    act(() => chip("handle")!.click());
+    act(() => chip("summarize")!.click());
     const spinner = () => toast()?.querySelector('.busy-motion[aria-hidden="true"]') ?? null;
     expect(toast()?.dataset.handoffToast).toBe("queued");
     expect(spinner()).toBeNull();
@@ -221,7 +254,8 @@ describe("the item's hand-off bar", () => {
     expect(toast()?.closest('[aria-live="polite"]')).not.toBeNull();
     expect(toast()?.textContent).toBe(t("inbox-quick.sending", { target: t("inbox-quick.target_main") }));
     expect(spinner()).not.toBeNull();
-    expect(chip("handle")?.disabled).toBe(true);
+    expect(chip("summarize")?.disabled).toBe(true);
+    expect(mainButton()?.disabled).toBe(true);
     expect(chip("draft")?.disabled).toBe(false);
     await act(async () => { finish(); });
     await flush();
@@ -377,6 +411,18 @@ describe("the item's hand-off bar", () => {
     await act(async () => root.render(<InboxDetail item={{ ...item, id: "gh:o/r#8", connector: { thread: "o/r#8", can_reply: false }, can_draft: true }} loaded />));
     await flush();
     expect(chip("draft")?.textContent).toBe(t("inbox-quick.draft_reply"));
+  });
+
+  it("lets the owner write a reply by hand, and drafts none unasked", async () => {
+    await act(async () => root.render(<InboxDetail item={{ ...item, id: "gh:o/r#8", connector: { thread: "o/r#8", can_reply: true }, can_reply: true, can_draft: false }} loaded />));
+    await flush();
+    expect(chip("draft")?.textContent).toBe(t("inbox-inboxbodies.reply"));
+    await act(async () => chip("draft")!.click());
+    await flush();
+    const box = document.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${t("inbox-inboxdialogs.reply_label")}"]`);
+    expect(box?.disabled).toBe(false);
+    expect(box?.value).toBe("");
+    expect(JSON.stringify(posts)).not.toContain("/draft");
   });
 });
 

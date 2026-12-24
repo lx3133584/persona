@@ -196,12 +196,11 @@ func TestUnversionedModelCatalogContract(t *testing.T) {
 		uses                     int
 	}{
 		{"assistant", "", "launcher", "headless", 4},
-		{"agent.new", "", "launcher", "engine", 2},
+		{"agent.new", "", "launcher", "engine", 1},
 		{"kb", "", "api", "", 6},
 		{"inbox.triage", "", "api", "", 3},
 		{"agent.delegate", "", "api", "", 1},
 		{"translate", "", "api", "", 1},
-		{"inbox.agent", "agent.new", "launcher", "headless", 0},
 		{"lark.agent", "assistant", "launcher", "headless", 0},
 		{"larkx.guest", "assistant", "launcher", "headless", 0},
 		{"assistant.supervise", "assistant", "launcher", "headless", 0},

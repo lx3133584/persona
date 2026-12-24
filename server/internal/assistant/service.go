@@ -73,8 +73,8 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/secondopinionadapt"
 	"github.com/nwverse/persona/server/internal/assistant/sessionauth"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
-	"github.com/nwverse/persona/server/internal/assistant/sidebar/convbucket"
 	"github.com/nwverse/persona/server/internal/assistant/setuproutes"
+	"github.com/nwverse/persona/server/internal/assistant/sidebar/convbucket"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/swarmboard"
 	"github.com/nwverse/persona/server/internal/assistant/todo/categories"
@@ -1037,9 +1037,7 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 			if origin != "" {
 				p["origin"] = origin
 			}
-			if err := s.putInboxPermissionMode(ctx, device, id, p, origin, originKnown); err != nil {
-				return beforeNodeWrite(method, err)
-			}
+			putInboxPermissionMode(p, origin, originKnown)
 			if !originKnown || (origin != "" && origin != OriginTask) || p["is_main"] == true {
 				delete(p, devicewire.LegacyTaskExecution)
 			}
@@ -1240,6 +1238,10 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 		a.issued = true
 	}
 	res, err := s.callDevice(cctx, p)
+	if sendHeld(err) {
+		cancel()
+		return err
+	}
 	if err != nil && sessionSend {
 		if sent, ok := params.(map[string]any); ok {
 			id, _ := sent["session_id"].(string)
@@ -1251,6 +1253,9 @@ func (s *Service) call(ctx context.Context, device, method string, params, out a
 	}
 	cancel()
 	taken = (err == nil && !logicalQueuedOrDup(res)) || (err != nil && !sendNotTaken(err))
+	if err != nil && !taken {
+		sendRefused(ctx)
+	}
 	s.turnResumeComponent().RecordManagerCall(ctx, device, method, params, res, taken)
 	if taskRoot != "" && (method == DeviceSessionSend || method == deviceTaskStart) {
 		s.noteTaskSpaceResult(ctx, taskRoot, device, res)

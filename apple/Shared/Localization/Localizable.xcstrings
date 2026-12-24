@@ -20899,29 +20899,6 @@
       },
       "extractionState": "manual"
     },
-    "AI Reply": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI Reply"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI返信"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI 回复"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "AI Summary": {
       "localizations": {
         "en": {
@@ -20940,75 +20917,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "AI 摘要"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "AI Twin First [Inbox Policy]": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI Twin First"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "分身を優先"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "分身优先"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "AI Twin First hands these to the AI twin even when they are not Needs You, before the others. Never AI Twin keeps them yours. The AI twin must be on.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI Twin First hands these to the AI twin even when they are not Needs You, before the others. Never AI Twin keeps them yours. The AI twin must be on."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "分身を優先：要対応でなくても AI 分身に渡し、ほかより先に始めます。分身は触れない：常にあなたが対応します。AI 分身をオンにしておく必要があります。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "分身优先：即使不是“需要你”也交给 AI 分身，并排在其他之前。分身不碰：始终留给你自己。需要先打开 AI 分身。"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "AI Twin [Inbox Policy]": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI Twin"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI 分身"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI 分身"
           }
         }
       },
@@ -35554,29 +35462,6 @@
           }
         }
       }
-    },
-    "As Set [Inbox Policy]": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "As Set"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "設定どおり"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "按设置"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "As a Service": {
       "localizations": {
@@ -51413,24 +51298,24 @@
         }
       }
     },
-    "Chats started by the Inbox's AI twin, scheduled tasks and Lark /agent are collected here by source.": {
+    "Chats started by scheduled tasks and Lark /agent are collected here by source.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Chats started by the Inbox's AI twin, scheduled tasks and Lark /agent are collected here by source."
+            "value": "Chats started by scheduled tasks and Lark /agent are collected here by source."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "受信トレイのAI分身、定期タスク、Lark /agentが開いたチャットはソースごとにここにまとめられます。"
+            "value": "定期タスク、Lark /agentが開いたチャットはソースごとにここにまとめられます。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "收件箱的 AI 分身、定时任务、飞书 /agent 开的对话会按来源收在这里。"
+            "value": "定时任务、飞书 /agent 开的对话会按来源收在这里。"
           }
         }
       },
@@ -51596,24 +51481,24 @@
         }
       }
     },
-    "Chats, people, groups and projects are archived as context for the assistant and AI twin": {
+    "Chats, people, groups and projects are archived as context for the assistant": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Chats, people, groups and projects are archived as context for the assistant and AI twin"
+            "value": "Chats, people, groups and projects are archived as context for the assistant"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "チャット、人物、グループ、プロジェクトを保存し、アシスタントとAI分身の文脈に"
+            "value": "チャット、人物、グループ、プロジェクトを保存し、アシスタントの文脈に"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "会话、人、群、项目归档下来，给助手和 AI 分身做上下文"
+            "value": "会话、人、群、项目归档下来，给助手做上下文"
           }
         }
       },
@@ -77044,24 +76929,24 @@
       },
       "extractionState": "manual"
     },
-    "Data sources Persona can read and act on for you: the assistant, AI twin and agents use them to check your calendar, read messages and send email. Anything done on your behalf asks you first.": {
+    "Data sources Persona can read and act on for you: the assistant and agents use them to check your calendar, read messages and send email. Anything done on your behalf asks you first.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Data sources Persona can read and act on for you: the assistant, AI twin and agents use them to check your calendar, read messages and send email. Anything done on your behalf asks you first."
+            "value": "Data sources Persona can read and act on for you: the assistant and agents use them to check your calendar, read messages and send email. Anything done on your behalf asks you first."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Personaが読み取り、代わりに操作できるデータソースです。アシスタント、AI分身、エージェントはこれらで予定を確認し、メッセージを読み、メールを送ります。あなたの代わりに行う操作は必ず先に確認します。"
+            "value": "Personaが読み取り、代わりに操作できるデータソースです。アシスタントとエージェントはこれらで予定を確認し、メッセージを読み、メールを送ります。あなたの代わりに行う操作は必ず先に確認します。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Persona 能读、能替你操作的数据来源：助手、AI 分身和 Agent 通过它们查日程、读消息、发邮件；替你出面的操作都会先问你。"
+            "value": "Persona 能读、能替你操作的数据来源：助手和 Agent 通过它们查日程、读消息、发邮件；替你出面的操作都会先问你。"
           }
         }
       },
@@ -104880,6 +104765,52 @@
         }
       }
     },
+    "Hand to Main Chat": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hand to Main Chat"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メインチャットに任せる"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "交给主对话"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Handed to Main Chat": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Handed to Main Chat"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "メインチャットに任せました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已交给主对话"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Handled [Supervision Activity]": {
       "localizations": {
         "en": {
@@ -111650,29 +111581,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "收件箱条目…"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Inbox Permissions": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Inbox Permissions"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "受信トレイの権限"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "收件箱权限"
           }
         }
       },
@@ -134926,6 +134834,29 @@
         }
       }
     },
+    "No effect any more: the AI twin is retired": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No effect any more: the AI twin is retired"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無効です：AI分身は廃止されました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已不起作用：AI 分身已停用"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "No open task matches [Task Blockers]": {
       "extractionState": "manual",
       "localizations": {
@@ -142156,29 +142087,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "网络已打开，脚本仍关闭"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Never AI Twin [Inbox Policy]": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Never AI Twin"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "分身は触れない"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "分身不碰"
           }
         }
       },
@@ -163063,25 +162971,25 @@
       },
       "extractionState": "manual"
     },
-    "Only applies to the Inbox's AI twin, not other Agents. Empty fields follow Agents. Changing the provider clears the previous model and thinking effort. Choose Follow Agents and save to clear the independent settings.": {
+    "Only applies to this use, not other Agents. Empty fields follow Agents. Changing the provider clears the previous model and thinking effort. Choose Follow Agents and save to clear the independent settings.": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Only applies to the Inbox's AI twin, not other Agents. Empty fields follow Agents. Changing the provider clears the previous model and thinking effort. Choose Follow Agents and save to clear the independent settings."
+            "value": "Only applies to this use, not other Agents. Empty fields follow Agents. Changing the provider clears the previous model and thinking effort. Choose Follow Agents and save to clear the independent settings."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "受信トレイの AI 分身のみに適用され、他の Agents には影響しません。空欄は Agents の設定に従います。プロバイダーを変更すると、以前のモデルと思考量がクリアされます。「Agents に従う」を選んで保存すると、個別設定を解除できます。"
+            "value": "この用途のみに適用され、他の Agents には影響しません。空欄は Agents の設定に従います。プロバイダーを変更すると、以前のモデルと思考量がクリアされます。「Agents に従う」を選んで保存すると、個別設定を解除できます。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "仅用于收件箱的 AI 分身，不影响其他 Agents。留空的字段跟随 Agents。更换供应商会清除原来的模型和思考深度。选择「跟随 Agents」并保存，即可清除独立设置。"
+            "value": "仅用于这一项用途，不影响其他 Agents。留空的字段跟随 Agents。更换供应商会清除原来的模型和思考深度。选择「跟随 Agents」并保存，即可清除独立设置。"
           }
         }
       }
@@ -163542,29 +163450,6 @@
           }
         }
       }
-    },
-    "Only the AI twin's own choice applies. Default permissions asks before edits or commands. New chats and stopped chats use the choice when they resume; a running chat keeps its current mode.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Only the AI twin's own choice applies. Default permissions asks before edits or commands. New chats and stopped chats use the choice when they resume; a running chat keeps its current mode."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AIツイン自体に保存された選択だけが適用されます。デフォルト権限では、ファイルの編集やコマンドの実行前に確認します。新しいチャットと、停止後に再開するチャットにこの選択を使用し、実行中のチャットは現在のモードを維持します。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仅 AI 分身自己保存的选择生效。默认权限会在编辑文件或运行命令前询问。新对话以及已停止后恢复的对话使用此选择；正在运行的对话保持当前模式。"
-          }
-        }
-      },
-      "extractionState": "manual"
     },
     "Only the computers ticked below. The others don't see it at all.": {
       "extractionState": "manual",
@@ -177097,24 +176982,24 @@
         }
       }
     },
-    "Persona, the AI twin and the agents on your computers can all read this folder directly.": {
+    "Persona and the agents on your computers can all read this folder directly.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Persona, the AI twin and the agents on your computers can all read this folder directly."
+            "value": "Persona and the agents on your computers can all read this folder directly."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "Persona、AI分身、各コンピューターのエージェントがこのフォルダーを直接読み取れます。"
+            "value": "Personaと各コンピューターのエージェントがこのフォルダーを直接読み取れます。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Persona、AI 分身和各台电脑上的 Agent 都能直接读这个目录。"
+            "value": "Persona 和各台电脑上的 Agent 都能直接读这个目录。"
           }
         }
       },
@@ -194536,29 +194421,6 @@
       },
       "extractionState": "manual"
     },
-    "Reply on Your iPhone": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reply on Your iPhone"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "iPhoneで開いて返信"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在手机上打开回复"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Reply to %@ as you": {
       "extractionState": "manual",
       "localizations": {
@@ -203090,24 +202952,24 @@
       },
       "extractionState": "manual"
     },
-    "Save to Knowledge: content from %@ is saved to Knowledge, where the assistant and AI twin can search it. When off, nothing new is saved; what's saved stays.": {
+    "Save to Knowledge: content from %@ is saved to Knowledge, where the assistant can search it. When off, nothing new is saved; what's saved stays.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Save to Knowledge: content from %1$@ is saved to Knowledge, where the assistant and AI twin can search it. When off, nothing new is saved; what's saved stays."
+            "value": "Save to Knowledge: content from %1$@ is saved to Knowledge, where the assistant can search it. When off, nothing new is saved; what's saved stays."
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "ナレッジに保存：%1$@の内容をナレッジに保存し、アシスタントとAI分身が検索できます。オフにすると新しい内容は保存されず、保存済みのものは残ります。"
+            "value": "ナレッジに保存：%1$@の内容をナレッジに保存し、アシスタントが検索できます。オフにすると新しい内容は保存されず、保存済みのものは残ります。"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "进知识库：%1$@ 的内容存进知识库，助手和 AI 分身都能查。关掉后不再存新的，已存的留着。"
+            "value": "进知识库：%1$@ 的内容存进知识库，助手能查。关掉后不再存新的，已存的留着。"
           }
         }
       },
@@ -204005,29 +203867,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Say something": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Say something"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ひとこと伝える"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "说一句"
-          }
-        }
-      }
     },
     "Say something and captions will appear here.": {
       "localizations": {
@@ -262101,29 +261940,6 @@
         }
       }
     },
-    "Try again [Inbox Detail]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Try again"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "もう一度試す"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "再试一次"
-          }
-        }
-      }
-    },
     "Try again in a moment.": {
       "localizations": {
         "en": {
@@ -285136,29 +284952,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "你：%1$@"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
-    "Your AI twin drafted a reply. Review it before sending.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your AI twin drafted a reply. Review it before sending."
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI分身が返信を下書きしました。確認してから送信してください。"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "AI 分身草拟好了回复，看看再发"
           }
         }
       },

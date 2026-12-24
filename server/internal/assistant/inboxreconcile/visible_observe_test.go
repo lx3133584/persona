@@ -73,9 +73,9 @@ func TestObserveSuggestDraftAndLiveCheckSuggestCore(t *testing.T) {
 		logs := captureInboxObserveLogs(t)
 
 		// 1. Validated reply with bare labeled entity ID emits strictly anonymous observation log.
-		_, _, _, _, _, _, _, _, _, _, err := CheckSuggestCore(
-			"reply", "Cluster 501410382 recovered.", "", "", "", "", "", "", "", "",
-			false, false, false, false, false, false, false, "", "", nil, nil,
+		_, _, _, _, _, _, _, _, _, err := CheckSuggestCore(
+			"reply", "Cluster 501410382 recovered.", "", "", "", "", "", "",
+			false, false, false, false, false, false, "", "", nil,
 		)
 		if err != nil {
 			t.Fatalf("valid reply unexpectedly failed: %v", err)
@@ -94,9 +94,9 @@ func TestObserveSuggestDraftAndLiveCheckSuggestCore(t *testing.T) {
 		}
 
 		// 2. Clean reply emits no log.
-		if _, _, _, _, _, _, _, _, _, _, err := CheckSuggestCore(
-			"reply", "Got it, thanks!", "", "", "", "", "", "", "", "",
-			false, false, false, false, false, false, false, "", "", nil, nil,
+		if _, _, _, _, _, _, _, _, _, err := CheckSuggestCore(
+			"reply", "Got it, thanks!", "", "", "", "", "", "",
+			false, false, false, false, false, false, "", "", nil,
 		); err != nil {
 			t.Fatalf("clean reply failed: %v", err)
 		}
@@ -105,9 +105,9 @@ func TestObserveSuggestDraftAndLiveCheckSuggestCore(t *testing.T) {
 		}
 
 		// 3. Non-reply kinds (conclusion/todo/agent) emit no log even when text carries IDs.
-		if _, _, _, _, _, _, _, _, _, _, err := CheckSuggestCore(
-			"conclusion", "Cluster 501410382 closed.", "done", "", "", "", "", "", "", "",
-			false, false, false, false, false, false, false, "", "", nil, nil,
+		if _, _, _, _, _, _, _, _, _, err := CheckSuggestCore(
+			"conclusion", "Cluster 501410382 closed.", "done", "", "", "", "", "",
+			false, false, false, false, false, false, "", "", nil,
 		); err != nil {
 			t.Fatalf("conclusion failed: %v", err)
 		}
@@ -116,9 +116,9 @@ func TestObserveSuggestDraftAndLiveCheckSuggestCore(t *testing.T) {
 		}
 
 		// 4. Failed validation (placeholder found) emits no log.
-		if _, _, _, _, _, _, _, _, _, _, err := CheckSuggestCore(
-			"reply", "Cluster 501410382 [TBD]", "", "", "", "", "", "", "", "",
-			false, false, false, false, false, false, false, "", "", nil,
+		if _, _, _, _, _, _, _, _, _, err := CheckSuggestCore(
+			"reply", "Cluster 501410382 [TBD]", "", "", "", "", "", "",
+			false, false, false, false, false, false, "", "",
 			func(s string) string { return "[TBD]" },
 		); err == nil {
 			t.Fatal("expected placeholder validation error")

@@ -2,74 +2,29 @@
   "version": 1,
   "cases": [
     {
-      "name": "open_chat",
-      "input": {"channel": "chat", "done": false, "suggestion": "", "handback": false, "quarantined": false, "policy_route": ""},
-      "expected": {"offers": {"can_reply": true, "can_draft": true}}
+      "name": "chat",
+      "input": {"channel": "chat"},
+      "expected": {"offers": {"can_reply": true, "can_draft": false}}
     },
     {
-      "name": "open_mail",
-      "input": {"channel": "mail", "done": false, "suggestion": "", "handback": false, "quarantined": false, "policy_route": ""},
-      "expected": {"offers": {"can_reply": true, "can_draft": true}}
+      "name": "mail",
+      "input": {"channel": "mail"},
+      "expected": {"offers": {"can_reply": true, "can_draft": false}}
     },
     {
       "name": "connector_that_takes_replies",
-      "input": {"channel": "connector", "done": false, "suggestion": "", "handback": false, "quarantined": false, "policy_route": ""},
-      "expected": {"offers": {"can_reply": true, "can_draft": true}}
+      "input": {"channel": "connector"},
+      "expected": {"offers": {"can_reply": true, "can_draft": false}}
     },
     {
       "name": "connector_that_takes_no_reply",
-      "input": {"channel": "connector_closed", "done": false, "suggestion": "", "handback": false, "quarantined": false, "policy_route": ""},
+      "input": {"channel": "connector_closed"},
       "expected": {"offers": {"can_reply": false, "can_draft": false}}
     },
     {
       "name": "no_way_back",
-      "input": {"channel": "none", "done": false, "suggestion": "", "handback": false, "quarantined": false, "policy_route": ""},
+      "input": {"channel": "none"},
       "expected": {"offers": {"can_reply": false, "can_draft": false}}
-    },
-    {
-      "name": "done_keeps_reply_not_draft",
-      "input": {"channel": "chat", "done": true, "suggestion": "", "handback": false, "quarantined": false, "policy_route": ""},
-      "expected": {"offers": {"can_reply": true, "can_draft": false}}
-    },
-    {
-      "name": "suggested_reply_waits",
-      "input": {"channel": "chat", "done": false, "suggestion": "reply", "handback": false, "quarantined": false, "policy_route": ""},
-      "expected": {"offers": {"can_reply": true, "can_draft": false}}
-    },
-    {
-      "name": "reply_handed_back_is_no_suggested_reply",
-      "input": {"channel": "chat", "done": false, "suggestion": "reply", "handback": true, "quarantined": false, "policy_route": ""},
-      "expected": {"offers": {"can_reply": true, "can_draft": true}}
-    },
-    {
-      "name": "other_suggestion_leaves_draft",
-      "input": {"channel": "mail", "done": false, "suggestion": "agent", "handback": false, "quarantined": false, "policy_route": ""},
-      "expected": {"offers": {"can_reply": true, "can_draft": true}}
-    },
-    {
-      "name": "quarantined_from_ai",
-      "input": {"channel": "chat", "done": false, "suggestion": "", "handback": false, "quarantined": true, "policy_route": ""},
-      "expected": {"offers": {"can_reply": true, "can_draft": false}}
-    },
-    {
-      "name": "policy_owner_draft",
-      "input": {"channel": "chat", "done": false, "suggestion": "", "handback": false, "quarantined": false, "policy_route": "owner_draft"},
-      "expected": {"offers": {"can_reply": true, "can_draft": true}}
-    },
-    {
-      "name": "policy_owner_only",
-      "input": {"channel": "chat", "done": false, "suggestion": "", "handback": false, "quarantined": false, "policy_route": "owner_only"},
-      "expected": {"offers": {"can_reply": true, "can_draft": false}}
-    },
-    {
-      "name": "policy_bot",
-      "input": {"channel": "connector", "done": false, "suggestion": "", "handback": false, "quarantined": false, "policy_route": "bot"},
-      "expected": {"offers": {"can_reply": true, "can_draft": false}}
-    },
-    {
-      "name": "policy_no_reply",
-      "input": {"channel": "mail", "done": false, "suggestion": "", "handback": false, "quarantined": false, "policy_route": "no_reply"},
-      "expected": {"offers": {"can_reply": true, "can_draft": false}}
     }
   ]
 }

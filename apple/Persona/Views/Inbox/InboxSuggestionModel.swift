@@ -16,19 +16,15 @@ final class InboxSuggestionModel {
     private let itemID: String
     private let senderScope: () -> String
     private let send: (String, InboxSuggestionBody) async throws -> InboxItem
-    private let retrying: ((String) async throws -> InboxItem)?
     private let apply: (InboxItem) -> Void
 
-    /// `send` posts to the hub (`APIClient.inboxSuggestion`); `retry` asks it to retry failed handling
-    /// (`APIClient.retryInbox`; nil: Try Again says "Please try again." through `send`); `apply` puts the item it answers
-    /// into the list.
+    /// `send` posts to the hub (`APIClient.inboxSuggestion`); `apply` puts the item it answers into the list.
     init(itemID: String, senderScope: @escaping () -> String = { "" },
          send: @escaping (String, InboxSuggestionBody) async throws -> InboxItem,
-         retry: ((String) async throws -> InboxItem)? = nil, apply: @escaping (InboxItem) -> Void) {
+         apply: @escaping (InboxItem) -> Void) {
         self.itemID = itemID
         self.senderScope = senderScope
         self.send = send
-        self.retrying = retry
         self.apply = apply
     }
 
@@ -42,7 +38,6 @@ final class InboxSuggestionModel {
         return InboxSuggestionModel(itemID: itemID,
                                     senderScope: { (try? api().outboundSenderScope) ?? "" },
                                     send: { id, body in try await api().inboxSuggestion(id, body) },
-                                    retry: { id in try await api().retryInbox(id) },
                                     apply: { InboxStore.shared.put($0, manager: manager) })
     }
 
@@ -68,44 +63,6 @@ final class InboxSuggestionModel {
         let w = words.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !w.isEmpty else { return nil }
         return await run("instruct", s, text: w)
-    }
-
-    /// Try Again on handling that failed (docs/assistant/inbox.md "Retry failed handling"), as the web's: the item's
-    /// manager retries the handling itself (`POST /api/v1/inbox/{id}/retry`) and the item it answers, handling again,
-    /// replaces the failed one. Turned down, the item as the hub has it comes in its place, with the hub's words: as a
-    /// notice when the item moved on meanwhile, as the error when settings or policy keep the AI twin off it. A hub from
-    /// before the route (404 / 405; it announces none) gets the request it had then: "Please try again." said to the
-    /// processing conversation, as the bulk Done falls back to one item at a time (`InboxStore.fileDone`).
-    @discardableResult
-    func retry() async -> InboxSuggestionOutcome? {
-        guard let retrying else { return await instruct(.withoutSuggestion, InboxEventText.retryInstruction) }
-        guard busy == nil else { return nil }
-        busy = "retry"
-        notice = nil
-        error = nil
-        let outcome: InboxSuggestionOutcome
-        var said: String?
-        do {
-            outcome = .done(try await retrying(itemID))
-        } catch let e as APIError where e.status == 404 || e.status == 405 {
-            busy = nil
-            return await instruct(.withoutSuggestion, InboxEventText.retryInstruction)
-        } catch {
-            outcome = InboxSuggestionOutcome.retried(error, expectedItemID: itemID)
-            said = (error as? APIError).map(InboxSuggestionOutcome.message(for:)) // as `of` words them
-        }
-        busy = nil
-        switch outcome {
-        case .done(let item):
-            apply(item)
-        case .stale(let item):
-            if let item { apply(item) }
-            notice = said
-        case .failed(let words, let item):
-            if let item { apply(item) }
-            error = words
-        }
-        return outcome
     }
 
     private func run(_ action: String, _ s: InboxItem.Suggestion, text: String?, due: String? = nil, selectedSender: String? = nil) async -> InboxSuggestionOutcome? {

@@ -876,7 +876,7 @@ releases retain their separate publishing workflow.
   - Each directory is one skill (with a `SKILL.md` inside); users can add and edit them. Updates never overwrite them;
     an explicitly confirmed Web ZIP import can add a new name, with a narrow Undo for that new installation.
   - The machine that runs the assistant is usually the hub machine's local node; when the assistant is configured on another machine, it is that one.
-- **Syncing into the assistant directory**: every time node starts the assistant process (both Claude and Codex assistants; `/agent` and the AI twin also use the assistant directory):
+- **Syncing into the assistant directory**: every time node starts the assistant process (both Claude and Codex assistants; `/agent` also uses the assistant directory):
   1. For each skill under `~/.persona/skills/`, create a symlink at `<assistant dir>/.claude/skills/<name>`.
      When the user edits a skill, it takes effect the next time the assistant starts; Claude Code only reads skill files, so symlinks are fine.
   2. Delete links that point into `~/.persona/skills/` but whose target is gone; real directories the user placed directly in `.claude/skills/` are not touched.

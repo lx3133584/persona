@@ -80,9 +80,7 @@ func TestInboxSuggestionConfirmForwardsAndPrunesMentions(t *testing.T) {
 		h.collectInbox(ctx, roundPoll)
 		it := openItem(t, h)
 		h.Service.inbox.mu.Lock()
-		it.Agent = &InboxAgent{State: AgentRunning, MachineID: "server", SessionID: "s1"}
-		h.Service.inbox.noteHandling(it, "server", "s1")
-		h.Service.inbox.setHandling(it, HandlingLooking, "", time.Now())
+		it.Handoffs = []InboxHandoff{{MachineID: "server", SessionID: "s1", At: time.Now(), Op: "handed-to-s1"}}
 		h.Service.inbox.mu.Unlock()
 
 		if _, err := suggestTool(t, h, `{"kind":"reply","text":"@Alice done, @Bob @Carol please review","mentions":[{"id":"101","name":"Alice"},{"id":"202","name":"Bob"},{"id":"303","name":"Carol"}]}`); err != nil {

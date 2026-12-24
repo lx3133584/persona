@@ -2,10 +2,15 @@ package externalsourcestore_test
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/nwverse/persona/server/internal/assistant/externalsourcestore"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
@@ -46,6 +51,128 @@ func TestExternalInboxLegacyClaimsAreAtomicAndKeepTheirOriginalRecipient(t *test
 	ready, err := d.ReadyExternalInboxEvents(ctx, now, 10)
 	if err != nil || len(ready) != 1 || ready[0].Key != scoped.Key {
 		t.Fatalf("scoped queue: %+v, %v", ready, err)
+	}
+}
+
+// What sends an item to its direction is one commit: a source event another route has, or a write PostgreSQL refuses at
+// the end, leaves no filed row, no receipt and no claim behind, and every source event is still there to take.
+func TestSaveRoutedInboxItemIsAllOrNothing(t *testing.T) {
+	d := open(t)
+	ctx, now := t.Context(), time.Now()
+	push := ref{Provider: "push", Container: w.ExternalRefNode{Kind: "source", ID: "routed_atomic"}}
+	for _, tc := range []struct {
+		name, owner string
+		taken       bool // another route has the second of the source events
+		want        error
+	}{{"stored", "router", false, nil}, {"taken", "router", true, externalsourcestore.ErrExternalReceiptTaken}, {"refused", "rou\x00ter", false, nil}} {
+		t.Run(tc.name, func(t *testing.T) {
+			id := "routed_" + tc.name
+			event := func(n string) w.ExternalInboxEvent {
+				return w.ExternalInboxEvent{Key: id + n, Ref: push, EventID: w.ExternalEventID(id + n), InboxID: w.ExternalInboxItemID(id), Cursor: "1"}
+			}
+			routed, source := event("_routed"), []w.ExternalInboxEvent{event("_a"), event("_b")}
+			routed.RoutedDirection = "dir_example"
+			if tc.taken {
+				if ok, err := d.ClaimLegacyExternalInbox(ctx, source[1:], "a task", now); err != nil || !ok {
+					t.Fatalf("claim: %v, %v", ok, err)
+				}
+			}
+			row := db.InboxRow{ID: id, UpdatedAt: now, DoneAt: &now, Data: []byte(`{"id":"` + id + `","last":"1","done_by":"routed"}`)}
+			holds := func(stored []byte) error {
+				if stored != nil {
+					t.Errorf("no row was stored yet: %s", stored)
+				}
+				return nil
+			}
+			err := d.SaveRoutedInboxItem(ctx, row, holds, routed, source, tc.owner, now)
+			stored := tc.name == "stored"
+			if (err == nil) != stored || tc.want != nil && !errors.Is(err, tc.want) {
+				t.Fatalf("saved: %v", err)
+			}
+			rows, err := d.InboxItemsByID(ctx, []string{id})
+			if err != nil || (rows[id] != nil) != stored {
+				t.Fatalf("the row is there: %v, %v; want %v", rows[id] != nil, err, stored)
+			}
+			ready, err := d.ReadyExternalInboxEvents(ctx, now, 100)
+			if err != nil || slices.ContainsFunc(ready, func(x w.ExternalInboxWork) bool { return x.Key == routed.Key }) != stored {
+				t.Fatalf("the receipt is queued: %+v, %v; want %v", ready, err, stored)
+			}
+			if stored {
+				if err := d.SaveExternalInboxProgress(ctx, routed.Key, now, nil, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if ok, err := d.ClaimLegacyExternalInbox(ctx, source[:1], "another task", now); err != nil || ok == stored {
+				t.Fatalf("the source event is free: %v, %v; want %v", ok, err, !stored)
+			}
+		})
+	}
+}
+
+// The caller judges the row as storage has it when the route is written, not as it was read: a change that another
+// writer commits while the route waits for the row is seen, and refusing it writes nothing.
+func TestSaveRoutedInboxItemJudgesTheRowAsStored(t *testing.T) {
+	d := open(t)
+	ctx, now, id := t.Context(), time.Now(), "routed_judged"
+	rowOf := func(data string) db.InboxRow {
+		return db.InboxRow{ID: id, UpdatedAt: now, Data: []byte(`{"id":"` + id + `",` + data + `}`)}
+	}
+	if err := d.PutInboxItems(ctx, []db.InboxRow{rowOf(`"last":"1"`)}); err != nil {
+		t.Fatal(err)
+	}
+	event := w.ExternalInboxEvent{Key: id + "_event", Ref: ref{Provider: "push", Container: w.ExternalRefNode{Kind: "source", ID: "routed_judged"}},
+		EventID: w.ExternalEventID(id), InboxID: w.ExternalInboxItemID(id), Cursor: "1", RoutedDirection: "dir_example"}
+	refused := errors.New("it moved on")
+	written, commit, saved := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	other := make(chan error, 1)
+	go func() {
+		other <- open(t).Transaction(ctx, func(tx pgx.Tx) error {
+			defer close(written)
+			if err := db.WriteInboxItems(ctx, tx, []db.InboxRow{rowOf(`"last":"2"`)}); err != nil {
+				return err
+			}
+			written <- struct{}{}
+			<-commit
+			return nil
+		})
+	}()
+	<-written
+	var judged []byte
+	go func() {
+		saved <- d.SaveRoutedInboxItem(ctx, rowOf(`"last":"1","done_by":"routed"`), func(stored []byte) error {
+			judged = stored
+			return refused
+		}, event, nil, "router", now)
+	}()
+	select {
+	case err := <-saved:
+		t.Fatalf("the route did not wait for the row another writer holds: %v", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	close(commit)
+	if err := <-other; err != nil {
+		t.Fatal(err)
+	}
+	if err := <-saved; !errors.Is(err, refused) {
+		t.Fatalf("saved: %v", err)
+	}
+	var row struct {
+		Last   string `json:"last"`
+		DoneBy string `json:"done_by"`
+	}
+	if err := json.Unmarshal(judged, &row); err != nil || row.Last != "2" {
+		t.Fatalf("judged %s (%v), want the row the other writer stored", judged, err)
+	}
+	rows, err := d.InboxItemsByID(ctx, []string{id})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(rows[id], &row); err != nil || row.Last != "2" || row.DoneBy != "" {
+		t.Fatalf("the refused route changed the row: %s (%v)", rows[id], err)
+	}
+	ready, err := d.ReadyExternalInboxEvents(ctx, now, 100)
+	if err != nil || slices.ContainsFunc(ready, func(x w.ExternalInboxWork) bool { return x.Key == event.Key }) {
+		t.Fatalf("the refused route left a receipt: %+v, %v", ready, err)
 	}
 }
 

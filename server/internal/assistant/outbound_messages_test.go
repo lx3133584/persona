@@ -22,7 +22,6 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
-	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 func messageTestGrant(scenario string) StandingAuthorization {
@@ -123,46 +122,10 @@ func TestOutboundScopeIsStructuredAndConservative(t *testing.T) {
 	}
 }
 
-func TestOutboundInboxAutomaticSendAndRevocation(t *testing.T) {
-	ctx := context.Background()
-	h, st, c, it := outboundTestHub(t)
-	// Hold the handling pass the send's background delivery schedules, so it cannot move the item under the test.
-	h.Service.inbox.handing.Lock()
-	t.Cleanup(h.Service.inbox.handing.Unlock)
-	putMessageGrant(t, st, "inbox_reply")
-	if _, err := suggestTool(t, h, `{"kind":"reply","text":"The example update is ready."}`); err != nil {
-		t.Fatal(err)
-	}
-	if len(c.got) != 1 || c.got[0].Text != "The example update is ready." || c.identities[0] != "bot" {
-		t.Fatalf("approved suggestion did not send as bot: %+v %v", c.got, c.identities)
-	}
-	if len(st.audit) != 1 || !strings.Contains(string(st.audit[0].LetThrough), `"authorization_id":"sa_messages"`) ||
-		!strings.Contains(string(st.audit[0].LetThrough), `"outcome":"sent"`) || !strings.Contains(string(st.audit[0].Target), "oc_example_group") {
-		t.Fatalf("missing exact audit: %+v", st.audit)
-	}
-	// The send tells the conversation in the background (tellSoon), and that prompt opens its next processing turn.
-	// The later suggestion below belongs to that turn: finish the delivery first; the item's delivery lock waits for
-	// one already under way.
-	h.Service.deliverNotes(ctx, it)
-	if w := serve(h.Service, "DELETE", "/api/v1/assistant/standing-authorizations/sa_messages", ""); w.Code != 200 {
-		t.Fatalf("revoke: %d %s", w.Code, w.Body)
-	}
-	h.Service.inbox.mu.Lock()
-	it.Agent.State = AgentRunning
-	h.Service.inbox.mu.Unlock()
-	if _, err := suggestTool(t, h, `{"kind":"reply","text":"A later update must wait."}`); err != nil {
-		t.Fatal(err)
-	}
-	if len(c.got) != 1 || currentSuggestion(it) == nil {
-		t.Fatal("revoked grant still sent, or manual draft disappeared")
-	}
-	if grants, err := h.Service.standingForDirectory(ctx, "", "/code/example"); err != nil || len(grants) != 0 {
-		t.Fatalf("message scope leaked into repository grants: %+v %v", grants, err)
-	}
-}
-
-func TestOutboundInboxDefaultsAndScopeMismatchesStayManual(t *testing.T) {
-	for _, tc := range []string{"default", "wrong chat", "wrong scenario", "changed identity", "handback", "document changes", "repository send"} {
+// A suggestion waits for the owner's Send in every case, an old inbox_reply grant that matches it exactly included: the
+// twin that sent under one is retired.
+func TestOutboundInboxSuggestionsStayManual(t *testing.T) {
+	for _, tc := range []string{"default", "matching grant", "wrong chat", "wrong scenario", "changed identity", "handback", "document changes", "repository send"} {
 		t.Run(tc, func(t *testing.T) {
 			h, st, c, it := outboundTestHub(t)
 			g := messageTestGrant("inbox_reply")
@@ -223,26 +186,6 @@ func TestOutboundHandedOffSuggestionStaysManual(t *testing.T) {
 	}
 	if len(c.got) != 1 || c.got[0].Text != text || c.identities[0] != "bot" {
 		t.Fatalf("manual handed-off reply no longer sends: %+v %v", c.got, c.identities)
-	}
-}
-
-func TestOutboundAutomaticSendFailsClosedWithoutAudit(t *testing.T) {
-	h, st, c, it := outboundTestHub(t)
-	putMessageGrant(t, st, "inbox_reply")
-	st.failAudit = true
-	_, err := suggestTool(t, h, `{"kind":"reply","text":"Do not send without a ledger."}`)
-	var failure *rpc.Error
-	if !errors.As(err, &failure) || failure.Code != assistantwire.CodeInboxSendUnrecorded {
-		t.Fatalf("audit failure was hidden: %v", err)
-	}
-	if len(c.got) != 0 {
-		t.Fatal("send escaped without durable audit")
-	}
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
-	a := suggestionAttempt(it, it.SuggestSeq)
-	if a == nil || a.Status != suggestionFailed || a.Code != assistantwire.CodeInboxSendUnrecorded {
-		t.Fatalf("audit failure should be recorded as unsent: %+v", a)
 	}
 }
 
@@ -336,50 +279,6 @@ func TestOutboundAuditCapsTextWithoutTruncatingTransport(t *testing.T) {
 	}
 }
 
-func TestOutboundInboxDuplicateSettlesSentAndFollowUp(t *testing.T) {
-	h, st, c, it := outboundTestHub(t)
-	ctx := context.Background()
-	text := "The example reply was already delivered."
-	reply := connector.InboxReply{Thread: it.Connector.Thread, ItemID: it.ID, Last: it.Last, Text: text}
-	sendID := "auto-reply:" + namedClientID(it.Source+"\n"+reply.Thread+"\n"+reply.Last+"\nbot")
-	// The extension kept the delivered ID, but the assistant lost its audit
-	// claim and Inbox bookkeeping before receiving the transport's answer.
-	if _, err := h.in.sendOnce(sendID, func() error {
-		return c.Reply(connectorwire.WithSendIdentity(ctx, "bot"), reply)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	putMessageGrant(t, st, "inbox_reply")
-	if _, err := suggestTool(t, h, string(standingJSON(t, map[string]string{"kind": "reply", "text": text}))); err != nil {
-		t.Fatalf("delivered duplicate failed confirmation: %v", err)
-	}
-	if len(c.got) != 1 || len(c.identities) != 1 || c.identities[0] != "bot" {
-		t.Fatalf("duplicate resent or changed identity: sends=%d identities=%v", len(c.got), c.identities)
-	}
-	if len(st.audit) != 1 || !strings.Contains(string(st.audit[0].LetThrough), `"outcome":"already_delivered"`) {
-		t.Fatalf("duplicate lost its audit outcome: %+v", st.audit)
-	}
-	h.Service.inbox.mu.Lock()
-	if it.Handling.State != HandlingWaiting || it.Agent.SentOf != it.Last || it.Follow == nil ||
-		it.Follow.CheckAt.IsZero() || currentSuggestion(it) != nil {
-		t.Errorf("delivered duplicate lost sent/waiting state: handling=%+v agent=%+v follow=%+v", it.Handling, it.Agent, it.Follow)
-	}
-	kinds := chainKinds(it)
-	if len(kinds) < 2 || kinds[len(kinds)-2] != ChainSent || kinds[len(kinds)-1] != ChainWaiting {
-		t.Errorf("delivered duplicate lost sent/waiting chain: %v", kinds)
-	}
-	h.Service.inbox.mu.Unlock()
-	st.imu.Lock()
-	raw := append([]byte(nil), st.rows[it.ID]...)
-	st.imu.Unlock()
-	var saved InboxItem
-	if err := json.Unmarshal(raw, &saved); err != nil || saved.Handling == nil ||
-		saved.Handling.State != HandlingWaiting || saved.Agent == nil || saved.Agent.SentOf != it.Last || saved.Follow == nil {
-		t.Errorf("delivered duplicate did not persist sent/waiting state: %s / %v", raw, err)
-	}
-	toldConv(t, h, text)
-}
-
 func TestOutboundFailureNeverRetriesOrChangesIdentity(t *testing.T) {
 	h, st, c, _ := outboundTestHub(t)
 	putMessageGrant(t, st, "assistant_message")
@@ -396,24 +295,6 @@ func TestOutboundFailureNeverRetriesOrChangesIdentity(t *testing.T) {
 	}
 	if len(st.audit) != 1 || !strings.Contains(string(st.audit[0].LetThrough), "failed_or_unknown") {
 		t.Fatalf("failed attempt missing: %+v", st.audit)
-	}
-}
-
-func TestOutboundInboxRewordingCannotRetryAnUncertainSend(t *testing.T) {
-	h, st, c, it := outboundTestHub(t)
-	putMessageGrant(t, st, "inbox_reply")
-	c.fail = errors.New("delivery outcome unknown")
-	for _, text := range []string{"First wording.", "A reworded retry."} {
-		h.Service.inbox.mu.Lock()
-		it.Agent.State = AgentRunning
-		h.Service.inbox.mu.Unlock()
-		body, _ := json.Marshal(map[string]string{"kind": "reply", "text": text})
-		if _, err := suggestTool(t, h, string(body)); err == nil {
-			t.Fatal("uncertain/repeated source-message reply reported success")
-		}
-	}
-	if len(c.identities) != 1 || len(st.audit) != 1 {
-		t.Fatalf("rewording caused another attempt: identities=%v audit=%+v", c.identities, st.audit)
 	}
 }
 
@@ -493,9 +374,9 @@ func TestOutboundSettingsRequireAFullOwnerDevice(t *testing.T) {
 }
 
 func TestOutboundTransportRechecksTheActualScope(t *testing.T) {
-	for _, change := range []string{"recipient", "identity", "revocation", "invalid recipient"} {
+	for _, change := range []string{"recipient", "identity", "revocation", "invalid recipient", "inbox item"} {
 		t.Run(change, func(t *testing.T) {
-			h, st, c, _ := outboundTestHub(t)
+			h, st, c, it := outboundTestHub(t)
 			g := messageTestGrant("inbox_reply")
 			target := "oc_example_group"
 			switch change {
@@ -514,7 +395,11 @@ func TestOutboundTransportRechecksTheActualScope(t *testing.T) {
 			ctx := context.WithValue(context.Background(), outboundApprovalKey{}, outboundApproval{
 				ID: g.ID, Kind: "standing_authorization", Scenario: "inbox_reply", Identity: "bot",
 			})
-			_, err := h.Service.connectorReply(ctx, "larkcli", connectorMessage(target, "Do not send outside the checked scope."), "scope-race")
+			message := connectorMessage(target, "Do not send outside the checked scope.")
+			if change == "inbox item" {
+				message.ItemID = it.ID // the grant matches; an item's reply still needs the owner's Send
+			}
+			_, err := h.Service.connectorReply(ctx, "larkcli", message, "scope-race")
 			if err == nil || len(c.identities) != 0 || len(st.audit) != 0 {
 				t.Fatalf("changed %s escaped the final scope check: sends=%v audit=%+v err=%v", change, c.identities, st.audit, err)
 			}
@@ -761,21 +646,6 @@ func TestOutboundCapturesMessageRefOnlyOnConfirmedDelivery(t *testing.T) {
 		}
 		if len(st.audit) != 1 || st.audit[0].MessageRef != "om_example_tool_msg" {
 			t.Fatalf("audit row = %+v, want MessageRef om_example_tool_msg", st.audit)
-		}
-	})
-
-	t.Run("auto inbox reply records message_ref", func(t *testing.T) {
-		h, st, c, _ := outboundTestHub(t)
-		h.Service.inbox.handing.Lock()
-		t.Cleanup(h.Service.inbox.handing.Unlock)
-		c.nextRef = "om_example_inbox_reply"
-		putMessageGrant(t, st, "inbox_reply")
-		if _, err := suggestTool(t, h, `{"kind":"reply","text":"Auto reply."}`); err != nil {
-			t.Fatal(err)
-		}
-		if len(st.audit) != 1 || st.audit[0].MessageRef != "om_example_inbox_reply" ||
-			st.audit[0].OriginKind != connectorwire.SentOriginInboxAgent || st.audit[0].PipelineVersion != "" {
-			t.Fatalf("audit row = %+v, want inbox_agent bot row", st.audit)
 		}
 	})
 

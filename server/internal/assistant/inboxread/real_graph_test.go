@@ -27,7 +27,6 @@ func realGraphItem() assistant.InboxItem {
 		Follow:       &assistant.InboxFollow{Who: "w", Next: "n", CheckAt: &at},
 		Agent: &assistant.InboxAgent{
 			State:          assistant.AgentDrafted,
-			Lost:           []string{"sid"},
 			StartedAt:      &at,
 			SpawnedTodoIDs: []string{"todo-1"},
 		},
@@ -47,10 +46,6 @@ func TestCloneRealItemGraphIsIndependent(t *testing.T) {
 	cp.Meta[0] = '['
 	if string(src.Meta) != `{"n":1}` {
 		t.Fatalf("Meta shared: %s", src.Meta)
-	}
-	cp.Agent.Lost[0] = "changed"
-	if src.Agent.Lost[0] != "sid" {
-		t.Fatal("Agent.Lost shared")
 	}
 	cp.Agent.SpawnedTodoIDs[0] = "changed"
 	if src.Agent.SpawnedTodoIDs[0] != "todo-1" {

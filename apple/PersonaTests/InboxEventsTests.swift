@@ -26,6 +26,21 @@ struct InboxEventsTests {
 
     private static let base = #""id":"lark:f1:1","source":"lark","kind":"dm","account":"feishu","account_name":"飞书","title":"t","preview":"p","count":1"#
 
+    /// No twin writes a draft any more: a pull request, a document and a letter still take the owner's own words, with
+    /// nothing drafted unasked. A chat has its own box, and an older hub keeps its draft.
+    @Test func ownReplyWithoutADraft() throws {
+        let pr = #","source":"github","connector":{"thread":"o/r#7","can_reply":true},"can_reply":true"#
+        let head = #"{"id":"gh:o/r#7","kind":"mention","account":"gh","account_name":"GitHub","title":"PR","preview":"","count":1"#
+        let own = try Self.item(head + pr + #","can_draft":false}"#)
+        #expect(own.offersOwnReply && !own.offersDraft && own.draftTitle != nil)
+        let older = try Self.item(head + pr + #","can_draft":true}"#)
+        #expect(!older.offersOwnReply && older.offersDraft && older.draftTitle == nil)
+        let chat = try Self.item(head + #","source":"larkcli","connector":{"thread":"oc_1","can_reply":true},"can_reply":true,"can_draft":false}"#)
+        #expect(!chat.offersOwnReply && !chat.offersDraft)
+        let closed = try Self.item(head + #","source":"github","connector":{"thread":"o/r#7"},"can_reply":false,"can_draft":false}"#)
+        #expect(!closed.offersOwnReply && !closed.offersDraft)
+    }
+
     // MARK: An assistant row's Markdown (#9041)
 
     private static let assistant = #""id":"assistant:a1","source":"assistant","kind":"assistant_post","account":"assistant","account_name":"助手","title":"每日早报","count":1"#
@@ -571,10 +586,10 @@ struct InboxEventsTests {
         #expect(InboxEventBlocks.fallbackBanner(for: doneItem, error: m.error, notice: "建议已更新") == .error(words))
         #expect(InboxEventBlocks.fallbackBanner(for: doneItem, error: nil, notice: "建议已更新") == .notice("建议已更新"))
 
-        // Open items without a suggestion show error in statusAndInstruction, so fallbackBanner never duplicates error.
+        // An open item whose suggestion is gone has no card to say it on: the banner does.
         let openCleared = try JSON.decoder.decode(InboxItem.self, from: Data(Self.clearedHandoffItemJSON.utf8))
-        #expect(InboxEventBlocks.fallbackBanner(for: openCleared, error: words, notice: nil) == nil)
-        #expect(InboxEventBlocks.fallbackBanner(for: openCleared, error: words, notice: "建议已更新") == .notice("建议已更新"))
+        #expect(InboxEventBlocks.fallbackBanner(for: openCleared, error: words, notice: nil) == .error(words))
+        #expect(InboxEventBlocks.fallbackBanner(for: openCleared, error: nil, notice: "建议已更新") == .notice("建议已更新"))
 
         // Open items with an active suggestion render both error and notice inside InboxSuggestionCard.
         let openWithSuggestion = try JSON.decoder.decode(InboxItem.self, from: Data(Self.keptHandoffItemJSON.utf8))
@@ -601,24 +616,11 @@ struct InboxEventsTests {
         #expect(m.error == words && m.busy == nil)
         #expect(InboxSuggestionEditor.closes(.failed(words, nil)) == false)
 
-        // Same isolation on 409 suggestion_stale and 409 inbox_retry_stale.
+        // Same isolation on 409 suggestion_stale.
         let staleErr = try Self.apiError(
             status: 409,
             json: #"{"code":"suggestion_stale","error":"建议已更新","item":\#(foreignDoneItemJSON)}"#
         )
         #expect(InboxSuggestionOutcome.of(staleErr, expectedItemID: "lark:oc_demo1:100") == .stale(nil))
-
-        let retryStaleErr = try Self.apiError(
-            status: 409,
-            json: #"{"code":"inbox_retry_stale","error":"无需重试","item":\#(foreignDoneItemJSON)}"#
-        )
-        let retryModel = InboxSuggestionModel(
-            itemID: "lark:oc_demo1:100",
-            send: { _, _ in throw retryStaleErr },
-            retry: { _ in throw retryStaleErr },
-            apply: { applied.items.append($0) }
-        )
-        #expect(await retryModel.retry() == .stale(nil))
-        #expect(applied.items.isEmpty && retryModel.notice == "无需重试")
     }
 }

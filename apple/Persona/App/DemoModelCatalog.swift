@@ -11,11 +11,10 @@ enum DemoModelCatalog {
         ]
         let definitions = [
             ("assistant", "Persona 对话", "对话与 Agent", "launcher"),
-            ("inbox.agent", "AI 分身", "对话与 Agent", "launcher"),
             ("lark.agent", "飞书 /agent", "对话与 Agent", "launcher"),
             ("agent.new", "新建 Agent", "对话与 Agent", "launcher"),
             ("inbox.triage", "分拣与摘要", "收件箱", "api"),
-            ("inbox.judge", "AI 分身判断", "收件箱", "api"),
+            ("inbox.judge", "任务判断", "收件箱", "api"),
             ("inbox.draft", "草拟回复", "收件箱", "api"),
             ("translate", "文本与邮件翻译", "翻译", "api"),
             ("kb", "知识处理默认模型", "知识处理", "api"),
@@ -33,7 +32,7 @@ enum DemoModelCatalog {
         }
         let categories: [String: [String]] = [
             "assistant": ["与当前 persona 的直接对话", "定时任务"],
-            "agent.new": ["新建 Agent", "AI 分身执行", "飞书 /agent"],
+            "agent.new": ["新建 Agent", "飞书 /agent"],
             "kb": ["文本与邮件翻译", "草拟回复", "知识整理与会话压缩"],
             "inbox.triage": ["收件箱分拣与摘要", "重要性判断"]
         ]
@@ -43,9 +42,6 @@ enum DemoModelCatalog {
             let providerID = kind == "api" ? "legacy.ai" : "launcher.demo"
             var effective: [String: JSONValue] = ["provider": .string(providerID), "model": .string(kind == "api" ? "model-fast" : "model-chat")]
             effective.merge(binding) { _, new in new }
-            if id == "inbox.agent" && binding["permission_mode"] == nil {
-                effective["permission_mode"] = "default"
-            }
             var purpose: [String: JSONValue] = [
                 "id": .string(id), "name": .string(name), "group": .string(group), "kind": .string(kind),
                 "override": .object(binding), "effective": .object(effective), "revision": saved?["revision"] ?? 0,
@@ -68,7 +64,7 @@ enum DemoModelCatalog {
     /// The category a use is set through (the hub's modelCategoryID).
     private static func category(_ id: String) -> String {
         if id == "schedule" || id.hasPrefix("task.") { return "assistant" }
-        if id == "inbox.agent" || id == "lark.agent" { return "agent.new" }
+        if id == "lark.agent" { return "agent.new" }
         if id == "inbox.judge" || id == "agent.triage" { return "inbox.triage" }
         return "kb"
     }

@@ -41,6 +41,16 @@ func (s *commitOrderStore) CommitExternalProjection(ctx context.Context, live w.
 }
 
 func (s *commitOrderStore) PutInboxItem(ctx context.Context, id string, data []byte, updated time.Time, done *time.Time) error {
+	return s.Store.PutInboxItem(ctx, id, s.next(id, data), updated, done)
+}
+
+func (s *commitOrderStore) SaveInboxItemOver(ctx context.Context, row db.InboxRow, holds func([]byte) error) error {
+	row.Data = s.next(row.ID, row.Data)
+	return s.Store.SaveInboxItemOver(ctx, row, holds)
+}
+
+// next is what a plain write of the row, or the worker's guarded one, writes in its turn.
+func (s *commitOrderStore) next(id string, data []byte) []byte {
 	what := ""
 	if id == s.id && s.put != nil {
 		s.mu.Lock()
@@ -55,7 +65,7 @@ func (s *commitOrderStore) PutInboxItem(ctx context.Context, id string, data []b
 	case "fail":
 		data = []byte("{") // PostgreSQL itself refuses the row
 	}
-	return s.Store.PutInboxItem(ctx, id, data, updated, done)
+	return data
 }
 
 // commitOrderPlan collects one item and returns its receipt with a plan that writes one FYI (and asks, with ask).

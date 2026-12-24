@@ -14,7 +14,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/callerror"
-	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -142,7 +141,6 @@ type plannedEvent struct {
 	messages           []string
 	continues          string
 	reopen             *bool  // nil means true for a done event; ignored for open and new events
-	twinDisabled       bool   // writeGroup snapshots the AI-twin switch before taking b.mu
 	composed           bool   // true for Meta-less composed group events (batch Sender/Preview are unattributed)
 	composedText       string // this split event's own strictly attributed message lines from the batch
 	composedAttributed bool   // whether composedText was strictly attributed to this event (false on multi-event batch without IDs)
@@ -154,10 +152,16 @@ type plannedEvent struct {
 	ruleFloorDefault bool
 	// The model's words for it; under the fallback only a new one's title and rule tier (the connector's).
 	title, summary, tier, reason string
-	responseTier                 assistantwire.InboxResponseTier
 	urgent                       bool
+	direction                    assistantwire.ExternalTargetID // the live direction the model gave it to (inbox_router.go)
+	unsorted                     bool                           // the model was to sort it and gave no usable answer
 	// settled: the model says this batch closed the open event (SettledReplied, SettledOver; inbox_settle.go).
 	settled string
+}
+
+// keepInbox takes back what e would do beyond the Inbox: the model's answer relates the messages but is not exact.
+func (e *plannedEvent) keepInbox() {
+	e.unsorted, e.direction, e.settled, e.reopen, e.tier = true, "", "", nil, unsortedTier(e.tier)
 }
 
 // relateBatch relates one batch: by the model, else by the connector's fallback; then has each event written.
@@ -178,17 +182,20 @@ func (s *Service) relateBatch(ctx context.Context, c assistantwire.InboxSource, 
 	if plan == nil {
 		var err error
 		plan, err = s.fallbackGroup(ctx, c, t, events)
-		if (scoped || off) && errors.Is(err, errNoFallback) { // no model to wait for: the batch is one event
-			plan = &groupPlan{events: []plannedEvent{{messages: t.Group.New, title: t.Title}}}
-			err = nil
+		if errors.Is(err, errNoFallback) { // the batch is one event: it does not wait for the model out of the owner's sight
+			plan, err = &groupPlan{events: []plannedEvent{{messages: t.Group.New, title: t.Title}}}, nil
 		}
 		if err != nil {
-			if errors.Is(err, errNoFallback) { // the batch waits for the model, as an inbox item without a fallback does
-				s.noteGroupWhy(c.ID, why+"; no fallback: waiting for the model")
-				return
-			}
 			s.logf("inbox: %s: batch %s: not related (%s), and its fallback failed: %v", c.ID, t.Group.Batch, why, err)
 			return
+		}
+		if !scoped && !off { // the model was asked: what it did not sort stays in the Inbox, not folded with the noise
+			for i := range plan.events {
+				e := &plan.events[i]
+				if e.unsorted = true; e.tier != "" {
+					e.tier = unsortedTier(e.tier)
+				}
+			}
 		}
 	}
 	s.noteGroupWhy(c.ID, why)
@@ -281,16 +288,16 @@ type groupAssign struct {
 	Event   string `json:"event"`
 }
 type groupEventDesc struct {
-	Event        string `json:"event"`
-	Title        string `json:"title"`
-	Summary      string `json:"summary"`
-	Tier         string `json:"tier"`
-	ResponseTier string `json:"response_tier"`
-	Reason       string `json:"reason"`
-	Urgent       bool   `json:"urgent"`
-	Reopen       *bool  `json:"reopen"`
-	Continues    string `json:"continues"`
-	Settled      any    `json:"settled"` // "replied" | "over"; anything else (false, null…) is ignored
+	Event     string  `json:"event"`
+	Title     string  `json:"title"`
+	Summary   string  `json:"summary"`
+	Tier      string  `json:"tier"`
+	Direction *string `json:"direction_id"` // nil: the model did not say
+	Reason    string  `json:"reason"`
+	Urgent    bool    `json:"urgent"`
+	Reopen    *bool   `json:"reopen"`
+	Continues string  `json:"continues"`
+	Settled   any     `json:"settled"` // "replied" | "over"; anything else settles nothing (inexact: optionalFields)
 }
 
 // groupAnswer is one model reply: a tool call, or the answer.
@@ -299,6 +306,46 @@ type groupAnswer struct {
 	Args   json.RawMessage  `json:"args"`
 	Assign []groupAssign    `json:"assign"`
 	Events []groupEventDesc `json:"events"`
+	reply  string
+}
+
+func (a *groupAnswer) ObserveReply(text string) { a.reply = text }
+
+// exact: the whole reply is the model's exact word (triageAnswer), with every field asked of each message and event. Read
+// any other way it still relates the messages, but takes none of them out of the owner's sight
+// (plannedEvent.keepInbox), and each event is sorted alone (retryRuled). routed: the model was shown directions, and must
+// have said of each event which or none.
+func (a *groupAnswer) exact(routed bool) bool {
+	var said struct {
+		Tool   string            `json:"tool"`
+		Args   json.RawMessage   `json:"args"`
+		Assign []json.RawMessage `json:"assign"`
+		Events []json.RawMessage `json:"events"`
+	}
+	if ai.StrictObject(a.reply, &said, "assign", "events") != nil || len(said.Args) != 0 && json.Unmarshal(said.Args, new(map[string]any)) != nil {
+		return false
+	}
+	asked := []string{"event", "title", "summary", "tier", "reason"}
+	if routed {
+		asked = append(asked, "direction_id")
+	}
+	return !slices.ContainsFunc(said.Assign, func(raw json.RawMessage) bool {
+		return ai.StrictObject(string(raw), new(groupAssign), "message", "event") != nil
+	}) && !slices.ContainsFunc(said.Events, func(raw json.RawMessage) bool {
+		var d groupEventDesc
+		return ai.StrictObject(string(raw), &d, asked...) != nil || !d.optionalFields()
+	})
+}
+
+// optionalFields: what the model may leave out of an event is left out (null and "" say the same) or a word it was
+// offered. urgent, reopen and continues hold nothing but their own type; settled is read whatever it is, so that a wrong
+// one still groups the batch.
+func (d *groupEventDesc) optionalFields() bool {
+	switch d.Settled {
+	case nil, "", SettledReplied, SettledOver:
+		return true
+	}
+	return false
 }
 
 // askGroup has the model relate the batch, calling tools at most groupCalls times, within groupTimeout. One invalid
@@ -312,7 +359,8 @@ func (s *Service) askGroup(ctx context.Context, c assistantwire.InboxSource, t c
 		rules = s.inboxConfig(ctx).Rules
 	}
 	hello := s.hello(ctx)
-	system := prompts.RenderInboxGroup(prompts.InboxGroup{Owner: hello.Owner, MetaDescription: strings.TrimSpace(c.MetaDescription),
+	directions := s.inboxDirections(ctx)
+	system := prompts.RenderInboxGroup(prompts.InboxGroup{Directions: directions, Owner: hello.Owner, MetaDescription: strings.TrimSpace(c.MetaDescription),
 		Rules: rules, MaxCalls: groupCalls, NewMax: inboxreconcile.GroupNewMax, OpenMax: groupOpenMax, DoneMax: groupDoneMax,
 		DoneDays: int(groupDoneFor / (24 * time.Hour)), Language: answerLanguage(hello.Locale)})
 	seen := map[string]groupEvent{} // every event the model was shown: the only ones its answer may name
@@ -352,6 +400,17 @@ func (s *Service) askGroup(ctx context.Context, c assistantwire.InboxSource, t c
 		case out.Tool == "":
 			plan, checkErr := checkGroupAnswer(out, t.Group.New, seen)
 			if checkErr == nil {
+				exact := out.exact(len(directions) > 0)
+				if !exact {
+					s.logf("inbox: %s: batch %s: the model's answer is not exact; its events stay in the inbox", c.ID, t.Group.Batch)
+				}
+				for i := range plan.events {
+					e := &plan.events[i]
+					if !exact {
+						e.keepInbox()
+					}
+					e.direction, e.tier = pickDirection(directions, string(e.direction), e.tier)
+				}
 				return plan, ""
 			}
 			problem, why = checkErr, "模型的结果不合格："
@@ -434,7 +493,10 @@ func checkGroupAnswer(out groupAnswer, fresh []string, seen map[string]groupEven
 				return plannedEvent{}, fmt.Errorf("事件 %q 没有标题", ev)
 			}
 			pe := plannedEvent{messages: msgs, title: d.Title, summary: d.Summary, tier: d.Tier, reason: d.Reason,
-				responseTier: inboxautoagent.NormalizeResponseTier(d.ResponseTier), urgent: d.Urgent && d.Tier == TierAction}
+				urgent: d.Urgent && d.Tier == TierAction}
+			if d.Direction != nil {
+				pe.direction = assistantwire.ExternalTargetID(*d.Direction)
+			}
 			if isNew {
 				if d.Continues != "" {
 					if cs, ok := seen[d.Continues]; !ok || !cs.Done {
@@ -504,7 +566,6 @@ func (s *Service) fallbackGroup(ctx context.Context, c assistantwire.InboxSource
 // continues it instead. It says whether an event could not be written (the model's word on it is lost).
 func (s *Service) writeGroup(ctx context.Context, c assistantwire.InboxSource, t connector.InboxThing, plan *groupPlan) (failed bool) {
 	syncExtRuleVis(ctx, s)
-	twinDisabled := !s.inboxConfig(ctx).Agent.Enabled // read before taking b.mu below
 	b := &s.inbox
 	b.mu.Lock()
 	b.joinDMFallback(c.ID, t, plan)
@@ -537,7 +598,6 @@ func (s *Service) writeGroup(ctx context.Context, c assistantwire.InboxSource, t
 			continue
 		}
 		e.continues = a.Continues // a done event's follow-up continues it (above)
-		e.twinDisabled = twinDisabled
 		if it := s.putEvent(c, t.Thread, e, thing, plan.model); it != nil && !containsItem(saved, it) {
 			saved = append(saved, it)
 		}
@@ -625,17 +685,17 @@ func (s *Service) appendEvent(ctx context.Context, source string, a connector.Gr
 	return connector.InboxThing{}, err
 }
 
-// keepsWords protects the user's wording, merged wording and a processing conversation's current summary.
+// keepsWords protects the user's wording, merged wording and the summary a conversation wrote of the current message.
 func keepsWords(it *InboxItem) bool {
 	a := it.Agent
 	return it.TitleBy == TitleByUser || it.TitleBy == TitleByMerged || it.TitleBy == TitleByAssistant &&
-		(it.handlesNewMessages() || a != nil && a.SessionID != "" && a.Of == it.Last)
+		a != nil && a.SessionID != "" && a.Of == it.Last
 }
 
 // putEvent keeps an event the connector wrote (or the hub composed), under the item's id: the model's title, summary
 // and tier, or under the fallback a new event's title and rule tier with "By rule". Fallback messages joining an
 // existing event leave its title, summary, urgency and triager unchanged and never lower its tier. The batch's rule
-// floor may raise it, except that noise stays noise and a processing conversation keeps deciding its event's tier;
+// floor may raise it, except that noise stays noise;
 // only an actual rise replaces the reason with "By rule".
 // A done existing event reopens by default; reopen:false or a matching mute keeps it done while its messages advance.
 // An open event's fallback append can still need a fresh summary. Its count is the hub's (extra.count is not read
@@ -669,7 +729,7 @@ func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e planned
 	count, started, title := it.Count, it.StartedAt, it.Title
 	doneAt, doneBy := it.DoneAt, it.DoneBy
 	triagedAt, triageRev := it.TriagedAt, it.TriageRev
-	summary, tier, reason, triagedBy, urgent, responseTier := it.Summary, it.Tier, it.Reason, it.TriagedBy, it.Urgent, it.ResponseTier
+	summary, tier, reason, triagedBy, urgent := it.Summary, it.Tier, it.Reason, it.TriagedBy, it.Urgent
 	if thing.Extra != nil {
 		fillMigrated(it, thing)
 	} else {
@@ -700,6 +760,7 @@ func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e planned
 	// A composed event can share its batch cursor with another event. Use
 	// its own most recent message as the receipt's source identity.
 	movesBefore := len(it.externalMoves)
+	it.ownText, it.ownTextOf = "", ""
 	b.noteReceived(it, prev, nil, e.messages[max(0, len(e.messages)-1):]...)
 	if e.composed {
 		// M5 + H7: Preserve baseline Body/Summary/Senders/Mentions/AtMe on ExternalInboxEvent so
@@ -709,6 +770,7 @@ func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e planned
 		if e.composedAttributed {
 			attrBody = cleanExternalText(e.composedText, inboxLastTextMax)
 		}
+		it.ownText, it.ownTextOf = attrBody, it.Last
 		for i := movesBefore; i < len(it.externalMoves); i++ {
 			it.externalMoves[i].UnattributedMetadata = true
 			it.externalMoves[i].UnattributedBody = !e.composedAttributed
@@ -724,10 +786,9 @@ func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e planned
 			Text: i18n.T(b.userLang(), "assistant-inbox_chain.reopened")})
 	}
 	tierBefore := it.Tier
-	owned := it.handlesNewMessages()
 	fallbackFloorRaised := false
 	raiseFallbackFloor := func() {
-		if tier == TierNoise || owned || it.handled() {
+		if tier == TierNoise || it.handled() {
 			return
 		}
 		floor := eventRuleTier(thing)
@@ -750,7 +811,7 @@ func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e planned
 		}
 		if higherTier(tier, floor) != tier {
 			// The existing triager and urgency deliberately stay unchanged.
-			it.Tier, it.Reason, it.ResponseTier = floor, b.byRules(), ""
+			it.Tier, it.Reason = floor, b.byRules()
 			fallbackFloorRaised = true
 		}
 	}
@@ -759,19 +820,17 @@ func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e planned
 		// A wrap-up-only update advances the messages without retriaging or reopening the event. A fallback append still
 		// takes its rule floor, including when a mute keeps the target done; a model closeout has no rule floor.
 		it.Title, it.Summary, it.Tier, it.Reason, it.TriagedBy = title, summary, tier, reason, triagedBy
-		it.Urgent, it.ResponseTier = urgent, responseTier
+		it.Urgent = urgent
 		it.DoneAt, it.DoneBy = doneAt, doneBy
 		tierBefore = tier
 		if !byModel {
 			raiseFallbackFloor()
 		}
-	case prev.last != "" && owned && !reopened:
-		// Messages that join an event being handled follow it: its tier, words and urgency stay, even for a rewritten
-		// direct-chat join; its processing conversation decides (inbox_handle.go). A reopen bypasses this branch so a
-		// model reopen takes the model's triage; raiseFallbackFloor keeps a fallback reopen's handled triage unchanged.
+	case byModel && e.tier == TierNoise && prev.last != "" && !reopened && it.handled():
+		// Chatter that joins an event being handled does not put it away: its words and tier stay.
 		it.Title, it.Summary, it.Tier, it.Reason = title, summary, tier, reason
-		it.TriagedBy = cmp.Or(it.TriagedBy, "model")
-		it.Urgent, it.ResponseTier = urgent, responseTier
+		it.TriagedBy = cmp.Or(triagedBy, "model")
+		it.Urgent = urgent
 		tierBefore = tier // The fill's provisional rule tier is not a triage change.
 	case byModel:
 		if !keepsWords(it) {
@@ -783,28 +842,44 @@ func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e planned
 		it.Title, it.Summary = title, summary
 		it.Tier, it.Reason, it.TriagedBy = e.tier, clip(oneLine(e.reason), 30), "model"
 		it.Urgent = e.urgent && e.tier == TierAction
-		it.ResponseTier = inboxautoagent.ResolveTriageResponseTier(it.Tier, string(e.responseTier), it.Title, it.Summary, it.Preview, it.Context, it.Doc != nil, it.Mail != nil, it.Moment != nil)
+		if e.unsorted && prev.last != "" && (it.waiting() || higherTier(tier, e.tier) == tier) {
+			it.Tier, it.Reason, it.Urgent = tier, reason, urgent // not the model's exact word: it lowers nothing
+		}
+		it.routeTo(e.direction)
 		it.TriageRev = inboxTriageRev // decided now; a fallback append keeps the tier it had, and that tier's criteria
 	case prev.last != "":
 		// The fallback adds messages to an existing event; its structural title is only for new events. The saved tier,
 		// not the fill's provisional rule tier, is the original against which this batch's floor may raise it.
 		it.Title, it.Summary, it.Tier, it.Reason, it.TriagedBy = title, summary, tier, reason, triagedBy
-		it.Urgent, it.ResponseTier = urgent, responseTier
+		it.Urgent = urgent
 		tierBefore = tier
 		raiseFallbackFloor()
+		if e.unsorted && !it.handled() && it.Tier == TierNoise {
+			it.Tier, it.Reason, fallbackFloorRaised = TierFYI, b.byRules(), true
+		}
 	default:
 		tier := e.tier
 		if tier == "" {
 			tier = b.fallbackEventTier(thing, it)
 		}
+		if e.unsorted {
+			tier = unsortedTier(tier)
+		}
 		if t := inboxreconcile.FallbackEventTitle(e.title, it.Where); t != "" {
 			it.Title = t
 		}
-		it.Summary, it.Tier, it.Reason, it.TriagedBy, it.TitleBy, it.ResponseTier = "", tier, b.byRules(), "rules", TitleByRules, ""
+		it.Summary, it.Tier, it.Reason, it.TriagedBy, it.TitleBy = "", tier, b.byRules(), "rules", TitleByRules
 		it.TriageRev = inboxTriageRev
 	}
+	verdict := "" // nobody's
+	if byModel && !e.unsorted {
+		verdict = e.tier
+	}
+	if !keepDone && b.asksOwner(it, verdict) {
+		b.endWait(it, time.Now())
+	}
 	policyChanged := false
-	if !keepDone && !owned && (byModel || !it.handled()) {
+	if !keepDone && (byModel || !it.handled()) {
 		policyChanged = b.applyPolicyTier(it)
 	}
 	it.TriagedAt, it.RuleOf = it.Last, ""
@@ -821,24 +896,19 @@ func (s *Service) putEvent(c assistantwire.InboxSource, thread string, e planned
 	}
 	b.offerParent(it, thingParent(thing))
 	now := time.Now()
-	if reopened && it.Agent != nil {
-		// A close note belongs to the filing that just ended, not to the conversation's new turn.
-		it.Agent.Pending = slices.DeleteFunc(it.Agent.Pending, func(n inboxNote) bool { return n.Name == prompts.NoteClosed })
-		if inboxreconcile.ShouldReopenIntoLooking(e.twinDisabled, b.policyTwin(it) == TwinNever, it.Source, it.Kind,
-			it.Agent.SessionID, it.Context, it.externallyRouted(), it.VisibilityExcluded, it.Agent.Of, it.Last) {
-			it.Agent.StartedAt, it.Agent.Back = nil, ""
-			b.setHandling(it, HandlingLooking, "", now)
-		}
-	}
 	if m != nil && it.open() {
 		b.fileMuted(it, now, m.Name)
 	}
-	if byModel && e.settled != "" && !keepDone && it.open() && it.Tier != TierAction && !owned && currentSuggestion(it) == nil {
+	if byModel && e.settled != "" && !keepDone && it.open() && it.Tier != TierAction && currentSuggestion(it) == nil {
 		b.settleItem(it, e.settled, clip(oneLine(e.reason), 30), "", "", now)
 	}
-	it.GroupSummaryPending = !byModel && prev.last != "" && it.open() && !it.handlesNewMessages() && it.Context != ""
+	it.GroupSummaryPending = !byModel && prev.last != "" && it.open() && it.Context != ""
 	if it.GroupSummaryPending {
 		it.TriagedAt, it.TriageRev, it.RuleOf = triagedAt, triageRev, it.Last
+	}
+	if it.open() && it.Context != "" && (e.unsorted && !it.handled() && (byModel || it.TriagedBy == "rules") ||
+		(e.unsorted || it.GroupSummaryPending) && it.waiting()) { // its wait ends only on an answer about the message
+		it.TriagedAt, it.TriageRev, it.RuleOf, it.GroupSummaryPending = triagedAt, triageRev, it.Last, false // sorted once the model answers (retryRuled)
 	}
 	b.publishItem(it.ID, it) // listed before the batch finishes saving
 	return it
@@ -895,7 +965,7 @@ func (b *inboxBook) joinDMFallback(connectorID string, t connector.InboxThing, p
 		func(dst *plannedEvent) { dst.dmAssigned = true },
 		func(dst *plannedEvent) {
 			dst.continues, dst.reopen = "", nil
-			dst.title, dst.summary, dst.tier, dst.reason, dst.responseTier, dst.urgent, dst.dmJoined = "", "", "", "", "", false, true
+			dst.title, dst.summary, dst.tier, dst.reason, dst.urgent, dst.dmJoined = "", "", "", "", false, true
 		})
 }
 

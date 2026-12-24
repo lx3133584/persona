@@ -7,7 +7,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
-	"github.com/nwverse/persona/server/internal/prompts"
 )
 
 // applyGroupStates takes the source's state reports out of its batches. A report names an existing grouped event and
@@ -27,16 +26,12 @@ func (s *Service) applyGroupStates(ctx context.Context, src assistantwire.InboxS
 		return rest, nil
 	}
 
-	agentCfg := s.inboxConfig(ctx).Agent
-	twinEnabled := agentCfg.Enabled
-	loc := s.location(ctx)
 	now := time.Now()
 	b := &s.inbox
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	defer b.settleRound()
 	var changed []*InboxItem
-	fresh := map[*InboxItem]bool{}
 	for _, t := range states {
 		it := b.items[t.ID]
 		if it == nil || !it.open() || it.Group == nil || it.Group.Connector != src.ID ||
@@ -47,8 +42,6 @@ func (s *Service) applyGroupStates(ctx context.Context, src assistantwire.InboxS
 		if !replied && !t.Read {
 			continue
 		}
-		hasConversation := it.Agent != nil && it.Agent.SessionID != ""
-		reuseSlot := inboxConversationRunning(it)
 		own := ownSend(it, t.Last)
 		if replied && own {
 			continue // A confirmed reply Persona sent keeps the event waiting for the other side.
@@ -58,69 +51,38 @@ func (s *Service) applyGroupStates(ctx context.Context, src assistantwire.InboxS
 			if groupStateHasSelfReply(it, it.Last) {
 				continue
 			}
-			b.noteOwnerChatActive(it, t.At, now)
 			b.roundWrite(it)
 			b.noteSelfReplied(it, now)
 			entry := &it.Chain[len(it.Chain)-1]
 			entry.Via, entry.Link.Type, entry.Link.Position = it.Source, LinkSource, t.Last
 			it.RepliedOf = it.Last
-			action := inboxreconcile.DecideGroupRepliedAction(it.Suggestion != nil, replaceableReplyDraft(it, it.Suggestion),
-				it.Suggestion != nil && it.Suggestion.Kind == SuggestConclusion && !it.Suggestion.Handback,
-				legacySuggestion(it) != nil, it.Handling != nil && it.Handling.State == HandlingAgent)
-			if action.ClearSuggestion() {
-				if it.Suggestion != nil && it.Suggestion.OnDemand {
-					rememberRejectedReplyDraft(it, it.Suggestion.Text)
+			resetInboxFollowChecks(it)
+			if g := it.Suggestion; g == nil || replaceableReplyDraft(it, g) || g.Kind == SuggestConclusion && !g.Handback || legacySuggestion(it) != nil {
+				if g != nil && g.OnDemand {
+					rememberRejectedReplyDraft(it, g.Text)
 				}
 				it.Suggestion = nil
 				clearDraft(it)
-			} else if action.DisarmAutoStart() && it.Suggestion != nil && it.Suggestion.Kind == SuggestAgent && it.Suggestion.AutoStartAt != nil {
-				it.Suggestion.AutoStartAt, it.Suggestion.AutoStartPaused = nil, ""
-			}
-			resetInboxFollowChecks(it)
-			if hasConversation {
-				if action.SynthesizeFollow() {
-					follow := defaultInboxFollow(now)
-					if it.Follow != nil {
-						follow.Who, follow.Next = it.Follow.Who, it.Follow.Next
-					}
-					it.Follow = follow
-				}
-				if action.KeepAgent() {
-					b.setHandling(it, HandlingAgent, "", now)
-				} else if action.SetWaiting() {
-					b.setHandling(it, HandlingWaiting, "", now)
-				}
-				if twinEnabled {
-					b.queueInboxWake(it, inboxNote{Name: prompts.NoteSelfReplied, Text: inboxreconcile.GroupStateReplyStamp(t.At, now, loc)}, reuseSlot, now)
-					fresh[it] = it.Agent.DeferredAt != nil
-				}
-			} else if action.ClearSuggestion() {
 				it.done(now, connector.DoneReplied)
-				b.closeHandling(it, "self_replied", now)
-			}
+				b.closeHandling(it, now)
+			} // else the owner still has another kind of suggestion to decide
 		} else {
 			if it.Read {
 				continue
 			}
 			b.roundWrite(it)
 			it.Read = true
-			hasPendingWake := it.Agent != nil && (it.Agent.Wake || it.Agent.DeferredAt != nil || it.Agent.State == AgentQueued)
-			legacyRunning := it.Handling == nil && it.Agent != nil && it.Agent.State == AgentRunning
-			switch inboxreconcile.DecideGroupReadAction(own || groupStateHasSelfReply(it, it.Last), currentSuggestion(it) != nil,
-				it.handlingActive() || reuseSlot || legacyRunning, hasConversation, twinEnabled, it.Follow != nil, hasPendingWake, it.Tier) {
-			case inboxreconcile.GroupReadWake():
-				b.queueInboxWake(it, inboxNote{Name: prompts.NoteSelfRead}, reuseSlot, now)
-				fresh[it] = it.Agent.DeferredAt != nil
-			case inboxreconcile.GroupReadFile():
+			// Read is no answer: it files only what asked for nothing and waits for nothing.
+			if !own && !groupStateHasSelfReply(it, it.Last) && currentSuggestion(it) == nil && !it.handlingActive() && it.Follow == nil &&
+				(it.Tier == TierFYI || it.Tier == TierNoise) {
 				b.file(it, now, connector.DoneRead)
-				b.closeHandling(it, "read", now)
+				b.closeHandling(it, now)
 			}
 		}
 		if !containsItem(changed, it) {
 			changed = append(changed, it)
 		}
 	}
-	b.admitFreshInboxWakes(agentCfg, now, fresh)
 	return rest, changed
 }
 

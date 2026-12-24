@@ -3,6 +3,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -381,14 +382,16 @@ func TestInboxGroupFallsBackOnABadAnswer(t *testing.T) {
 		old.Title != "示例 A 方案评审" || old.Count != 2 || old.Last != "1060" || old.TriagedAt != "1051" || !old.tiered() {
 		t.Fatalf("existing event %+v", old)
 	}
-	if fresh == nil || fresh.Tier != TierNoise || fresh.Title != "示例结构分组" || fresh.TriagedBy != "rules" || fresh.TitleBy != TitleByRules || fresh.Reason != "按规则" {
+	if fresh == nil || fresh.Tier != TierFYI || fresh.Title != "示例结构分组" || fresh.TriagedBy != "rules" || fresh.TitleBy != TitleByRules || fresh.Reason != "按规则" {
 		t.Fatalf("new event %+v", fresh)
 	}
 	triage, triageClient := newTriageModel(t, "ok", `{"tier":"fyi","summary":"Thursday works","reason":"Availability update"}`)
 	h.in.setModel(triageClient)
 	h.Service.triageInbox(context.Background())
 	waitTriage(h)
-	if calls := triage.asked(); len(calls) != 1 || !strings.Contains(calls[0].User, "m1060") ||
+	// Both events hold messages nobody sorted yet: the old one and the new one.
+	calls = triage.asked()
+	if len(calls) != 2 || !slices.ContainsFunc(calls, func(c capturedCall) bool { return strings.Contains(c.User, "m1060") }) ||
 		old.Summary != "Thursday works" || old.Tier != TierAction || old.TriagedAt != old.Last || old.TriageRev != inboxTriageRev {
 		t.Fatalf("fallback summary did not catch up while keeping the tier: calls=%d item=%+v", len(calls), old)
 	}
@@ -430,14 +433,16 @@ func TestInboxGroupTitlePrefixOnlyChangesFallbackNewEvents(t *testing.T) {
 	}
 }
 
-// Fallback appends preserve an existing event's triage whether the model or rules originally sorted it. In particular,
-// noise stays folded and an urgent event stays urgent; only the message count and version advance.
+// Fallback appends preserve an existing event's triage whether the model or rules originally sorted it: an urgent event
+// stays urgent, only the message count and version advance. Noise is the exception: nobody sorted the new messages, so
+// they are not folded with it.
 func TestInboxGroupFallbackKeepsExistingTriage(t *testing.T) {
 	tests := []struct {
 		name, title, summary, tier, reason, triagedBy string
 		urgent                                        bool
+		want, why                                     string
 	}{
-		{name: "noise", title: "示例折叠标题", summary: "示例折叠总结", tier: TierNoise, reason: "示例折叠理由", triagedBy: "model"},
+		{name: "noise", title: "示例折叠标题", summary: "示例折叠总结", tier: TierNoise, reason: "示例折叠理由", triagedBy: "model", want: TierFYI, why: "按规则"},
 		{name: "rules", title: "示例规则标题", summary: "示例规则总结", tier: TierFYI, reason: "按规则", triagedBy: "rules"},
 		{name: "urgent", title: "示例紧急标题", summary: "示例紧急总结", tier: TierAction, reason: "示例紧急理由", triagedBy: "model", urgent: true},
 	}
@@ -451,7 +456,7 @@ func TestInboxGroupFallbackKeepsExistingTriage(t *testing.T) {
 			it.Urgent = tc.urgent
 			h.pollAndGroup()
 
-			if it.Title != tc.title || it.Summary != tc.summary || it.Tier != tc.tier || it.Reason != tc.reason ||
+			if it.Title != tc.title || it.Summary != tc.summary || it.Tier != cmp.Or(tc.want, tc.tier) || it.Reason != cmp.Or(tc.why, tc.reason) ||
 				it.TriagedBy != tc.triagedBy || it.Urgent != tc.urgent || it.Count != 3 || it.Last != "1061" || it.TriagedAt != "1051" || !it.tiered() {
 				t.Fatalf("existing event %+v", it)
 			}
@@ -507,23 +512,23 @@ func TestInboxGroupFallbackKeepsPolicyTier(t *testing.T) {
 	}
 }
 
-// An event a processing conversation is working on keeps its summary, tier, reason and urgency when new messages
-// join it, whatever tier the rule carried by this batch says: the conversation decides, and a provisional rule tier
-// is not recorded as a retriage. Both ways an event's messages are written (the connector keeps the meta, or the hub
-// composes it).
-func TestInboxGroupHandledEventKeepsItsTriage(t *testing.T) {
+// An event that waits for the other side goes on waiting when messages nobody could sort join it, its look still due when
+// it was, until the model answers about them alone; it keeps its summary, tier, reason and urgency: the lower tier the
+// rule carried by this batch says is not recorded as a retriage.
+// Both ways an event's messages are written (the connector keeps the meta, or the hub composes it).
+func TestInboxGroupUnsortedMessagesKeepTheWait(t *testing.T) {
 	t.Run("meta", func(t *testing.T) {
 		g := &groupLark{batch: groupBatch(), placed: map[string]bool{}, ruleTier: TierNoise, tier: TierNoise, fallback: connector.GroupFallbackResult{
 			Assign: []connector.GroupAssign{{Message: "m1060", Event: "lark:F1:1051"}, {Message: "m1061", Event: "lark:F1:1051"}}}}
 		h, _ := groupHub(t, g, nil)
 		it := h.Service.inbox.items["lark:F1:1051"]
 		it.Urgent = true
-		it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingWaiting}
+		look := groupWait(it)
 		h.pollAndGroup()
 
 		if it.Title != "示例 A 方案评审" || it.Summary != "等你定时间" || it.Tier != TierAction || it.Reason != "示例" ||
-			it.TriagedBy != "model" || !it.Urgent || it.Count != 3 || it.Last != "1061" || it.TriagedAt != it.Last {
-			t.Fatalf("handled event %+v", it)
+			it.TriagedBy != "model" || !it.Urgent || it.Count != 3 || it.Last != "1061" || !stillWaits(it, look) {
+			t.Fatalf("event %+v", it)
 		}
 		if k := chainKinds(it); slices.Contains(k, ChainTriaged) {
 			t.Fatalf("the batch's rule tier was recorded as a retriage: %v", k)
@@ -539,17 +544,31 @@ func TestInboxGroupHandledEventKeepsItsTriage(t *testing.T) {
 		h := chatHub(t, g, client)
 		it := h.Service.inbox.items["examplechat:chat:C1#m1"]
 		it.Summary, it.Reason = "示例总结：等你定时间", "示例理由：等你定时间"
-		it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingWaiting}
+		look := groupWait(it)
 		h.pollAndGroup()
 
 		if it.Title != "示例 A 方案评审" || it.Summary != "示例总结：等你定时间" || it.Tier != TierAction ||
-			it.Reason != "示例理由：等你定时间" || it.TriagedBy != "model" || it.Count != 3 || it.Last != "3" || it.TriagedAt != it.Last {
-			t.Fatalf("handled event %+v", it)
+			it.Reason != "示例理由：等你定时间" || it.TriagedBy != "model" || it.Count != 3 || it.Last != "3" || !stillWaits(it, look) {
+			t.Fatalf("event %+v", it)
 		}
 		if k := chainKinds(it); slices.Contains(k, ChainTriaged) {
 			t.Fatalf("the batch's rule tier was recorded as a retriage: %v", k)
 		}
 	})
+}
+
+// groupWait has the event wait for the other side since an hour ago, and returns when it is looked at.
+func groupWait(it *InboxItem) time.Time {
+	since, look := time.Now().Add(-time.Hour), time.Now().Add(23*time.Hour).UTC()
+	it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingWaiting, Since: &since}
+	it.Follow = &InboxFollow{Who: "丙", CheckAt: &look}
+	return look
+}
+
+// stillWaits: the wait goes on to the same look, and the model is asked about what came in once it answers.
+func stillWaits(it *InboxItem, look time.Time) bool {
+	return it.Handling.State == HandlingWaiting && it.Follow.CheckAt != nil && it.Follow.CheckAt.Equal(look) && !it.Follow.Due &&
+		it.TriagedAt != it.Last && it.RuleOf == it.Last
 }
 
 // The model down (or none set up): the fallback groups it. A model that only ever wants tools stops after four.
@@ -1057,23 +1076,17 @@ func TestInboxGroupToolMissing(t *testing.T) {
 	}
 }
 
-// A connector without a fallback: with the model down the batch waits (nothing written) and comes in once the model
-// is back, as an inbox item without a fallback does.
-func TestInboxGroupWithoutFallbackWaits(t *testing.T) {
+// A connector without a fallback: with the model down the batch comes in at once as one unsorted event, as an inbox item
+// does.
+func TestInboxGroupWithoutFallbackComesInUnsorted(t *testing.T) {
 	g := &groupChat{batch: chatBatch(), noFallback: true}
 	model, client := newGroupModel(t, chatAnswer)
 	model.down = true
 	h := chatHub(t, g, client)
 	h.pollAndGroup()
-	if g.fallbacks != 1 || len(h.Service.inbox.items) != 1 || h.Service.inbox.items["examplechat:chat:C1#m1"].Last != "1" {
-		t.Fatalf("written without the model or a fallback: %d fallback call(s), %d items", g.fallbacks, len(h.Service.inbox.items))
-	}
-	model.mu.Lock()
-	model.down = false
-	model.mu.Unlock()
-	h.pollAndGroup()
-	if h.Service.inbox.items["examplechat:chat:C1#m3"] == nil {
-		t.Fatal("not written once the model is back")
+	it := h.Service.inbox.items["examplechat:chat:C1#m2"]
+	if g.fallbacks != 1 || len(h.Service.inbox.items) != 2 || it == nil || it.Tier == TierNoise || it.TriagedBy == "model" {
+		t.Fatalf("the batch waits for the model: %d fallback call(s), %d items, %+v", g.fallbacks, len(h.Service.inbox.items), it)
 	}
 }
 
@@ -1282,41 +1295,6 @@ func TestInboxGroupReopenKeepsEstablishedTitle(t *testing.T) {
 	}
 }
 
-// An established handling conversation receives a reopened event's messages even when the new tier is only FYI.
-// putEvent marks it looking so the unchanged escalate handled branch, rather than the new-conversation tier gate, takes it.
-func TestInboxGroupReopenReturnsToHandlingConversation(t *testing.T) {
-	for _, tier := range []string{TierAction, TierFYI} {
-		t.Run(tier, func(t *testing.T) {
-			g := &groupLark{placed: map[string]bool{}}
-			h, _ := groupHub(t, g, nil)
-			it := h.Service.inbox.items["lark:F1:900"]
-			it.Count = 1
-			it.Agent = &InboxAgent{State: AgentSkipped, MachineID: "server", SessionID: "s1", Of: it.Last,
-				Pending: []inboxNote{{Name: prompts.NoteClosed}}}
-			it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingDone, MachineID: "server", SessionID: "s1"}
-			h.Service.inbox.items = map[string]*InboxItem{it.ID: it}
-			thing, err := g.GroupAppend(context.Background(), connector.GroupAppend{Thread: "chat:F1", Event: it.ID, Meta: it.Meta, Messages: []string{"m1060"}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			planned := plannedEvent{existing: it.ID, messages: []string{"m1060"}, title: "示例重开", summary: "示例新进展", tier: tier, reason: "继续"}
-			if got := h.Service.putEvent(sourceOf(g), "chat:F1", planned, thing, true); got != it {
-				t.Fatalf("putEvent %p, want %p", got, it)
-			}
-			if len(it.Agent.Pending) != 0 {
-				t.Fatalf("the old close note survived reopening: %+v", it.Agent.Pending)
-			}
-			now := time.Now()
-			writes := h.Service.inbox.escalate(now.Add(-time.Hour), now)
-			if len(writes) != 1 || it.Agent.SessionID != "s1" || it.Agent.Of != "1060" || !it.Agent.Wake ||
-				len(it.Agent.Pending) != 1 || it.Agent.Pending[0].Name != prompts.NoteNewMessages ||
-				it.Handling.State != HandlingLooking {
-				t.Fatalf("escalation %+v, agent %+v, handling %+v", writes, it.Agent, it.Handling)
-			}
-		})
-	}
-}
-
 // If the model saw an open event but the user filed it before the append, the same event is appended and reopened;
 // no new continuation event is created.
 func TestInboxGroupAppendsToEventDoneMeanwhile(t *testing.T) {
@@ -1491,58 +1469,6 @@ func TestInboxGroupReopenOnce(t *testing.T) {
 	}
 }
 
-// A close note still queued when the event reopens is dropped with it: the conversation's next delivery carries the
-// new messages alone, never a stop followed by them.
-func TestInboxGroupReopenDropsTheClosedNote(t *testing.T) {
-	g := &groupLark{placed: map[string]bool{}}
-	h, _ := groupHub(t, g, nil)
-	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
-	it := h.Service.inbox.items["lark:F1:900"]
-	it.Count, it.Context = 1, "示例群：m900"
-	it.Agent = &InboxAgent{State: AgentRunning, MachineID: "server", SessionID: "s1", Of: it.Last,
-		Pending: []inboxNote{{Name: prompts.NoteClosed, Text: "user"}}}
-	it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingDone, MachineID: "server", SessionID: "s1"}
-	thing, err := g.GroupAppend(context.Background(), connector.GroupAppend{Thread: "chat:F1", Event: it.ID, Meta: it.Meta,
-		Messages: []string{"m1060", "m1061"}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	planned := plannedEvent{existing: it.ID, messages: []string{"m1060", "m1061"}, title: "示例发布跟进",
-		summary: "对方补充了时间", tier: TierAction, reason: "继续追问"}
-	// The batch the connector hands over is the one groupBatch's messages make: the append's answer carries its last.
-	thing.Last = "1061"
-	if got := h.Service.putEvent(sourceOf(g), "chat:F1", planned, thing, true); got != it {
-		t.Fatalf("putEvent %p, want %p", got, it)
-	}
-	h.Service.inbox.mu.Lock()
-	for _, n := range it.Agent.Pending {
-		if n.Name == prompts.NoteClosed {
-			h.Service.inbox.mu.Unlock()
-			t.Fatalf("the stop note is still queued: %+v", it.Agent.Pending)
-		}
-	}
-	h.Service.inbox.mu.Unlock()
-	now := time.Now()
-	if writes := h.Service.inbox.escalate(now.Add(-time.Hour), now); len(writes) != 1 {
-		t.Fatalf("escalated %d", len(writes))
-	}
-	h.Service.deliverPending(context.Background())
-	sent := notesOf(h.f, "s1")
-	if len(sent) != 1 || !strings.Contains(sent[0], "有了新消息") {
-		t.Fatalf("the conversation was told %v", sent)
-	}
-	for _, txt := range sent {
-		if strings.Contains(txt, "不用再做") || strings.Contains(txt, "停下") {
-			t.Fatalf("the filed event's stop note was sent after the reopen:\n%s", txt)
-		}
-	}
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
-	if !it.open() || it.Handling.State != HandlingLooking {
-		t.Fatalf("reopened event %+v, handling %+v", it, it.Handling)
-	}
-}
-
 // With the AI twin off, or a policy that keeps the item the user's, a reopened event goes back to the open list as
 // any item would, and no processing conversation is woken: the twin's release would otherwise say it failed.
 func TestInboxGroupReopenLeavesTheTwinAlone(t *testing.T) {
@@ -1554,7 +1480,7 @@ func TestInboxGroupReopenLeavesTheTwinAlone(t *testing.T) {
 		twin   string
 	}{
 		{name: "twin off"},
-		{name: "policy never", enable: true, twin: TwinNever},
+		{name: "policy never", enable: true, twin: "never"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			g := &groupLark{batch: groupBatch(), placed: map[string]bool{}}
@@ -1578,14 +1504,6 @@ func TestInboxGroupReopenLeavesTheTwinAlone(t *testing.T) {
 			if it.Handling.State == HandlingLooking || it.status() != StatusAction {
 				t.Fatalf("the twin was woken on a reopened event: handling %+v, status %q", it.Handling, it.status())
 			}
-			h.Service.inbox.mu.Lock()
-			for _, n := range it.Agent.Pending {
-				if n.Name == prompts.NoteNewMessages {
-					h.Service.inbox.mu.Unlock()
-					t.Fatalf("new messages queued for a conversation the twin is not running: %+v", it.Agent.Pending)
-				}
-			}
-			h.Service.inbox.mu.Unlock()
 			if got := notesOf(h.f, "s1"); len(got) != 0 {
 				t.Fatalf("the conversation was told %v", got)
 			}
@@ -1601,32 +1519,6 @@ func TestInboxGroupReopenLeavesTheTwinAlone(t *testing.T) {
 			}
 		})
 	}
-}
-
-// The same reopen with the twin on: it goes back to the conversation, which the new messages wake.
-func TestInboxGroupReopenWakesTheTwin(t *testing.T) {
-	answer := `{"assign":[{"message":"m1060","event":"lark:F1:900"},{"message":"m1061","event":"lark:F1:900"}],
-		"events":[{"event":"lark:F1:900","title":"示例发布跟进","summary":"对方补充了时间","tier":"fyi","reason":"同步"}]}`
-	g := &groupLark{batch: groupBatch(), placed: map[string]bool{}}
-	_, client := newGroupModel(t, answer)
-	h, _ := groupHub(t, g, client)
-	h.setConfig(func(cfg *assistantwire.InboxConfig) { cfg.Agent.Enabled = true })
-	it := h.Service.inbox.items["lark:F1:900"]
-	it.Count, it.Context = 1, "示例群：m900"
-	it.Agent = &InboxAgent{State: AgentRunning, MachineID: "server", SessionID: "s1", Of: it.Last}
-	it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingDone, MachineID: "server", SessionID: "s1"}
-	h.pollAndGroup()
-
-	func() {
-		h.Service.inbox.mu.Lock()
-		defer h.Service.inbox.mu.Unlock()
-		if !it.open() || it.Handling.State != HandlingLooking || it.Agent.SessionID != "s1" {
-			t.Fatalf("reopened event %+v, handling %+v", it, it.Handling)
-		}
-	}()
-	waitFor(t, "the new messages told to the conversation", func() bool {
-		return strings.Contains(strings.Join(notesOf(h.f, "s1"), "\n"), "有了新消息")
-	})
 }
 
 // A-8: a fallback-new entry joins the latest direct-chat candidate inside the two-hour activity window. The existing
@@ -1810,13 +1702,6 @@ func TestInboxGroupDMFallbackNewReopenLeavesTwinDisabled(t *testing.T) {
 	if done.Handling.State == HandlingLooking {
 		t.Fatalf("the disabled twin was woken: %+v", done.Handling)
 	}
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
-	for _, n := range done.Agent.Pending {
-		if n.Name == prompts.NoteNewMessages {
-			t.Fatalf("new messages queued for the disabled twin: %+v", done.Agent.Pending)
-		}
-	}
 }
 
 // Fallback validation accepts a direct assignment to any supplied done candidate, independently of the direct-chat
@@ -1855,11 +1740,11 @@ func TestInboxGroupFallbackAssignsDoneEvent(t *testing.T) {
 // when the tier does not rise, the original reason, triager and urgency all survive.
 func TestInboxGroupDMFallbackNewNeverDowngradesTier(t *testing.T) {
 	for _, tc := range []struct {
-		name, existing, rule string
-		urgent               bool
+		name, existing, rule, want, reason string
+		urgent                             bool
 	}{
-		{name: "higher existing tier", existing: TierAction, rule: TierFYI, urgent: true},
-		{name: "existing noise", existing: TierNoise, rule: TierAction},
+		{name: "higher existing tier", existing: TierAction, rule: TierFYI, want: TierAction, reason: "示例原理由", urgent: true},
+		{name: "existing noise", existing: TierNoise, rule: TierAction, want: TierFYI, reason: "按规则"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g, h, it, _ := groupDMJoinFixture(t, connector.GroupFallbackResult{
@@ -1871,7 +1756,7 @@ func TestInboxGroupDMFallbackNewNeverDowngradesTier(t *testing.T) {
 			if len(g.appends) != 1 || g.appends[0].Event != it.ID {
 				t.Fatalf("appends %+v", g.appends)
 			}
-			if it.Tier != tc.existing || it.Reason != "示例原理由" || it.TriagedBy != "model" || it.Urgent != tc.urgent ||
+			if it.Tier != tc.want || it.Reason != tc.reason || it.TriagedBy != "model" || it.Urgent != tc.urgent ||
 				it.Title != "示例 A 方案评审" || it.Summary != "等你定时间" || it.Count != 3 || it.Last != "1061" {
 				t.Fatalf("joined event %+v", it)
 			}
@@ -1882,25 +1767,22 @@ func TestInboxGroupDMFallbackNewNeverDowngradesTier(t *testing.T) {
 	}
 }
 
-// A rewritten join still leaves an event's tier to the processing conversation already handling it. The messages join
-// that event, but the rule floor does not retriage it or replace its reason.
-func TestInboxGroupDMFallbackNewHandledKeepsTier(t *testing.T) {
+// A rewritten join onto an event that waits for the other side leaves the wait alone: the messages join that event, and a
+// rule's tier is no word on what they say.
+func TestInboxGroupDMFallbackNewKeepsTheWait(t *testing.T) {
 	g, h, it, _ := groupDMJoinFixture(t, connector.GroupFallbackResult{
 		New: []connector.GroupNew{{Key: "k1", Messages: []string{"m1060", "m1061"}, RuleTier: connector.TierAction}},
 	})
 	it.Tier, it.Reason = TierFYI, "示例原理由"
-	it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingWaiting}
+	look := groupWait(it)
 	h.pollAndGroup()
 
 	if len(g.appends) != 1 || g.appends[0].Event != it.ID {
 		t.Fatalf("appends %+v", g.appends)
 	}
-	if it.Tier != TierFYI || it.Reason != "示例原理由" || it.TriagedBy != "model" ||
+	if it.Tier != TierFYI || it.Reason != "示例原理由" || !stillWaits(it, look) || it.TriagedBy != "model" ||
 		it.Title != "示例 A 方案评审" || it.Summary != "等你定时间" || it.Count != 3 || it.Last != "1061" {
-		t.Fatalf("handled event %+v", it)
-	}
-	if kinds := chainKinds(it); slices.Contains(kinds, ChainTriaged) {
-		t.Fatalf("the rule floor retriaged a handled event: %v", kinds)
+		t.Fatalf("event %+v", it)
 	}
 	if len(h.Service.inbox.items) != 2 || h.Service.inbox.items["lark:F1:1060"] != nil {
 		t.Fatalf("the rewrite opened another event: %v", h.Service.inbox.items)

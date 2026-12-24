@@ -143,9 +143,9 @@ describe("ModelConfiguration unified inheritance layout and reversible resets (#
     await renderPage(null, true);
 
     expect(seenUrls[0]).toContain("/api/v1/model-config?view=inheritance");
-    expect(host.querySelector('[data-testid="advanced-configured-count"]')?.textContent).toBe("11 configured");
+    expect(host.querySelector('[data-testid="advanced-configured-count"]')?.textContent).toBe("10 configured");
     expect(host.querySelector('[data-testid="root-count-assistant"]')?.textContent).toBe("5 configured");
-    expect(host.querySelector('[data-testid="root-count-agent.new"]')?.textContent).toBe("1 configured");
+    expect(host.querySelector('[data-testid="root-count-agent.new"]')?.textContent).toBe("All following");
     expect(host.querySelector('[data-testid="root-count-kb"]')?.textContent).toBe("5 configured");
     expect(host.querySelector('[data-testid="plugins-configured-count"]')?.textContent).toBe("1 configured");
 
@@ -160,7 +160,7 @@ describe("ModelConfiguration unified inheritance layout and reversible resets (#
       search.dispatchEvent(new Event("input", { bubbles: true }));
     });
     await flush();
-    expect(host.querySelector('[data-testid="advanced-configured-count"]')?.textContent).toBe("11 configured");
+    expect(host.querySelector('[data-testid="advanced-configured-count"]')?.textContent).toBe("10 configured");
     expect(host.querySelector('[data-model-purpose="translate"]')).not.toBeNull();
     expect(host.querySelector('[data-model-purpose="meeting.room"]')).toBeNull();
   });
@@ -231,7 +231,7 @@ describe("ModelConfiguration unified inheritance layout and reversible resets (#
     expect(dialog.querySelector('[data-testid="effective-resolved-origin"]')?.textContent).toBe("为“后台督办”单独指定");
   });
 
-  it("places Lark under assistant, Inbox AI twin under agent.new, nested triage children under kb, plugins apart, and review models in Advanced", async () => {
+  it("places Lark under assistant, nested triage children under kb, plugins apart, and review models in Advanced", async () => {
     const catalog = cloneCatalog(true);
     vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
       if (String(input).includes("/model-config")) return json(catalog);
@@ -252,7 +252,7 @@ describe("ModelConfiguration unified inheritance layout and reversible resets (#
     expect(assistantGroup.querySelector('[data-model-purpose="task.morning"]')).not.toBeNull();
     expect(assistantGroup.textContent).toContain("Applies to: Scheduled tasks");
 
-    expect(agentGroup.querySelector('[data-model-purpose="inbox.agent"]')).not.toBeNull();
+    expect(host.querySelector('[data-model-purpose="inbox.agent"]')).toBeNull(); // the retired AI twin's
     expect(agentGroup.querySelector('[data-model-purpose="lark.agent"]')).toBeNull();
 
     // Nested triage children under kb explicitly target Sorting and preview derived Haiku / Opus models.
@@ -409,8 +409,8 @@ describe("ModelConfiguration unified inheritance layout and reversible resets (#
 
     await renderPage(null, true);
 
-    // Impact preview before reset: 5 compatible (kb's 5 children), 6 kept (assistant's 5 + inbox.agent).
-    expect(host.querySelector('[data-testid="reset-all-impact"]')?.textContent).toBe("Will reset 5, keep 6");
+    // Impact preview before reset: 5 compatible (kb's 5 children), 5 kept (assistant's 5).
+    expect(host.querySelector('[data-testid="reset-all-impact"]')?.textContent).toBe("Will reset 5, keep 5");
     // Incompatible meeting.room shows server reason right on the row and disables inline reset.
     const meetingRow = host.querySelector<HTMLElement>('[data-model-purpose="meeting.room"]')!;
     expect(meetingRow.querySelector('[data-testid="purpose-reset-reason"]')?.textContent).toContain("guest isolation");
@@ -437,7 +437,7 @@ describe("ModelConfiguration unified inheritance layout and reversible resets (#
     await act(async () => feedback.querySelector<HTMLButtonElement>('[data-testid="override-reset-undo"]')!.click());
     await flush();
     expect(restoreCalls).toEqual([{ manager: "assistant", body: { undo_receipt: "signed-mem-only-receipt" } }]);
-    expect(host.querySelector('[data-testid="advanced-configured-count"]')?.textContent).toBe("11 configured");
+    expect(host.querySelector('[data-testid="advanced-configured-count"]')?.textContent).toBe("10 configured");
     expect(host.querySelector('[data-testid="override-reset-feedback"]')).toBeNull();
 
     // 3. Plugin group reset sends scope { kind: "plugins" }.
@@ -497,7 +497,7 @@ describe("ModelConfiguration unified inheritance layout and reversible resets (#
     }));
 
     await renderPage(null, true);
-    expect(host.querySelector('[data-testid="advanced-configured-count"]')?.textContent).toBe("11 configured");
+    expect(host.querySelector('[data-testid="advanced-configured-count"]')?.textContent).toBe("10 configured");
     expect(host.querySelector('[data-testid="reset-all-overrides"]')).toBeNull();
     expect(host.querySelector('[data-testid="reset-root-kb"]')).toBeNull();
     expect(host.querySelector('[data-testid="reset-plugins-overrides"]')).toBeNull();
@@ -532,8 +532,8 @@ describe("ModelConfiguration unified inheritance layout and reversible resets (#
     await flush();
     expect(openedId).toBe("assistant.main");
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Main chat");
-    // Server count counts assistant.main once (total = 11, assistant = 5).
-    expect(host.querySelector('[data-testid="advanced-configured-count"]')?.textContent).toBe("11 configured");
+    // Server count counts assistant.main once (total = 10, assistant = 5).
+    expect(host.querySelector('[data-testid="advanced-configured-count"]')?.textContent).toBe("10 configured");
   });
 
   it("leaves out an origin line that only repeats the row's provider", async () => {

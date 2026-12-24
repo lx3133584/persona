@@ -8,8 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -219,45 +217,6 @@ func TestInboxReplyPolicyOnDemandDraftInheritsHandoffUncertaintyLegacySchema(t *
 	}
 }
 
-func TestInboxReplyPolicyQueueRechecksLaterJobAuthorizationLegacySchema(t *testing.T) {
-	h := agentHub(t)
-	h.enableTwin()
-	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = legacyReplyPolicyTestConfig() })
-	now := time.Now()
-	first := actionItem("lark:queue:first", now)
-	second := actionItem("lark:queue:second", now.Add(-time.Second))
-	for _, it := range []*InboxItem{first, second} {
-		it.Source = "lark"
-		it.Agent = &InboxAgent{State: AgentQueued}
-		it.ReplyCategory, it.ReplyMode = "ordinary_coordination", "owner_draft"
-		it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
-		h.Service.inbox.items[it.ID] = it
-	}
-	var once sync.Once
-	h.f.onAssistantSend = func(_ *fakeHub, _ map[string]any) {
-		once.Do(func() {
-			h.Service.inbox.mu.Lock()
-			second.Context = "Synthetic newly arrived approval request"
-			second.Last = "restricted-new-content"
-			second.ReplyCategory, second.ReplyMode = "approval_permission", "owner_only"
-			second.ReplyClassifiedOf = replyPolicyContentVersion(second)
-			h.Service.inbox.mu.Unlock()
-		})
-	}
-	before := len(conversationStarts(h.f))
-	h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true, Concurrency: 2})
-	starts := conversationStarts(h.f)
-	if got := len(starts) - before; got != 1 {
-		t.Fatalf("queue started %d conversations after the later job became owner-only, want only the first", got)
-	}
-	for _, start := range starts[before:] {
-		if strings.Contains(fmt.Sprint(start), second.ID) {
-			t.Fatalf("later job started with its stale prompt and authorization: %+v", start)
-		}
-	}
-	checkPolicyReleased(t, second, h.Service.inbox.userLang())
-}
-
 func TestInboxReplyPolicyCheckedMailMirrorDoesNotDeadlock(t *testing.T) {
 	h := agentHub(t)
 	h.in.mail = &fakeMail{}
@@ -409,47 +368,4 @@ func TestInboxReplyPolicyOnDemandDraftInheritsHandoffUncertainty(t *testing.T) {
 	if got := len(c.calls()); got != 1 {
 		t.Fatalf("equivalent on-demand draft repeated the uncertain send: %d calls", got)
 	}
-}
-
-func TestInboxReplyPolicyQueueRechecksLaterJobAuthorization(t *testing.T) {
-	h := agentHub(t)
-	h.enableTwin()
-	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
-	now := time.Now()
-	first := actionItem("lark:queue:first", now)
-	second := actionItem("lark:queue:second", now.Add(-time.Second))
-	for _, it := range []*InboxItem{first, second} {
-		it.Source = "lark"
-		it.Agent = &InboxAgent{State: AgentQueued}
-		replyPolicyTestClassify(it, "ordinary_coordination", "owner_draft", "test-v1")
-		h.Service.inbox.items[it.ID] = it
-	}
-	var once sync.Once
-	h.f.onAssistantSend = func(_ *fakeHub, _ map[string]any) {
-		once.Do(func() {
-			h.Service.inbox.mu.Lock()
-			second.Context = "Synthetic newly arrived approval request"
-			second.Last = "restricted-new-content"
-			{
-				replyPolicyTestSetCategory(second, "approval_permission")
-				replyPolicyTestSetRoute(second, "owner_only")
-			}
-			{
-				replyPolicyTestSetContentVersion(second, replyPolicyContentVersion(second))
-			}
-			h.Service.inbox.mu.Unlock()
-		})
-	}
-	before := len(conversationStarts(h.f))
-	h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true, Concurrency: 2})
-	starts := conversationStarts(h.f)
-	if got := len(starts) - before; got != 1 {
-		t.Fatalf("queue started %d conversations after the later job became owner-only, want only the first", got)
-	}
-	for _, start := range starts[before:] {
-		if strings.Contains(fmt.Sprint(start), second.ID) {
-			t.Fatalf("later job started with its stale prompt and authorization: %+v", start)
-		}
-	}
-	checkReplyPolicyReleased(t, second, h.Service.inbox.userLang())
 }

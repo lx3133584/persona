@@ -1,16 +1,26 @@
 import SwiftUI
 
-// What can be done with one inbox item besides reading it (docs/assistant/inbox.md): AI Draft Reply (a reply in the user's voice,
-// edited and sent from here), Hand to AI (the item as <persona-context> to the assistant or an agent), Done.
+// What can be done with one inbox item besides reading it (docs/assistant/inbox.md "Item actions"): Hand to Main Chat, the
+// primary action, Hand to AI (the item as <persona-context> to the assistant or an agent), a draft left on it, Done.
 
-/// The strip under the navigation bar of an opened item: the AI's summary, its Thread (`InboxLineSection`) and the two
-/// actions.
+/// The strip under the navigation bar of an opened item: the AI's summary, its Thread (`InboxLineSection`) and the
+/// actions, Hand to Main Chat first.
 struct InboxActionBar: View {
     var item: InboxItem
     var draft: () -> Void
     var handOff: (() -> Void)?
     @Environment(\.openURL) private var openURL
+    @Environment(AppModel.self) private var model
+    @Environment(\.pushInboxChat) private var pushChat
     @State private var line: InboxTree?
+    @State private var toMain: InboxHandOffModel
+
+    init(item: InboxItem, draft: @escaping () -> Void, handOff: (() -> Void)?) {
+        self.item = item
+        self.draft = draft
+        self.handOff = handOff
+        _toMain = State(initialValue: InboxHandOffModel.live(item, model: .shared))
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
@@ -22,18 +32,22 @@ struct InboxActionBar: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
             InboxLineSection(tree: line)
+            if handOff != nil, !item.isAssistantRow { // the row already is the assistant's own chat
+                action(InboxHandOffModel.mainTitle, symbol: Theme.Icon.handToAI, prominent: true, perform: handToMain)
+                    .disabled(toMain.queued != nil || toMain.sending)
+                    .accessibilityIdentifier("inbox-hand-to-main")
+            }
             HStack(spacing: Theme.Space.s) {
-                // A connector's thread that cannot be answered (a CI run) has only Hand to AI.
-                // Nor has a mail while the hub's mail module is off: its reply could not go out (#15995).
+                // A mail has no draft while the hub's mail module is off: its reply could not go out (#15995).
                 if !MailModule.access.offersReply(to: item) {
                     EmptyView()
-                } else if item.connector.map({ $0.canReply == true }) ?? true {
-                    action(item.agentDraft == nil ? String(localized: "AI Draft Reply") : String(localized: "View Draft"), symbol: Theme.Icon.draftReply, prominent: true, perform: draft)
+                } else if item.offersDraft || item.offersOwnReply || InboxStore.shared.unsentReplies[item.key] != nil {
+                    action(item.draftTitle ?? String(localized: "AI Draft Reply"), symbol: Theme.Icon.draftReply, prominent: false, perform: draft)
                 } else if let open = item.connector?.openURL, let url = Self.systemURL(open, draft: item.agentDraft) {
-                    // Answered in the source's own app (Reply in Messages: Messages with the number, and the AI twin's draft;
+                    // Answered in the source's own app (Reply in Messages: Messages with the number, and a draft left on it;
                     // Reply in Telegram: the conversation in Telegram; else Open).
                     let sms = url.scheme == "sms"
-                    action(Self.openTitle(item, sms: sms), symbol: sms ? Theme.Icon.messagesApp : Theme.Icon.openExternal, prominent: true) {
+                    action(Self.openTitle(item, sms: sms), symbol: sms ? Theme.Icon.messagesApp : Theme.Icon.openExternal, prominent: false) {
                         openURL(url)
                     }
                 }
@@ -47,6 +61,39 @@ struct InboxActionBar: View {
         .background(.bar)
         .overlay(alignment: .bottom) { Divider() }
         .inboxLine(item, tree: $line)
+    }
+
+    /// Hands the item to the main chat, whatever Hand to AI was last sent to, behind the app's toast with Undo and View.
+    private func handToMain() {
+        toMain.queue(ask: InboxAsk.handle.ask, preset: .handle) { showOutcome() }
+        Haptics.tap()
+        let main = String(localized: "Main Chat")
+        model.toast = Toast(String(localized: "Handing to \(main)…"), style: .info,
+                            action: Toast.Action(title: String(localized: "View [Inbox Hand-Off]")) {
+                                Task { if await toMain.sendQueued() { openMain() } else { showOutcome() } }
+                            },
+                            secondary: Toast.Action(title: String(localized: "Undo")) { toMain.undo() },
+                            duration: InboxHandOffModel.undoWindow)
+    }
+
+    private func showOutcome() {
+        let main = String(localized: "Main Chat")
+        if toMain.sent != nil {
+            Haptics.success()
+            model.toast = Toast(String(localized: "Handed to \(main)"), style: .success,
+                                action: Toast.Action(title: String(localized: "View [Inbox Hand-Off]")) { openMain() })
+        } else if let error = toMain.error {
+            model.toast = Toast(error, style: .error, action: Toast.Action(title: String(localized: "Retry")) {
+                Task {
+                    _ = await toMain.send(ask: InboxAsk.handle.ask, preset: .handle)
+                    showOutcome()
+                }
+            })
+        }
+    }
+
+    private func openMain() {
+        InboxHandOffBar.open(sent: toMain.sent, item: item, model: model, push: pushChat, fallback: toMain.open)
     }
 
     /// What the button that opens the item's `open_url` says: where the user answers it, else just Open.
@@ -84,6 +131,15 @@ struct InboxActionBar: View {
 
 // MARK: - AI Draft Reply
 
+extension InboxItem {
+    /// What the draft sheet's button says: the draft that is there, or a reply to write by hand; nil where an older hub
+    /// drafts one.
+    var draftTitle: String? {
+        if agentDraft != nil { return String(localized: "View Draft") }
+        return offersOwnReply ? String(localized: "Reply") : nil
+    }
+}
+
 /// The drafted reply, editable; Rewrite asks again with an instruction; Send replies in the Feishu chat or by mail and
 /// files the item as done.
 struct InboxDraftSheet: View {
@@ -102,7 +158,7 @@ struct InboxDraftSheet: View {
     @State private var loading = false
     @State private var error: String?
     @FocusState private var editing: Bool
-    /// The AI twin's proposed status moves the user keeps (all of them to start with).
+    /// The draft's proposed status moves the user keeps (all of them to start with).
     @State private var kept: Set<InboxItem.DocChange>?
     @State private var senderState = OutboundSenderSelectionState()
     private var reply: ReplyDraftText { .of(draft: item.agentDraft, edited: text, earlier: drafts) }
@@ -156,7 +212,8 @@ struct InboxDraftSheet: View {
                         .background(Color.secondary.opacity(0.12), in: .rect(cornerRadius: Theme.Radius.card))
                         .onSubmit { Task { await load() } }
                     Button { Task { await load() } } label: {
-                        Label("Rewrite", systemImage: Theme.Icon.retry).labelStyle(.titleAndIcon).lineLimit(1)
+                        Label(text.isEmpty && !loading ? String(localized: "Draft Reply") : String(localized: "Rewrite"), systemImage: Theme.Icon.retry)
+                            .labelStyle(.titleAndIcon).lineLimit(1)
                     }
                     .buttonStyle(.bordered)
                     .disabled(loading)
@@ -181,13 +238,13 @@ struct InboxDraftSheet: View {
             }
             .task {
                 guard text.isEmpty else { return }
-                if let u = InboxStore.shared.unsentReplies[item.key] { (text, drafts) = u } else if let d = item.agentDraft { (text, drafts) = (d, [d]) } else { await load() }
+                if let u = InboxStore.shared.unsentReplies[item.key] { (text, drafts) = u } else if let d = item.agentDraft { (text, drafts) = (d, [d]) } else if item.offersDraft { await load() }
             }
         }
         .presentationDetents([.medium, .large])
     }
 
-    /// What the AI twin found, and a way into its conversation.
+    /// What the retired AI twin found, and a way into its conversation.
     private func agentNote(_ a: InboxItem.Agent) -> some View {
         VStack(alignment: .leading, spacing: Theme.Space.sm) {
             if let note = a.note, !note.isEmpty {
@@ -226,7 +283,7 @@ struct InboxDraftSheet: View {
 
     private var keptChanges: [InboxItem.DocChange] { proposed.filter { (kept ?? Set(proposed)).contains($0) } }
 
-    /// The status moves the AI twin proposes, each one a toggle; the kept ones are made when the reply is sent.
+    /// The status moves its draft proposes, each one a toggle; the kept ones are made when the reply is sent.
     private var changesList: some View {
         VStack(alignment: .leading, spacing: Theme.Space.sm) {
             Text("Also apply when sending").font(Theme.Font.labelStrong).foregroundStyle(.secondary)

@@ -16,10 +16,13 @@ import (
 // The stops of an item's Agents that the inbox_agent_stopped_test.go cases leave out: a linked session the node no
 // longer knows, a link that fell off the kept chain, one stop under several triggers at once, and the detail's shape.
 
-// oppStoppedHub is one open item whose processing conversation s1 started the Agent s-sub on box, the Agent settled.
+// oppStoppedHub is one open item from before the AI twin was retired: its conversation s1 has the Agent s-sub on box, settled.
 func oppStoppedHub(t *testing.T) (*inboxHub, *InboxItem) {
 	t.Helper()
 	h, _, it := handledHub(t)
+	h.Service.inbox.mu.Lock()
+	it.Agent.MachineID, it.Agent.SessionID = "server", "s1" // a row from before: the owner's confirmation started the Agent from s1
+	h.Service.inbox.mu.Unlock()
 	h.Service.inbox.handing.Lock()
 	t.Cleanup(h.Service.inbox.handing.Unlock)
 	h.Service.inboxAgentStarted(context.Background(), "s1", "box", "s-sub", "check the example")
@@ -39,51 +42,7 @@ func oppStops(it *InboxItem) []InboxChainEntry {
 	return out
 }
 
-// A node that answers without the linked session knows the Agent is gone: it stopped, whatever took it away (the user
-// deleted it, the node restarted, a runtime dropped the record). The item must not wait on it forever — before the
-// Agent stops were recorded, the sweep failed it after four timeouts.
-func TestOppInboxAgentStopWhenTheNodeNoLongerListsTheSession(t *testing.T) {
-	h, it := oppStoppedHub(t)
-	started := time.Now().Add(-5 * time.Hour)
-	h.Service.inbox.mu.Lock()
-	it.Agent.StartedAt = &started
-	h.Service.inbox.mu.Unlock()
-	h.f.setSessions("box") // the machine answers, without s-sub
-	h.Service.sweepInboxAgents(context.Background(), InboxAgentConfig{Enabled: true}, time.Now())
-	h.Service.inbox.mu.Lock()
-	state, agent := it.Handling.State, it.Agent.State
-	stops := len(oppStops(it))
-	h.Service.inbox.mu.Unlock()
-	if state == HandlingAgent && agent != AgentFailed && stops == 0 {
-		t.Fatalf("the item waits on a session the node no longer has: handling %q, agent %q, chain %+v", state, agent, it.Chain)
-	}
-}
-
-// The chain keeps 50 entries: on a long matter the agent entry can fall off before the Agent stops. Nothing links the
-// session any more, so no stop can be recorded; the item must still not sit in Agent forever (the sweep failed it
-// after four timeouts before).
-func TestOppInboxAgentStopWhenTheLinkFellOffTheChain(t *testing.T) {
-	h, it := oppStoppedHub(t)
-	started := time.Now().Add(-5 * time.Hour)
-	h.Service.inbox.mu.Lock()
-	it.Agent.StartedAt = &started
-	for range chainMax + 5 {
-		h.Service.inbox.chainAdd(it, InboxChainEntry{Kind: ChainReceived, Count: 1, Text: "more"})
-	}
-	h.Service.inbox.mu.Unlock()
-	if inboxLatestAgentLink(it) != nil {
-		t.Fatalf("the agent link is still on the chain: %+v", it.Chain[len(it.Chain)-3:])
-	}
-	h.Service.sweepInboxAgents(context.Background(), InboxAgentConfig{Enabled: true}, time.Now())
-	h.Service.inbox.mu.Lock()
-	state, agent := it.Handling.State, it.Agent.State
-	h.Service.inbox.mu.Unlock()
-	if state == HandlingAgent && agent != AgentFailed {
-		t.Fatalf("an item whose link fell off the chain waits forever: handling %q, agent %q", state, agent)
-	}
-}
-
-// The turn's end and the sweep can judge the same stop at once: one entry, one wake.
+// One stop judged several times at once is one entry.
 func TestOppInboxAgentStopIsRecordedOnceUnderConcurrentTriggers(t *testing.T) {
 	h, it := oppStoppedHub(t)
 	var wg sync.WaitGroup
@@ -169,7 +128,6 @@ func TestOppInboxAgentStopWaitsForAnAgentAwaitingTheUser(t *testing.T) {
 func TestOppInboxAgentStopMarkerEvictedByTheChainCapDoesNotRepeat(t *testing.T) {
 	h, it := oppStoppedHub(t)
 	h.Service.inboxAgentTurnSettled(context.Background(), "box", "s-sub")
-	toldConv(t, h, "Agent 停了") // the first stop's own wake, before what this test counts
 	h.Service.inbox.mu.Lock()
 	first := len(oppStops(it))
 	for range chainMax {
@@ -183,22 +141,6 @@ func TestOppInboxAgentStopMarkerEvictedByTheChainCapDoesNotRepeat(t *testing.T) 
 	h.Service.inboxAgentTurnSettled(context.Background(), "box", "s-sub")
 	if got := len(h.f.sentToAgents()); got != before {
 		t.Fatalf("a stop whose chain entries were evicted woke the conversation again: %d sends → %d", before, got)
-	}
-}
-
-// The sweep calls the same recording path on every pass, without waiting for any timeout: an Agent parked on a
-// permission or plan prompt (herdr's blocked, needs_you) has not stopped, and must neither be reported as stopped nor
-// woken while the user has not answered it.
-func TestOppInboxAgentSweepLeavesAnAgentAwaitingTheUserAlone(t *testing.T) {
-	h, it := oppStoppedHub(t)
-	h.f.setSessions("box", proto.Session{MachineID: "box", SessionID: "s-sub", Status: proto.StatusBlocked, State: proto.StateNeedsYou,
-		PendingInteractions: 1, LastText: "May I run the deployment?", UpdatedAt: time.Now().UTC()})
-	h.Service.sweepInboxAgents(context.Background(), InboxAgentConfig{Enabled: true}, time.Now())
-	h.Service.inbox.mu.Lock()
-	state, stops := it.Handling.State, len(oppStops(it))
-	h.Service.inbox.mu.Unlock()
-	if stops != 0 || state != HandlingAgent {
-		t.Fatalf("the sweep took a parked Agent for a stopped one: handling %q, stops %d, chain %+v", state, stops, it.Chain)
 	}
 }
 

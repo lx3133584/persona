@@ -377,8 +377,12 @@ func TestPhase2RefusedFilingReleasesItsClosurePG(t *testing.T) {
 	}
 	through := make(chan struct{})
 	go func() {
-		b.lockAfterClosure(it)
+		b.mu.Lock()
+		decided := b.closing.Decision(it)
 		b.mu.Unlock()
+		if decided != nil {
+			<-decided
+		}
 		close(through)
 	}()
 	st.set(nil, false)

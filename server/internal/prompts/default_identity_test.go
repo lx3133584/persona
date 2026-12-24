@@ -35,7 +35,6 @@ func TestDefaultIdentityPromptsUnchanged(t *testing.T) {
 		{"assistant/outbound_tone_adapt", RenderAssistantOutboundToneAdapt},
 		{"bot/message", RenderBotMessage},
 		{"channel/message", RenderChannelMessage},
-		{"inbox/agent", RenderInboxAgent},
 		{"inbox/draft", RenderInboxDraft},
 		{"meeting/answer", RenderMeetingAnswer},
 		{"meeting/room_claude", RenderMeetingRoomClaudeMD},
@@ -83,8 +82,6 @@ func TestDefaultIdentityPromptsUnchanged(t *testing.T) {
 var identityAdded = []string{
 	"Assistant", "ToneCard", "OwnerToneCard", "AssistantContext.Language",
 	"AssistantClaudeMD.SOTAToolSurface", "AssistantClaudeMD.WriteBoundary",
-	"InboxAgent.RichContext",
-	"InboxAgent.ResponseTier", "InboxAgent.ReusedFromChat", "InboxAgent.PreviousTitle", "InboxAgent.RecentChatMatters",
 	"VoiceInstructions.Avatar", "VoiceInstructions.OutboundCall",
 	// The direct prompt profile renders its own templates (assistant_direct_test.go); off, these render as before.
 	"AssistantClaudeMD.Direct", "AssistantContext.Direct",

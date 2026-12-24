@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
+	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/inboxsend"
@@ -63,10 +63,6 @@ func (s *Service) triageInbox(ctx context.Context) {
 			continue
 		}
 		if it.open() && it.TriagedAt != it.Last && it.Context != "" {
-			if it.handlesNewMessages() { // its processing conversation decides (inbox_handle.go)
-				it.TriagedAt, it.RuleOf, it.GroupSummaryPending = it.Last, "", false
-				continue
-			}
 			if it.RuleOf == it.Last { // provisional rule tier: retried below, a few at a time
 				if b.retryRuled(it) {
 					ruled = append(ruled, it)
@@ -75,7 +71,7 @@ func (s *Service) triageInbox(ctx context.Context) {
 			}
 			q := b.policyOf(it) // a policy of the owner's has the last word: the model sorts a tier it would change, and at once Needs you
 			p := tierPolicy(it, q)
-			move := triagepace.NewMove(it.Kind, it.Preview, it.Context, it.Last, it.TriagedAt).Lark(it.Lark).MailDirect(it.Mail != nil && it.Mail.Direct).Graded(it.Tier, rules || strings.TrimSpace(it.Rules) != "" || p != nil && p.Tier != it.Tier || policyTwinOf(it, q) == TwinFirst).Policy(p != nil && p.Tier == TierAction)
+			move := triagepace.NewMove(it.Kind, it.Preview, it.Context, it.Last, it.TriagedAt).Lark(it.Lark).MailDirect(it.Mail != nil && it.Mail.Direct).Graded(it.Tier, rules || strings.TrimSpace(it.Rules) != "" || p != nil && p.Tier != it.Tier).Policy(p != nil && p.Tier == TierAction)
 			if step := b.pace.Triage(it.ID, move.Rule(b.ruleTier(it), it.Connector != nil && it.Connector.RuleTier == "").Pending(it.RuleOf != ""), owner, cooldown, now); step.Keeps() {
 				w := beginWrite(it) // a group's FYI or noise: the grade stands by rule, saved as a sort is, with no model
 				it.TriagedAt, it.RuleOf = it.Last, ""
@@ -149,9 +145,8 @@ func WaitInbox(s *Service) {
 }
 
 // triage asks the model about an item in the list whose content changed; when the model fails the item gets its
-// fallback tier (and no summary). When its connection is held the item stays untriaged. An item without a fallback
-// (a connector's thing its rules leave to the model) keeps what it shows until a pass gets an answer. It returns the
-// change, settled (inbox_rollback.go); nil when the item was left as it was.
+// fallback tier (and no summary), never noise (unsortedTier). When its connection is held the item stays untriaged. It
+// returns the change, settled (inbox_rollback.go); nil when the item was left as it was.
 func (s *Service) triage(ctx context.Context, it *InboxItem, onlyLast ...string) *inboxWrite {
 	last, v := s.askTriage(ctx, it, 90*time.Second, onlyLast...)
 	if ctx.Err() != nil || v.state == triageExcluded || (len(onlyLast) > 0 && last != onlyLast[0]) {
@@ -161,7 +156,7 @@ func (s *Service) triage(ctx context.Context, it *InboxItem, onlyLast ...string)
 	b := &s.inbox
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if it.Last != last || it.handlesNewMessages() || (it.externallyRouted() && !it.nonSilentLayer1Routed()) { // the item moved on while the model answered
+	if it.Last != last || (it.externallyRouted() && !it.nonSilentLayer1Routed()) { // the item moved on while the model answered
 		return nil
 	}
 	ruled := it.RuleOf == last
@@ -183,19 +178,21 @@ func (s *Service) triage(ctx context.Context, it *InboxItem, onlyLast ...string)
 	w := beginWrite(it)
 	settled := func() *inboxWrite { b.settle(w); return w }
 	fallback := b.ruleTier(it)
+	moved := it.TriagedAt != last && it.movedSinceWait()
 	switch {
 	case v.state == triagePaused:
 		// The model's connection is held (quota used up, busy): not triaged, so a pass after it is back asks again.
 		// Meanwhile an untriaged item sits in its rule tier rather than in "Needs you".
-		if it.Tier == "" && fallback != "" {
-			it.Tier, it.Reason, it.TriageRev, it.ResponseTier = fallback, b.byRules(), inboxTriageRev, ""
+		if it.Tier == "" {
+			it.Tier, it.Reason, it.TriageRev = unsortedTier(fallback), b.byRules(), sortedRev(false, fallback)
 			b.applyPolicyTier(it)
 			return settled()
 		}
 		return nil
 	case v.state == "":
-		w.paced = b.pace.Sort(it.ID, v.seen) // once saved: the cooldown counts from then, and what the model was shown is seen
-		if !keepsWords(it) && (it.TitleBy != TitleByAssistant || it.TriagedAt != last) {
+		w.paced = b.pace.Sort(it.ID, v.seen)                         // once saved: the cooldown counts from then, and what the model was shown is seen
+		keep := v.tier == TierNoise && it.Tier != "" && it.handled() // chatter does not put away an item being handled
+		if !keep && !keepsWords(it) && (it.TitleBy != TitleByAssistant || it.TriagedAt != last) {
 			it.Summary = v.summary
 		}
 		if ruled && it.GroupSummaryPending { // the append already applied the rule floor and user policy
@@ -203,24 +200,32 @@ func (s *Service) triage(ctx context.Context, it *InboxItem, onlyLast ...string)
 			it.RuleOf, it.GroupSummaryPending = "", false
 			return settled()
 		}
-		it.Tier, it.Reason = v.tier, v.reason
-		it.Urgent = v.urgent && v.tier == TierAction
-		it.ResponseTier = inboxautoagent.ResolveTriageResponseTier(it.Tier, string(v.responseTier), it.Title, it.Summary, it.Preview, it.Context, it.Doc != nil, it.Mail != nil, it.Moment != nil)
+		if !keep {
+			it.Tier, it.Reason = v.tier, v.reason
+			it.Urgent = v.urgent && v.tier == TierAction
+		}
+		if it.TriagedAt != last { // a new message: one only sorted again under newer criteria stays where the owner has it
+			it.routeTo(v.direction)
+		}
 		if it.Group != nil { // an event sorted again: its tier is the model's now, not its connector's rule
 			it.TriagedBy = "model"
 		}
-	case fallback == "" || it.TriagedAt == last:
-		// No fallback, or sorted before (retriageStale): what it shows stays.
+	case it.TriagedAt == last: // sorted before (retriageStale): what it shows stays
 		return nil
 	default:
 		if v.err != nil {
 			s.logf("inbox: triage %s: %v", it.ID, v.err)
 		}
-		it.Tier, it.Reason, it.ResponseTier = fallback, b.byRules(), ""
+		if it.Tier == "" || !it.waiting() { // one that waits for the other side goes on as it is until somebody can say
+			it.Tier, it.Reason = unsortedTier(cmp.Or(fallback, it.Tier)), b.byRules()
+		}
 	}
 	b.applyPolicyTier(it) // the user's policy has the last word on the tier (inbox_policies.go)
 	b.liftMerged(it)      // a merged row stays at its rows' highest tier (inbox_merge.go, #7230)
-	it.TriageRev, it.RuleOf, it.GroupSummaryPending = inboxTriageRev, "", false
+	if moved && b.asksOwner(it, v.tier) {
+		b.endWait(it, time.Now())
+	}
+	it.TriageRev, it.RuleOf, it.GroupSummaryPending = sortedRev(v.state == "", fallback), "", false
 	if v.state == triageFailed || v.state == triageTimeout {
 		// The model was asked and did not answer: the rule tier stands in until it does (retryRuled). Not "no model"
 		// (nothing to wait for), and not a held connection (handled above). The rule-tiered items are not asked again
@@ -238,10 +243,11 @@ func (s *Service) triage(ctx context.Context, it *InboxItem, onlyLast ...string)
 	return settled()
 }
 
-// retryRuled allows retries of a provisional rule decision until processing or a follow-up owns that activity. Under b.mu.
+// retryRuled allows retries of a provisional rule decision until a follow-up owns that activity: one set after it came,
+// not one it came in under, which goes on until somebody can say. Under b.mu.
 func (b *inboxBook) retryRuled(it *InboxItem) bool {
-	return it.open() && it.RuleOf == it.Last && it.TriagedAt != it.Last && it.Context != "" && !it.handlesNewMessages() &&
-		it.Follow == nil && (it.Agent == nil || it.Agent.SessionID == "" || it.Agent.Of != it.Last)
+	return it.open() && it.RuleOf == it.Last && it.TriagedAt != it.Last && it.Context != "" &&
+		(it.Follow == nil || it.waiting() && it.movedSinceWait()) && (it.Agent == nil || it.Agent.SessionID == "" || it.Agent.Of != it.Last)
 }
 
 // retriageStale: an open "Needs you" item whose tier was given under older criteria (inboxTriageRev), not yet sorted
@@ -256,7 +262,7 @@ func (b *inboxBook) retriageStale(it *InboxItem, asked bool) bool {
 		!asked && b.retriaged[it.ID], it.Connector != nil, it.Group != nil, p != nil && p.Tier != "")
 }
 
-// Why the model gave no tier (a triage verdict's state, GET /api/v1/inbox triage.state), the most telling first.
+// Why the model gave no tier (a triage verdict's state).
 const (
 	triageUnconfigured = inboxcontext.TriageUnconfigured // the model's outcomes are TriageOutcome's (one definition)
 	triagePaused       = inboxcontext.TriagePaused
@@ -266,15 +272,13 @@ const (
 	triageExcluded     = "excluded" // not asked: the source-privacy boundary leaves the item for the owner
 )
 
-var triageStates = []string{triageUnconfigured, triagePaused, triageFailed, triageTimeout, triageBehind}
-
 // triageVerdict is the model's answer about one item, or (state) why there is none.
 type triageVerdict struct {
 	tier, summary, reason string
-	responseTier          assistantwire.InboxResponseTier
-	urgent                bool   // someone waits, a deadline is near (action only)
-	state                 string // "" when answered
-	asked                 bool   // the model was called; seen is what it was shown of the item (askTriage)
+	urgent                bool                           // someone waits, a deadline is near (action only)
+	direction             assistantwire.ExternalTargetID // the live direction it goes to; "" the Inbox (inbox_router.go)
+	state                 string                         // "" when answered
+	asked                 bool                           // the model was called; seen is what it was shown of the item (askTriage)
 	seen                  triagepace.Seen
 	why                   string // the state for people: "model out of quota"
 	err                   error
@@ -317,26 +321,51 @@ func (s *Service) triageModelIn(ctx context.Context, input, rules string, timeou
 	}
 	extContext, _ := s.inboxExtensionContext(ctx)
 	extContext = append(extContext, s.inboxMemoryContext(ctx, input)...) // memory_extension_source.go
+	directions := s.inboxDirections(ctx)
 	system := prompts.RenderInboxTriage(prompts.InboxTriage{Owner: hello.Owner, Rules: rules, Language: answerLanguage(hello.Locale),
-		Context: extContext})
-	var out struct {
-		Tier         string `json:"tier"`
-		ResponseTier string `json:"response_tier"`
-		Summary      string `json:"summary"`
-		Reason       string `json:"reason"`
-		Urgent       bool   `json:"urgent"`
-	}
+		Context: extContext, Directions: directions})
+	var out triageAnswer
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	err := s.inboxModelJSON(cctx, assistantwire.PurposeInboxTriageItem, system, input, 0, &out)
 	slow := errors.Is(cctx.Err(), context.DeadlineExceeded) && ctx.Err() == nil
 	cancel()
+	if err == nil {
+		err = out.read(len(directions) > 0)
+	}
+	if err != nil {
+		out = triageAnswer{} // what was read of a reply that does not hold decides nothing: the item stays in the Inbox
+	}
 	paused, quota := modelPaused(err)
 	v.state, v.why, v.tier, v.summary, v.reason, v.urgent = inboxcontext.TriageOutcome(s.lang(ctx), paused, quota, modelUnconfigured(err), slow, out.Tier, out.Summary, out.Reason, out.Urgent, func(s string, n int) string { return clip(oneLine(s), n) })
-	if v.tier == TierAction {
-		v.responseTier = inboxautoagent.NormalizeResponseTier(out.ResponseTier)
+	if v.state == "" {
+		v.direction, v.tier = pickDirection(directions, out.Direction, v.tier)
 	}
 	v.err, v.asked = err, true
 	return v
+}
+
+// triageAnswer is the sorting model's reply. It folds a message or sends it to a direction, so only the model's exact
+// word counts (ai.StrictObject); every other purpose reads its model's reply leniently, as before.
+type triageAnswer struct {
+	Tier      string `json:"tier"`
+	Direction string `json:"direction_id"`
+	Summary   string `json:"summary"`
+	Reason    string `json:"reason"`
+	Urgent    bool   `json:"urgent"`
+	reply     string
+}
+
+func (a *triageAnswer) ObserveReply(text string) { a.reply = text }
+
+// read takes the answer from the whole reply. routed: the model was shown directions, and must have said which or none.
+func (a *triageAnswer) read(routed bool) error {
+	required := []string{"tier", "summary", "reason"}
+	if routed {
+		required = append(required, "direction_id")
+	}
+	reply := a.reply
+	*a = triageAnswer{}
+	return ai.StrictObject(reply, a, required...)
 }
 
 // ruleTier is the fallback tier, without a model: people talking to me need me, groups are FYI, bots and lists are
@@ -780,7 +809,6 @@ func (s *Service) finishOnDemandDraft(ctx context.Context, id, text string, auth
 		it.Agent = &InboxAgent{State: AgentSkipped}
 	}
 	it.SuggestSeq, it.Suggestion = g.Version, g
-	it.Agent.Wake, it.Agent.Back = false, ""
 	b.setHandling(it, HandlingDone, "", now)
 	var link *InboxChainLink
 	if it.Agent.MachineID != "" || it.Agent.SessionID != "" {
@@ -1359,10 +1387,6 @@ func (s *Service) replyInboxDoFull(ctx context.Context, id, text, clientID strin
 		settleInboxSpawnedTodos(ctx, s, id, inboxcontext.TriggerReplied)
 		return out, nil
 	}
-	var loc *time.Location
-	if followDirect {
-		loc = s.location(ctx)
-	}
 	b.mu.Lock()
 	// The reply answers what the item held when it was sent. A move that came in meanwhile (collection runs while the
 	// reply is out) is not answered: the item stays open with it, so it is not filed unseen (#1828). An item filed
@@ -1373,33 +1397,21 @@ func (s *Service) replyInboxDoFull(ctx context.Context, id, text, clientID strin
 	if followDirect && !fromCard && file {
 		resetInboxFollowChecks(it)
 	}
-	wait := followDirect && !fromCard && file && !kept && it.open() && it.Agent != nil && it.Agent.SessionID != ""
-	kept = kept || wait
 	once.SetKeptOpen(kept)
 	if c.Mail != nil {
 		once.SetClientID(text)
 	}
 	b.noteSent(it, now)
-	tell := false
-	if wait {
-		it.Suggestion = nil // the user's own reply supersedes a suggestion still waiting for confirmation
-		it.Agent.SentOf = c.Last
-		b.waitForOtherSide(it, defaultInboxFollow(now), ViaUser, now, loc, true)
-		b.tell(it, inboxNote{Name: prompts.NoteSent, Text: text}, false, now)
-		tell = true
-	} else if !kept {
+	if !kept {
 		it.done(now, "replied")
-		tell = b.closeHandling(it, "replied", now) // its conversation stops
+		b.closeHandling(it, now)
 	}
 	out := it.listed()
 	b.mu.Unlock()
-	if !kept || wait {
+	if !kept {
 		s.saveReplied(ctx, it, once)
 	} else if !file {
 		s.saveInbox(ctx, []*InboxItem{it})
-	}
-	if tell {
-		s.tellSoon(ctx, it)
 	}
 	// The item's cards in the assistant's conversations show it sent, wherever it was sent from.
 	draftsOf(s).MarkSent(ctx, id, now, text, true)

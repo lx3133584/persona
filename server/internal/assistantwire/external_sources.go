@@ -371,8 +371,18 @@ type ExternalInboxEvent struct {
 	Signal            ExternalInboxSignal `json:"signal,omitempty"`
 	EntityState       ExternalEntityState `json:"entity_state,omitempty"`
 	ManualTask        TaskID              `json:"manual_task,omitempty"`
-	WatchOnly         bool                `json:"watch_only,omitempty"`
-	SharedCursor      bool                `json:"shared_cursor,omitempty"`
+	// RoutedDirection is the direction the Inbox triage model gave the message to, when no owner's rule matched it. The
+	// delivery takes the same path as an owner's silent hard rule.
+	RoutedDirection ExternalTargetID `json:"routed_direction,omitempty"`
+	// OwnerTook are the owner's hand-offs that have the message of a routed event, by id (externalsourcestore,
+	// inbox_holder.go): its direction has it no more, also when it was told.
+	OwnerTook map[string]InboxOwnerTake `json:"owner_took,omitempty"`
+	// RoutedLeftAt is when a routed event went on the wire to its direction, which may have it since. Zero: it does not.
+	RoutedLeftAt time.Time `json:"routed_left_at,omitzero"`
+	// RoutedWaitsAt is when it first went into a queue of its direction's, which shows it as waiting from then on.
+	RoutedWaitsAt time.Time `json:"routed_waits_at,omitzero"`
+	WatchOnly     bool      `json:"watch_only,omitempty"`
+	SharedCursor  bool      `json:"shared_cursor,omitempty"`
 	// UnattributedMetadata marks events composed from a Meta-less multi-event batch whose
 	// batch-level sender and mention flags cannot be attributed to this split event alone.
 	// Layer-1 hard-rule pre-filters requiring sender or mention facts fail closed on such events.
@@ -399,6 +409,52 @@ type ExternalInboxEvent struct {
 type ExternalInboxTarget struct {
 	ID   ExternalTargetID   `json:"id"`
 	Kind ExternalTargetKind `json:"kind"`
+}
+
+// InboxOwnerTake is one hand-off of the owner's that has the message an Inbox item holds.
+type InboxOwnerTake struct {
+	// As is the id its text is sent under: its own, or that of the tap on the same button before it (SameTap), so that a
+	// second tap, there or on another device, sends nothing twice.
+	As   string `json:"as,omitempty"`
+	Main bool   `json:"main,omitempty"` // to the main conversation
+	// Preset is the button it is, when that sends once for a message: "handle", Hand to Main Chat.
+	Preset InboxHandoffPresetID `json:"preset,omitempty"`
+	// To is the conversation, on Machine once it is known to have arrived there; "" when it was yet to be started.
+	Machine string    `json:"machine,omitempty"`
+	To      string    `json:"to,omitempty"`
+	At      time.Time `json:"at"`
+	LeftAt  time.Time `json:"left_at,omitzero"`  // its text went on the wire; zero: certainly nothing arrived, unless Sent
+	Sent    bool      `json:"sent,omitempty"`    // it arrived, or may have, or is in the queue of turns: the message is the owner's for good
+	Arrived bool      `json:"arrived,omitempty"` // it did, or the tap before it did
+}
+
+// SameTap: later is the button that t is, and goes to the same conversation. One that t was the first message of does.
+func (t InboxOwnerTake) SameTap(later InboxOwnerTake) bool {
+	return later.Preset != "" && t.Preset == later.Preset && (t.To == "" || t.To == later.To)
+}
+
+// Among is what t, the hand-off op, takes among the ones that have the message already: what op had, when it asks again,
+// else the id of the same tap before it, and in both cases the conversation when such a tap has arrived.
+func (t InboxOwnerTake) Among(op string, took map[string]InboxOwnerTake) InboxOwnerTake {
+	had, again := took[op]
+	if again {
+		t = had
+	}
+	if t.As == "" {
+		t.As = op
+	}
+	for other, before := range took {
+		if t.Arrived || other == op || !before.SameTap(t) {
+			continue
+		}
+		if !again {
+			t.As = before.As // the earlier ones share theirs
+		}
+		if before.Arrived {
+			t.Machine, t.To, t.Sent, t.Arrived = before.Machine, before.To, true, true
+		}
+	}
+	return t
 }
 
 // ExternalInboxDelivery pins a routing decision and, once resolved, its recipient.

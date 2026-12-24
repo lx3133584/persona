@@ -21,17 +21,12 @@
   "mute_tag_repo": "仓库",
   "mute_tag_chat": "会话",
   "mute_tag_sender": "发件人",
+  "policy_no_effect": "已不起作用：AI 分身已停用",
   "policy_repo": "为此仓库设置规则…",
   "policy_chat": "为此会话设置规则…",
   "policy_sender": "为此发件人设置规则…",
   "policy_tier_none": "交由自动分拣",
   "policy_tier_action": "始终需要你",
   "policy_tier_fyi": "知悉",
-  "policy_tier_noise": "收起",
-  "policy_twin_none": "按默认设置",
-  "policy_twin_first": "分身优先",
-  "policy_twin_never": "不交由分身",
-  "policy_auto_agent_none": "跟随全局",
-  "policy_auto_agent_auto": "始终自动启动",
-  "policy_auto_agent_manual": "仅出提案"
+  "policy_tier_noise": "收起"
 }

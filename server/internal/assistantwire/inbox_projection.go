@@ -161,43 +161,6 @@ type InboxLinkedTask struct {
 	StatusLine      string             `json:"status_line,omitempty"`
 }
 
-// TwinTaskLinkAction is a link-governance verb submitted by the Inbox AI twin via inbox_suggest.
-type TwinTaskLinkAction string
-
-const (
-	TwinTaskLinkConfirm TwinTaskLinkAction = "confirm"
-	TwinTaskLinkReject  TwinTaskLinkAction = "reject"
-	TwinTaskLinkRebind  TwinTaskLinkAction = "rebind"
-)
-
-// Valid reports whether a is a canonical TwinTaskLinkAction wire value.
-func (a TwinTaskLinkAction) Valid() bool {
-	switch a {
-	case TwinTaskLinkConfirm, TwinTaskLinkReject, TwinTaskLinkRebind:
-		return true
-	default:
-		return false
-	}
-}
-
-// TwinTaskLinkInput is the optional task_link governance command inside inbox_suggest.
-type TwinTaskLinkInput struct {
-	Action   TwinTaskLinkAction `json:"action"`
-	TaskID   TaskID             `json:"task_id,omitempty"`
-	ToTaskID TaskID             `json:"to_task_id,omitempty"`
-}
-
-// TwinTaskLinkResult reports the persisted confirmation and/or tombstone effect back to the AI twin.
-type TwinTaskLinkResult struct {
-	Action           TwinTaskLinkAction  `json:"action"`
-	InboxItemID      ExternalInboxItemID `json:"inbox_item_id"`
-	LinkID           TaskLinkID          `json:"link_id,omitempty"`
-	LinkState        TaskLinkState       `json:"link_state,omitempty"`
-	ConfirmedTaskID  TaskID              `json:"confirmed_task_id,omitempty"`
-	Tombstone        bool                `json:"tombstone,omitempty"`
-	TombstonedTaskID TaskID              `json:"tombstoned_task_id,omitempty"`
-}
-
 // InboxFollowTargetKind identifies what an InboxFollow wait subscribes to.
 // Empty values in historical persisted items normalize to FollowTargetCounterparty.
 type InboxFollowTargetKind string

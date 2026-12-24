@@ -44,17 +44,6 @@ func TestTaskLinkLifecycleEnumValidation(t *testing.T) {
 		}
 	}
 
-	for _, valid := range []TwinTaskLinkAction{TwinTaskLinkConfirm, TwinTaskLinkReject, TwinTaskLinkRebind} {
-		if !valid.Valid() {
-			t.Fatalf("TwinTaskLinkAction(%q).Valid() = false, want true", valid)
-		}
-	}
-	for _, invalid := range []TwinTaskLinkAction{"", "unlink", "delete", "CONFIRM"} {
-		if invalid.Valid() {
-			t.Fatalf("TwinTaskLinkAction(%q).Valid() = true, want false", invalid)
-		}
-	}
-
 	for _, valid := range []InboxFollowTargetKind{FollowTargetCounterparty, FollowTargetTask, FollowTargetExternalEntity} {
 		if !valid.Valid() {
 			t.Fatalf("InboxFollowTargetKind(%q).Valid() = false, want true", valid)

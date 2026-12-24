@@ -1,6 +1,6 @@
 import XCTest
 
-/// The inbox matter detail's three-step timeline and its no-suggestion instruction entries.
+/// The inbox matter detail's three-step timeline, and its main action: Hand to Main Chat.
 /// Run against scripts/mock/mock_hub.py with MOCK_INBOX_EVENTS=1 (PERSONA_MOCK_HUB).
 /// TEST_RUNNER_PERSONA_SHOTS=<dir> saves each screen (exposed to the runner as PERSONA_SHOTS).
 final class InboxDetailTimelineUITests: XCTestCase {
@@ -28,59 +28,30 @@ final class InboxDetailTimelineUITests: XCTestCase {
         shot(app, "timeline-expanded")
     }
 
-    @MainActor func testShortTimelineHasNothingToExpandAndOffersSaySomething() throws {
+    @MainActor func testShortTimelineHasNothingToExpandAndOffersTheMainChat() throws {
         let app = try open(item: "mail:a1:news:99")
         for id in ["c1", "c2"] {
             XCTAssertTrue(entry(app, id).waitForExistence(timeout: 15), "short timeline is missing \(id)")
         }
         XCTAssertFalse(app.buttons["inbox.chain.all"].exists, "two steps should all be shown without an expander")
-        let say = app.buttons["inbox.instruction.say"].firstMatch
-        XCTAssertTrue(say.waitForExistence(timeout: 10), "an open item without a suggestion has no Say something")
-        XCTAssertTrue(app.buttons["说一句"].firstMatch.exists, "Say something does not use the shared Chinese wording")
-        reveal(say, in: app)
-        say.tap()
-        shot(app, "say-something-open")
-        let input = app.descendants(matching: .any)["inbox.instruction.text"].firstMatch
-        XCTAssertTrue(input.waitForExistence(timeout: 3), "Say something did not open its input")
-        shot(app, "say-something")
+        assertOffersTheMainChat(app)
+        shot(app, "main-action")
     }
 
-    @MainActor func testFailedItemOffersTryAgainInsteadOfSaySomething() throws {
+    /// An item the retired AI twin failed on is handed to the main chat like any other: nothing asks the twin again.
+    @MainActor func testFailedItemOffersTheMainChatAndNoRetry() throws {
         let app = try open(item: "lark:oc_demo6:600")
-        let retry = app.buttons["inbox.instruction.retry"].firstMatch
-        XCTAssertTrue(retry.waitForExistence(timeout: 15), "a failed item has no Try again")
-        XCTAssertTrue(app.buttons["再试一次"].firstMatch.exists, "Try again does not use the shared Chinese wording")
-        XCTAssertFalse(app.buttons["inbox.instruction.say"].exists, "a failed item offers Say something instead of Try again")
-        reveal(retry, in: app)
-        shot(app, "try-again")
+        assertOffersTheMainChat(app)
+        shot(app, "main-action-failed")
     }
 
-    /// Try Again asks the item's manager to retry the handling (#19152, `POST /api/v1/inbox/{id}/retry`), as the web does:
-    /// one retry request, no "Please try again." instruction, and the item comes back handling, its chain saying so.
-    /// It changes the mock's failed item, so it runs last in the class (the names sort that way).
-    @MainActor func testTryAgainAsksTheHubToRetryTheHandling() throws {
-        let item = "lark:oc_demo6:600"
-        let app = try open(item: item)
-        let retry = app.buttons["inbox.instruction.retry"].firstMatch
-        XCTAssertTrue(retry.waitForExistence(timeout: 15), "a failed item has no Try again")
-        reveal(retry, in: app)
-        let before = try mock("/mock/inbox_retry", "requests").count
-        retry.tap()
-        XCTAssertTrue(retry.waitForNonExistence(timeout: 10), "Try again stayed: the item is not handling again:\n\(app.debugDescription)")
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "请 AI 分身再试一次")).firstMatch
-                        .waitForExistence(timeout: 5), "the chain does not say a retry was asked for")
-        shot(app, "try-again-retried")
-        let retries = try mock("/mock/inbox_retry", "requests").filter { $0["id"] as? String == item }
-        XCTAssertEqual(retries.count - before, 1, "not one retry request: \(retries)")
-        let instructed = try mock("/mock/sent", "sent").filter { $0["inbox"] as? String == item && $0["action"] as? String == "instruct" }
-        XCTAssertTrue(instructed.isEmpty, "Try again sent an instruction: \(instructed)")
-    }
-
-    /// A list the mock keeps (`/mock/inbox_retry`, `/mock/sent`).
-    private func mock(_ path: String, _ key: String) throws -> [[String: Any]] {
-        let hub = try XCTUnwrap(ProcessInfo.processInfo.environment["PERSONA_MOCK_HUB"])
-        let data = try Data(contentsOf: try XCTUnwrap(URL(string: hub + path)))
-        return (try JSONSerialization.jsonObject(with: data) as? [String: Any])?[key] as? [[String: Any]] ?? []
+    @MainActor private func assertOffersTheMainChat(_ app: XCUIApplication, file: StaticString = #filePath, line: UInt = #line) {
+        let main = app.buttons["inbox-hand-to-main"].firstMatch
+        XCTAssertTrue(main.waitForExistence(timeout: 15), "no Hand to Main Chat:\n\(app.debugDescription)", file: file, line: line)
+        XCTAssertEqual(main.label, "交给主对话", file: file, line: line)
+        for word in ["说一句", "再试一次"] {
+            XCTAssertFalse(app.buttons[word].exists, "\(word) is still offered", file: file, line: line)
+        }
     }
 
     @MainActor private func open(item: String) throws -> XCUIApplication {

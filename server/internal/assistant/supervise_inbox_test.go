@@ -175,9 +175,9 @@ func TestInboxSignalDroppedMeanwhile(t *testing.T) {
 	}
 }
 
-// End to end through the AI twin's pass: a new Needs you message, the judge links it to the supervised task, and the
-// task's supervisor hears of it; off, the same pass tells nobody.
-func TestInboxSignalFromTheTwinsPass(t *testing.T) {
+// End to end through the handling pass: a new Needs you message is linked to no task by itself and starts nothing; once
+// it belongs to the supervised task, the task's supervisor hears of it. Off, the same message tells nobody.
+func TestInboxSignalFromALinkedMessage(t *testing.T) {
 	for _, on := range []bool{false, true} {
 		t.Run(map[bool]string{false: "off", true: "on"}[on], func(t *testing.T) {
 			ctx := context.Background()
@@ -192,9 +192,7 @@ func TestInboxSignalFromTheTwinsPass(t *testing.T) {
 				turnInboxSignalsOn(t, s)
 			}
 			todo := supervisedTodo(t, s, "修登录崩溃")
-			h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
-			model, _ := captureModel(t, `{"task_id":"`+todo.ID+`","evidence":"修登录崩溃"}`)
-			in.setModel(model)
+			h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true }) // the retired twin's switch
 			it := actionItem("lark:f1:12", time.Now())
 			it.Source, it.Title, it.Sender, it.Preview = "lark", "客户端发版群", "陈晓", "登录那个崩溃今天能修好吗？"
 			h.Service.inbox.mu.Lock()
@@ -202,16 +200,16 @@ func TestInboxSignalFromTheTwinsPass(t *testing.T) {
 			h.Service.inbox.mu.Unlock()
 			h.Service.handPass(ctx)
 			h.Service.inbox.mu.Lock()
-			cleanSuggested := it.Agent != nil && it.Agent.TodoID == ""
+			agent := it.Agent
 			h.Service.inbox.mu.Unlock()
-			if !cleanSuggested {
-				t.Fatalf("suggested judge link polluted TodoID: %+v", it.Agent)
+			if agent != nil {
+				t.Fatalf("an unlinked message was given to a twin: %+v", agent)
 			}
 			if g, ok := pendingInbox(s, todo.ID); ok || len(f.notices()) != 0 {
-				t.Fatalf("suggested judge link woke supervisor: %+v %v", g.Inbox, f.notices())
+				t.Fatalf("an unlinked message woke the supervisor: %+v %v", g.Inbox, f.notices())
 			}
 			h.Service.inbox.mu.Lock()
-			it.Agent.TodoID = todo.ID
+			it.Agent = &InboxAgent{TodoID: todo.ID}
 			h.Service.inbox.mu.Unlock()
 			s.superviseInbox(ctx, []*InboxItem{it}, map[*InboxItem]bool{it: true})
 			if !on {

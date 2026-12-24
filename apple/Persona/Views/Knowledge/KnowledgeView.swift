@@ -940,7 +940,7 @@ struct KnowledgeDetailView: View {
                 } header: {
                     Text("Folder [Task Views 52daa7]")
                 } footer: {
-                    Text("Persona, the AI twin and the agents on your computers can all read this folder directly.")
+                    Text("Persona and the agents on your computers can all read this folder directly.")
                 }
             } else if let error {
                 Section { Label(error, systemImage: Theme.Icon.error).foregroundStyle(Theme.danger).font(Theme.Font.caption) }

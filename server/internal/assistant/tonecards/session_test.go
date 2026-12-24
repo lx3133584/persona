@@ -256,26 +256,26 @@ func TestSpokenNotesWhatThePromptCarries(t *testing.T) {
 		t.Fatalf("the push card was noted as the conversation's: %q %+v", block, pushOnly.Spoken("s1"))
 	}
 
-	// The AI twin writes with its first message's card until an override rides its slot, and with it again once the
-	// override is removed; a restart that forgot the note falls back to the first card the item keeps (SpokenOr).
+	// An Inbox conversation writes with its first message's card until an override rides its slot, and with it again once
+	// the override is removed.
 	item := assistantwire.TonePlace{Surface: assistantwire.ToneSurfaceInboxDraft, Audience: assistantwire.ToneAudienceContact,
 		Channel: "lark", Conversation: "lark:oc_example", Contact: "lark:ou_example"}
 	first := proto.ToneCardRef{ID: "tc_00000000000000a2", Version: 7}
 	twin := known.Origin("inbox", "item1", "").Item(item).First(first).Slot(true)
-	if got := note(twin); got != first || c.SpokenOr("s1", proto.ToneCardRef{}) != first {
+	if got := note(twin); got != first {
 		t.Fatalf("the twin's slot without an override: %+v", got)
 	}
 	base := sessionBindings
 	set := commit(t, c, "", assistantwire.ToneProposal{Base: 1, Bindings: &assistantwire.ToneBindingsChange{
 		Bindings: append(slices.Clone(base), assistantwire.ToneBinding{Contact: "lark:ou_example", Card: "tc_00000000000000a4"})}})
-	if got := note(twin); got != (proto.ToneCardRef{ID: "tc_00000000000000a4", Version: 1}) || c.SpokenOr("s1", first) != got {
+	if got := note(twin); got != (proto.ToneCardRef{ID: "tc_00000000000000a4", Version: 1}) {
 		t.Fatalf("the twin's override: %+v", got)
 	}
 	commit(t, c, "", assistantwire.ToneProposal{Base: set.Revision, Bindings: &assistantwire.ToneBindingsChange{Bindings: base}})
 	if block, _, carries := c.SessionBlock(ctx, twin); !carries || block != "" || c.Spoken("s1") != first {
 		t.Fatalf("a removed override still noted: %q %+v", block, c.Spoken("s1"))
 	}
-	if got := note(known.Origin("inbox", "item1", "").Item(item).Slot(true)); got != (proto.ToneCardRef{}) || c.SpokenOr("s1", first) != first {
+	if got := note(known.Origin("inbox", "item1", "").Item(item).Slot(true)); got != (proto.ToneCardRef{}) {
 		t.Fatalf("a twin whose first message carried none: %+v", got)
 	}
 	c.Spoke("s1", proto.ToneCardRef{})
@@ -284,7 +284,7 @@ func TestSpokenNotesWhatThePromptCarries(t *testing.T) {
 	}
 	var none *tonecards.Component // a component never made notes and answers nothing
 	none.Spoke("s1", first)
-	if none.Spoken("s1") != (proto.ToneCardRef{}) || none.SpokenOr("s1", first) != first {
+	if none.Spoken("s1") != (proto.ToneCardRef{}) {
 		t.Fatal("a nil component")
 	}
 }

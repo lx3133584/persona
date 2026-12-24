@@ -35,8 +35,8 @@ func ItemEligibilityBlocked() ItemEligibility {
 	return ItemEligibility{itemEligibility: eligibilityBlocked}
 }
 
-// ItemEligibilityInFlight marks an item whose twin turn or child Agent is actively running; evaluation defers
-// without recording a dedup stamp so the next pass settles it without tearing down the live turn.
+// ItemEligibilityInFlight marks an item whose Agent is running; evaluation defers
+// without recording a dedup stamp so the next pass settles it.
 func ItemEligibilityInFlight() ItemEligibility {
 	return ItemEligibility{itemEligibility: eligibilityInFlight}
 }
@@ -75,32 +75,6 @@ func TaskWaitLinkExplicit() TaskWaitLink { return TaskWaitLink{taskWaitLink: tas
 // TaskWaitLinkImplicit marks an item associated through a confirmed link without an explicit task follow on this task.
 func TaskWaitLinkImplicit() TaskWaitLink { return TaskWaitLink{taskWaitLink: taskWaitImplicit} }
 
-// TwinState captures whether an AI twin session exists for the item and is currently allowed to wake.
-// The zero TwinState is invalid and every method raises a defect on it.
-type TwinState struct{ twinState uint8 }
-
-const (
-	twinStateReady uint8 = iota + 1
-	twinStatePending
-	twinStateSessionUnavailable
-	twinStateAbsent
-)
-
-// TwinStateReady marks an item with an active twin session when the AI twin is enabled and permitted by policy.
-func TwinStateReady() TwinState { return TwinState{twinState: twinStateReady} }
-
-// TwinStatePending marks an item with an active twin session whose authorization check (e.g. reply-policy
-// classification or transient visibility read) is still pending; evaluation defers without stamping dedup.
-func TwinStatePending() TwinState { return TwinState{twinState: twinStatePending} }
-
-// TwinStateSessionUnavailable marks an item that has a twin session, but the twin is disabled or policy-blocked.
-func TwinStateSessionUnavailable() TwinState {
-	return TwinState{twinState: twinStateSessionUnavailable}
-}
-
-// TwinStateAbsent marks an item with no twin processing session.
-func TwinStateAbsent() TwinState { return TwinState{twinState: twinStateAbsent} }
-
 // SettlementState captures prior settlement and event-level idempotency state for the item.
 // The zero SettlementState is invalid and every method raises a defect on it.
 type SettlementState struct{ settlementState uint8 }
@@ -132,7 +106,6 @@ type TerminalContext struct {
 	settlement      SettlementState
 	replyObligation ReplyObligation
 	waitLink        TaskWaitLink
-	twinState       TwinState
 }
 
 // TerminalContextWorkStep is the second stage of TerminalContextBuilder.
@@ -154,10 +127,10 @@ func NewTerminalContextBuilder(eventKind TaskEventKind, eligibility ItemEligibil
 	}
 }
 
-// Work supplies reply obligation, explicit task-follow match, and AI twin availability.
-func (s TerminalContextWorkStep) Work(replyObligation ReplyObligation, waitLink TaskWaitLink, twinState TwinState) TerminalContextBuilder {
+// Work supplies reply obligation and explicit task-follow match.
+func (s TerminalContextWorkStep) Work(replyObligation ReplyObligation, waitLink TaskWaitLink) TerminalContextBuilder {
 	c := s.terminalContextWorkStep
-	c.replyObligation, c.waitLink, c.twinState = replyObligation, waitLink, twinState
+	c.replyObligation, c.waitLink = replyObligation, waitLink
 	return TerminalContextBuilder{terminalContextBuilder: c}
 }
 
@@ -170,7 +143,6 @@ func (b TerminalContextBuilder) Build() (out outcome.Of[TerminalContext, Fail]) 
 	parts = wrong(parts, c.settlement != (SettlementState{}), "inboxfollow.context.no_settlement", "settlement")
 	parts = wrong(parts, c.replyObligation != (ReplyObligation{}), "inboxfollow.context.no_reply_obligation", "replyObligation")
 	parts = wrong(parts, c.waitLink != (TaskWaitLink{}), "inboxfollow.context.no_wait_link", "waitLink")
-	parts = wrong(parts, c.twinState != (TwinState{}), "inboxfollow.context.no_twin_state", "twinState")
 	if len(parts) > 0 {
 		return out.Err(invalidParts(parts))
 	}
@@ -185,7 +157,6 @@ const (
 	decisionNoop uint8 = iota + 1
 	decisionDefer
 	decisionArchiveDeterministic
-	decisionWakeTwinOnce
 	decisionSurfaceOwnerDue
 )
 
@@ -197,17 +168,12 @@ func TerminalDecisionDefer() TerminalDecision {
 	return TerminalDecision{terminalDecision: decisionDefer}
 }
 
-// TerminalDecisionArchiveDeterministic closes the item directly (0 LLM) and gracefully shuts down any idle twin session.
+// TerminalDecisionArchiveDeterministic closes the item directly (0 LLM).
 func TerminalDecisionArchiveDeterministic() TerminalDecision {
 	return TerminalDecision{terminalDecision: decisionArchiveDeterministic}
 }
 
-// TerminalDecisionWakeTwinOnce wakes the item's AI twin once with sanitized task context through unified wake/concurrency gates.
-func TerminalDecisionWakeTwinOnce() TerminalDecision {
-	return TerminalDecision{terminalDecision: decisionWakeTwinOnce}
-}
-
-// TerminalDecisionSurfaceOwnerDue surfaces the item to the owner as NowCheckDue when a wake is needed but the twin cannot run.
+// TerminalDecisionSurfaceOwnerDue surfaces the item to the owner as NowCheckDue.
 func TerminalDecisionSurfaceOwnerDue() TerminalDecision {
 	return TerminalDecision{terminalDecision: decisionSurfaceOwnerDue}
 }
@@ -217,7 +183,6 @@ type TerminalDecisionVisitor interface {
 	VisitNoop()
 	VisitDefer()
 	VisitArchiveDeterministic()
-	VisitWakeTwinOnce()
 	VisitSurfaceOwnerDue()
 }
 
@@ -230,8 +195,6 @@ func (d TerminalDecision) Accept(v TerminalDecisionVisitor) {
 		v.VisitDefer()
 	case decisionArchiveDeterministic:
 		v.VisitArchiveDeterministic()
-	case decisionWakeTwinOnce:
-		v.VisitWakeTwinOnce()
 	case decisionSurfaceOwnerDue:
 		v.VisitSurfaceOwnerDue()
 	default:
@@ -263,15 +226,7 @@ func (d TerminalDecision) IsArchiveDeterministic() bool {
 	return d.terminalDecision == decisionArchiveDeterministic
 }
 
-// IsWakeTwinOnce reports whether d wakes the AI twin once (Path B).
-func (d TerminalDecision) IsWakeTwinOnce() bool {
-	if d.terminalDecision == 0 {
-		defect.Raise("inboxfollow.TerminalDecision.IsWakeTwinOnce", "the zero TerminalDecision")
-	}
-	return d.terminalDecision == decisionWakeTwinOnce
-}
-
-// IsSurfaceOwnerDue reports whether d surfaces the item as check_due to the owner (Path C).
+// IsSurfaceOwnerDue reports whether d surfaces the item as check_due to the owner (Path B).
 func (d TerminalDecision) IsSurfaceOwnerDue() bool {
 	if d.terminalDecision == 0 {
 		defect.Raise("inboxfollow.TerminalDecision.IsSurfaceOwnerDue", "the zero TerminalDecision")
@@ -280,11 +235,11 @@ func (d TerminalDecision) IsSurfaceOwnerDue() bool {
 }
 
 // DecideTaskTerminalOutcome deterministically chooses Path A (ArchiveDeterministic),
-// Path B (WakeTwinOnce), Path C (SurfaceOwnerDue), Defer (in-flight turn), or Noop.
+// Path B (SurfaceOwnerDue), Defer (in-flight Agent), or Noop.
 func DecideTaskTerminalOutcome(ctx TerminalContext) TerminalDecision {
 	if ctx.eventKind == (TaskEventKind{}) || ctx.eligibility == (ItemEligibility{}) ||
 		ctx.settlement == (SettlementState{}) || ctx.replyObligation == (ReplyObligation{}) ||
-		ctx.waitLink == (TaskWaitLink{}) || ctx.twinState == (TwinState{}) {
+		ctx.waitLink == (TaskWaitLink{}) {
 		defect.Raise("inboxfollow.DecideTaskTerminalOutcome", "the zero TerminalContext")
 	}
 	if ctx.eligibility == ItemEligibilityBlocked() {
@@ -300,28 +255,17 @@ func DecideTaskTerminalOutcome(ctx TerminalContext) TerminalDecision {
 		if ctx.replyObligation == ReplyObligationNone() {
 			if ctx.eligibility == ItemEligibilityOtherOpenTask() || ctx.settlement == SettlementStateAlreadySettled() {
 				if ctx.waitLink == TaskWaitLinkExplicit() {
-					return decideTaskNotify(ctx.twinState)
+					return TerminalDecisionSurfaceOwnerDue()
 				}
 				return TerminalDecisionNoop()
 			}
 			return TerminalDecisionArchiveDeterministic()
 		}
-		return decideTaskNotify(ctx.twinState)
-	}
-	// cancelled / failed_start MUST NEVER archive deterministically.
-	if ctx.waitLink != TaskWaitLinkExplicit() && ctx.twinState == TwinStateAbsent() {
-		return TerminalDecisionNoop()
-	}
-	return decideTaskNotify(ctx.twinState)
-}
-
-func decideTaskNotify(twinState TwinState) TerminalDecision {
-	switch twinState {
-	case TwinStateReady():
-		return TerminalDecisionWakeTwinOnce()
-	case TwinStatePending():
-		return TerminalDecisionDefer()
-	default:
 		return TerminalDecisionSurfaceOwnerDue()
 	}
+	// cancelled / failed_start MUST NEVER archive deterministically.
+	if ctx.waitLink != TaskWaitLinkExplicit() {
+		return TerminalDecisionNoop()
+	}
+	return TerminalDecisionSurfaceOwnerDue()
 }

@@ -933,12 +933,6 @@ func (s *Service) appendFeedItem(ctx context.Context, id string, once bool, conv
 			s.tasks.mu.Unlock()
 			return FeedItem{}, false, nil
 		}
-		if kind == feedMessage {
-			if hidden, err := replydraft.Fence(s.tasks.feed, it); hidden || err != nil {
-				s.tasks.mu.Unlock()
-				return FeedItem{}, true, err
-			}
-		}
 		s.tasks.feed[conversation] = append(s.tasks.feed[conversation], it)
 		s.tasks.mu.Unlock()
 	} else {
@@ -950,12 +944,7 @@ func (s *Service) appendFeedItem(ctx context.Context, id string, once bool, conv
 			}
 		}
 		row := db.FeedRow{ID: it.ID, Conversation: conversation, At: it.At, Kind: kind, Ref: ref, Body: it.Body}
-		if ds, ok := st.(replydraft.CardStore); kind == feedMessage && ok {
-			inserted, err := ds.AppendDraftFeed(ctx, row)
-			if err != nil || !inserted {
-				return FeedItem{}, true, err
-			}
-		} else if err := topicprogress.AppendFeed(ctx, st, row, body); err != nil {
+		if err := topicprogress.AppendFeed(ctx, st, row, body); err != nil {
 			if have, lookErr := st.FeedItem(ctx, id); once && lookErr == nil && have != nil {
 				return FeedItem{}, false, nil // written meanwhile by another look at the same turn
 			}

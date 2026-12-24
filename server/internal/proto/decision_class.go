@@ -131,7 +131,6 @@ func SettingDecisionClass(key, action string, hasFields bool) DecisionClass {
 	case key == "assistant.notes",
 		key == "inbox.rules",
 		strings.HasPrefix(key, "inbox.rules."),
-		key == "inbox.agent_rules",
 		key == "notifications.low_distraction",
 		key == "urgent_call.rules",
 		key == "assistant.urgent_call_rules",

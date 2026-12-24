@@ -835,20 +835,13 @@ func (s *Component) resolvePurposePermission(ctx context.Context, l i18n.Lang, p
 	}
 	purposeDisplay := cmp.Or(p.Name, PurposeName(l, p.ID), p.ID)
 	parent := PermissionParent(p)
-	parentBroken := p.ID != PurposeAgent && parent != "" && base.PermissionMode != "" && p.Override.Provider != "" && p.Override.Provider != base.Provider
+	parentBroken := parent != "" && base.PermissionMode != "" && p.Override.Provider != "" && p.Override.Provider != base.Provider
 	var brokenParentID, brokenParentName string
 	if parentBroken {
 		brokenParentID = parent
 		brokenParentName = cmp.Or(PurposeName(l, parent), parent)
 	}
 	resolveUnpinned := func() resolvedPermission {
-		if p.ID == PurposeAgent {
-			return resolvedPermission{
-				Mode:        proto.ModeDefault,
-				SourceKind:  "safety_boundary",
-				SourceLabel: Mc(l, "perm_source_safety_boundary"),
-			}
-		}
 		// Human New Agent starts (agents_start.go) do not read Settings.DefaultPermissionMode; when agent.new has no
 		// explicit mode override, the chosen launcher/CLI default governs.
 		if p.ID == "agent.new" {
@@ -918,20 +911,6 @@ func (s *Component) resolvePurposePermission(ctx context.Context, l i18n.Lang, p
 
 	unpinned := resolveUnpinned()
 	if p.Override.PermissionMode != "" {
-		if p.ID == PurposeAgent {
-			if PermissionModeSupportedForPurpose(PurposeAgent, agent, listed, p.Override.PermissionMode) {
-				return &resolvedPermission{
-					Mode:                   p.Override.PermissionMode,
-					SourceKind:             "explicit",
-					SourceLabel:            Mc(l, "perm_source_explicit", i18n.Args{"purpose": purposeDisplay}),
-					FallbackMode:           unpinned.Mode,
-					FallbackSourceKind:     unpinned.SourceKind,
-					FallbackSourceLabel:    unpinned.SourceLabel,
-					FallbackImplicitBypass: unpinned.ImplicitBypass,
-				}
-			}
-			return &unpinned
-		}
 		if !PermissionModeSupportedForPurpose(p.ID, agent, listed, p.Override.PermissionMode) {
 			return &resolvedPermission{
 				SourceKind:             "launcher_default",

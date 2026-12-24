@@ -72,7 +72,7 @@ nonisolated struct InboxItem: Codable, Identifiable, Hashable, Sendable {
     /// Whether the stored text of a mail is all of it: unknown when the hub does not say (an older hub, an item stored
     /// before the hub recorded it, a mail whose text it never read, or the list's copy, which never carries it).
     var storedClipping: MailStoredClipping { mailBodyClipping ?? .unknown }
-    /// The AI twin's work on it: judged, handled by an agent, a reply drafted (docs/assistant/inbox.md).
+    /// What the retired AI twin left on it: its conversation, a reply it drafted (docs/assistant/inbox.md "The retired AI twin").
     var agent: Agent?
     /// A thread of one of the hub's connectors (GitHub…): drawn the same for every source (docs/plans/plan-connectors.md).
     var connector: Connector?
@@ -120,6 +120,10 @@ nonisolated struct InboxItem: Codable, Identifiable, Hashable, Sendable {
     var linkedPersonalTodos: [InboxLinkedPersonalTodo]? = nil
     /// Bindable external entities projected onto this item (`external_entities`). Older hubs omit it.
     var externalEntities: [InboxExternalEntity]? = nil
+    /// Whether the hub offers to draft a reply (`can_draft`): never since the AI twin was retired; nil from a hub before it.
+    var canDraft: Bool? = nil
+    /// Whether a reply typed here can go out (`can_reply`); nil from an older hub.
+    var canReply: Bool? = nil
 
     /// One row merged into another: where it came from.
     nonisolated struct MergeRef: Codable, Hashable, Sendable {
@@ -248,6 +252,16 @@ nonisolated struct InboxItem: Codable, Identifiable, Hashable, Sendable {
     var agentDraft: String? {
         guard agent?.state == "drafted", let d = agent?.draft, !d.isEmpty else { return nil }
         return d
+    }
+
+    /// Draft Reply is offered: a draft the retired AI twin left, or an older hub that still drafts (before `can_draft`,
+    /// wherever the thread can be answered).
+    var offersDraft: Bool { agentDraft != nil || (canDraft ?? (connector.map { $0.canReply == true } ?? true)) }
+
+    /// Reply is offered, to write one by hand: it can go out and the item's page has no place of its own to type it, as a
+    /// chat's has. An older hub offers its draft instead (`offersDraft`).
+    var offersOwnReply: Bool {
+        canReply == true && !offersDraft && (doc != nil || moment != nil || mail != nil || (connector != nil && source != "larkcli"))
     }
 
     /// An agent is on it (queued or working).
@@ -381,6 +395,8 @@ nonisolated struct InboxItem: Codable, Identifiable, Hashable, Sendable {
         case mailBodyClipping = "mail_body_truncated"
         case accountName = "account_name", startedAt = "started_at", updatedAt = "updated_at", doneAt = "done_at", doneBy = "done_by"
         case chainCount = "chain_count"
+        case canDraft = "can_draft"
+        case canReply = "can_reply"
     }
 
     var isDone: Bool { InboxProjectionLogic.isDone(doneAt: doneAt, now: now) }
@@ -798,10 +814,17 @@ extension APIClient {
         var itemID: String?
         var tag: String?
         var tier: InboxPolicy.Tier
-        var twin: InboxPolicy.Twin
-        enum CodingKeys: String, CodingKey { case tag, tier, twin, itemID = "item_id" }
+        /// Empty with no tier: the hub removes a rule only when the retired AI twin's choices an older one may hold go too.
+        var twin: String?
+        var autoAgent: String?
+        enum CodingKeys: String, CodingKey { case tag, tier, twin, itemID = "item_id", autoAgent = "auto_agent" }
+
+        init(itemID: String? = nil, tag: String? = nil, tier: InboxPolicy.Tier) {
+            (self.itemID, self.tag, self.tier) = (itemID, tag, tier)
+            if tier == .unset { (twin, autoAgent) = ("", "") }
+        }
     }
-    /// Only the count is read: a rule that setting neither part removed still comes back as an object.
+    /// Only the count is read: a rule that setting no tier removed still comes back as an object.
     private nonisolated struct PolicyApplied: Decodable, Sendable { var applied: Int? }
 
     /// The user's rules, in every source (docs/assistant/inbox.md "Policies"); an older hub answers 404.
@@ -810,17 +833,17 @@ extension APIClient {
     }
 
     /// Sets the rule of what the item has under `tag` (the hub reads the value off the item): a rule for the same target is
-    /// changed, one left with neither part is removed. Answers how many open items took its tier at once.
+    /// changed, one left with no tier is removed. Answers how many open items took its tier at once.
     @discardableResult
-    func setInboxPolicy(itemID: String, tag: String, tier: InboxPolicy.Tier, twin: InboxPolicy.Twin) async throws -> Int {
-        try await post("/api/v1/inbox/policies", body: PolicyBody(itemID: itemID, tag: tag, tier: tier, twin: twin),
+    func setInboxPolicy(itemID: String, tag: String, tier: InboxPolicy.Tier) async throws -> Int {
+        try await post("/api/v1/inbox/policies", body: PolicyBody(itemID: itemID, tag: tag, tier: tier),
                        as: PolicyApplied.self).applied ?? 0
     }
 
-    /// Changes a rule by id, both parts as they should be; neither removes it.
+    /// Changes a rule's tier by id; none removes it.
     @discardableResult
-    func updateInboxPolicy(_ id: String, tier: InboxPolicy.Tier, twin: InboxPolicy.Twin) async throws -> Int {
-        let data = try await request("PATCH", "/api/v1/inbox/policies/" + id, body: PolicyBody(tier: tier, twin: twin))
+    func updateInboxPolicy(_ id: String, tier: InboxPolicy.Tier) async throws -> Int {
+        let data = try await request("PATCH", "/api/v1/inbox/policies/" + id, body: PolicyBody(tier: tier))
         return try JSON.decoder.decode(PolicyApplied.self, from: data).applied ?? 0
     }
 
@@ -839,8 +862,8 @@ extension APIClient {
             case selectedSender = "selected_sender"
         }
     }
-    private struct InboxHandoffBody: Encodable { var text: String; var clientID: String
-        enum CodingKeys: String, CodingKey { case text, clientID = "client_id" }
+    private struct InboxHandoffBody: Encodable { var text: String; var clientID: String; var preset: String?
+        enum CodingKeys: String, CodingKey { case text, preset, clientID = "client_id" }
     }
     private nonisolated struct InboxHandoffRecordBody: Encodable, Sendable {
         struct Session: Encodable, Sendable {
@@ -860,14 +883,16 @@ extension APIClient {
         }
         var item: InboxItem?
         var session: Ref
+        var reused: Bool
 
-        enum CodingKeys: String, CodingKey { case item, session }
+        enum CodingKeys: String, CodingKey { case item, session, reused }
 
         /// An item this app can't read never turns a hand-off that went into a failure (its retry would send it again).
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             item = try? c.decodeIfPresent(InboxItem.self, forKey: .item)
             session = try c.decode(Ref.self, forKey: .session)
+            reused = (try? c.decodeIfPresent(Bool.self, forKey: .reused)) ?? false
         }
     }
     private struct InboxDraftBody: Encodable { var instruction: String }
@@ -905,16 +930,17 @@ extension APIClient {
     /// Hand to AI's main chat (#1194, docs/assistant/inbox.md "Item actions"): the item's manager sends `text` after a
     /// block naming the item to its main conversation (starting it with it when there is none), once per `clientID`, and
     /// links the item to it, which may then write back to the item. Answers the item as it is now and the conversation.
-    /// Older hubs and managers answer 404 / 405.
-    func inboxHandoff(_ id: String, text: String, clientID: UUID) async throws -> InboxHandoffAnswer {
+    /// Older hubs and managers answer 404 / 405. `preset` names the one-tap ask the text is ("handle": Hand to Main Chat),
+    /// which goes there once for a message, from whichever device; a manager from before it goes by the text.
+    func inboxHandoff(_ id: String, text: String, preset: String? = nil, clientID: UUID) async throws -> InboxHandoffAnswer {
         let data = try await request("POST", "/api/v1/inbox/" + id + "/handoff",
-                                     body: InboxHandoffBody(text: HubNaming.outbound(text, canonical: personaNaming), clientID: clientID.uuidString.lowercased()),
+                                     body: InboxHandoffBody(text: HubNaming.outbound(text, canonical: personaNaming), clientID: clientID.uuidString.lowercased(), preset: preset),
                                      timeout: 120)
         // The receipt is keyed on client_id, not the operation header: a repeat the hub can't answer yet comes back as
         // the bare receipt, which no answer looks like.
         try Self.checkReceipt(data, status: nil)
         let r = try JSON.decoder.decode(InboxHandoffResponse.self, from: data)
-        return InboxHandoffAnswer(item: r.item, session: SessionKey(group: group, machineID: r.session.machineID, sessionID: r.session.sessionID))
+        return InboxHandoffAnswer(item: r.item, session: SessionKey(group: group, machineID: r.session.machineID, sessionID: r.session.sessionID), reused: r.reused)
     }
 
     /// Records a new conversation or Agent hand-off after the client delivered its message. With no `text`, this only
@@ -1034,6 +1060,8 @@ nonisolated enum InboxHandoffRecordKind: String, Encodable, Hashable, Sendable {
 nonisolated struct InboxHandoffAnswer: Sendable {
     var item: InboxItem?
     var session: SessionKey
+    /// The conversation had this hand-off already: nothing was sent again.
+    var reused = false
 }
 
 /// A mute the user set (GET /api/v1/inbox/mutes): nothing of `value` under `tag` in `source` comes into the inbox.
@@ -1080,19 +1108,6 @@ nonisolated struct InboxPolicy: Decodable, Identifiable, Hashable, Sendable {
         }
     }
 
-    /// What the AI twin does with them; `unset` as configured.
-    enum Twin: String, Codable, CaseIterable, Sendable {
-        case unset = "", first, never
-
-        var title: String {
-            switch self {
-            case .unset: String(localized: "As Set [Inbox Policy]")
-            case .first: String(localized: "AI Twin First [Inbox Policy]")
-            case .never: String(localized: "Never AI Twin [Inbox Policy]")
-            }
-        }
-    }
-
     var id: String
     var source: String
     var sourceName: String?
@@ -1100,14 +1115,15 @@ nonisolated struct InboxPolicy: Decodable, Identifiable, Hashable, Sendable {
     var value: String
     var name: String
     var tier: Tier
-    var twin: Twin
+    /// Set by the retired AI twin's choices alone (an older rule): it does nothing, and is listed to be removed.
+    var hasNoEffect: Bool
     var createdAt: Date?
     var updatedAt: Date?
     /// Whose rule it is (several managers: each keeps its own, and the Rules list stamps it); nil: the default's.
     var manager: String?
 
     enum CodingKeys: String, CodingKey {
-        case id, source, tag, value, name, tier, twin
+        case id, source, tag, value, name, tier
         case sourceName = "source_name", createdAt = "created_at", updatedAt = "updated_at"
     }
 
@@ -1119,9 +1135,10 @@ nonisolated struct InboxPolicy: Decodable, Identifiable, Hashable, Sendable {
         tag = try c.decode(String.self, forKey: .tag)
         value = try c.decode(String.self, forKey: .value)
         name = try c.decodeIfPresent(String.self, forKey: .name).flatMap { $0.isEmpty ? nil : $0 } ?? value
-        // A part a newer hub added reads as unset rather than failing the whole list.
-        tier = (try? c.decodeIfPresent(String.self, forKey: .tier)).flatMap(Tier.init(rawValue:)) ?? .unset
-        twin = (try? c.decodeIfPresent(String.self, forKey: .twin)).flatMap(Twin.init(rawValue:)) ?? .unset
+        // A tier a newer hub added reads as unset rather than failing the whole list.
+        let given = (try? c.decodeIfPresent(String.self, forKey: .tier)) ?? ""
+        tier = Tier(rawValue: given) ?? .unset
+        hasNoEffect = given.isEmpty
         createdAt = try? c.decodeIfPresent(Date.self, forKey: .createdAt)
         updatedAt = try? c.decodeIfPresent(Date.self, forKey: .updatedAt)
     }
@@ -1148,9 +1165,10 @@ nonisolated struct InboxPolicy: Decodable, Identifiable, Hashable, Sendable {
         list.sorted { ($0.createdAt ?? .distantPast) > ($1.createdAt ?? .distantPast) }
     }
 
-    /// What it does, for people: "Always Needs You · AI Twin First", one part when it sets one.
+    /// What it does, for people: "Always Needs You"; empty for a tier this app does not know.
     var summary: String {
-        [tier == .unset ? nil : tier.title, twin == .unset ? nil : twin.title].compactMap { $0 }.joined(separator: " · ")
+        if hasNoEffect { return String(localized: "No effect any more: the AI twin is retired") }
+        return tier == .unset ? "" : tier.title
     }
 
     /// What kind of thing a tag names, for people, in the web's words: Repository / Chat / Sender.

@@ -40,10 +40,10 @@ func TestPolicyOfPrecedence(t *testing.T) {
 		t.Fatalf("chat policy: %+v", p)
 	}
 	b.mu.Unlock()
-	setPolicyFor(t, h, InboxPolicy{Source: "lark", Tag: "sender", Value: "u1", Name: "示例同事", Tier: TierAction, Twin: TwinFirst})
+	setPolicyFor(t, h, InboxPolicy{Source: "lark", Tag: "sender", Value: "u1", Name: "示例同事", Tier: TierAction})
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if p := b.policyOf(it); p == nil || p.Tag != "sender" || b.policyTwin(it) != TwinFirst {
+	if p := b.policyOf(it); p == nil || p.Tag != "sender" {
 		t.Fatalf("sender policy: %+v", p)
 	}
 	if p := b.policyOf(groupItem("x", "f2", "u2", TierFYI)); p != nil {
@@ -114,7 +114,7 @@ func TestPolicyFromAnItem(t *testing.T) {
 	// Kept: the manager started again has it.
 	h2 := New(Options{Hub: h.f, Store: func() Store { return h.st }, Logf: testLogf(t)})
 	h2.inboxReady(ctx)
-	if got := h2.listedPolicies(); len(got) != 1 || got[0].Twin != TwinNever {
+	if got := h2.listedPolicies(); len(got) != 1 || got[0].Twin != "never" {
 		t.Fatalf("after a restart: %+v", got)
 	}
 
@@ -145,33 +145,6 @@ func TestPolicyOverridesTriage(t *testing.T) {
 	}
 	if it.Tier != TierAction || it.Summary != "示例同事问发版" || it.Reason != "按你的规则：示例同事" || it.TriagedAt != "3" {
 		t.Fatalf("triaged: %+v", it)
-	}
-}
-
-// The twin's part: never keeps a Needs you item from it, first hands it what is not Needs you and starts it first.
-func TestPolicyTwin(t *testing.T) {
-	now := time.Now()
-	h := agentHub(t)
-	kept := actionItem("lark:f1:12", now)
-	kept.Source = "lark"
-	fyi := groupItem("lark:f2:2", "f2", "u2", TierFYI)
-	plain := actionItem("lark:f3:12", now.Add(time.Minute))
-	plain.Source, plain.Lark = "lark", &InboxLark{FeedID: "f3"}
-	for _, it := range []*InboxItem{kept, fyi, plain} {
-		h.Service.inbox.items[it.ID] = it
-	}
-	setPolicyFor(t, h, InboxPolicy{Source: "lark", Tag: "chat", Value: "f1", Twin: TwinNever})
-	setPolicyFor(t, h, InboxPolicy{Source: "lark", Tag: "chat", Value: "f2", Twin: TwinFirst})
-	got := h.Service.inbox.escalate(now.Add(-time.Hour), now)
-	if len(got) != 2 || kept.Agent != nil || fyi.Agent == nil || plain.Agent == nil {
-		t.Fatalf("escalated %d: kept %+v fyi %+v plain %+v", len(got), kept.Agent, fyi.Agent, plain.Agent)
-	}
-	queued := []*InboxItem{plain, fyi}
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.sortQueued(queued)
-	h.Service.inbox.mu.Unlock()
-	if queued[0] != fyi {
-		t.Fatalf("queue: %s first", queued[0].ID)
 	}
 }
 

@@ -31,33 +31,6 @@ func replyPolicyTestConfig() *assistantwire.InboxReplyPolicyConfig {
 	}
 }
 
-func TestInboxReplyPolicyClassifiesTwinFirstFYIBeforeQueue(t *testing.T) {
-	h := agentHub(t)
-	h.in.model = fakeModel(t, `{"category":"no_reply"}`)
-	h.setConfig(func(c *assistantwire.InboxConfig) {
-		c.Agent.Enabled = true
-		c.ReplyPolicy = replyPolicyTestConfig()
-	})
-	it := actionItem("lark:queued:twin-first-fyi", time.Now())
-	it.Source, it.Tier, it.TriagedAt = "lark", TierFYI, it.Last
-	it.Lark = &InboxLark{FeedID: "synthetic-fyi-chat", IsGroup: true}
-	h.Service.inbox.items[it.ID] = it
-	h.Service.inbox.handing.Lock()
-	t.Cleanup(h.Service.inbox.handing.Unlock)
-	setPolicyFor(t, h, InboxPolicy{Source: "lark", Tag: "chat", Value: "synthetic-fyi-chat", Twin: TwinFirst})
-	h.Service.handPass(context.Background())
-	if replyPolicyTestCategory(it) != "no_reply" || replyPolicyTestRoute(it) != "no_reply" || replyPolicyTestContentVersion(it) != replyPolicyContentVersion(it) {
-		t.Fatalf("TwinFirst FYI remained unclassifiable: %+v", it)
-	}
-	h.Service.inbox.escalate(time.Now().Add(-time.Hour), time.Now())
-	before := len(conversationStarts(h.f))
-	h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
-	checkReplyPolicyReleased(t, it, h.Service.inbox.userLang())
-	if got := len(conversationStarts(h.f)); got != before {
-		t.Fatalf("classified TwinFirst FYI started %d conversations", got-before)
-	}
-}
-
 func TestInboxReplySuggestionSendGate(t *testing.T) {
 	newDraft := func(t *testing.T) (*inboxHub, *extensionLark, *InboxItem) {
 		h, lark, it := handledHub(t)
@@ -513,6 +486,7 @@ func TestInboxReplyPolicyMirroredSendChecksRecipientBinding(t *testing.T) {
 			if _, err := suggestOrdinaryReplyForFixture(t, h, `{"kind":"reply","text":"Draft bound to the original recipient"}`); err != nil {
 				t.Fatal(err)
 			}
+			twinDraft(h, it)
 			text := currentSuggestion(it).Text
 			h.Service.inbox.mu.Lock()
 			it.Lark.ReplyTo = "synthetic-changed-recipient"
@@ -679,104 +653,6 @@ func TestInboxReplyPolicyMergedContentVersionIsUnambiguous(t *testing.T) {
 	if replyPolicyContentVersion(ordinary) == replyPolicyContentVersion(truncated) {
 		t.Fatal("ordinary and truncated content share an authorization version through ambiguous concatenation")
 	}
-}
-
-func TestInboxReplyPolicyMergedContextInvalidatesDraft(t *testing.T) {
-	h, lark, it := handledHub(t)
-	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
-	// A full survivor used to clip the entire appended member away, leaving both the text and its authorization hash unchanged.
-	it.Context = strings.Repeat("s", mergeCtxMax)
-	{
-		replyPolicyTestSetCategory(it, "ordinary_coordination")
-		replyPolicyTestSetRoute(it, "owner_draft")
-		replyPolicyTestSetContentVersion(it, replyPolicyContentVersion(it))
-		replyPolicyTestSetPolicyRevision(it, "test-v1")
-	}
-	if _, err := suggestOrdinaryReplyForFixture(t, h, `{"kind":"reply","text":"Synthetic scheduling assent"}`); err != nil {
-		t.Fatal(err)
-	}
-	oldLast := it.Last
-	member := actionItem("lark:restricted-member", it.UpdatedAt.Add(-time.Second))
-	member.Source = "lark"
-	member.Context = "Synthetic request to approve access and authorize a restricted permission change"
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[member.ID] = member
-	survivor, _ := h.Service.inbox.merge([]*InboxItem{it, member}, time.Now())
-	h.Service.inbox.mu.Unlock()
-	if survivor != it || it.Last != oldLast {
-		t.Fatalf("test merge unexpectedly changed the survivor or Last: %+v", it)
-	}
-	if !it.ReplyContextTruncated {
-		t.Fatal("merge discarded the clipped member's truncation boundary")
-	}
-	if _, err := h.Service.actOnSuggestion(context.Background(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm}, true); !replyPolicyDenied(err) {
-		t.Fatalf("clipped restricted member retained its old authorization: %v", err)
-	}
-	if len(lark.got) != 0 {
-		t.Fatalf("merged restricted context called sender: %+v", lark.got)
-	}
-	model, calls := captureModel(t, `{"category":"ordinary_coordination"}`)
-	h.in.model = model
-	cfg := replyPolicyTestConfig()
-	for _, revision := range []string{"test-v1", "test-v2"} {
-		cfg.Revision = revision
-		h.Service.gateReplyPolicyQueue(t.Context(), compileReplyPolicy(cfg), time.Time{})
-		if replyPolicyTestCategory(it) != "unknown" || replyPolicyTestRoute(it) != "owner_only" {
-			t.Fatalf("clipped merge was reauthorized under %s: category=%q mode=%q", revision, replyPolicyTestCategory(it), replyPolicyTestRoute(it))
-		}
-	}
-	if got := len(calls()); got != 0 {
-		t.Fatalf("clipped merge made %d classification calls instead of failing closed", got)
-	}
-}
-
-func TestInboxReplyPolicyMergePropagatesTruncation(t *testing.T) {
-	t.Run("member with identical context", func(t *testing.T) {
-		h, _, it := handledHub(t)
-		h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
-		member := actionItem("lark:already-truncated-member", it.UpdatedAt.Add(-time.Second))
-		member.Source = "lark"
-		member.Context = it.Context
-		member.ReplyContextTruncated = true
-		h.Service.inbox.mu.Lock()
-		h.Service.inbox.items[member.ID] = member
-		h.Service.inbox.merge([]*InboxItem{it, member}, time.Now())
-		h.Service.inbox.mu.Unlock()
-		if !it.ReplyContextTruncated {
-			t.Error("merging an already-truncated member with identical context dropped its truncation boundary")
-		}
-		model, calls := captureModel(t, `{"category":"ordinary_coordination"}`)
-		h.in.model = model
-		h.Service.gateReplyPolicyQueue(t.Context(), compileReplyPolicy(replyPolicyTestConfig()), time.Time{})
-		if replyPolicyTestCategory(it) != "unknown" || replyPolicyTestRoute(it) != "owner_only" || len(calls()) != 0 {
-			t.Fatalf("incomplete member text regained owner-draft authorization: category=%q mode=%q calls=%d", replyPolicyTestCategory(it), replyPolicyTestRoute(it), len(calls()))
-		}
-	})
-	t.Run("pre-upgrade clipped merged row", func(t *testing.T) {
-		h, _, it := handledHub(t)
-		h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
-		it.Context = strings.Repeat("s", mergeCtxMax)
-		it.ReplyContextTruncated = false // a row clipped before this persistent field existed
-		member := actionItem("lark:pre-upgrade-clipped-member", it.UpdatedAt.Add(-time.Second))
-		member.Source = "lark"
-		member.MergedInto = it.ID
-		it.MergedFrom = []InboxMergeRef{{ID: member.ID, Source: member.Source}}
-		h.Service.inbox.mu.Lock()
-		h.Service.inbox.items[member.ID] = member
-		h.Service.inbox.mu.Unlock()
-		model, calls := captureModel(t, `{"category":"ordinary_coordination"}`)
-		h.in.model = model
-		h.Service.gateReplyPolicyQueue(t.Context(), compileReplyPolicy(replyPolicyTestConfig()), time.Time{})
-		if replyPolicyTestCategory(it) != "unknown" || replyPolicyTestRoute(it) != "owner_only" || len(calls()) != 0 {
-			t.Fatalf("pre-upgrade clipped row was authorized from its retained prefix: category=%q mode=%q calls=%d", replyPolicyTestCategory(it), replyPolicyTestRoute(it), len(calls()))
-		}
-		h.Service.inbox.mu.Lock()
-		h.Service.inbox.unmerge(it, time.Now())
-		h.Service.inbox.mu.Unlock()
-		if !it.ReplyContextTruncated {
-			t.Fatal("undo discarded the inferred pre-upgrade truncation boundary")
-		}
-	})
 }
 
 func TestInboxReplyPolicyDeniedEditSurvivesConcurrentDisable(t *testing.T) {

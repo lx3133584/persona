@@ -506,9 +506,8 @@ A manager's own sections of the configuration are in its `manager.json`, not in 
   `api` is `messages` (Anthropic Messages, default) or `responses` (OpenAI Responses, always streamed, compatible with relays accepting only `stream: true`);
   `base_url` gets `/v1/messages` or `/v1/responses` appended; `api_key_file` is the key file on the manager's machine (the hub machine for the built-in manager; 0600, read only at call time); `model`;
   `reasoning_effort` applies to `responses` and `messages` (e.g. `low`): `off` maps to Responses `none` and the model's supported Messages no-thinking mode, or low effort on Messages models that cannot disable thinking; `bearer` (default `false`) true sends the Messages API key as `Authorization: Bearer` instead of `x-api-key`, for gateways accepting only Bearer (`responses` always uses Bearer).
-- `inbox.triage_ai` / `inbox.judge_ai` (optional, same fields as `ai`, omitted fields inherit from `ai`): AI twin model 1 (triage) and model 2 (linking a Needs you item to one of the user's tasks);
-  omitted means both use `ai`. `inbox.agent`: model 3, `enabled`, `launcher` (Claude Code launcher, default the assistant's), `machine` (default the assistant's machine),
-  `concurrency` (1), `timeout_minutes` (15), `max_age_hours` (24), `rules` (no longer read; what the twin takes on is set by inbox policies, `docs/assistant/inbox.md` ("Policies")). See `docs/assistant/inbox.md` ("AI twin: handling chats and suggestions").
+- `inbox.triage_ai` / `inbox.judge_ai` (optional, same fields as `ai`, omitted fields inherit from `ai`): the Inbox's triage, and the judgments about tasks (is it done, what to ask on acceptance, is an agent already on similar work);
+  omitted means both use `ai`. `inbox.agent` configured the Inbox's AI twin, which is retired: the block is still read without an error and does nothing, except `read_profile` and `connector_tools`, which still limit its stored conversations. See `docs/assistant/inbox.md` ("The retired AI twin").
 
   ```json
   "inbox": {

@@ -50,111 +50,13 @@ func (c Channel) Accept(v ChannelVisitor) {
 	}
 }
 
-// answers says whether a reply typed here goes out through c.
-func (c Channel) answers(op string) bool {
+// Answers says whether a reply typed here goes out through c. A done item keeps its answer: a reply from one still
+// goes out.
+func (c Channel) Answers() bool {
 	if c.channel == 0 {
-		defect.Raise(op, "the zero Channel")
+		defect.Raise("inboxoffer.Channel.Answers", "the zero Channel")
 	}
 	return c == ChannelConnector() || c == ChannelChat() || c == ChannelMail()
-}
-
-// Life is whether the item is still open or was dealt with (done, ignored, filed). The zero Life is no life; only its
-// constructors make one, and every method raises a defect on it.
-type Life struct{ life uint8 }
-
-// LifeOpen is an item still waiting in the Inbox.
-func LifeOpen() Life { return Life{life: 1} }
-
-// LifeDone is an item dealt with.
-func LifeDone() Life { return Life{life: 2} }
-
-// LifeVisitor is told which life it is.
-type LifeVisitor interface {
-	VisitOpen()
-	VisitDone()
-}
-
-// Accept tells v which life it is; the zero Life is a defect.
-func (l Life) Accept(v LifeVisitor) {
-	switch l.life {
-	case 1:
-		v.VisitOpen()
-	case 2:
-		v.VisitDone()
-	default:
-		defect.Raise("inboxoffer.Life.Accept", "the zero Life")
-	}
-}
-
-// Card is the suggestion waiting on the item, as far as drafting cares: none, a reply waiting for the user's
-// confirmation, or another suggestion (an Agent to start, a to-do, a conclusion, a reply handed back to its
-// conversation). The zero Card is no card; only its constructors make one, and every method raises a defect on it.
-type Card struct{ card uint8 }
-
-// CardNone is an item without a current suggestion.
-func CardNone() Card { return Card{card: 1} }
-
-// CardReply is a suggested reply waiting for the user to send, edit or reject it.
-func CardReply() Card { return Card{card: 2} }
-
-// CardOther is any other current suggestion.
-func CardOther() Card { return Card{card: 3} }
-
-// CardVisitor is told which card it is.
-type CardVisitor interface {
-	VisitNoCard()
-	VisitReplyCard()
-	VisitOtherCard()
-}
-
-// Accept tells v which card it is; the zero Card is a defect.
-func (c Card) Accept(v CardVisitor) {
-	switch c.card {
-	case 1:
-		v.VisitNoCard()
-	case 2:
-		v.VisitReplyCard()
-	case 3:
-		v.VisitOtherCard()
-	default:
-		defect.Raise("inboxoffer.Card.Accept", "the zero Card")
-	}
-}
-
-// Guard is what keeps the AI from drafting on the item: nothing, the visibility boundary (the item is quarantined from
-// AI handling), or the reply policy, whose classification of what the item holds now routes it away from an owner
-// draft (to a bot, to the owner alone, or to no reply). The zero Guard is no guard; only its constructors make one,
-// and every method raises a defect on it.
-type Guard struct{ guard uint8 }
-
-// GuardFree is an item the AI may draft on.
-func GuardFree() Guard { return Guard{guard: 1} }
-
-// GuardQuarantined is an item the visibility boundary keeps from AI handling.
-func GuardQuarantined() Guard { return Guard{guard: 2} }
-
-// GuardPolicy is an item the reply policy routes away from an owner draft.
-func GuardPolicy() Guard { return Guard{guard: 3} }
-
-// GuardVisitor is told which guard it is.
-type GuardVisitor interface {
-	VisitFree()
-	VisitQuarantined()
-	VisitPolicy()
-}
-
-// Accept tells v which guard it is; the zero Guard is a defect.
-func (g Guard) Accept(v GuardVisitor) {
-	switch g.guard {
-	case 1:
-		v.VisitFree()
-	case 2:
-		v.VisitQuarantined()
-	case 3:
-		v.VisitPolicy()
-	default:
-		defect.Raise("inboxoffer.Guard.Accept", "the zero Guard")
-	}
 }
 
 // Kind is what a suggestion proposes: a reply to send, an Agent to start, a hand-off to an existing conversation, a

@@ -126,7 +126,7 @@ func TestInboxReplayClosedSelectionNeverHandsOffOrStartsAgent(t *testing.T) {
 				h.Service.inbox.mu.Lock()
 				defer h.Service.inbox.mu.Unlock()
 				it := h.Service.inbox.items[readyID]
-				return it != nil && it.Agent != nil && it.Agent.Attempts > 0
+				return it != nil && it.tiered()
 			})
 			h.Service.inbox.handing.Lock()
 			h.Service.inbox.handing.Unlock()
@@ -142,7 +142,7 @@ func TestInboxReplayClosedSelectionNeverHandsOffOrStartsAgent(t *testing.T) {
 			h.st.imu.Unlock()
 			var retained InboxItem
 			if err := json.Unmarshal(stored, &retained); err != nil || retained.DoneAt == nil ||
-				!retained.DoneAt.Equal(doneAt) || retained.DoneBy != tc.doneBy || retained.Agent == nil || retained.Agent.Attempts != 0 {
+				!retained.DoneAt.Equal(doneAt) || retained.DoneBy != tc.doneBy || retained.Agent == nil {
 				t.Fatalf("closed selected activity did not retain its saved completion: %s (%v)", stored, err)
 			}
 		})
@@ -179,28 +179,4 @@ func TestInboxReplayEqualTimestampStillRespectsCompletedThread(t *testing.T) {
 			}
 		})
 	}
-}
-
-func TestInboxReplayOpenHandledSelectionCanContinue(t *testing.T) {
-	h := newInboxHub(t)
-	ctx := context.Background()
-	if err := h.Service.inboxReady(ctx); err != nil {
-		t.Fatal(err)
-	}
-	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
-	thing := replayWriteFailureThing("thread:handled-open", "om_handled_open", "group", connector.TierFYI)
-	item := replayWriteFailureSeed(t, h, thing.Thread, thing.Last, thing.Kind, string(thing.Tier))
-	h.Service.inbox.mu.Lock()
-	item.Suggestion = &InboxSuggestion{}
-	h.Service.inbox.mu.Unlock()
-	h.Service.inbox.handing.Lock()
-	t.Cleanup(func() { h.Service.inbox.handing.Unlock() })
-	if err := h.Service.InboxCollected(ctx, replayWriteFailureRound(thing)); err != nil {
-		t.Fatal(err)
-	}
-	waitFor(t, "open handled selection reached continuation", func() bool {
-		h.Service.inbox.mu.Lock()
-		defer h.Service.inbox.mu.Unlock()
-		return item.Agent != nil && item.Agent.State == AgentQueued && item.DoneAt == nil
-	})
 }

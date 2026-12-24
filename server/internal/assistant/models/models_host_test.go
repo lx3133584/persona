@@ -136,13 +136,13 @@ func TestModelConfigurationPreservesLegacyBaselines(t *testing.T) {
 			t.Errorf("%s resolves to %q, %v, want %q", id, cfg.Model, err, want)
 		}
 	}
-	for id, want := range map[string]string{"assistant": "conversation", "lark.agent": "conversation", "inbox.agent": "claude"} {
+	for id, want := range map[string]string{"assistant": "conversation", "lark.agent": "conversation"} {
 		b, err := s.ResolveModel(ctx, id)
 		if err != nil || b.Provider != LauncherProvider(want) {
 			t.Errorf("%s: %+v %v", id, b, err)
 		}
 	}
-	for id, want := range map[string]string{PurposeLarkAgent: "launcher.conversation", PurposeAgent: "launcher.claude"} {
+	for id, want := range map[string]string{PurposeLarkAgent: "launcher.conversation"} {
 		if err := s.PutSetting(ctx, ModelKey(id), ModelRecord{Revision: 9, Binding: assistantwire.ModelBinding{Provider: "launcher.old"}}); err != nil {
 			t.Fatal(err)
 		}
@@ -151,16 +151,10 @@ func TestModelConfigurationPreservesLegacyBaselines(t *testing.T) {
 		}
 	}
 	setModel(t, s, "agent.new", assistantwire.ModelBinding{Provider: "launcher.new"}) // Lark /agent follows the Conversation defaults (#25834)
-	for id, want := range map[string]string{PurposeLarkAgent: "launcher.conversation", PurposeAgent: "launcher.new"} {
+	for id, want := range map[string]string{PurposeLarkAgent: "launcher.conversation"} {
 		if b, _ := s.ResolveModel(ctx, id); b.Provider != want {
 			t.Fatalf("%s: %s after the Agents selection, want %s", id, b.Provider, want)
 		}
-	}
-	// manager.json's inbox.agent.machine (the hub has it) is where the AI twin runs.
-	f.hello.Models.InboxAgentMachine = "server"
-	f.hello.Assistant.Machines = []string{"server"}
-	if p := purposeOf(t, s, "inbox.agent"); p.MachineID != "server" {
-		t.Fatalf("%+v", p)
 	}
 }
 

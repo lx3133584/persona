@@ -93,7 +93,7 @@ func TestInboxGroupFallbackTierOrdinaryAppendNoRiseBranches(t *testing.T) {
 			it.Title, it.Summary = "Original title", "Original summary"
 			it.Tier, it.Reason, it.TriagedBy, it.Urgent = tc.existing, "Original reason", "model", tc.urgent
 			if tc.handled {
-				it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingWaiting}
+				it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingAgent}
 			}
 
 			fallbackTierPutEvent(t, h, g, it, plannedEvent{messages: []string{"m1060", "m1061"}}, false, nil)
@@ -174,7 +174,8 @@ func TestInboxGroupFallbackTierDefaultsConnectorWithNoRuleToFYI(t *testing.T) {
 }
 
 // The existing direct-chat fallback-new rewrite remains monotonic. Only its actual rise contributes a triaged entry;
-// equal, lower and noise cases preserve the original reason and contribute none.
+// equal and lower cases preserve the original reason and contribute none. New messages the model could not sort bring a
+// noise event back to For you to know.
 func TestInboxGroupFallbackTierDMJoinChainIsMonotonic(t *testing.T) {
 	tests := []struct {
 		name             string
@@ -187,7 +188,7 @@ func TestInboxGroupFallbackTierDMJoinChainIsMonotonic(t *testing.T) {
 		{name: "rise", existing: TierFYI, rule: TierAction, want: TierAction, wantByRules: true, wantTriagedCount: 1},
 		{name: "equal", existing: TierFYI, rule: TierFYI, want: TierFYI},
 		{name: "lower", existing: TierAction, rule: TierFYI, want: TierAction, urgent: true},
-		{name: "noise", existing: TierNoise, rule: TierAction, want: TierNoise},
+		{name: "noise", existing: TierNoise, rule: TierAction, want: TierFYI, wantByRules: true, wantTriagedCount: 1},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -302,7 +303,7 @@ func TestInboxGroupFallbackTierDoneHandledReopenKeepsTriage(t *testing.T) {
 		mark func(*InboxItem)
 	}{
 		{name: "handling", mark: func(it *InboxItem) {
-			it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingWaiting}
+			it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingAgent}
 		}},
 		{name: "suggestion", mark: func(it *InboxItem) {
 			it.Suggestion = &InboxSuggestion{Version: 1, Kind: SuggestReply, Text: "Original suggestion"}
@@ -479,7 +480,7 @@ func TestInboxGroupFallbackTierDoneHandledReopenKeepsEmptyTriager(t *testing.T) 
 	it := h.Service.inbox.items["lark:F1:900"]
 	it.Count, it.Read = 1, true
 	it.Tier, it.Reason, it.TriagedBy = TierFYI, "Original reason", ""
-	it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingWaiting}
+	it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingAgent}
 	fallbackTierPutEvent(t, h, g, it, plannedEvent{messages: []string{"m1060", "m1061"}}, false, nil)
 	if !it.open() || !it.handled() || it.Tier != TierFYI || it.Reason != "Original reason" {
 		t.Fatalf("handled fallback reopen did not preserve triage: %+v", it)

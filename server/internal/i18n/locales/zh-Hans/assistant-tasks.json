@@ -48,7 +48,6 @@
   "draft_decision_question": "按任务进度起草的回复",
   "draft_decision_ignore": "不处理这份草稿，不发送回复。任务和 Agent 保持开启。",
   "draft_decision_undo": "撤销对这份草稿的不处理决定，恢复待处理，不发送回复。",
-  "draft_decision_reject": "拒绝这份草稿，按理由重新起草，不发送回复。",
   "draft_decision_withdraw": "Agent 撤回了草稿",
   "draft_rewrite_off": "收件箱的 AI 已关闭，没人能重写这份草稿。草稿还在，你的理由没有送出。",
   "plan_waiting": "有 {n} 件事等你开始",

@@ -77,7 +77,7 @@
 - Bump the `ChatCache` directory version (`chats-v5`, section 4 of the plan). The item structure is unchanged, so first use of the cache moves all of `chats-v4` to `chats-v5` (filenames already use default-group keys):
   cached chats remain after the upgrade (acceptance criterion for #256).
 - External keys (deep links, notifications, Siri, launch arguments) with no known group use `AppModel.resolve`: use an explicit group if it still exists; otherwise find the group containing the session, then fall back to the first group.
-  Keys read from a hub by hub-level pages (scheduled-task chats, AI twin work traces) use `inHub` to place them in the current hub.
+  Keys read from a hub by hub-level pages (scheduled-task chats, the retired AI twin's work traces) use `inHub` to place them in the current hub.
 
 ## Push and notifications
 

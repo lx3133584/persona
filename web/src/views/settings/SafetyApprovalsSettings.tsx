@@ -1,17 +1,15 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { t } from "../../i18n";
 import { api, ApiError, credentialOwner, errorText, invalidateInFlightGets, subscribeCredentialOwner } from "../../lib/api";
-import { MANAGER_HEADER, onDefaultManager, onManagerChoice, useShownManager } from "../../lib/manager-choice";
+import { MANAGER_HEADER, onDefaultManager, onManagerChoice } from "../../lib/manager-choice";
 import { modelPurpose, providerAgent, type ModelConfigurationBody, type ModelProvider, type ModelPurpose } from "../../lib/model-config";
 import { modelInheritanceConfiguration, permissionModesForLauncher, permissionModesForProvider, saveModelPurpose, supportsField } from "../../lib/model-config-execution";
 import { BYPASS_MODE, bypassWarning, listedModeOption, modeTitle, permissionModes } from "../../lib/session-actions";
 import { Button, Dialog, Loading, Switch, toast } from "../../ui/atoms";
-import { onDemand } from "../../lib/on-demand";
 import { getState, onHubEvent, patchAssistant } from "../../lib/store";
 import { Group, Row } from "./SettingsParts";
 
 let managerGeneration = 0;
-const twinNotice = onDemand(() => import("../inbox/InboxTwinNotice"));
 onManagerChoice(() => { managerGeneration++; });
 onDefaultManager(() => { managerGeneration++; });
 const profileContext = () => JSON.stringify([credentialOwner(), managerGeneration]);
@@ -25,15 +23,6 @@ export function SafetyApprovalsSettings({ manager }: { manager?: string }) {
   const owner = useSyncExternalStore(subscribeCredentialOwner, credentialOwner, credentialOwner);
   const context = useSyncExternalStore(subscribeProfileContext, profileContext, profileContext);
   return <SafetyApprovalsForContext key={JSON.stringify([manager, context, owner])} manager={manager} owner={owner} context={context} />;
-}
-
-function permissionModeInEffect(p: ModelPurpose): string | undefined {
-  // Inbox never inherits Agents' bypass: only its own override replaces the safe default.
-  if (p.id === "inbox.agent") {
-    const mode = p.override?.permission_mode || "default";
-    return mode === "plan" ? "default" : mode;
-  }
-  return p.effective?.permission_mode;
 }
 
 function permissionModesForSafety(p: ModelPurpose, chosen: ModelProvider | undefined, agent: string) {
@@ -174,7 +163,7 @@ function SafetyApprovalsForContext({ manager, owner, context }: { manager?: stri
         )}
         {editable.map((p) => {
           const ep = p.effective_permission;
-          const currentMode = ep ? ep.mode : permissionModeInEffect(p);
+          const currentMode = ep ? ep.mode : p.effective?.permission_mode;
           const displayText = currentMode ? modeTitle(currentMode) : (ep?.source_label || t("settings-modelconfiguration.follow_default"));
           const label = p.id === "agent.new"
             ? t("settings-modelconfiguration.overview_coding")
@@ -285,43 +274,34 @@ function SafetyPurposeEditor({ manager, purpose: p, purposes, providers, default
   isCurrent: () => boolean;
   onClose: () => void;
 }) {
-  const shown = useShownManager();
-  const Notice = twinNotice.useModule(p.id === "inbox.agent")?.InboxTwinNotice;
-  const [draft, setDraft] = useState(() => {
-    const saved = p.override?.permission_mode ?? "";
-    return p.id === "inbox.agent" && saved === "plan" ? "" : saved;
-  });
+  const [draft, setDraft] = useState(p.override?.permission_mode ?? "");
   const [busy, setBusy] = useState(false);
   const [openedRevision] = useState(p.revision);
   const [error, setError] = useState("");
   const [conflict, setConflict] = useState(false);
   const chosen = providers.find((provider) => provider.id === p.effective?.provider);
   const chosenAgent = providerAgent(chosen, p.effective?.provider);
-  const modes = permissionModesForSafety(p, chosen, chosenAgent).filter((mode) => p.id !== "inbox.agent" || mode.id !== "plan");
+  const modes = permissionModesForSafety(p, chosen, chosenAgent);
   const parent = purposes.find((candidate) => candidate.id === p.parent);
   const ep = p.effective_permission;
-  const inherited = p.id === "inbox.agent"
-    ? "default"
-    : !p.override?.provider || p.override.provider === parent?.effective?.provider
-      ? parent?.effective?.permission_mode
-      : undefined;
+  const inherited = !p.override?.provider || p.override.provider === parent?.effective?.provider
+    ? parent?.effective?.permission_mode
+    : undefined;
   const hasFallback = Boolean(ep?.fallback_source_kind);
-  const unpinnedResolvedMode = p.id === "inbox.agent"
-    ? "default"
-    : ep
-      ? (hasFallback ? ep.fallback_mode : ep.mode)
-      : (inherited || defaultPermissionMode || undefined);
+  const unpinnedResolvedMode = ep
+    ? (hasFallback ? ep.fallback_mode : ep.mode)
+    : (inherited || defaultPermissionMode || undefined);
   const unpinnedSourceLabel = ep
     ? (hasFallback ? ep.fallback_source_label : ep.source_label)
     : (defaultPermissionMode && !inherited ? t("settings-modelconfiguration.global_default_title") : undefined);
   const unpinnedImplicitBypass = ep
     ? (hasFallback ? Boolean(ep.fallback_implicit_bypass) : Boolean(ep.implicit_bypass))
     : false;
-  const defaultOptionLabel = unpinnedResolvedMode && unpinnedSourceLabel && p.id !== "inbox.agent"
+  const defaultOptionLabel = unpinnedResolvedMode && unpinnedSourceLabel
     ? t("settings-modelconfiguration.safety_follow_resolved", { mode: modeTitle(unpinnedResolvedMode), source: unpinnedSourceLabel })
     : unpinnedResolvedMode
       ? t("settings-modelconfiguration.permission_mode_inherit", { mode: modeTitle(unpinnedResolvedMode) })
-      : unpinnedSourceLabel && p.id !== "inbox.agent"
+      : unpinnedSourceLabel
         ? t("settings-modelconfiguration.permission_mode_inherit", { mode: unpinnedSourceLabel })
         : t("settings-modelconfiguration.follow_default");
   const effectiveIsBypass = draft === BYPASS_MODE || (draft === "" && (unpinnedResolvedMode === BYPASS_MODE || unpinnedImplicitBypass));
@@ -352,7 +332,6 @@ function SafetyPurposeEditor({ manager, purpose: p, purposes, providers, default
       <span className="flex-1" />
       <Button tone="primary" busy={busy} disabled={!canSave} onClick={() => void save()}>{t("common.save")}</Button>
     </>}>
-      {p.id === "inbox.agent" && Notice && <Notice manager={manager ?? shown} onNavigate={onClose} className="mb-3" />}
       <label className="block">
         <span className="mb-1 block text-label font-medium text-ink-2">{t("settings-modelconfiguration.permission_mode")}</span>
         <select
@@ -370,7 +349,7 @@ function SafetyPurposeEditor({ manager, purpose: p, purposes, providers, default
         <span className={`mt-1 block text-submeta ${effectiveIsBypass ? "text-red" : "text-ink-3"}`}>
           {effectiveIsBypass
             ? bypassWarning()
-            : modes.find((mode) => mode.id === draft)?.detail ?? t(p.id === "inbox.agent" ? "settings-modelconfiguration.permission_mode_hint_inbox" : "settings-modelconfiguration.permission_mode_hint")}
+            : modes.find((mode) => mode.id === draft)?.detail ?? t("settings-modelconfiguration.permission_mode_hint")}
         </span>
       </label>
       {draft === "" && ep?.parent_broken && ep.broken_parent_name && (

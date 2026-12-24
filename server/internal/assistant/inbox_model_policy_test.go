@@ -12,9 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
-	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -151,8 +149,7 @@ func TestInboxModelReadOnlyInvestigationAndSuggestion(t *testing.T) {
 			t.Fatalf("read-only %s investigation was refused", name)
 		}
 	}
-	turn := inboxTestProcessingTurn(h, "s1")
-	args := fmt.Sprintf(`{"processing_turn":%q,"kind":"reply","text":"Suggested reply","recap":"Waiting for owner confirmation"}`, turn)
+	args := fmt.Sprintf(`{"item":%q,"kind":"reply","text":"Suggested reply","recap":"Waiting for owner confirmation"}`, it.ID)
 	if res := inboxTool(t, h, "s1", "inbox_suggest", args); res.IsError {
 		t.Fatalf("inbox_suggest: %+v", res)
 	}
@@ -185,7 +182,7 @@ func TestSourceOnlyInboxToolPolicy(t *testing.T) {
 	if len(ext.calls) != 0 {
 		t.Fatalf("refused source_only connector calls executed: %v", ext.calls)
 	}
-	for _, name := range []string{"inbox_suggest", "inbox_draft"} {
+	for _, name := range []string{"inbox_suggest"} {
 		if _, refused := h.Service.inboxModelRefusal(t.Context(), "server", "s1", OriginInbox, name); refused {
 			t.Errorf("source_only refused the suggestion tool %s", name)
 		}
@@ -322,30 +319,9 @@ func TestInboxStartUsesOnlyItsOwnPermissionOverride(t *testing.T) {
 
 	// The parent's bypass and an explicit caller mode never elevate an unconfigured Inbox chat.
 	setModel(t, h.Service, "agent.new", ModelBinding{Provider: "launcher.claude", PermissionMode: proto.ModeBypass})
-	inboxStart, sess := start(StartParams{Text: "Investigate", Purpose: models.PurposeAgent, Origin: OriginInbox, PermissionMode: proto.ModeBypass})
+	inboxStart, sess := start(StartParams{Text: "Investigate", Origin: OriginInbox, PermissionMode: proto.ModeBypass})
 	if inboxStart["permission_mode"] != proto.ModeDefault || sess.PermissionMode != proto.ModeDefault {
 		t.Fatalf("unconfigured Inbox start params=%v session mode=%q", inboxStart, sess.PermissionMode)
-	}
-
-	// A mode saved on inbox.agent itself is the owner's explicit choice and takes effect.
-	setModel(t, h.Service, models.PurposeAgent, ModelBinding{Provider: "launcher.claude", PermissionMode: proto.ModeBypass})
-	inboxStart, sess = start(StartParams{Text: "Investigate with the saved mode", Purpose: models.PurposeAgent, Origin: OriginInbox})
-	if inboxStart["permission_mode"] != proto.ModeBypass || sess.PermissionMode != proto.ModeBypass {
-		t.Fatalf("configured Inbox start params=%v session mode=%q", inboxStart, sess.PermissionMode)
-	}
-
-	// A legacy record can contain a mode this build does not know. The manager must normalize it before assistant.send; otherwise the node's generic mode validation rejects it before the Inbox-specific default fallback can run.
-	setModel(t, h.Service, models.PurposeAgent, ModelBinding{Provider: "launcher.claude", PermissionMode: "future-mode"})
-	inboxStart, sess = start(StartParams{Text: "Investigate with an unknown saved mode", Purpose: models.PurposeAgent, Origin: OriginInbox})
-	if inboxStart["permission_mode"] != proto.ModeDefault || sess.PermissionMode != proto.ModeDefault {
-		t.Fatalf("unknown saved mode start params=%v session mode=%q, want default", inboxStart, sess.PermissionMode)
-	}
-
-	// Clearing the override restores default rather than inheriting Agents' bypass.
-	setModel(t, h.Service, models.PurposeAgent, ModelBinding{Provider: "launcher.claude"})
-	inboxStart, sess = start(StartParams{Text: "Investigate after reset", Purpose: models.PurposeAgent, Origin: OriginInbox})
-	if inboxStart["permission_mode"] != proto.ModeDefault || sess.PermissionMode != proto.ModeDefault {
-		t.Fatalf("reset Inbox start params=%v session mode=%q", inboxStart, sess.PermissionMode)
 	}
 
 	ordinaryStart, sess := start(StartParams{Text: "Ordinary", Origin: OriginUser, PermissionMode: proto.ModeBypass})
@@ -362,39 +338,16 @@ func TestInboxLaterSendReattestsManagerOrigin(t *testing.T) {
 	const session = "inbox-after-node-restart"
 	h.f.setSessions("server", proto.Session{SessionID: session, Assistant: true, Status: proto.StatusWorking, Cwd: "/work"})
 	h.Service.originSet(t.Context(), "server", session, OriginInbox, "lark:real-item:1", "")
-	setModel(t, h.Service, models.PurposeAgent, ModelBinding{Provider: "launcher.claude", PermissionMode: proto.ModeBypass})
 	params, err := h.Service.SendParams(t.Context(), SendParams{MachineID: "server", SessionID: session,
-		Params: map[string]any{"text": "Continue", "origin": OriginUser, "origin_known": false, "permission_mode": proto.ModePlan, "inbox_permission_mode": proto.ModeDefault}})
+		Params: map[string]any{"text": "Continue", "origin": OriginUser, "origin_known": false, "permission_mode": proto.ModePlan, "inbox_permission_mode": proto.ModeBypass}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if params["origin"] != OriginInbox || params["origin_known"] != true {
 		t.Fatalf("later send origin=%v known=%v, want the manager's explicit Inbox attestation", params["origin"], params["origin_known"])
 	}
-	if params["inbox_permission_mode"] != proto.ModeBypass {
-		t.Fatalf("later send manager-only mode=%v, want the AI twin's own bypass; params=%v", params["inbox_permission_mode"], params)
-	}
-}
-
-// The real continuation path is deliverNotes -> sendToSession -> session.send, not assistant.send's SendParams. Re-attest there too: the manager's origin book, not a caller-supplied field or the node's pre-reload memory, is authoritative.
-func TestInboxDeliverNotesReattestsSessionSendOrigin(t *testing.T) {
-	h, _, it := handledHub(t)
-	h.Service.originSet(t.Context(), "server", "s1", OriginInbox, it.ID, "")
-	setModel(t, h.Service, models.PurposeAgent, ModelBinding{Provider: "launcher.claude", PermissionMode: proto.ModeBypass})
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.tell(it, inboxNote{Name: prompts.NoteNewMessages, Text: "A new message"}, true, time.Now())
-	h.Service.inbox.mu.Unlock()
-	h.Service.deliverNotes(t.Context(), it)
-	h.f.mu.Lock()
-	defer h.f.mu.Unlock()
-	if len(h.f.agentSent) != 1 {
-		t.Fatalf("deliverNotes made %d session.send calls, want 1", len(h.f.agentSent))
-	}
-	if got := h.f.agentSent[0]["origin"]; got != OriginInbox || h.f.agentSent[0]["origin_known"] != true {
-		t.Fatalf("session.send origin=%v known=%v, want the manager's explicit Inbox attestation", got, h.f.agentSent[0]["origin_known"])
-	}
-	if got := h.f.agentSent[0]["inbox_permission_mode"]; got != proto.ModeBypass {
-		t.Fatalf("session.send manager-only mode=%v, want the AI twin's own bypass", got)
+	if params["inbox_permission_mode"] != proto.ModeDefault {
+		t.Fatalf("later send manager-only mode=%v, want default; params=%v", params["inbox_permission_mode"], params)
 	}
 }
 
@@ -544,7 +497,7 @@ func TestAgyInboxSessionPersonaMCPPolicyEnforcement(t *testing.T) {
 	h, lark, it := handledHub(t)
 	const agySid = "agy-22222222-2222-2222-2222-222222222222"
 	h.Service.inbox.mu.Lock()
-	it.Agent.SessionID = agySid
+	it.Handoffs[0].SessionID = agySid
 	h.Service.inbox.mu.Unlock()
 	ext := &policyExtensions{read: map[string]bool{
 		"lark_messages": true,
@@ -558,13 +511,12 @@ func TestAgyInboxSessionPersonaMCPPolicyEnforcement(t *testing.T) {
 	if res := h.Service.mcpCallWithOrigin(t.Context(), "server", agySid, "lark_messages", json.RawMessage(`{"chat_id":"c1"}`), true, OriginInbox); res.IsError || toolText(res) != "read lark_messages" {
 		t.Fatalf("agy inbox read-only lark_messages refused: %+v", res)
 	}
-	for _, readTool := range []string{"kb_get", "task_list", "task_get", "todo_get", "inbox_suggest", "inbox_draft"} {
+	for _, readTool := range []string{"kb_get", "task_list", "task_get", "todo_get", "inbox_suggest"} {
 		if _, refused := h.Service.inboxModelRefusal(t.Context(), "server", agySid, OriginInbox, readTool); refused {
 			t.Fatalf("agy inbox refused allowed tool %s", readTool)
 		}
 	}
-	turn := inboxTestProcessingTurn(h, agySid)
-	args := fmt.Sprintf(`{"processing_turn":%q,"kind":"reply","text":"Drafted via agy","recap":"Ready for owner"}`, turn)
+	args := fmt.Sprintf(`{"item":%q,"kind":"reply","text":"Drafted via agy","recap":"Ready for owner"}`, it.ID)
 	if res := h.Service.mcpCallWithOrigin(t.Context(), "server", agySid, "inbox_suggest", json.RawMessage(args), true, OriginInbox); res.IsError {
 		t.Fatalf("agy inbox inbox_suggest refused: %+v", res)
 	}

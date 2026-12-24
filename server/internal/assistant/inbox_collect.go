@@ -332,7 +332,7 @@ func (it *InboxItem) noiseCanAgeOut(cutoff time.Time) bool {
 	return inboxage.NewCandidate(it.UpdatedAt, noise, folded,
 		it.Folder != "" && it.FolderBy != FolderByModel, len(it.Handoffs) > 0, it.Follow != nil, it.handled(),
 		it.TodoForward != nil, it.Parent != nil && it.Parent.Kind == ParentTodo,
-		it.Agent != nil && it.Agent.TodoID != "", it.Agent != nil && it.Agent.DeferredAt != nil, agedOutBefore,
+		it.Agent != nil && it.Agent.TodoID != "", agedOutBefore,
 	).Eligible(cutoff)
 }
 
@@ -383,9 +383,9 @@ func (s *Service) ageOutInboxNoise(ctx context.Context, now time.Time) {
 // inboxMove identifies one activity even if ordinary polling advances its row.
 type inboxMove struct{ id, last string }
 
-// An explicit recovery may name an older request than the twin's normal age
-// limit. Queue only the selected activities, retaining their actual source time
-// and the user's existing twin enablement, policy and concurrency limits.
+// An explicit recovery may name an older request than the normal passes look at. Sort only the selected messages,
+// retaining their actual source time, and then run the pass that follows a sorting over them alone: what else waits in
+// the Inbox is the ordinary passes' to look at.
 func (s *Service) handleRecoveredInbox(ctx context.Context, moves []inboxMove) {
 	if len(moves) == 0 {
 		return
@@ -393,51 +393,20 @@ func (s *Service) handleRecoveredInbox(ctx context.Context, moves []inboxMove) {
 	go func() {
 		ctx := context.WithoutCancel(ctx)
 		b := &s.inbox
-		// Built-in recoveries are already admitted, but unruled messages still
-		// need normal triage before escalation. Do not run the global pass.
 		b.triaging.Lock()
-		var ready []inboxMove
 		for _, move := range moves {
 			b.mu.Lock()
 			it := b.items[move.id]
-			needsTriage := it != nil && it.Last == move.last && it.open() && !it.handlesNewMessages() &&
-				it.TriagedAt != it.Last && it.Context != ""
+			needsTriage := it != nil && it.Last == move.last && it.open() && it.TriagedAt != it.Last && it.Context != ""
 			b.mu.Unlock()
 			if needsTriage {
 				if w := s.triage(ctx, it, move.last); w != nil {
-					s.saveWrites(ctx, []*inboxWrite{w}, "its recovered triage")
+					s.saveWrites(overMoves(ctx, moves), []*inboxWrite{w}, "its recovered triage")
 				}
 			}
-			b.mu.Lock()
-			it = b.items[move.id]
-			// Legacy queued records also need a saved model or rule tier before the start pass can take them.
-			if it != nil && it.Last == move.last && it.open() && (it.handlesNewMessages() || it.tiered()) {
-				ready = append(ready, move)
-			}
-			b.mu.Unlock()
 		}
 		b.triaging.Unlock()
-		if len(ready) == 0 {
-			return // An empty selection would make the helpers below operate globally.
-		}
-		inboxCfg := s.inboxConfig(ctx)
-		cfg := inboxCfg.Agent
-		if !cfg.Enabled {
-			return
-		}
-		ctx, cancel := context.WithTimeout(ctx, inboxAgentStartWait)
-		defer cancel()
-		policy := compileReplyPolicy(inboxCfg.ReplyPolicy)
-		s.gateReplyPolicyQueue(ctx, policy, time.Time{}, ready...)
-		s.saveWrites(ctx, b.escalateWithPolicy(time.Time{}, time.Now(), policy, ready...), "the recovered items' escalation")
-		if !b.handing.TryLock() {
-			return // an ordinary pass, or the next round, can start the selected queued work
-		}
-		s.startInboxAgents(ctx, cfg, ready...)
-		b.handing.Unlock()
-		if b.handAgain.Load() {
-			s.handInbox(ctx) // a normal event arrived while the recovery held the start lock
-		}
+		s.handSelected(ctx, moves)
 	}()
 }
 

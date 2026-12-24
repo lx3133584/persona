@@ -128,8 +128,8 @@ func TestStartOnKeepsANamedRouteUnlessGuest(t *testing.T) {
 		wantPick                        bool
 	}{
 		{name: "main conversation writes pick", runtime: "claude", channel: proto.NativeChannel("claude"), wantPick: true},
-		{name: "purpose conversation keeps the route it named", purpose: models.PurposeAgent, runtime: "claude", channel: proto.NativeChannel("claude"), wantPick: true},
-		{name: "purpose conversation naming none keeps none", purpose: models.PurposeAgent},
+		{name: "purpose conversation keeps the route it named", purpose: models.PurposeLarkAgent, runtime: "claude", channel: proto.NativeChannel("claude"), wantPick: true},
+		{name: "purpose conversation naming none keeps none", purpose: models.PurposeLarkAgent},
 		{name: "guest conversation skips pick", runtime: "claude", channel: proto.NativeChannel("claude"), guestTools: []string{"web_search"}},
 	}
 	for _, tc := range cases {

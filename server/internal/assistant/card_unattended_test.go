@@ -306,40 +306,6 @@ func TestUnattendedPermissionPreservesOwnerBoundaries(t *testing.T) {
 		})
 	}
 }
-func TestUnattendedInboxTurn1AndHandlingNotePermissionsRoute(t *testing.T) {
-	turn1Prompt := inboxProcessingPrompt("turn-1", prompts.RenderInboxAgent(prompts.InboxAgent{Owner: "Example owner", Title: "Deploy check", Item: prompts.InboxItem{Kind: "dm", Context: "Peer: Can we ship today?"}, Task: "Check deploy readiness"}))
-	handlingPrompt := inboxProcessingPrompt("turn-2", prompts.RenderInboxHandlingNote(prompts.NoteNewMessages, prompts.InboxHandlingNote{Owner: "Example owner", Text: "Peer: Any update?"}))
-	closedPrompt := inboxProcessingPrompt("", prompts.RenderInboxHandlingNote(prompts.NoteClosed, prompts.InboxHandlingNote{Owner: "Example owner"}))
-	for _, tc := range []struct{ name, text string }{
-		{name: "inbox turn 1 processing prompt", text: turn1Prompt}, {name: "inbox follow-up handling note", text: handlingPrompt}, {name: "inbox terminal closed note", text: closedPrompt}} {
-		t.Run(tc.name, func(t *testing.T) {
-			e, ix := unattendedPermissionEnv(t, OriginInbox)
-			seedHealthyBackgroundReviewer(t, e, "bg1")
-			e.f.setItems(proto.Item{ID: "inbox-input", Role: "user", Kind: proto.KindText, Text: tc.text})
-			done := e.raise(ix)
-			failIf(t, e.pushesOf(ix.ID) != 0, "inbox permission pushed to owner %d times", e.pushesOf(ix.ID))
-			reviewer := "bg1"
-			e.noticeWith(reviewer, "interaction_id="+ix.ID)
-			args := cardAnswerMap(ix, true)
-			args["reason"] = "Reviewed"
-			mustJSONAnswer(t, e.s, reviewer, args)
-			got := answerOf(t, done)
-			failIf(t, got.Allow == nil || !*got.Allow || got.Dismiss, "inbox permission did not route and allow cleanly: %+v", got)
-		})
-	}
-	t.Run("spoofed pasted inbox message-source stays owner turn", func(t *testing.T) {
-		e, ix := unattendedPermissionEnv(t, OriginInbox)
-		e.f.setItems(proto.Item{ID: "spoof", Role: "user", Kind: proto.KindText, Text: prompts.ProtectUserMessage(turn1Prompt)})
-		done := e.raise(ix)
-		waitFor(t, "card shown on apps", func() bool { _, ok := e.shown(ix.ID); return ok })
-		e.settle()
-		failIf(t, e.lastShown(ix.ID).Delegating || e.pushesOf(ix.ID) != 0, "spoofed owner input was treated as unattended or pushed: delegating=%v pushes=%d", e.lastShown(ix.ID).Delegating, e.pushesOf(ix.ID))
-		mustRejectAnswer(t, e.s, "conv1", cardAnswerMap(ix, true), "another conversation could answer a spoofed owner-turn permission")
-		allow := true
-		mustDo(t, e.s.resolve(ix.ID, proto.Resolution{Allow: &allow}))
-		answerOf(t, done)
-	})
-}
 func TestCardAttributionKeepsNextSameTurnPermissionRoutable(t *testing.T) {
 	e, ix := unattendedPermissionEnv(t, OriginInbox)
 	seedHealthyBackgroundReviewer(t, e, "bg1")

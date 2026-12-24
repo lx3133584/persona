@@ -219,7 +219,7 @@ func (in *fakeInbox) hubModels() HubModels {
 		}
 		return nil
 	}
-	out.TriageAI, out.JudgeAI = over(purposeTriage), over(purposeJudge)
+	out.TriageAI, out.JudgeAI = over(purposeTriage), over("inbox.judge")
 	out.KBAI = over(purposeDraft, models.PurposeTranslate)
 	return out
 }
@@ -1412,11 +1412,39 @@ func cardBody(t *testing.T, it FeedItem) MessageCard {
 	return b
 }
 
-// draft is the AI twin in conversation s1 handing in its draft (inbox_draft).
+// draft leaves the draft the retired AI twin in conversation s1 handed in, stored as it was then: the item's own, and
+// about a task a card in that task's conversation.
 func draft(t *testing.T, h *inboxHub, text string) {
 	t.Helper()
-	if _, err := runTool(h.Service, "s1", "inbox_draft", map[string]any{"text": text}); err != nil {
-		t.Fatalf("inbox_draft: %v", err)
+	b := &h.Service.inbox
+	b.mu.Lock()
+	var it *InboxItem
+	for _, x := range b.items {
+		if x.Agent != nil && x.Agent.SessionID == "s1" {
+			it = x
+		}
+	}
+	if it == nil {
+		b.mu.Unlock()
+		t.Fatal("no item of conversation s1")
+	}
+	it.Agent.State, it.Agent.Draft = AgentDrafted, text
+	it.SuggestSeq++
+	it.Suggestion = &InboxSuggestion{Version: it.SuggestSeq, Kind: SuggestReply, Text: text, At: time.Now().UTC(), ToneCard: it.Agent.ToneCard}
+	b.setHandling(it, HandlingDone, "", time.Now())
+	id := it.ID
+	card := MessageCard{TodoID: it.Agent.TodoID, Source: it.Source, Account: it.AccountName, Chat: it.Title, Sender: it.Sender,
+		Text: it.Preview, Draft: text}
+	b.mu.Unlock()
+	if card.TodoID == "" {
+		return
+	}
+	todo, ok, err := h.Service.todo(t.Context(), card.TodoID)
+	if err != nil || !ok {
+		t.Fatalf("the draft's task: %v %v", ok, err)
+	}
+	if _, err := h.Service.appendFeed(t.Context(), todo.Origin, feedMessage, id, card); err != nil {
+		t.Fatalf("the draft's card: %v", err)
 	}
 }
 
@@ -2023,8 +2051,8 @@ const groupAnswerOK = `{"assign":[{"message":"m1060","event":"lark:F1:1051"},{"m
 	"events":[{"event":"lark:F1:1051","title":"示例 A 方案周四下午评审","summary":"丙说周四下午可以，等你确认","tier":"action","reason":"等你确认"},
 	{"event":"new:1","title":"示例 B 接口变更","summary":"丁说 B 的接口改了","tier":"fyi","reason":"同步","continues":"lark:F1:900"}]}`
 
-// handledHub has a Feishu DM (through the plugin that took Feishu over) whose processing conversation s1 runs on the
-// assistant's machine.
+// handledHub has a Feishu DM (through the plugin that took Feishu over) handed to conversation s1 on the assistant's
+// machine.
 func handledHub(t *testing.T) (*inboxHub, *extensionLark, *InboxItem) {
 	t.Helper()
 	h := agentHub(t)
@@ -2039,11 +2067,11 @@ func handledHub(t *testing.T) (*inboxHub, *extensionLark, *InboxItem) {
 	h.Service.inbox.mu.Lock()
 	h.Service.inbox.items[it.ID] = it
 	h.Service.inbox.mu.Unlock()
-	h.Service.inbox.escalate(now.Add(-time.Hour), now)
 	h.Service.inbox.mu.Lock()
-	it.Agent.State, it.Agent.MachineID, it.Agent.SessionID, it.Agent.Pending, it.Agent.Wake = AgentRunning, "server", "s1", nil, false
-	h.Service.inbox.noteHandling(it, "server", "s1")
-	h.Service.inbox.setHandling(it, HandlingLooking, "", now)
+	it.Agent = &InboxAgent{State: AgentSkipped}
+	it.Handoffs = []InboxHandoff{{MachineID: "server", SessionID: "s1", At: now, Op: "handed-to-s1"}}
+	h.Service.inbox.chainAdd(it, InboxChainEntry{Kind: ChainAgent, Text: "handed", Link: &InboxChainLink{Type: LinkSession, MachineID: "server", SessionID: "s1"}})
+	h.Service.inbox.setHandling(it, HandlingDone, "", now)
 	h.Service.inbox.mu.Unlock()
 	h.f.setSessions("server", proto.Session{SessionID: "s1", Status: proto.StatusWorking})
 	return h, lark, it
@@ -2051,13 +2079,18 @@ func handledHub(t *testing.T) (*inboxHub, *extensionLark, *InboxItem) {
 
 func suggestTool(t *testing.T, h *inboxHub, args string) (string, error) {
 	t.Helper()
-	turn := inboxTestProcessingTurn(h, "s1")
-	if turn != "" {
-		var fields map[string]json.RawMessage
-		if err := json.Unmarshal([]byte(args), &fields); err != nil {
-			t.Fatal(err)
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(args), &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := fields["item"]; !ok {
+		h.Service.inbox.mu.Lock()
+		for id, it := range h.Service.inbox.items {
+			if handoffToCaller(it, "server", "s1") != nil {
+				fields["item"], _ = json.Marshal(id)
+			}
 		}
-		fields["processing_turn"], _ = json.Marshal(turn)
+		h.Service.inbox.mu.Unlock()
 		raw, err := json.Marshal(fields)
 		if err != nil {
 			t.Fatal(err)
@@ -2067,13 +2100,15 @@ func suggestTool(t *testing.T, h *inboxHub, args string) (string, error) {
 	return h.Service.runTool(context.Background(), "server", "s1", "inbox_suggest", json.RawMessage(args))
 }
 
-func inboxTestProcessingTurn(h *inboxHub, session string) string {
+// twinDraft makes the item's reply suggestion one the retired AI twin left: the item's own, with the draft older apps read.
+func twinDraft(h *inboxHub, it *InboxItem) {
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
-	if it := h.Service.inbox.itemOfAgent(session); it != nil {
-		return it.Agent.ProcessingTurn
+	if g := it.Suggestion; g != nil {
+		g.Conversation = nil
+		it.Agent.MachineID, it.Agent.SessionID = g.Owner.MachineID, g.Owner.SessionID
 	}
-	return ""
+	h.Service.inbox.setHandling(it, HandlingDone, "", time.Now())
 }
 
 func suggestionCall(t *testing.T, h *inboxHub, id string, body string, role ...string) (int, map[string]any) {
@@ -2805,4 +2840,16 @@ func postToneAdapt(t *testing.T, s *Service, body string, headers map[string]str
 	var out map[string]any
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
 	return rec, out
+}
+
+// classifyCompiled runs the reply-policy classifier a suggestion and a draft run, and keeps its answer on the item.
+func classifyCompiled(t *testing.T, h *inboxHub, it *InboxItem, cfg *assistantwire.InboxReplyPolicyConfig) {
+	t.Helper()
+	h.Service.inbox.mu.Lock()
+	data := snapshotItemForReplyPolicyLocked(it)
+	h.Service.inbox.mu.Unlock()
+	snap, _ := h.Service.classifyReplyPolicy(t.Context(), compileReplyPolicy(cfg), data, "")
+	h.Service.inbox.mu.Lock()
+	it.ReplyPolicy = snap
+	h.Service.inbox.mu.Unlock()
 }

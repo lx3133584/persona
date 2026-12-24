@@ -59,7 +59,6 @@ func (s *Service) assistantCaller(ctx context.Context, machine, session string) 
 	}
 	cfg := s.settings(ctx)
 	allowed := s.sameMachine(machine, cfg.MachineID) ||
-		s.sameMachine(machine, s.hello(ctx).Models.InboxAgentMachine) ||
 		s.assistantStarting(machine)
 	startedHere := s.startedAssistantOn(ctx, machine, session)
 	if startedHere {

@@ -30,7 +30,7 @@ struct InboxHandOffNewAgentAdversarialTests {
     private func handOff(_ calls: Calls, app: AppModel) -> InboxHandOffModel {
         InboxHandOffModel(itemID: "mail:a:1", deps: .init(
             load: { _ in try JSON.decoder.decode(InboxItem.self, from: Data(Self.item.utf8)) },
-            handOff: { _, _, _ in self.key },
+            handOff: { _, _, _, _ in (self.key, false) },
             record: { _, key, _, _, _ in calls.records.append(key) },
             showMain: { _, _, _ in },
             plainToMain: { _, _ in self.key },

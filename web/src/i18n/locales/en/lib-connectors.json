@@ -21,7 +21,7 @@
   "sign_in_footer": "The sign-in is stored encrypted on the Persona server and deleted when you sign out.",
   "logout_remote": "The API credentials and sign-in saved on the Persona server will be deleted, and this device's session on {name} will end too. You'll need to sign in again to use it.",
   "logout": "The credentials and sign-in saved on the Persona server will be deleted, and you'll need to sign in again to use it. Access granted in the service itself isn't revoked automatically, so revoke it there if needed.",
-  "feeds_archive_on": "Saved to Knowledge: {name} content goes into the knowledge base, where the assistant and your AI twin can search it. Turn it off to stop saving new content; what's saved stays.",
+  "feeds_archive_on": "Saved to Knowledge: {name} content goes into the knowledge base, where the assistant can search it. Turn it off to stop saving new content; what's saved stays.",
   "feeds_archive_off": "Not saved to Knowledge: new content isn't saved. The Inbox and assistant still read {name} as usual.",
   "feeds_inbox_off": "Not in the Inbox: nothing new comes in; existing items stay.",
   "deleted_with_inbox": "Deleted. Knowledge chats: {chats}, people: {people}. Inbox items: {inbox}.",

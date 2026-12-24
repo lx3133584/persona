@@ -20,7 +20,6 @@ import {
 import { typedModelProblem } from "../../lib/model-id-input";
 import { modelProviderOptionLabels } from "../../lib/model-provider-labels";
 import { hidesUnverified, suggestsLowerEffort } from "../../lib/model-purpose-health";
-import { onDemand } from "../../lib/on-demand";
 import { isOrchestratorModelId, resolveOrchestratorRoleDefaults, roleDisplayName, validateRoleModelInput } from "../../lib/orchestrator-models";
 import { CODEX_EFFORT_IDS, effortTitle } from "../../lib/session-actions";
 import type { AssistantLaunchers } from "../../lib/session-models";
@@ -59,7 +58,6 @@ function jumpActionLabel(target?: string): string {
   return t("settings-modelconfiguration.jump_agent", { agent: names[parsed.tab] ?? parsed.tab });
 }
 
-const twinNotice = onDemand(() => import("../inbox/InboxTwinNotice"));
 
 /** A purpose's last failed call (#20353): what it ran into, as the hub tells it, the hub's one-line reason, and a lower
  *  effort when the highest one ran out of time or output. Nothing without a failure since the hub started. */
@@ -190,7 +188,6 @@ export function PurposeEditor({
 
   const p = data?.purpose;
   const useInheritance = Boolean(inheritanceMode || p?.inheritance);
-  const Notice = twinNotice.useModule(p?.id === "inbox.agent")?.InboxTwinNotice;
   const candidates = p ? providersFor(p, data.providers) : [];
   const providerLabels = modelProviderOptionLabels(candidates);
   const directCandidates = p && candidateEdits ? candidateProviders(p, data.providers) : [];
@@ -227,7 +224,7 @@ export function PurposeEditor({
   const effectiveProvider = data?.providers.find((v) => v.id === p?.effective?.provider);
   const effortAllowed = !!p && effortOffered(p, chosen, effectiveProvider, followsAgents,
     !!data?.providers.some((provider) => provider.chat_effort === true));
-  const isHeadlessOverride = Boolean(p && (p.id === "inbox.agent" || p.id === "lark.agent" || p.id === "larkx.guest"));
+  const isHeadlessOverride = Boolean(p && (p.id === "lark.agent" || p.id === "larkx.guest"));
   const sameEffective = Boolean(runsOn && runsOn === p?.effective?.provider);
   const clearingOverride = Boolean(
     p
@@ -241,7 +238,7 @@ export function PurposeEditor({
     p
     && isHeadlessOverride
     && (sameEffective
-      ? (p.provider_incompatible || (p.id === "inbox.agent" && listedUnavailable))
+      ? p.provider_incompatible
       : listedUnavailable),
   );
   const incompatibleProviderStatus = !unavailableHeadlessProvider
@@ -474,7 +471,6 @@ export function PurposeEditor({
               {resetPreview.reason}
             </p>
           )}
-          {p.id === "inbox.agent" && Notice && <Notice manager={manager} />}
           {p.candidates && candidateEdits && (
             <ExtensionCandidates
               setting={p.candidates}

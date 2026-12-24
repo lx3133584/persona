@@ -10,8 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -20,6 +18,9 @@ import (
 func newInboxAgentStoppedHub(t *testing.T) (*inboxHub, *InboxItem, proto.Session) {
 	t.Helper()
 	h, _, it := handledHub(t)
+	h.Service.inbox.mu.Lock()
+	it.Agent.MachineID, it.Agent.SessionID = "server", "s1" // a row from before: the owner's confirmation started the Agent from s1
+	h.Service.inbox.mu.Unlock()
 	h.Service.inbox.handing.Lock()
 	t.Cleanup(h.Service.inbox.handing.Unlock)
 	h.Service.inboxAgentStarted(context.Background(), "s1", "box", "s-sub", "check the example")
@@ -85,7 +86,7 @@ func inboxAgentStopFail(st *inboxMemStore) *inboxOver {
 	}}
 }
 
-func TestInboxAgentStoppedRecordsAndWakesOnce(t *testing.T) {
+func TestInboxAgentStoppedRecordsOnce(t *testing.T) {
 	h, it, sess := newInboxAgentStoppedHub(t)
 	h.Service.inboxAgentTurnSettled(context.Background(), "box", "s-sub")
 
@@ -95,25 +96,20 @@ func TestInboxAgentStoppedRecordsAndWakesOnce(t *testing.T) {
 		e.Text != "Agent 停了" || e.Detail != sess.LastText || e.TurnAt == nil || !e.TurnAt.Equal(sess.UpdatedAt) {
 		t.Fatalf("stop entry: %+v", e)
 	}
-	if snapshot.Handling.State != HandlingLooking || snapshot.Agent.StartedAt == nil {
-		t.Fatalf("handling did not return to the conversation: %+v %+v", snapshot.Handling, snapshot.Agent)
+	if snapshot.Handling.State != HandlingDone || snapshot.Agent.StartedAt != nil {
+		t.Fatalf("the stop moved the item: %+v %+v", snapshot.Handling, snapshot.Agent)
 	}
 	for i, entry := range snapshot.listed().Chain {
 		if entry.TurnAt != nil {
 			t.Fatalf("listed chain %d exposes node bookkeeping: %+v", i, entry)
 		}
 	}
-	told := toldConv(t, h, "Agent 停了")
-	for _, want := range []string{sess.LastText, "inbox_suggest", "s-sub"} {
-		if !strings.Contains(told, want) {
-			t.Errorf("notification lacks %q:\n%s", want, told)
-		}
-	}
-
-	before := len(h.f.sentToAgents())
 	h.Service.inboxAgentTurnSettled(context.Background(), "box", "s-sub")
-	if got := inboxAgentStoppedCount(it); got != 1 || len(h.f.sentToAgents()) != before {
-		t.Fatalf("the same stop was reported again: stops %d, sends %d → %d", got, before, len(h.f.sentToAgents()))
+	if got := inboxAgentStoppedCount(it); got != 1 {
+		t.Fatalf("the same stop was recorded again: %d", got)
+	}
+	if sent := h.f.sentToAgents(); len(sent) != 0 {
+		t.Fatalf("the stop told a conversation: %q", sent)
 	}
 }
 
@@ -129,9 +125,8 @@ func TestInboxAgentStoppedFailureIncludesError(t *testing.T) {
 	if e.Text != "Agent 失败了" || e.Detail != "API Error: example failed with another line" {
 		t.Fatalf("failure entry: %+v", e)
 	}
-	told := toldConv(t, h, "Agent 失败了")
-	if !strings.Contains(told, e.Detail) {
-		t.Fatalf("failure notice lacks the error:\n%s", told)
+	if sent := h.f.sentToAgents(); len(sent) != 0 {
+		t.Fatalf("the failure told a conversation: %q", sent)
 	}
 }
 
@@ -158,8 +153,8 @@ func TestInboxAgentStoppedWaitsForMoreWork(t *testing.T) {
 			if got := inboxAgentStoppedCount(it); got != 0 {
 				t.Fatalf("recorded %d stops while more work was pending", got)
 			}
-			if it.Handling.State != HandlingAgent || len(h.f.sentToAgents()) != 0 {
-				t.Fatalf("unexpected wake: %+v, sent %v", it.Handling, h.f.sentToAgents())
+			if it.Handling.State != HandlingDone || len(h.f.sentToAgents()) != 0 {
+				t.Fatalf("the item moved: %+v, sent %v", it.Handling, h.f.sentToAgents())
 			}
 		})
 	}
@@ -185,7 +180,6 @@ func TestInboxAgentStoppedAfterWorkingAgain(t *testing.T) {
 	if got := inboxAgentStoppedCount(it); got != 2 || latestInboxAgentStop(t, it).Detail != sess.LastText {
 		t.Fatalf("the second stop was not recorded: %d, %+v", got, it.Chain)
 	}
-	toldConv(t, h, sess.LastText)
 }
 
 func TestInboxAgentStopDedupUsesOnlyNodeTime(t *testing.T) {
@@ -214,9 +208,8 @@ func TestInboxAgentStopDedupUsesOnlyNodeTime(t *testing.T) {
 }
 
 func TestInboxAgentStoppedDeduplicatesAfterItemReload(t *testing.T) {
-	h, it, sess := newInboxAgentStoppedHub(t)
+	h, it, _ := newInboxAgentStoppedHub(t)
 	h.Service.inboxAgentTurnSettled(context.Background(), "box", "s-sub")
-	toldConv(t, h, sess.LastText)
 	restored := inboxAgentStoppedSnapshot(t, h, it)
 	h.Service.inbox.mu.Lock()
 	h.Service.inbox.items[restored.ID] = &restored
@@ -229,7 +222,7 @@ func TestInboxAgentStoppedDeduplicatesAfterItemReload(t *testing.T) {
 }
 
 func TestInboxAgentStoppedIsDeduplicatedPerItem(t *testing.T) {
-	h, first, sess := newInboxAgentStoppedHub(t)
+	h, first, _ := newInboxAgentStoppedHub(t)
 	second := actionItem("second-item", time.Now())
 	second.Chain = []InboxChainEntry{{Kind: ChainAgent, At: time.Now(),
 		Link: &InboxChainLink{Type: LinkSession, MachineID: "box", SessionID: "s-sub"}}}
@@ -240,7 +233,6 @@ func TestInboxAgentStoppedIsDeduplicatedPerItem(t *testing.T) {
 	if inboxAgentStoppedCount(first) != 1 || inboxAgentStoppedCount(second) != 1 {
 		t.Fatalf("linked items did not each record the stop: first %+v, second %+v", first.Chain, second.Chain)
 	}
-	toldConv(t, h, sess.LastText)
 	before := len(h.f.sentToAgents())
 	h.Service.inboxAgentTurnSettled(context.Background(), "box", "s-sub")
 	if inboxAgentStoppedCount(first) != 1 || inboxAgentStoppedCount(second) != 1 || len(h.f.sentToAgents()) != before {
@@ -264,303 +256,4 @@ func TestInboxAgentStoppedWithoutAConversationOnlyRecords(t *testing.T) {
 	if got := inboxAgentStoppedCount(it); got != 1 || it.Agent != nil || len(h.f.sentToAgents()) != 0 {
 		t.Fatalf("no-conversation item: stops %d, agent %+v, sent %v", got, it.Agent, h.f.sentToAgents())
 	}
-}
-
-func TestInboxAgentStoppedWithTwinOffOnlyRecords(t *testing.T) {
-	h, it, _ := newInboxAgentStoppedHub(t)
-	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = false })
-	h.Service.inboxAgentTurnSettled(context.Background(), "box", "s-sub")
-	if got := inboxAgentStoppedCount(it); got != 1 || it.Handling.State != HandlingAgent || len(h.f.sentToAgents()) != 0 {
-		t.Fatalf("disabled twin: stops %d, handling %+v, sent %v", got, it.Handling, h.f.sentToAgents())
-	}
-}
-
-func TestInboxAgentSweepSessionStates(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		missing   bool
-		reachable bool
-		wantFail  bool
-	}{
-		{"working waits past the old deadline", false, true, false},
-		{"unreachable uses the bounded timeout", true, false, true},
-		{"definitively missing uses the bounded timeout", true, true, true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h, it, sess := newInboxAgentStoppedHub(t)
-			started := time.Now().Add(-2 * time.Hour)
-			it.Agent.StartedAt = &started
-			sess.Status = proto.StatusWorking
-			if tc.missing {
-				if tc.reachable {
-					h.f.setSessions("box")
-				} else {
-					h.f.mu.Lock()
-					delete(h.f.sessions, "box")
-					h.f.mu.Unlock()
-				}
-			} else {
-				h.f.setSessions("box", sess)
-			}
-			h.Service.sweepInboxAgents(context.Background(), InboxAgentConfig{Enabled: true}, time.Now())
-			if tc.wantFail {
-				if it.Handling.State != HandlingFailed || it.Agent.State != AgentFailed || inboxAgentStoppedCount(it) != 0 {
-					t.Fatalf("missing session did not get the bounded timeout: handling %+v, agent %+v, chain %+v", it.Handling, it.Agent, it.Chain)
-				}
-			} else if it.Handling.State != HandlingAgent || it.Agent.State == AgentFailed || inboxAgentStoppedCount(it) != 0 {
-				t.Fatalf("sweep settled a working session: handling %+v, agent %+v, chain %+v", it.Handling, it.Agent, it.Chain)
-			}
-		})
-	}
-}
-
-func TestInboxAgentSweepEvictedLinkUsesTheBoundedTimeout(t *testing.T) {
-	h, it, _ := newInboxAgentStoppedHub(t)
-	started := time.Now().Add(-2 * time.Hour)
-	it.Agent.StartedAt = &started
-	it.Chain = nil // the old Agent link was evicted by the chain cap
-	h.Service.sweepInboxAgents(context.Background(), InboxAgentConfig{Enabled: true}, time.Now())
-	if it.Handling.State != HandlingFailed || it.Agent.State != AgentFailed {
-		t.Fatalf("an evicted link left the item stuck: handling %+v, agent %+v", it.Handling, it.Agent)
-	}
-}
-
-func TestInboxAgentSweepRepairsAMissedStop(t *testing.T) {
-	h, it, sess := newInboxAgentStoppedHub(t)
-	started := time.Now().Add(-2 * time.Hour)
-	it.Agent.StartedAt = &started
-	h.Service.sweepInboxAgents(context.Background(), InboxAgentConfig{Enabled: true}, time.Now())
-	snapshot := inboxAgentStoppedSnapshot(t, h, it)
-	if got := inboxAgentStoppedCount(&snapshot); got != 1 || snapshot.Handling.State != HandlingLooking {
-		t.Fatalf("sweep did not repair the stop: stops %d, handling %+v", got, snapshot.Handling)
-	}
-	toldConv(t, h, sess.LastText)
-}
-
-func TestInboxAgentSweepRetriesAnUndoneStop(t *testing.T) {
-	h, it, sess := newInboxAgentStoppedHub(t)
-	started := time.Now().Add(-2 * time.Hour)
-	it.Agent.StartedAt = &started
-	store := inboxAgentStopFail(h.st)
-	previousStore := h.Service.storeAccessor()
-	h.Service.setStore(func() Store { return store })
-	t.Cleanup(func() {
-		h.Service.deliverNotes(context.Background(), it) // finish tellSoon's save before restoring the store it reads
-		h.Service.setStore(previousStore)
-	})
-	h.Service.sweepInboxAgents(context.Background(), InboxAgentConfig{Enabled: true}, time.Now())
-	if it.Handling.State != HandlingAgent || it.Agent.State == AgentFailed || inboxAgentStoppedCount(it) != 0 || len(h.f.sentToAgents()) != 0 {
-		t.Fatalf("an undone stop became a timeout: handling %+v, agent %+v, chain %+v", it.Handling, it.Agent, it.Chain)
-	}
-	h.Service.sweepInboxAgents(context.Background(), InboxAgentConfig{Enabled: true}, time.Now())
-	snapshot := inboxAgentStoppedSnapshot(t, h, it)
-	if got := inboxAgentStoppedCount(&snapshot); got != 1 || snapshot.Handling.State != HandlingLooking {
-		t.Fatalf("the next sweep did not retry the stop: stops %d, handling %+v", got, snapshot.Handling)
-	}
-	toldConv(t, h, sess.LastText)
-}
-
-func TestGoldenInboxAgentStoppedNotes(t *testing.T) {
-	n := inboxNote{Name: prompts.NoteAgentStopped, Machine: "box", Session: "s-sub", Text: "the example is fixed"}
-	golden(t, "inbox_handling.agent_stopped", renderNote(n, "Example user"))
-	n.Failed, n.Text = true, "API Error: example failed"
-	golden(t, "inbox_handling.agent_stopped_failed", renderNote(n, "Example user"))
-}
-
-// wakeSlotsAgentTestBusy adds a persisted conversation that already occupies the only looking slot. Its content has
-// already been escalated, so a handoff pass cannot turn it into a second, new-message wake.
-func wakeSlotsAgentTestBusy(t *testing.T, h *inboxHub) *InboxItem {
-	t.Helper()
-	now := time.Now().UTC()
-	busy := actionItem("wake-slots-busy", now)
-	busy.Agent = &InboxAgent{State: AgentRunning, MachineID: "server", SessionID: "wake-slots-busy-session", Of: busy.Last, StartedAt: &now}
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[busy.ID] = busy
-	h.Service.inbox.setHandling(busy, HandlingLooking, "", now)
-	h.Service.inbox.mu.Unlock()
-	if failed := h.Service.saveInbox(context.Background(), []*InboxItem{busy}); failed[busy.ID] {
-		t.Fatal("the busy conversation was not persisted")
-	}
-	return busy
-}
-
-func wakeSlotsAgentTestStoredItem(t *testing.T, h *inboxHub, id string) InboxItem {
-	t.Helper()
-	var found *InboxItem
-	err := h.st.InboxItems(context.Background(), time.Now().Add(-inboxForget), func(raw []byte) error {
-		var it InboxItem
-		if json.Unmarshal(raw, &it) == nil && it.ID == id {
-			copy := it
-			found = &copy
-		}
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if found == nil {
-		t.Fatalf("item %s was not persisted", id)
-	}
-	return *found
-}
-
-func wakeSlotsAgentTestStopEntries(it *InboxItem) []InboxChainEntry {
-	var out []InboxChainEntry
-	for _, entry := range it.Chain {
-		if entry.Kind == ChainAgentStopped {
-			out = append(out, entry)
-		}
-	}
-	return out
-}
-
-func wakeSlotsAgentTestStopNotes(it *InboxItem) []inboxNote {
-	var out []inboxNote
-	if it.Agent == nil {
-		return nil
-	}
-	for _, note := range it.Agent.Pending {
-		if note.Name == prompts.NoteAgentStopped {
-			out = append(out, note)
-		}
-	}
-	return out
-}
-
-func wakeSlotsAgentTestDeliveries(h *inboxHub, detail string) int {
-	n := 0
-	for _, sent := range h.f.sentToAgents() {
-		if strings.Contains(sent, detail) {
-			n++
-		}
-	}
-	return n
-}
-
-// wakeSlotsAgentTestAssertDeferred checks the durable record, not merely the in-memory callback result. At full
-// capacity the stop and its complete notification wait for another pass; the item must not join the looking count yet.
-func wakeSlotsAgentTestAssertDeferred(t *testing.T, h *inboxHub, it *InboxItem, sess proto.Session) {
-	t.Helper()
-	if got := wakeSlotsAgentTestDeliveries(h, sess.LastText); got != 0 {
-		t.Fatalf("Agent-stop wake was delivered %d times at full capacity", got)
-	}
-	stored := wakeSlotsAgentTestStoredItem(t, h, it.ID)
-	stops := wakeSlotsAgentTestStopEntries(&stored)
-	if len(stops) != 1 {
-		t.Fatalf("persisted Agent-stop entries = %d, want exactly one: %+v", len(stops), stored.Chain)
-	}
-	stop := stops[0]
-	if stop.Detail != sess.LastText || stop.Link == nil || stop.Link.MachineID != sess.MachineID || stop.Link.SessionID != sess.SessionID {
-		t.Fatalf("persisted Agent-stop entry lost its result or link: %+v", stop)
-	}
-	notes := wakeSlotsAgentTestStopNotes(&stored)
-	if len(notes) != 1 {
-		t.Fatalf("persisted Agent-stop notifications = %d, want exactly one: %+v", len(notes), stored.Agent)
-	}
-	note := notes[0]
-	if note.Text != sess.LastText || note.Machine != sess.MachineID || note.Session != sess.SessionID {
-		t.Fatalf("persisted Agent-stop notification lost its content: %+v", note)
-	}
-	if stored.Handling == nil || stored.Handling.State == HandlingLooking {
-		t.Fatalf("deferred Agent-stop wake joined the looking conversations at full capacity: %+v", stored.Handling)
-	}
-}
-
-func wakeSlotsAgentTestRelease(t *testing.T, h *inboxHub, busy *InboxItem) {
-	t.Helper()
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.setHandling(busy, HandlingWaiting, "", time.Now().UTC())
-	h.Service.inbox.mu.Unlock()
-	if failed := h.Service.saveInbox(context.Background(), []*InboxItem{busy}); failed[busy.ID] {
-		t.Fatal("the released conversation was not persisted")
-	}
-}
-
-func wakeSlotsAgentTestAssertAdmitted(t *testing.T, h *inboxHub, it *InboxItem, sess proto.Session) {
-	t.Helper()
-	toldConv(t, h, sess.LastText)
-	if got := wakeSlotsAgentTestDeliveries(h, sess.LastText); got != 1 {
-		t.Fatalf("deferred Agent-stop notification was delivered %d times after admission, want once", got)
-	}
-	stored := wakeSlotsAgentTestStoredItem(t, h, it.ID)
-	if stored.Handling == nil || stored.Handling.State != HandlingLooking {
-		t.Fatalf("admitted Agent-stop wake did not return the item to looking: %+v", stored.Handling)
-	}
-	if got := len(wakeSlotsAgentTestStopEntries(&stored)); got != 1 {
-		t.Fatalf("admission duplicated the persisted Agent-stop entry: %d entries", got)
-	}
-}
-
-func TestWakeSlotsAgentTestAgentStopDefersAtCapacityAndNextPassAdmits(t *testing.T) {
-	ctx := context.Background()
-	h, it, sess := newInboxAgentStoppedHub(t)
-	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Concurrency = 1 })
-	busy := wakeSlotsAgentTestBusy(t, h)
-
-	if !h.Service.recordInboxAgentStops(ctx, sess) {
-		t.Fatal("the Agent stop was not saved")
-	}
-	h.Service.handPass(ctx) // the same capacity-full pass must leave the wake deferred
-	wakeSlotsAgentTestAssertDeferred(t, h, it, sess)
-
-	// A repeated observation of the same stopped turn is idempotent even while its wake is waiting for capacity.
-	if !h.Service.recordInboxAgentStops(ctx, sess) {
-		t.Fatal("the duplicate Agent stop was not handled")
-	}
-	h.Service.handPass(ctx)
-	wakeSlotsAgentTestAssertDeferred(t, h, it, sess)
-
-	wakeSlotsAgentTestRelease(t, h, busy)
-	h.Service.handPass(ctx)
-	wakeSlotsAgentTestAssertAdmitted(t, h, it, sess)
-
-	before := wakeSlotsAgentTestDeliveries(h, sess.LastText)
-	if !h.Service.recordInboxAgentStops(ctx, sess) {
-		t.Fatal("the post-admission duplicate Agent stop was not handled")
-	}
-	h.Service.deliverPending(ctx)
-	if got := wakeSlotsAgentTestDeliveries(h, sess.LastText); got != before {
-		t.Fatalf("the admitted stop was delivered again by a duplicate observation: %d sends, want %d", got, before)
-	}
-}
-
-func TestWakeSlotsAgentTestAgentStopDeferredSurvivesRestart(t *testing.T) {
-	ctx := context.Background()
-	h, it, sess := newInboxAgentStoppedHub(t)
-	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Concurrency = 1 })
-	busy := wakeSlotsAgentTestBusy(t, h)
-
-	if !h.Service.recordInboxAgentStops(ctx, sess) {
-		t.Fatal("the Agent stop was not saved")
-	}
-	h.Service.handPass(ctx)
-	wakeSlotsAgentTestAssertDeferred(t, h, it, sess)
-
-	// Restart with the same hub and durable inbox rows, but no in-memory inbox state or capacity counter.
-	restartedService := New(Options{Hub: h.f, Store: func() Store { return h.st }, Logf: testLogf(t)})
-	restarted := &inboxHub{Service: restartedService, f: h.f, in: h.in, st: h.st}
-	h.in.svc = restartedService
-	restarted.Service.inbox.init()
-	if err := restarted.Service.inboxReady(ctx); err != nil {
-		t.Fatal(err)
-	}
-	restarted.Service.inbox.mu.Lock()
-	reloadedItem := restarted.Service.inbox.items[it.ID]
-	reloadedBusy := restarted.Service.inbox.items[busy.ID]
-	restarted.Service.inbox.mu.Unlock()
-	if reloadedItem == nil || reloadedBusy == nil {
-		t.Fatalf("restart lost the deferred item or the busy conversation: item %p, busy %p", reloadedItem, reloadedBusy)
-	}
-	if reloadedBusy.Handling == nil || reloadedBusy.Handling.State != HandlingLooking {
-		t.Fatalf("restart lost the busy conversation's looking state: %+v", reloadedBusy.Handling)
-	}
-	wakeSlotsAgentTestAssertDeferred(t, restarted, reloadedItem, sess)
-
-	// The reloaded busy conversation still consumes the persisted slot, so another pass cannot admit the stop yet.
-	restarted.Service.handPass(ctx)
-	wakeSlotsAgentTestAssertDeferred(t, restarted, reloadedItem, sess)
-
-	wakeSlotsAgentTestRelease(t, restarted, reloadedBusy)
-	restarted.Service.handPass(ctx)
-	wakeSlotsAgentTestAssertAdmitted(t, restarted, reloadedItem, sess)
 }

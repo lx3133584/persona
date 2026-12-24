@@ -2125,7 +2125,7 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
     /// sidebar draws the latest one's mark. Nil from hubs without channels.
     var channels: [String]? = nil
     /// Who started an assistant conversation (#3266): "user" for the user's own, else what opened it ("inbox": the Inbox's
-    /// AI twin, "routine": a scheduled task, "lark_agent": Lark /agent…). The sidebar keeps the others in Auto Chats. Nil
+    /// retired AI twin, "routine": a scheduled task, "lark_agent": Lark /agent…). The sidebar keeps the others in Auto Chats. Nil
     /// from hubs that do not say, which list every conversation as before.
     var origin: String? = nil
     /// Conversation list visibility bucket computed by the hub (docs/protocol/protocol.md "Conversation list bucket"):

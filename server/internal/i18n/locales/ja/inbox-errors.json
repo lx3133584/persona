@@ -1,6 +1,5 @@
 {
   "todo_section_invalid": "ToDoのセクション名は64文字以内で入力してください。",
-  "retry_stale": "この項目は再試行が必要な状態ではなくなりました",
   "no_item": "この受信トレイの項目はありません。",
   "item_done": "この項目はアーカイブ済みです。何も送信されていません。",
   "save_failed": "この項目を保存できませんでした。もう一度お試しください。",
@@ -43,7 +42,7 @@
   "translation_gone": "この翻訳は停止しました。もう一度翻訳してください。",
   "translation_message_size": "翻訳する返信は1〜{max}文字にしてください。",
   "mail_unconfigured": "メールがまだ設定されていません。",
-  "not_processing": "この会話は受信トレイの項目に関連付けられていません。",
+  "not_processing": "この会話に該当する受信トレイの項目がありません。この会話に渡された項目の ID を item に指定してください。",
   "translation_target": "対象言語{target}はサポートされていません。",
   "translation_count": "{expected}件の要求に対してモデルが{actual}件の翻訳を返しました。もう一度お試しください。",
   "translation_batch": "一度の翻訳には1〜{max}件のテキストが必要です。",

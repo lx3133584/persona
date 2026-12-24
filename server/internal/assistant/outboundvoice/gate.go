@@ -167,12 +167,6 @@ func RawNodeLintReport(mode proto.OutboundVoiceGateMode, ix proto.Interaction) *
 	return CloneLintReport(ix.LintReport)
 }
 
-// HasHardBlocks reports whether standalone outbound text triggers any hard-block rule in strict mode
-// so auto-send fast paths fail closed into manual review. Always false in "off" and "advisory" modes.
-func HasHardBlocks(mode proto.OutboundVoiceGateMode, text string) bool {
-	return HasHardBlocksWithSource(mode, text, "")
-}
-
 // HasHardBlocksWithSource reports whether outbound text triggers any hard-block rule in strict mode
 // (including source-anchored polarity and fact guards when sourceFacts is non-empty)
 // so auto-send fast paths fail closed into manual review. Always false in "off" and "advisory" modes.

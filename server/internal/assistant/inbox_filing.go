@@ -110,9 +110,7 @@ func closureState(it *InboxItem) []byte {
 	agent := it.Agent
 	if agent != nil {
 		a := *agent
-		// An in-flight delivery may trim notes, reset recovery attempts, and finish a wake while this row is out.
-		// Its own save follows ours; it must not prevent closure or clear the newly committed stop note. New notes are detected by told.
-		a.Pending, a.Wake, a.StartedAt, a.RecoveryAttempts, a.TurnRetries = nil, false, nil, 0, 0
+		a.StartedAt = nil
 		agent = &a
 	}
 	raw, _ := json.Marshal(struct {
@@ -123,14 +121,13 @@ func closureState(it *InboxItem) []byte {
 	return raw
 }
 
-// prepareClosing is the row of the filing's own save. It detaches every record closeHandling mutates. The nested
-// draft/notes are only read or detached by closeHandling, so their existing aliases remain intact on the live item.
+// prepareClosing is the row of the filing's own save. It detaches every record closeHandling mutates.
 // Under mu.
 func (b *inboxBook) prepareClosing(w *inboxFiling, row *InboxItem) *InboxItem {
 	it := w.it
 	w.prepared = b.ledgers[it].waits(w.inboxWrite)
 	if w.prepared && !w.close && w.wasDone && w.previousWrite == nil && w.sameHandling(w.beforeClosure) {
-		// A failed reopen must not consume the closure note or invalidate a live turn.
+		// A failed reopen must not change the live record.
 		c := *row
 		w.plain = itemState(row)
 		c.detachTurn()
@@ -144,7 +141,7 @@ func (b *inboxBook) prepareClosing(w *inboxFiling, row *InboxItem) *InboxItem {
 	}
 	if w.previousWrite != nil && w.previousWrite.closed && !it.handled() {
 		w.closed = true
-		return row // its earlier committed closure is already queued; keep that note for delivery
+		return row // its earlier committed closure is already queued
 	}
 	if !w.sameHandling(w.beforeClosure) {
 		return row // handling changed while this filing was waiting for its save turn
@@ -153,7 +150,7 @@ func (b *inboxBook) prepareClosing(w *inboxFiling, row *InboxItem) *InboxItem {
 	w.plain = itemState(row)
 	c := *row
 	c.detachTurn()
-	b.closeHandling(&c, w.why, w.now)
+	b.closeHandling(&c, w.now)
 	return &c
 }
 
@@ -162,19 +159,19 @@ func (w *inboxFiling) sameHandling(state []byte) bool {
 		(w.agent == nil || w.agent.told == w.told) && bytes.Equal(closureState(w.it), state)
 }
 
-// publishClosing gives the live item the closure its row was stored with (row), and says whether the conversation has
-// a stop note to be told. A concurrent handling update owns its next save: publish only on the same conversation; a
+// publishClosing gives the live item the closure its row was stored with (row). A concurrent handling update owns its next save: publish only on the same conversation; a
 // replaced agent or a new suggestion must not be stopped by this older row, and that update's change then starts from
 // the closed row. Under b.mu.
-func (b *inboxBook) publishClosing(w *inboxFiling, row []byte) bool {
+func (b *inboxBook) publishClosing(w *inboxFiling, row []byte) {
 	it := w.it
 	if w.sameHandling(w.staged) {
 		if c := w.reopened; c == nil {
 			w.closed = true
-			return b.closeHandling(it, w.why, w.now)
+			b.closeHandling(it, w.now)
+			return
 		} else if !b.filingWaits(it) && it.open() {
 			it.Agent, it.Handling, it.Suggestion = c.Agent, c.Handling, c.Suggestion
-			return false
+			return
 		}
 	}
 	l := b.ledger(it, itemState(it))
@@ -187,7 +184,6 @@ func (b *inboxBook) publishClosing(w *inboxFiling, row []byte) bool {
 		l.last = row
 		l.step(nil, itemState(it))
 	}
-	return false
 }
 
 func (s *Service) saveInboxFilings(ctx context.Context, ws []*inboxFiling) map[string]bool {
@@ -201,7 +197,6 @@ func (s *Service) saveInboxFilings(ctx context.Context, ws []*inboxFiling) map[s
 		c.items, c.undo = append(c.items, w.it), append(c.undo, w.inboxWrite)
 		byID[w.it.ID] = w
 	}
-	var tell []*InboxItem
 	c.filing = func(it *InboxItem) *inboxFiling { return byID[it.ID] }
 	c.done = func(failed map[string]bool, rows map[string][]byte) {
 		for _, w := range ws {
@@ -211,19 +206,14 @@ func (s *Service) saveInboxFilings(ctx context.Context, ws []*inboxFiling) map[s
 			if w.close {
 				b.closing.Filed(w.it, w.mark.DoneAt)
 			}
-			if w.staged != nil && b.publishClosing(w, rows[w.it.ID]) {
-				tell = append(tell, w.it)
+			if w.staged != nil {
+				b.publishClosing(w, rows[w.it.ID])
 			}
 		}
 	}
 	failed := s.commitInbox(ctx, c)
-	for _, it := range tell {
-		go func() {
-			b.lockAfterClosure(it)
-			b.mu.Unlock()
-			s.deliverNotes(context.WithoutCancel(ctx), it)
-		}()
+	if !recoveryPass(ctx) {
+		s.wakeExternalInbox()
 	}
-	s.wakeExternalInbox()
 	return failed
 }

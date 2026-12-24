@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// "Rule for This Chat / Sender / Repository…" (an item's menu, or Edit in Rules; docs/assistant/inbox.md "Policies"):
-/// where its items go after triage and what the AI twin does with them. The hub decides in code; this only sets it.
+/// where its items go after triage. The hub decides in code; this only sets it.
 /// The choices are inline lists, not segmented controls: four tiers in their words don't fit a phone's width.
 struct InboxPolicySheet: View {
     @Environment(\.dismiss) private var dismiss
@@ -47,18 +47,6 @@ struct InboxPolicySheet: View {
             Text("Where It Goes [Inbox Policy]")
         } footer: {
             Text(intro)
-        }
-        Section {
-            Picker("AI Twin [Inbox Policy]", selection: $model.twin) {
-                ForEach(InboxPolicy.Twin.allCases, id: \.self) { Text($0.title).lineLimit(1).tag($0) }
-            }
-            .pickerStyle(.inline)
-            .labelsHidden()
-            .accessibilityIdentifier("inbox.policy.twin")
-        } header: {
-            Text("AI Twin [Inbox Policy]")
-        } footer: {
-            Text("AI Twin First hands these to the AI twin even when they are not Needs You, before the others. Never AI Twin keeps them yours. The AI twin must be on.")
         }
         if model.policy != nil {
             Section {

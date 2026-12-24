@@ -13,19 +13,18 @@ import (
 // providers, their voice models, their quota readers) and hands those over as data; the hub.json sections about
 // models come in the hello (HubModels).
 
-// HubModels are the models' baselines the manager goes by: its manager.json's "ai", inbox.triage_ai / judge_ai, kb.ai
-// and inbox.agent.machine when the hub has that machine, laid over the hello (an older hub sends its hub.json's; the
+// HubModels are the models' baselines the manager goes by: its manager.json's "ai", inbox.triage_ai / judge_ai and kb.ai,
+// laid over the hello (an older hub sends its hub.json's; the
 // API categories' baselines when nothing is chosen for them; key files are paths, read where the manager runs), and
 // the hub's: each machine's configured launchers (machines[].launchers: wrappers the node does not list, a type the
 // user gave) and their Assistant-launcher recovery policy.
 type HubModels struct {
-	AI                aiwire.Config                   `json:"ai"`
-	TriageAI          *aiwire.Config                  `json:"triage_ai,omitempty"`
-	JudgeAI           *aiwire.Config                  `json:"judge_ai,omitempty"`
-	KBAI              *aiwire.Config                  `json:"kb_ai,omitempty"`
-	InboxAgentMachine string                          `json:"inbox_agent_machine,omitempty"`
-	Launchers         map[string][]ConfiguredLauncher `json:"launchers,omitempty"`
-	LauncherRecovery  map[string]LauncherRecovery     `json:"launcher_recovery,omitempty"`
+	AI               aiwire.Config                   `json:"ai"`
+	TriageAI         *aiwire.Config                  `json:"triage_ai,omitempty"`
+	JudgeAI          *aiwire.Config                  `json:"judge_ai,omitempty"`
+	KBAI             *aiwire.Config                  `json:"kb_ai,omitempty"`
+	Launchers        map[string][]ConfiguredLauncher `json:"launchers,omitempty"`
+	LauncherRecovery map[string]LauncherRecovery     `json:"launcher_recovery,omitempty"`
 }
 
 // LauncherRecovery is one machine's advanced Assistant-launcher recovery policy. Fallbacks maps a resolved launcher

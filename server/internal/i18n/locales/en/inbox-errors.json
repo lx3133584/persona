@@ -1,6 +1,5 @@
 {
   "todo_section_invalid": "Use a to-do section name of up to 64 characters.",
-  "retry_stale": "This item no longer has failed handling to retry",
   "no_item": "no such inbox item",
   "item_done": "the inbox item was filed: nothing was sent",
   "save_failed": "the inbox item could not be saved",
@@ -43,7 +42,7 @@
   "translation_gone": "This translation has stopped. Translate the reply again.",
   "translation_message_size": "A reply must contain 1 to {max} characters to translate.",
   "mail_unconfigured": "mail is not set up",
-  "not_processing": "this conversation was not started for an inbox item",
+  "not_processing": "this conversation has no such inbox item: pass item, the id of one handed to it",
   "translation_target": "unknown target language {target}",
   "translation_count": "the model returned {actual} texts for {expected}",
   "translation_batch": "texts: 1 to {max}",

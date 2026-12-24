@@ -562,7 +562,7 @@ func inferChannelForTool(toolName string) Channel {
 		return ChannelWebPublish
 	case strings.HasPrefix(name, "larkcli:docs.") || strings.HasPrefix(name, "larkcli:sheets.") || strings.HasPrefix(name, "larkcli:bitable."):
 		return ChannelDoc
-	case name == "message_send" || name == "inbox_suggest" || name == "inbox_draft" ||
+	case name == "message_send" || name == "inbox_suggest" ||
 		name == "bot_group_reply" || name == "agent_communication" || name == "phone_messages_compose" ||
 		strings.HasPrefix(name, "larkcli:im."):
 		return ChannelIM

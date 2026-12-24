@@ -10,14 +10,14 @@ import (
 // inboxReadOnlyTools are the assistant-owned tools an Inbox handling chat may call itself. Everything not listed is
 // denied by default: a newly added outbound, interruption, delegation, scheduling or settings tool must not become an
 // Inbox bypass merely because this policy was written before it. kb_update is the documented internal-memory exception;
-// it cannot send to another person. Suggestions and drafts remain available, and their confirmed execution uses runTool.
+// it cannot send to another person. Suggestions remain available, and their confirmed execution uses runTool.
 var inboxReadOnlyTools = map[string]bool{
-	"inbox_suggest": true, "inbox_draft": true, "inbox_folders": true,
+	"inbox_suggest": true, "inbox_folders": true,
 	"kb_search": true, "kb_list": true, "kb_get": true, "kb_update": true, "kb_history_status": true,
 	"machines_list": true, "agents_list": true, "agent_read": true,
 	"conversations_list": true, "conversation_read": true, "view_get": true, "task_scope": true,
 	"repositories_list": true, "repository_get": true, "review_shares_list": true, "review_comments_get": true, "todo_repositories_get": true,
-	// The canonical task lookups and their legacy aliases only read; the Inbox draft prompt points at task_list.
+	// The canonical task lookups and their legacy aliases only read.
 	"task_list": true, "task_get": true, "todo_list": true, "todo_get": true, "personal_todo_list": true,
 	"list_followups": true, "list_places": true, "model_profiles_list": true, "model_profile_get": true,
 }
@@ -152,7 +152,7 @@ func (s *Service) inboxModelRefusal(ctx context.Context, machine, session, origi
 	if agentCfg.ReadProfile != "" {
 		// Suggestions never read another source. Every other tool is denied for an unknown profile; source_only admits
 		// only an explicitly named connector tool whose registered interface is read-only.
-		if name == "inbox_suggest" || name == "inbox_draft" {
+		if name == "inbox_suggest" {
 			return proto.ToolResult{}, false
 		}
 		if agentCfg.ReadProfile == "source_only" {

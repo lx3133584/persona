@@ -32,6 +32,7 @@ func checkLostSuccessRetryUsesCompletedReceipt(t *testing.T, v replyPolicySchema
 		t.Fatal(err)
 	}
 	v.classify(t, h)
+	twinDraft(h, it)
 	g := currentSuggestion(it)
 	if g == nil {
 		t.Fatal("test setup did not publish a mirror")

@@ -11,8 +11,6 @@ import (
 	"sync"
 	"testing"
 	"time"
-
-	"github.com/nwverse/persona/server/internal/prompts"
 )
 
 type filingHTTPAction struct {
@@ -49,11 +47,10 @@ func TestInboxBulkDoesNotAcknowledgePendingFiling(t *testing.T) {
 					h, st := newBulkFailHub(t)
 					it := filingItem(h, "item")
 					filingConversation(h, it, "filing-session")
-					it.Agent.Pending, it.Agent.told = nil, 0
+					it.Agent.told = 0
 					if first.reopen {
 						h.Service.inbox.file(it, time.Now().Add(-time.Minute), "user")
-						h.Service.inbox.closeHandling(it, "user", time.Now().Add(-time.Minute))
-						it.Agent.Pending = nil
+						h.Service.inbox.closeHandling(it, time.Now().Add(-time.Minute))
 					}
 					if failed := h.Service.saveInbox(context.Background(), []*InboxItem{it}); len(failed) != 0 {
 						t.Fatal("seeding the existing stored row failed")
@@ -102,12 +99,7 @@ func TestInboxBulkDoesNotAcknowledgePendingFiling(t *testing.T) {
 							t.Fatal("the failed first request changed its existing row or nested state")
 						}
 					}
-					h.Service.deliverNotes(context.Background(), it)
-					wantNotes := 0
-					if !fail && !first.reopen {
-						wantNotes = 1
-					}
-					if len(h.f.sentToAgents()) != wantNotes {
+					if len(h.f.sentToAgents()) != 0 {
 						t.Fatalf("pending bulk queued a stop note: %q", h.f.sentToAgents())
 					}
 					code, retry := inboxCall(t, mux, "POST", second.path, body)
@@ -117,12 +109,7 @@ func TestInboxBulkDoesNotAcknowledgePendingFiling(t *testing.T) {
 					if fail && len(retry["changed"].([]any)) != 1 || !fail && !filter && !slices.Equal(jsonIDs(retry["unchanged"]), []string{it.ID}) {
 						t.Fatalf("retry did not distinguish committed from failed filing: %v", retry)
 					}
-					h.Service.deliverNotes(context.Background(), it)
-					wantNotes = 0
-					if !second.reopen {
-						wantNotes = 1
-					}
-					if it.open() != second.reopen || len(h.f.sentToAgents()) != wantNotes {
+					if it.open() != second.reopen || len(h.f.sentToAgents()) != 0 {
 						t.Fatalf("retry final state/notes = %s / %q", stateOf(h, it), h.f.sentToAgents())
 					}
 					st.imu.Lock()
@@ -177,13 +164,6 @@ func TestInboxBulkPendingFilingDoesNotBlockOtherSuccesses(t *testing.T) {
 			if other.open() || other.DoneBy != "dismissed" || pending.open() != fail {
 				t.Fatalf("mixed bulk changed the wrong rows: pending=%s other=%s", stateOf(h, pending), stateOf(h, other))
 			}
-			if fail {
-				for _, n := range pending.Agent.Pending {
-					if n.Name == prompts.NoteClosed {
-						t.Fatal("a failed pending row queued a stop note")
-					}
-				}
-			}
 		})
 	}
 }
@@ -196,7 +176,7 @@ func TestInboxBulkFilterIncludesPendingReopen(t *testing.T) {
 					h, st := newBulkFailHub(t)
 					it := filingItem(h, "item")
 					h.Service.inbox.file(it, time.Now().Add(-time.Minute), "user")
-					h.Service.inbox.closeHandling(it, "user", time.Now().Add(-time.Minute))
+					h.Service.inbox.closeHandling(it, time.Now().Add(-time.Minute))
 					arrived, source, tier := filingItem(h, "arrived"), filingItem(h, "source"), filingItem(h, "tier")
 					for _, item := range []*InboxItem{it, arrived, source, tier} {
 						item.Tier, item.Last = TierFYI, "1"

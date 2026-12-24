@@ -14,7 +14,7 @@ import (
 func (d *desk) withdraw(c card) string {
 	d.t.Helper()
 	raw, _ := json.Marshal(map[string]string{"card": c.ID, "reason": "Wrong day"})
-	res := d.svc.Tool(d.t.Context(), assistant.ToolCall{Name: "card_withdraw", MachineID: machine, SessionID: twin, Arguments: raw})
+	res := d.svc.Tool(d.t.Context(), assistant.ToolCall{Name: "card_withdraw", MachineID: machine, SessionID: chat, Arguments: raw})
 	if len(res.Content) == 0 {
 		d.t.Fatal("card_withdraw answered nothing")
 	}
@@ -41,9 +41,7 @@ func TestWithdrawDraftAfterASend(t *testing.T) {
 		"no answer, then delivered": {sends: []error{unknown, nil}, want: "already sent"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			d := newDesk(t)
-			d.mustDraft(oldTurn, "Shall we meet on Monday?")
-			draft := d.lastCard()
+			d, draft := newDesk(t)
 			for _, answer := range c.sends {
 				d.hub.mu.Lock()
 				d.hub.refused = answer

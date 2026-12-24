@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"sort"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
@@ -19,21 +18,14 @@ import (
 // handled: the tier they get (always Needs you, FYI, noise) and what the AI twin does with them (takes them first, never
 // touches them). A policy matches what a mute matches (mutesOf: the same tags, read off the item, the same for every
 // source) and is decided here, in code, not by a model: the tier is set after triage (the model's or the rules'), so
-// the summary and the title stay; the twin's part is read when the inbox escalates and queues. A mute wins over a
+// the summary and the title stay. A mute wins over a
 // policy (the item is filed); among policies the most specific tag wins (sender, then chat, then repository).
 
 // inboxPoliciesKey is where the policies are kept.
 const inboxPoliciesKey = "inbox_policies"
 
-// What a policy does with the AI twin.
-const (
-	TwinFirst       = "first" // escalated even when not Needs you, and started before the others
-	TwinNever       = "never" // never escalated: the item stays the user's
-	AutoAgentAuto   = inboxautoagent.PolicyAutoAgentAuto
-	AutoAgentManual = inboxautoagent.PolicyAutoAgentManual
-)
-
-// InboxPolicy is a policy the user set: items of Source tagged Tag = Value get Tier (when set), Twin (when set), and AutoAgent (when set).
+// InboxPolicy is a policy the user set: items of Source tagged Tag = Value get Tier. Twin and AutoAgent were for the
+// retired AI twin: older apps still write and read them, and nothing acts on them.
 type InboxPolicy struct {
 	ID                 string    `json:"id"`
 	Source             string    `json:"source"`
@@ -42,8 +34,8 @@ type InboxPolicy struct {
 	Value              string    `json:"value"`
 	Name               string    `json:"name"`
 	Tier               string    `json:"tier,omitempty"`       // action | fyi | noise; "" leaves the tier to triage
-	Twin               string    `json:"twin,omitempty"`       // first | never; "" leaves the twin as configured
-	AutoAgent          string    `json:"auto_agent,omitempty"` // auto | manual; "" follows global auto-start setting
+	Twin               string    `json:"twin,omitempty"`       // first | never
+	AutoAgent          string    `json:"auto_agent,omitempty"` // auto | manual
 	CreatedByExtension string    `json:"created_by_extension,omitempty"`
 	CreatedAt          time.Time `json:"created_at"`
 	UpdatedAt          time.Time `json:"updated_at"`
@@ -62,26 +54,6 @@ func (b *inboxBook) policyOf(it *InboxItem) *InboxPolicy {
 		func(o MuteOption) (string, string) { return o.Tag, o.Value })
 }
 
-func (b *inboxBook) policyTwin(it *InboxItem) string { return policyTwinOf(it, b.policyOf(it)) }
-
-// policyTwinOf is its twin under p, its policy (nil for none): a promise its connector made of the owner's keeps it theirs.
-func policyTwinOf(it *InboxItem, p *InboxPolicy) string {
-	if it.Connector != nil && it.Connector.OwnerPromise != nil {
-		return TwinNever
-	}
-	if p != nil {
-		return p.Twin
-	}
-	return ""
-}
-
-func (b *inboxBook) policyAutoAgent(it *InboxItem) string {
-	if p := b.policyOf(it); p != nil && policyTwinOf(it, p) != TwinNever {
-		return p.AutoAgent
-	}
-	return ""
-}
-
 // applyPolicyTier gives a just triaged item the tier its policy sets: when that changes the tier, the reason says
 // which policy did (the model's summary and title stay); a tier that is not Needs you is not urgent. It says whether
 // it changed the item; under b.mu.
@@ -92,7 +64,7 @@ func (b *inboxBook) applyPolicyTier(it *InboxItem) bool {
 	}
 	it.Tier, it.Reason = p.Tier, b.policyReason(p.Name)
 	if it.Tier != TierAction {
-		it.Urgent, it.ResponseTier = false, ""
+		it.Urgent = false
 	}
 	return true
 }
@@ -207,10 +179,6 @@ func (s *Service) setPolicy(ctx context.Context, p InboxPolicy) (InboxPolicy, in
 	changed := b.applyPolicies(inboxVisibleOnlyLocked(b, ctx))
 	b.mu.Unlock()
 	failed := s.saveWrites(ctx, changed, "its tier by a policy")
-	reconcileInboxAutoStarts(ctx, s)
-	if p.Twin == TwinFirst {
-		s.handInbox(ctx) // what it covers may be the twin's now; the kept policy's twin part holds either way
-	}
 	if len(failed) > 0 {
 		return p, 0, errInboxNotPersisted
 	}
@@ -235,7 +203,6 @@ func (s *Service) removePolicy(ctx context.Context, drop func(InboxPolicy) bool)
 	b.mu.Lock()
 	b.policies = next
 	b.mu.Unlock()
-	reconcileInboxAutoStarts(ctx, s)
 	return true, nil
 }
 
@@ -341,14 +308,4 @@ func (b *inboxBook) applyRuledPolicies(items []*InboxItem) {
 			b.applyPolicyTier(it)
 		}
 	}
-}
-
-// sortQueued orders the events waiting for the twin: what a policy puts first, then the newest. Under b.mu.
-func (b *inboxBook) sortQueued(queued []*InboxItem) {
-	sort.SliceStable(queued, func(i, j int) bool {
-		if fi, fj := b.policyTwin(queued[i]) == TwinFirst, b.policyTwin(queued[j]) == TwinFirst; fi != fj {
-			return fi
-		}
-		return queued[i].UpdatedAt.After(queued[j].UpdatedAt)
-	})
 }

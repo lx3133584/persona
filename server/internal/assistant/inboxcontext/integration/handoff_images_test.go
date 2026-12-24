@@ -24,7 +24,7 @@ type handoffImageStore struct {
 }
 
 type handoffImageHub struct {
-	draftAgentTestHub
+	inboxTestHub
 	sendMu   sync.Mutex
 	sentOnce []map[string]any
 }
@@ -38,7 +38,7 @@ func (h *handoffImageHub) DeviceCall(ctx context.Context, call assistant.DeviceC
 		h.sendMu.Unlock()
 		return json.RawMessage(`{"ok":true}`), nil
 	}
-	return h.draftAgentTestHub.DeviceCall(ctx, call)
+	return h.inboxTestHub.DeviceCall(ctx, call)
 }
 
 func (h *handoffImageHub) sendOnceCalls() []map[string]any {
@@ -47,10 +47,10 @@ func (h *handoffImageHub) sendOnceCalls() []map[string]any {
 	return append([]map[string]any(nil), h.sentOnce...)
 }
 
-func (h *handoffImageHub) startCalls() []draftAgentStartCall {
+func (h *handoffImageHub) startCalls() []inboxStartCall {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return append([]draftAgentStartCall(nil), h.starts...)
+	return append([]inboxStartCall(nil), h.starts...)
 }
 
 func newHandoffImageHarness(t *testing.T, withMain bool) (*assistant.Service, *handoffImageStore, *handoffImageHub) {
@@ -75,7 +75,7 @@ func newHandoffImageHarness(t *testing.T, withMain bool) (*assistant.Service, *h
 		t.Fatal(err)
 	}
 	hub := &handoffImageHub{
-		draftAgentTestHub: draftAgentTestHub{
+		inboxTestHub: inboxTestHub{
 			hello: assistant.Hello{
 				Owner: "Owner", Locale: "en",
 				Assistant: assistant.Placement{MachineID: "srv", Machines: []string{"srv"}},

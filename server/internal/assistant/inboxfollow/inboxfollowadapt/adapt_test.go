@@ -161,16 +161,15 @@ func TestDefaultFollowAndSanitizeTaskTerminal(t *testing.T) {
 func TestTaskTerminalCheckReplyObligationRules(t *testing.T) {
 	now := instant.At(time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC))
 
-	t.Run("explicit task follow with Next forces wake even when alreadyReplied", func(t *testing.T) {
+	t.Run("explicit task follow with Next comes back even when alreadyReplied", func(t *testing.T) {
 		var chk inboxfollowadapt.TaskTerminalCheck
 		chk.Event(inboxfollow.TaskEventKindDone(), "todo-1", now)
 		chk.Item(true, false, false, false, false, false, false)
 		chk.Reply(true, "dm", "lark", "action", false, true)
 		chk.Follow(assistantwire.FollowTargetTask, "todo-1", "Share final PR link")
-		chk.Twin(true, true, false)
 		chk.Settlement("", "")
-		if !chk.Decide().IsWakeTwinOnce() {
-			t.Fatalf("expected WakeTwinOnce when explicit task follow has Next")
+		if !chk.Decide().IsSurfaceOwnerDue() {
+			t.Fatalf("expected SurfaceOwnerDue when explicit task follow has Next")
 		}
 	})
 
@@ -180,22 +179,20 @@ func TestTaskTerminalCheckReplyObligationRules(t *testing.T) {
 		chk.Item(true, false, false, false, false, false, false)
 		chk.Reply(true, "dm", "lark", "action", false, true)
 		chk.Follow(assistantwire.FollowTargetTask, "todo-1", "")
-		chk.Twin(true, true, false)
 		chk.Settlement("", "")
 		if !chk.Decide().IsArchiveDeterministic() {
 			t.Fatalf("expected ArchiveDeterministic when already replied and follow.Next is empty")
 		}
 	})
 
-	t.Run("untiered group without mention or twin archives deterministically", func(t *testing.T) {
+	t.Run("untiered group without mention archives deterministically", func(t *testing.T) {
 		var chk inboxfollowadapt.TaskTerminalCheck
 		chk.Event(inboxfollow.TaskEventKindDone(), "todo-1", now)
 		chk.Item(true, false, false, false, false, false, false)
 		chk.Reply(true, "group", "lark", "", false, false)
-		chk.Twin(false, false, false)
 		chk.Settlement("", "")
 		if !chk.Decide().IsArchiveDeterministic() {
-			t.Fatalf("expected ArchiveDeterministic for untiered non-mention group without twin")
+			t.Fatalf("expected ArchiveDeterministic for untiered non-mention group")
 		}
 	})
 
@@ -204,7 +201,6 @@ func TestTaskTerminalCheckReplyObligationRules(t *testing.T) {
 		implicitChk.Event(inboxfollow.TaskEventKindDone(), "todo-1", now)
 		implicitChk.Item(true, false, false, false, true, false, false)
 		implicitChk.Reply(false, "bot", "example", "fyi", false, false)
-		implicitChk.Twin(false, false, false)
 		implicitChk.Settlement("", "")
 		if !implicitChk.Decide().IsNoop() {
 			t.Fatalf("expected Noop when otherOpenTask blocks implicit Path A")
@@ -216,9 +212,8 @@ func TestTaskTerminalCheckReplyObligationRules(t *testing.T) {
 			explicitChk.Item(true, false, false, false, true, false, false)
 			explicitChk.Reply(true, "dm", "lark", "action", false, false)
 			explicitChk.Follow(assistantwire.FollowTargetTask, "todo-1", "Send update")
-			explicitChk.Twin(true, true, false)
 			explicitChk.Settlement("", "")
-			if !explicitChk.Decide().IsWakeTwinOnce() {
+			if !explicitChk.Decide().IsSurfaceOwnerDue() {
 				t.Fatalf("otherOpenTask muted explicit follow(task) for kind=%+v", kind)
 			}
 		}
@@ -230,23 +225,9 @@ func TestTaskTerminalCheckReplyObligationRules(t *testing.T) {
 		chk.Item(true, false, false, false, false, false, false)
 		chk.Reply(true, "dm", "lark", "action", false, false)
 		chk.Follow(assistantwire.FollowTargetTask, "todo-1", "Share updated outcome")
-		chk.Twin(true, true, false)
 		chk.Settlement("todo:todo-1", "")
-		if !chk.Decide().IsWakeTwinOnce() {
-			t.Fatalf("expected WakeTwinOnce for reopened item + task with fresh timestamp")
-		}
-	})
-
-	t.Run("twinPending defers instead of downgrading to Path C", func(t *testing.T) {
-		var chk inboxfollowadapt.TaskTerminalCheck
-		chk.Event(inboxfollow.TaskEventKindDone(), "todo-1", now)
-		chk.Item(true, false, false, false, false, false, false)
-		chk.Reply(true, "dm", "lark", "action", false, false)
-		chk.Follow(assistantwire.FollowTargetTask, "todo-1", "Reply")
-		chk.Twin(true, false, true)
-		chk.Settlement("", "")
-		if !chk.Decide().IsDefer() {
-			t.Fatalf("expected Defer when twin authorization check is pending")
+		if !chk.Decide().IsSurfaceOwnerDue() {
+			t.Fatalf("expected SurfaceOwnerDue for reopened item + task with fresh timestamp")
 		}
 	})
 
@@ -282,14 +263,13 @@ func TestTaskFollowPlanAndProgressCheck(t *testing.T) {
 		t.Fatalf("unexpected SanitizeTaskProgress: %+v", san)
 	}
 
-	t.Run("blocked wakes ready twin when Checks < 3 and dedups repeat", func(t *testing.T) {
+	t.Run("blocked surfaces owner due when Checks < 3 and dedups repeat", func(t *testing.T) {
 		var chk inboxfollowadapt.TaskProgressCheck
 		chk.Event(inboxfollow.TaskProgressKindBlocked(), "todo-42", "sup:parked:123")
-		chk.Item(true, false, false, true, false, false, true)
-		chk.Follow(assistantwire.FollowTargetTask, "todo-42", "Reply", 1)
-		chk.Twin(true, true, false)
-		if !chk.Decide().IsWakeTwinOnce() {
-			t.Fatalf("expected WakeTwinOnce for fresh blocked signal")
+		chk.Item(true, false, false, true, false, false)
+		chk.Follow(assistantwire.FollowTargetTask, "todo-42", 1)
+		if !chk.Decide().IsSurfaceOwnerDue() {
+			t.Fatalf("expected SurfaceOwnerDue for fresh blocked signal")
 		}
 		chk.Dedup(san.DedupKey)
 		if !chk.Decide().IsNoop() {
@@ -300,9 +280,8 @@ func TestTaskFollowPlanAndProgressCheck(t *testing.T) {
 	t.Run("blocked with Checks >= 3 surfaces follow_up_ask", func(t *testing.T) {
 		var chk inboxfollowadapt.TaskProgressCheck
 		chk.Event(inboxfollow.TaskProgressKindBlocked(), "todo-42", "sup:parked:124")
-		chk.Item(true, false, false, true, false, false, true)
-		chk.Follow(assistantwire.FollowTargetTask, "todo-42", "Reply", 3)
-		chk.Twin(true, true, false)
+		chk.Item(true, false, false, true, false, false)
+		chk.Follow(assistantwire.FollowTargetTask, "todo-42", 3)
 		if !chk.Decide().IsSurfaceFollowUpAsk() {
 			t.Fatalf("expected SurfaceFollowUpAsk when Checks >= 3")
 		}
@@ -311,80 +290,22 @@ func TestTaskFollowPlanAndProgressCheck(t *testing.T) {
 	t.Run("blocked without HandlingWaiting is noop", func(t *testing.T) {
 		var chk inboxfollowadapt.TaskProgressCheck
 		chk.Event(inboxfollow.TaskProgressKindBlocked(), "todo-42", "sup:parked:125")
-		chk.Item(true, false, false, false, false, false, true)
-		chk.Follow(assistantwire.FollowTargetTask, "todo-42", "Reply", 0)
-		chk.Twin(true, true, false)
+		chk.Item(true, false, false, false, false, false)
+		chk.Follow(assistantwire.FollowTargetTask, "todo-42", 0)
 		if !chk.Decide().IsNoop() {
 			t.Fatalf("expected Noop when item is not HandlingWaiting")
 		}
 	})
 
-	t.Run("needs_owner only wakes twin when Follow.Next != empty, CanReply, Checks < 3, TwinReady", func(t *testing.T) {
+	t.Run("needs_owner records on the chain only: the task itself asks the owner", func(t *testing.T) {
 		var chk inboxfollowadapt.TaskProgressCheck
 		chk.Event(inboxfollow.TaskProgressKindNeedsOwner(), "todo-42", "sup:needs_user:1")
-		chk.Item(true, false, false, true, false, false, true)
-		chk.Follow(assistantwire.FollowTargetTask, "todo-42", "Sync wait status", 0)
-		chk.Twin(true, true, false)
-		if !chk.Decide().IsWakeTwinOnce() {
-			t.Fatalf("expected constrained WakeTwinOnce when Next+CanReply+TwinReady+Checks<3")
-		}
-
-		// Empty Next -> RecordChainOnly (no wake, no owner-due double notification)
-		chk.Follow(assistantwire.FollowTargetTask, "todo-42", "", 0)
-		if !chk.Decide().IsRecordChainOnly() {
-			t.Fatalf("expected RecordChainOnly when Follow.Next is empty")
-		}
-
-		// CanReply == false -> RecordChainOnly
-		chk.Item(true, false, false, true, false, false, false)
-		chk.Follow(assistantwire.FollowTargetTask, "todo-42", "Sync wait status", 0)
-		if !chk.Decide().IsRecordChainOnly() {
-			t.Fatalf("expected RecordChainOnly when CanReply is false")
-		}
-
-		// Twin disabled -> RecordChainOnly (never SurfaceOwnerDue!)
-		chk.Item(true, false, false, true, false, false, true)
-		chk.Twin(true, false, false)
-		if !chk.Decide().IsRecordChainOnly() {
-			t.Fatalf("expected RecordChainOnly when twin is disabled on needs_owner")
-		}
-	})
-
-	t.Run("progress wake cooldown records chain only within 30m and bypasses when deferred", func(t *testing.T) {
-		lastWake := instant.At(now.Add(-5 * time.Minute))
-		nowInst := instant.At(now)
-		var chk inboxfollowadapt.TaskProgressCheck
-		chk.Event(inboxfollow.TaskProgressKindBlocked(), "todo-42", "sup:parked:200")
-		chk.Item(true, false, false, true, false, false, true)
-		chk.Follow(assistantwire.FollowTargetTask, "todo-42", "Reply", 0)
-		chk.Twin(true, true, false)
-		chk.Cooldown(lastWake, nowInst, false)
-		if !chk.Decide().IsRecordChainOnly() {
-			t.Fatalf("expected RecordChainOnly within 30m cooldown")
-		}
-
-		// Cooldown boundary: elapsed == 0 is cooling down; elapsed == 30m wakes again.
-		chk.Cooldown(nowInst, nowInst, false)
-		if !chk.Decide().IsRecordChainOnly() {
-			t.Fatalf("expected RecordChainOnly at elapsed == 0")
-		}
-		expired := instant.At(now.Add(-30 * time.Minute))
-		chk.Cooldown(expired, nowInst, false)
-		if !chk.Decide().IsWakeTwinOnce() {
-			t.Fatalf("expected WakeTwinOnce once 30m cooldown elapses")
-		}
-
-		// Deferred task event waiting to coalesce MUST bypass cooldown.
-		chk.Cooldown(lastWake, nowInst, true)
-		if !chk.Decide().IsWakeTwinOnce() {
-			t.Fatalf("expected deferred task event to bypass cooldown")
-		}
-
-		// Exhausted budget (>=3 real checks) still surfaces follow_up_ask even within cooldown.
-		chk.Follow(assistantwire.FollowTargetTask, "todo-42", "Reply", 3)
-		chk.Cooldown(lastWake, nowInst, false)
-		if !chk.Decide().IsSurfaceFollowUpAsk() {
-			t.Fatalf("expected SurfaceFollowUpAsk when Checks >= 3 during cooldown")
+		chk.Item(true, false, false, true, false, false)
+		for _, checks := range []int{0, 3} {
+			chk.Follow(assistantwire.FollowTargetTask, "todo-42", checks)
+			if !chk.Decide().IsRecordChainOnly() {
+				t.Fatalf("expected RecordChainOnly with %d checks", checks)
+			}
 		}
 	})
 }

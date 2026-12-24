@@ -25,7 +25,6 @@ const PAGES = [
   "./PromptSlimSwitches.tsx",
   "./AutoReviewSwitch.tsx",
   "./WorkspaceCleanupRetention.tsx",
-  "./InboxTwinSettings.tsx",
   "./AgentAutoNaming.tsx",
   "./TaskTrust.tsx",
   "./StandingAuthorizations.tsx",
@@ -208,13 +207,6 @@ describe("the settings search's index", () => {
     ]) {
       const label = t(`settings-autocompact.${key}`);
       expect(searchSettings(label).groups, label).toContainEqual(expect.objectContaining({ tab: "persona", anchor }));
-    }
-  });
-
-  it.each(languages)("finds the AI twin by name and related words in $lang", ({ lang, t, searchSettings }) => {
-    const queries: Record<string, string> = { en: "draft replies", "zh-Hans": "分身总开关", ja: "AI ツイン" };
-    for (const label of [t("settings-inbox-twin.title"), t("settings-inbox-twin.chapter"), queries[lang]]) {
-      expect(searchSettings(label).groups).toContainEqual(expect.objectContaining({ tab: "persona", anchor: "inbox-twin" }));
     }
   });
 

@@ -574,7 +574,6 @@ describe("SettingsToc integration with real Settings pages", () => {
     const chapterIds = [...host.querySelectorAll<HTMLElement>("[data-settings-chapter]")].map((el) => el.dataset.settingsChapter);
     expect(chapterIds).toEqual([
       "proactive",
-      "inbox-twin",
       "tasks-agents",
       "models-permissions",
       "auto-compaction",
@@ -586,7 +585,6 @@ describe("SettingsToc integration with real Settings pages", () => {
     const tocButtons = [...host.querySelectorAll<HTMLButtonElement>('[data-settings-toc="rail"] button')];
     expect(tocButtons.map((b) => b.textContent)).toEqual([
       t("settings-toc.assistant_proactive"),
-      t("settings-inbox-twin.chapter"),
       t("settings-toc.assistant_tasks_agents"),
       t("settings-toc.assistant_models_permissions"),
       t("settings-autocompact.title"),
@@ -594,7 +592,7 @@ describe("SettingsToc integration with real Settings pages", () => {
       t("settings-toc.assistant_meetings_recordings"),
       t("settings-toc.assistant_memory_repos"),
     ]);
-    expect(host.querySelector('[data-settings-row="inbox-twin"]')).not.toBeNull();
+    expect(host.querySelector('[data-settings-row="inbox-twin"]')).toBeNull(); // the retired AI twin's switch
 
     // Every existing Group and Row anchor remains present for Settings search & deep links.
     for (const anchor of [

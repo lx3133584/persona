@@ -10,7 +10,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/cardreceipt"
-	"github.com/nwverse/persona/server/internal/assistant/inboxsend"
 	"github.com/nwverse/persona/server/internal/assistant/kbtools"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -20,7 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// The tools on what the hub keeps: its interaction queue (interaction_answer) and its inbox (inbox_draft), apps that
+// The tools on what the hub keeps: its interaction queue (interaction_answer) and apps that
 // take and return data (app.call interactions / inbox). The arguments, the rules and what the model reads are here.
 // The tools on the knowledge base (kb_*) are internal/assistant/kbtools's; the root's side of them is here too: toolKB,
 // their Host adapter and kb_list's rank of an entry.
@@ -477,34 +476,3 @@ var (
 	optionLabels       = cardpolicy.OptionLabels
 	screenPick         = cardpolicy.ScreenPick
 )
-
-// ---- inbox_draft (prompts/mcp/inbox) ----
-
-// toolInboxDraft gives the inbox the draft of the AI twin working in conversation self (docs/assistant/inbox.md, inboxDraft):
-// it waits on the item for the user to send.
-func (s *Service) toolInboxDraft(ctx context.Context, self string, args json.RawMessage) (string, error) {
-	var a struct {
-		Text, Note     string
-		Changes        []DocChange
-		ProcessingTurn string `json:"processing_turn"`
-	}
-	if err := json.Unmarshal(args, &a); err != nil || strings.TrimSpace(a.Text) == "" {
-		return "", errors.New("text is required")
-	}
-	// The user sends it with one tap: a blank left to fill in (a bracketed "by what time") would go out as it is.
-	if p := inboxsend.Blank(a.Text); p != "" {
-		return "", fmt.Errorf("the draft leaves %s to fill in, and it goes out as it is: leave out what you could not find (say so in note) and submit again", p)
-	}
-	itemID, refused, err := s.inboxDraft(ctx, self, strings.TrimSpace(a.Text), clip(strings.TrimSpace(a.Note), 600), a.Changes, a.ProcessingTurn)
-	if err != nil { // not kept: the event is back where the turn found it, so the draft can be handed in again
-		return "", err
-	}
-	if itemID == "" {
-		return "", errors.New("this conversation was not started for an inbox item")
-	}
-	// Only moves the item offers (a row it lists, one of the column's values).
-	if refused != nil {
-		return "", fmt.Errorf("change %+v is not one the item lists (ref, field and one of its values)", *refused)
-	}
-	return "The draft is in the user's inbox; they will send it. You're done.", nil
-}

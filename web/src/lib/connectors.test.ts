@@ -125,7 +125,7 @@ describe("连接器的状态", () => {
   it("words the footers", () => {
     expect(switchFooter(conn("ok"))).toContain("关闭后将停止运行 GitHub");
     expect(feedsFooter(conn("ok", { id: "example", name: "Example", archive: true, inbox: false }))).toBe(
-      "已同步至知识库：Example 的内容会存入知识库，供助手和 AI 分身检索。关闭后将不再保存新内容，已保存的数据会继续保留。\n不进入收件箱：不再接收新条目，已有条目仍会保留。",
+      "已同步至知识库：Example 的内容会存入知识库，供助手检索。关闭后将不再保存新内容，已保存的数据会继续保留。\n不进入收件箱：不再接收新条目，已有条目仍会保留。",
     );
     expect(feedsFooter(conn("ok"))).toBe("");
     expect(deletedLine({ chats: 3, people: 5, inbox: 2 })).toBe("已删除。知识库：3 个会话、5 人；收件箱：2 条。");

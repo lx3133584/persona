@@ -22,17 +22,12 @@
   "mute_tag_repo": "Repository",
   "mute_tag_chat": "Chat",
   "mute_tag_sender": "Sender",
+  "policy_no_effect": "No effect any more: the AI twin is retired",
   "policy_repo": "Rule for this repository…",
   "policy_chat": "Rule for this chat…",
   "policy_sender": "Rule for this sender…",
   "policy_tier_none": "Leave to triage",
   "policy_tier_action": "Always Needs you",
   "policy_tier_fyi": "FYI",
-  "policy_tier_noise": "Collapsed",
-  "policy_twin_none": "As set",
-  "policy_twin_first": "AI twin first",
-  "policy_twin_never": "Never AI twin",
-  "policy_auto_agent_none": "Follow global",
-  "policy_auto_agent_auto": "Always auto-start",
-  "policy_auto_agent_manual": "Proposal only"
+  "policy_tier_noise": "Collapsed"
 }

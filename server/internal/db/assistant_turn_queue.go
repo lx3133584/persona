@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // AssistantTurn is the manager's durable first-turn or Inbox handoff receipt.
@@ -41,12 +42,24 @@ func (d *DB) EnqueueAssistantTurn(ctx context.Context, t AssistantTurn) (*Assist
 	return d.AssistantTurn(ctx, t.ID)
 }
 
+// EnqueueAssistantTurnTx is EnqueueAssistantTurn in the caller's transaction. fresh: the turn was not there before.
+func EnqueueAssistantTurnTx(ctx context.Context, tx pgx.Tx, t AssistantTurn) (row *AssistantTurn, fresh bool, err error) {
+	if row, err = insertAssistantTurn(ctx, tx, t); err != nil || row != nil {
+		return row, err == nil, err
+	}
+	row, err = scanAssistantTurn(tx.QueryRow(ctx, `SELECT `+assistantTurnColumns+` FROM assistant_turn_queue WHERE id = $1`, t.ID))
+	return row, false, err
+}
+
 func (d *DB) AssistantTurn(ctx context.Context, id string) (*AssistantTurn, error) {
 	return scanAssistantTurn(d.pool.QueryRow(ctx, `SELECT `+assistantTurnColumns+` FROM assistant_turn_queue WHERE id = $1`, id))
 }
 
 // ClaimAssistantTurn starts one new turn or resumes Inbox bookkeeping after a
-// confirmed delivery. A claim that lost its executor cannot dispatch again.
+// confirmed delivery. A claim that lost its executor cannot dispatch again, unless
+// nothing of it had left: an Inbox handoff carries handoff.unsent from its claim
+// until AssistantTurnLeavesTx, right before its text goes on the wire. A manager
+// from before the mark neither sets it nor takes it off, so its claims never have it.
 func (d *DB) ClaimAssistantTurn(ctx context.Context) (*AssistantTurn, error) {
 	return scanAssistantTurn(d.pool.QueryRow(ctx, `WITH next AS (
 		SELECT ready.id AS claim_id FROM assistant_turn_queue AS ready
@@ -59,7 +72,9 @@ func (d *DB) ClaimAssistantTurn(ctx context.Context) (*AssistantTurn, error) {
 		  ))
 		ORDER BY ready.created_at, ready.id LIMIT 1 FOR UPDATE OF ready SKIP LOCKED
 	)
-	UPDATE assistant_turn_queue SET state = 'running', updated_at = now() FROM next
+	UPDATE assistant_turn_queue SET state = 'running', updated_at = now(),
+		input = CASE WHEN result IS NULL AND jsonb_typeof(input->'handoff') = 'object' THEN jsonb_set(input, '{handoff,unsent}', 'true') ELSE input END
+	FROM next
 	WHERE assistant_turn_queue.id = next.claim_id RETURNING `+assistantTurnColumns))
 }
 
@@ -75,11 +90,51 @@ func (d *DB) SettleAssistantTurn(ctx context.Context, t AssistantTurn, state str
 	return err
 }
 
+// AssistantTurnLeavesTx notes that the text of the claimed handoff id goes on the wire with this transaction: from then
+// on nobody can say that it did not arrive. Any other id is none of a turn.
+func AssistantTurnLeavesTx(ctx context.Context, tx pgx.Tx, id string) error {
+	_, err := tx.Exec(ctx, `UPDATE assistant_turn_queue SET input = input #- '{handoff,unsent}'
+		WHERE id = ANY($1) AND input->'handoff' ? 'unsent'`, assistantTurnIDs(id))
+	return err
+}
+
+// AssistantTurnStatesTx reads the states of the turns among ids, by id.
+func AssistantTurnStatesTx(ctx context.Context, tx pgx.Tx, ids ...string) (map[string]string, error) {
+	rows, err := tx.Query(ctx, `SELECT id::text, state FROM assistant_turn_queue WHERE id = ANY($1)`, assistantTurnIDs(ids...))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	states := map[string]string{}
+	for rows.Next() {
+		var id, state string
+		if err := rows.Scan(&id, &state); err != nil {
+			return nil, err
+		}
+		states[id] = state
+	}
+	return states, rows.Err()
+}
+
+// assistantTurnIDs are the ones of ids that can be a turn's.
+func assistantTurnIDs(ids ...string) []pgtype.UUID {
+	turns := make([]pgtype.UUID, 0, len(ids))
+	for _, id := range ids {
+		var turn pgtype.UUID
+		if turn.Scan(id) == nil {
+			turns = append(turns, turn)
+		}
+	}
+	return turns
+}
+
 // RecoverAssistantTurns runs periodically. A stale claim may already have sent
-// input, while a saved result can safely resume its bookkeeping.
+// input, while a saved result can safely resume its bookkeeping, and a handoff
+// that certainly did not leave (ClaimAssistantTurn) waits for its turn again.
 func (d *DB) RecoverAssistantTurns(ctx context.Context, stale, expired time.Time) error {
 	_, err := d.pool.Exec(ctx, `WITH recovered AS (
-		UPDATE assistant_turn_queue SET state = CASE WHEN result IS NULL THEN 'unknown' ELSE 'recording' END, updated_at = now()
+		UPDATE assistant_turn_queue SET updated_at = now(), input = input #- '{handoff,unsent}',
+			state = CASE WHEN result IS NOT NULL THEN 'recording' WHEN input->'handoff' ? 'unsent' THEN 'queued' ELSE 'unknown' END
 		WHERE state = 'running' AND updated_at < $1
 	)
 	DELETE FROM assistant_turn_queue WHERE state IN ('done', 'failed', 'unknown') AND updated_at < $2`, stale, expired)

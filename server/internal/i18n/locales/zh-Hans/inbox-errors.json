@@ -1,6 +1,5 @@
 {
   "todo_section_invalid": "待办分组名称最多 64 个字符。",
-  "retry_stale": "这件事已经不需要重试",
   "no_item": "没有这条收件箱内容。",
   "item_done": "这条内容已归档，没有发送任何内容。",
   "save_failed": "无法保存这条内容，请重试。",
@@ -43,7 +42,7 @@
   "translation_gone": "这次翻译已经停止，请重新翻译。",
   "translation_message_size": "翻译的回复需要包含 1–{max} 个字符。",
   "mail_unconfigured": "还没设置邮箱。",
-  "not_processing": "这段对话不属于收件箱内容。",
+  "not_processing": "这段对话没有对应的收件箱内容：请在 item 里填交给它的那一条的 ID。",
   "translation_target": "不支持目标语言 {target}。",
   "translation_count": "模型返回了 {actual} 条译文，但请求了 {expected} 条，请重试。",
   "translation_batch": "每次翻译需要 1–{max} 条文字。",

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// What Hand to AI can be asked in one tap: the chip's short title and the ask it sends after the item.
-enum InboxAsk: CaseIterable {
+enum InboxAsk: String, CaseIterable { // the raw values are the presets the manager knows (`inboxHandoff`)
     case summarize, background, handle
 
     var title: String {
@@ -29,16 +29,16 @@ enum InboxAsk: CaseIterable {
     }
 }
 
-/// Hand to AI along the bottom of an opened item, iMessage's bar (docs/assistant/inbox.md "Item actions"): one row of
-/// one-tap asks, then [target ▾] [Hand to AI…] [↑]. A chip or a send goes to the target at once, behind a toast with Undo
-/// and View for `InboxHandOffModel.undoWindow`. On iPhone the target opens the destination drawer. The page's
+/// Hand to AI along the bottom of an opened item, iMessage's bar (docs/assistant/inbox.md "Item actions"): Hand to Main
+/// Chat, the item's primary action, and one row of one-tap asks, then [target ▾] [Hand to AI…] [↑]. A chip or a send goes
+/// to the target at once, behind a toast with Undo and View for `InboxHandOffModel.undoWindow`. On iPhone the target opens the destination drawer. The page's
 /// content gets the bar's height as its bottom inset
 /// (`safeAreaInset`), and the bar rides up with the keyboard.
 struct InboxHandOffBar: View {
     @Environment(AppModel.self) private var model
     @Environment(\.pushInboxChat) private var pushChat
     let item: InboxItem
-    /// The Draft Reply chip (AI Draft Reply's sheet); nil where the item can't be answered from here.
+    /// The draft's chip (its sheet); nil where there is no draft and the hub makes none.
     var draft: (() -> Void)?
     var draftTitle = String(localized: "Draft Reply [Inbox Chip]")
     let showsHandOff: Bool
@@ -170,8 +170,15 @@ struct InboxHandOffBar: View {
     private var chips: some View {
         SidewaysScroll {
             HStack(spacing: Theme.Space.s) {
-                ForEach(InboxAsk.allCases, id: \.self) { a in
-                    FilterChip(title: a.title, symbol: a.symbol, on: false) { queue(a.ask, typed: false) }
+                Button(action: handToMain) { Label(InboxHandOffModel.mainTitle, systemImage: Theme.Icon.handToAI).lineLimit(1) }
+                    .themedButton(prominent: true)
+                    .controlSize(.small)
+                    .accessibilityIdentifier("inbox-hand-to-main")
+                    #if os(iOS)
+                    .disabled(handOff.preparing || handOff.queued != nil)
+                    #endif
+                ForEach(asks, id: \.self) { a in
+                    FilterChip(title: a.title, symbol: a.symbol, on: false) { queue(a.ask, preset: a) }
                         .accessibilityIdentifier("handoff-chip-\(a)")
                         #if os(iOS)
                         .disabled(!handOff.canSubmit)
@@ -184,6 +191,20 @@ struct InboxHandOffBar: View {
             }
         }
         .disabled(handOff.sending)
+    }
+
+    /// The asks beside it: "Handle It" only while they go to somebody else than the main chat.
+    private var asks: [InboxAsk] { InboxAsk.allCases.filter { $0 != .handle || handOff.target != .main } }
+
+    /// Hands the item to the main chat whatever the bar's target was, which the toast then names. The bar's own last
+    /// choice stays as it was for the next item.
+    private func handToMain() {
+        #if os(iOS)
+        handOff.choose(.main, bar: false)
+        #else
+        choose(.main)
+        #endif
+        queue(InboxAsk.handle.ask, preset: .handle)
     }
 
     // MARK: The bar
@@ -328,13 +349,13 @@ struct InboxHandOffBar: View {
         #endif
         text = ""
         focused = false
-        queue(ask, typed: true)
+        queue(ask)
     }
 
-    private func queue(_ ask: String, typed: Bool) {
-        self.typed = typed ? ask : nil
+    private func queue(_ ask: String, preset: InboxAsk? = nil) {
+        typed = preset == nil ? ask : nil
         justSent = false
-        handOff.queue(ask: ask)
+        handOff.queue(ask: ask, preset: preset)
         Haptics.tap()
     }
 
@@ -356,11 +377,11 @@ struct InboxHandOffBar: View {
                     Task {
                         guard handOff.target == original, handOff.lastAsk == ask else { return }
                         if typed == ask, trimmed == ask { text = "" }
-                        _ = await handOff.send(ask: ask)
+                        _ = await handOff.send(ask: ask, preset: handOff.lastPreset)
                     }
                 }
                 #else
-                Toast.Action(title: String(localized: "Retry")) { Task { _ = await handOff.send(ask: ask) } }
+                Toast.Action(title: String(localized: "Retry")) { Task { _ = await handOff.send(ask: ask, preset: handOff.lastPreset) } }
                 #endif
             })
         }

@@ -142,32 +142,30 @@ func TestAimedAtTheOwnerIsSortedAtOnce(t *testing.T) {
 	}
 }
 
-// A round that holds an item by its backoff made no call for it: however long the round's other calls take, the item
-// is asked again as soon as its own wait is over (H1).
-func TestAdmissionHeldRoundCountsNoFailure(t *testing.T) {
+// A new item the model fails on is not held back: it is in the Inbox the same round, never folded, and the model sorts
+// it once it answers again.
+func TestAdmissionLetsItemsInWhileTheModelFails(t *testing.T) {
 	e := newEnv(t, nil)
 	e.model.set(func(m *model) { m.down = true })
 	a := e.thread("plugin", "a", "comment", "")
 	tokA, _ := a.say(e.clock.Now(), "Bob", "a new thread", msgOpt{})
-	e.round() // asked, failed: asked again the next round
-	e.clock.Advance(30 * time.Second)
-	e.round() // asked, failed: waits a minute, until +90s
-	b := e.thread("plugin", "b", "comment", "")
-	e.clock.Advance(30 * time.Second)
-	b.say(e.clock.Now(), "Carol", "another one", msgOpt{})
-	// The round asks about b while a is held; b's call takes the clock past a's wait.
-	e.model.set(func(m *model) { m.during = func() { e.clock.Advance(40 * time.Second) } })
 	e.round()
-	before, _ := e.model.counts()
+	if !e.stored(a) {
+		t.Fatal("the message is not in the Inbox while the model fails")
+	}
+	if row := e.item(a); row.Tier == "noise" || row.RuleOf != row.Last || row.TriagedAt == row.Last {
+		t.Fatalf("while the model fails: tier %q rule_of %q triaged_at %q last %q", row.Tier, row.RuleOf, row.TriagedAt, row.Last)
+	}
 	e.model.set(func(m *model) { m.down = false })
-	e.round() // a's wait is over: asked, and both come in
-	after, _ := e.model.counts()
-	if after-before != 2 || !e.stored(a) || !e.stored(b) {
-		t.Fatalf("after a's wait: %d call(s), a in %v, b in %v (a must be asked: its held round was no failure)", after-before,
-			e.stored(a), e.stored(b))
+	for i := 0; i < 40 && e.item(a).TriagedAt != e.item(a).Last; i++ {
+		e.clock.Advance(time.Minute)
+		e.round()
+	}
+	if row := e.item(a); row.TriagedAt != row.Last || row.RuleOf != "" {
+		t.Fatalf("never sorted after the model came back: triaged_at %q last %q rule_of %q", row.TriagedAt, row.Last, row.RuleOf)
 	}
 	if _, ok := e.model.seenAt(tokA); !ok {
-		t.Fatal("a was never asked about")
+		t.Fatal("the model never read the message")
 	}
 }
 

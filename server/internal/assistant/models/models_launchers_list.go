@@ -200,7 +200,7 @@ func (c *Component) launcherViewsFrom(ctx context.Context, zshrc []ZshrcLauncher
 				v.assistantCheckedMachines = slices.Clone(checkedMachines)
 				v.assistantMachines = slices.Clone(agyAssistantMachines)
 				v.companionMachines = slices.Clone(agyCompanionMachines)
-				// Managed agy is fail-closed for inbox.agent and meeting.room: it requires a scanned machine whose
+				// Managed agy is fail-closed for origin:inbox conversations and meeting.room: it requires a scanned machine whose
 				// verified runtime explicitly advertises InboxPolicy / GuestIsolation.
 				v.inboxMachines = slices.Clone(agyInboxMachines)
 				v.guestMachines = slices.Clone(agyGuestMachines)
@@ -584,9 +584,12 @@ func (c *Component) assistantProviders(ctx context.Context, machine string, pick
 
 // purposeProviders returns the launcher names on machine whose current, merged configuration satisfies purposeID.
 func (c *Component) purposeProviders(ctx context.Context, machine, purposeID string, picker []assistantwire.ConfiguredLauncher) (map[string]bool, error) {
-	p, err := c.ModelPurposeDef(ctx, purposeID)
-	if err != nil {
-		return nil, err
+	p := ModelPurpose{ID: purposeInboxSession, CategoryID: "assistant", Kind: "launcher"}
+	if purposeID != purposeInboxSession {
+		var err error
+		if p, err = c.ModelPurposeDef(ctx, purposeID); err != nil {
+			return nil, err
+		}
 	}
 	p.MachineID = machine
 	stored := c.StoredLaunchers(ctx)
@@ -633,9 +636,10 @@ func (c *Component) AssistantLaunchersOf(ctx context.Context, machine string, pi
 	return c.purposeLaunchersOf(ctx, machine, "assistant", picker)
 }
 
-// inboxLaunchersOf filters picker to launchers that satisfy inbox.agent (origin:inbox) on machine.
+// inboxLaunchersOf filters picker to the launchers that can continue a former AI twin conversation (origin:inbox) on
+// machine.
 func (c *Component) inboxLaunchersOf(ctx context.Context, machine string, picker []assistantwire.ConfiguredLauncher) ([]assistantwire.ConfiguredLauncher, error) {
-	return c.purposeLaunchersOf(ctx, machine, PurposeAgent, picker)
+	return c.purposeLaunchersOf(ctx, machine, purposeInboxSession, picker)
 }
 
 func (c *Component) purposeLaunchersOf(ctx context.Context, machine, purposeID string, picker []assistantwire.ConfiguredLauncher) ([]assistantwire.ConfiguredLauncher, error) {

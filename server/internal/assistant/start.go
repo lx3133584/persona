@@ -583,7 +583,7 @@ func (s *Service) startOnResult(ctx context.Context, machine string, p StartPara
 	}
 	// Keep explicit profiles separate from the signed-in and settings defaults.
 	taskOrSupervisor := p.TaskExecution || p.Origin == OriginTask || ctx.Value(supervisionStartup{}) != nil
-	implicit := p.GuestTools == nil && purpose != models.PurposeAgent && p.ConfigDir == ""
+	implicit := p.GuestTools == nil && p.Origin != OriginInbox && p.ConfigDir == ""
 	if implicit && ctx.Value(signedInProfileKey{}) != nil {
 		params["config_dir"] = meetingProfile
 	} else {
@@ -594,11 +594,7 @@ func (s *Service) startOnResult(ctx context.Context, machine string, p StartPara
 	// back to the assistant default / bypassPermissions, while preserving Inbox and guest safety boundaries.
 	switch {
 	case p.Origin == OriginInbox:
-		mode, modeErr := s.inboxPermissionMode(ctx, machine, used)
-		if modeErr != nil {
-			return proto.Session{}, false, modeErr
-		}
-		params["permission_mode"] = mode
+		params["permission_mode"] = proto.ModeDefault
 	case p.GuestTools != nil:
 		params["permission_mode"] = ""
 	default:
@@ -712,58 +708,27 @@ func (s *Service) startOnResult(ctx context.Context, machine string, p StartPara
 	return sess, res.GuestRuntime, nil
 }
 
-// inboxPermissionMode reads only the AI twin's own record. Plan, unknown values and modes the resolved launcher cannot
-// run return to default: Plan rejects the Persona MCP calls that investigation and inbox_suggest require before their
-// allowlist runs, and an unknown value must be normalized before the node's generic mode validation.
-func (s *Service) inboxPermissionMode(ctx context.Context, machine, used string) (string, error) {
-	record, err := s.models().ModelRecord(ctx, models.PurposeAgent)
-	if err != nil {
-		return "", i18n.Err("assistant-models.err_read_config", i18n.Args{"error": err.Error()})
-	}
-	mode := cmp.Or(record.Binding.PermissionMode, proto.ModeDefault)
-	if mode == proto.ModePlan || !slices.Contains(proto.PermissionModes, mode) ||
-		!s.startPurposePermissionModeSupported(ctx, machine, used, models.PurposeAgent, mode) {
-		mode = proto.ModeDefault
-	}
-	return mode, nil
-}
-
-// putInboxPermissionMode replaces any caller-supplied value with the manager's own AI-twin decision. The separate wire
-// field lets a new node distinguish this choice from an older manager's caller-controlled permission_mode.
-func (s *Service) putInboxPermissionMode(ctx context.Context, machine, session string, params map[string]any, origin string, originKnown bool) error {
+// putInboxPermissionMode replaces any caller-supplied value with the manager's own: a former AI twin conversation always
+// runs in the default mode, where its read-only allowlist decides. The separate wire field lets a new node distinguish
+// this from an older manager's caller-controlled permission_mode.
+func putInboxPermissionMode(params map[string]any, origin string, originKnown bool) {
 	delete(params, assistantwire.InboxPermissionModeParam)
-	if !originKnown || origin != OriginInbox {
-		return nil
+	if originKnown && origin == OriginInbox {
+		params[assistantwire.InboxPermissionModeParam] = proto.ModeDefault
 	}
-	used, _ := params["launcher"].(string)
-	if used == "" {
-		if c, ok := s.session(ctx, machine, session); ok {
-			used = c.Launcher
-		}
-	}
-	mode, err := s.inboxPermissionMode(ctx, machine, used)
-	if err != nil {
-		return err
-	}
-	params[assistantwire.InboxPermissionModeParam] = mode
-	return nil
 }
 
 // startPermissionModeSupported checks an inherited or saved mode against the launcher the start finally runs on.
 // Unknown launchers keep the existing behavior: the node validates the start rather than the manager guessing a type.
 func (s *Service) startPermissionModeSupported(ctx context.Context, machine, used, mode string) bool {
-	return s.startPurposePermissionModeSupported(ctx, machine, used, "assistant", mode)
-}
-
-func (s *Service) startPurposePermissionModeSupported(ctx context.Context, machine, used, purpose, mode string) bool {
 	if used == "" || used == "claude" {
 		return true
 	}
 	if l, ok := s.models().TargetMachineLauncher(ctx, machine, used); ok {
-		return models.PermissionModeSupportedForPurpose(purpose, cmp.Or(l.AgentType, l.Agent), l.PermissionModes, mode)
+		return models.PermissionModeSupportedForPurpose("assistant", cmp.Or(l.AgentType, l.Agent), l.PermissionModes, mode)
 	}
 	if agent := s.models().LauncherAgent(models.WithUnhidden(ctx, used), machine, used); agent != "" {
-		return models.PermissionModeSupportedForPurpose(purpose, agent, 0, mode)
+		return models.PermissionModeSupportedForPurpose("assistant", agent, 0, mode)
 	}
 	return true
 }
@@ -1853,9 +1818,7 @@ func (s *Service) sendParamsOwn(ctx context.Context, p SendParams) (map[string]a
 		// first resumed process keeps its Inbox tool policy and its Lark gate cannot fall back to an ordinary conversation.
 		params["origin"] = origin
 	}
-	if err := s.putInboxPermissionMode(ctx, p.MachineID, p.SessionID, params, origin, originKnown); err != nil {
-		return nil, false, err
-	}
+	putInboxPermissionMode(params, origin, originKnown)
 	delete(params, "categories") // only the manager may attest conversation categories, including on early returns
 	delete(params, "categories_unknown")
 	text, _ := params["text"].(string)

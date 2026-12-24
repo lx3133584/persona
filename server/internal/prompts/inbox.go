@@ -2,8 +2,6 @@ package prompts
 
 import (
 	"encoding/json"
-	"strings"
-	"unicode"
 )
 
 // InboxItem is an inbox item as the models read it (inbox/item): what kind of thing it is, then the conversation.
@@ -51,7 +49,12 @@ type InboxTriage struct {
 	Language string
 	// Context is what extensions wrote for the Inbox (contributes.prompts inbox_context; inbox/extension_context).
 	Context []ExtensionContext
+	// Directions are the ones the item may be given to (inbox/directions); none leaves the question out.
+	Directions []InboxDirection
 }
+
+// InboxDirection is a live direction as the sorting model reads it: its id, its name and what the owner wrote for it.
+type InboxDirection struct{ ID, Title, Scope string }
 
 func RenderInboxTriage(t InboxTriage) string { return render("inbox/triage", t) }
 
@@ -75,6 +78,8 @@ type InboxGroup struct {
 	// Language is the titles' and summaries' language by its own name ("English", "Japanese" in Japanese); "" leaves the title's
 	// unsaid and the summary in Chinese, as before i18n.
 	Language string
+	// Directions are the ones an event may be given to (inbox/directions); none leaves the question out.
+	Directions []InboxDirection
 }
 
 func RenderInboxGroup(g InboxGroup) string { return render("inbox/group", g) }
@@ -212,61 +217,6 @@ func RenderInboxDraftInput(in InboxDraftInput) string {
 	return render("inbox/draft_input", in)
 }
 
-// InboxDraftAgent is the first message of an on-demand drafting Agent session (POST /api/v1/inbox/{id}/draft-agent).
-// The session runs under OriginInbox (read-only sandbox) and writes its drafted reply back via inbox_suggest(item, kind="reply").
-type InboxDraftAgent struct {
-	Language             string // Native language name; empty preserves the legacy Chinese output.
-	Owner                string
-	EventID              string
-	Title                string
-	Item                 InboxItem
-	Background           *InboxDraftContext
-	OwnerStyleSamples    []string
-	OwnerStyleTag        string
-	OwnerStyleProfile    string
-	OwnerStyleProfileTag string
-	ToneCard             string
-	Notes                string
-	Context              []ExtensionContext
-	Instruction          string
-	KnowledgeDir         string
-	ChatID               string
-	Lark                 *InboxAgentLark
-	Doc                  *InboxAgentDoc
-	Moment               *InboxAgentMoment
-	Mail                 *InboxAgentMail
-	Connector            *InboxAgentConnector
-}
-
-func RenderInboxDraftAgent(a InboxDraftAgent) string {
-	if len(a.OwnerStyleSamples) > 0 && a.OwnerStyleTag == "" {
-		a.OwnerStyleTag = "owner-style-samples"
-	}
-	if a.OwnerStyleProfile != "" && a.OwnerStyleProfileTag == "" {
-		a.OwnerStyleProfileTag = "owner-style-profile"
-	}
-	return render("inbox/draft_agent", a)
-}
-
-// InboxJudge is the system prompt that links an item to one of the user's tasks (inbox/judge): since phase 1 every
-// Needs you item goes to the manager, so only its task_id is used.
-type InboxJudge struct {
-	Routing  bool
-	Language string // Native language name; empty preserves the legacy Chinese output.
-	Owner    string
-	Rules    string // manager.json inbox.agent.rules, trimmed
-}
-
-func RenderInboxJudge(j InboxJudge) string { return render("inbox/judge", j) }
-
-// InboxJudgeInput is the item with its triage summary (inbox/judge_input).
-type InboxJudgeInput struct {
-	Language string // Native language name; empty preserves the legacy Chinese output.
-	Summary  string
-	Item     InboxItem
-	Tasks    []InboxTask // the user's tasks going on (docs/assistant/unified-entry.md), for the judge to link the item to one
-}
-
 // InboxTask is a task the user started from the assistant's conversation: a todo and where its agents are.
 type InboxTask struct {
 	ID, Title, State string
@@ -274,273 +224,28 @@ type InboxTask struct {
 	Notes            string // the task's own description, clipped: the judge reads its subject there and quotes it as evidence
 }
 
-// InboxSuggestedTask is an unconfirmed ("possibly related") candidate task association shown to the Inbox AI twin.
-type InboxSuggestedTask struct {
-	InboxTask
-	Confidence string // high | medium | low | ""
-}
-
-func RenderInboxJudgeInput(in InboxJudgeInput) string { return render("inbox/judge_input", in) }
-
-// InboxAgent is the first message of the AI twin's conversation for an item (inbox/agent). At most one of Lark, Doc,
-// Moment and Mail is set: where the item came from.
-type InboxAgent struct {
-	Language string // Native language name; empty preserves the legacy Chinese output.
-	Owner    string
-	EventID  string // the inbox item's id: the conversation is bound to it
-	Title    string
-	Item     InboxItem
-	Task     string // what to do: the triage's summary ("" the default)
-	Reason   string // the triage's reason
-	// ReplyPolicy adds the drafting restrictions only when this item is in an enabled policy's scope. False leaves the
-	// legacy prompt byte-identical when the feature is absent or disabled.
-	ReplyPolicy bool
-	// AutoStartAgent adds auto-start guidance to kind="agent" instructions only when the feature is enabled. False
-	// leaves the legacy prompt byte-identical.
-	AutoStartAgent        bool
-	AutoStartDelayMinutes int
-	AutoStartDelaySeconds int
-	// ResponseTier carries the optional L1/L2 response tier ("direct_reply" or "agent_eligible") for this matter.
-	ResponseTier string
-	// ReusedFromChat is true when an existing healthy AI twin session from a recently closed matter in the same
-	// chat is reused for this new independent event (PreviousTitle names the closed predecessor when available).
-	ReusedFromChat bool
-	PreviousTitle  string
-	// RecentChatMatters lists bounded summaries of recently closed matters in the same chat (within the short
-	// reuse window) so a fresh twin session avoids redoing recent KB/chat lookups without cross-event bleed.
-	RecentChatMatters []InboxRecentChatMatter
-	// Resumed: the conversation that handled the event is gone; Recap and Chain are where it got to.
-	Resumed bool
-	Recap   string
-	Chain   []string // the event's chain so far, one line an entry, oldest first
-	Notes   []string // what came since (the user's answers…), each rendered (inbox/handling/*)
-	// Linked: the user's confirmed task the item is about, its progress for the reply.
-	Linked *InboxTask
-	// SuggestedTasks lists unconfirmed ("possibly related") candidate task links (state=suggested; never rejected)
-	// so the AI twin can verify and confirm, reject, or rebind them via inbox_suggest(task_link=...).
-	SuggestedTasks []InboxSuggestedTask
-	// HandoffTargets are the eligible existing conversations on this manager (main, leaders, linked task)
-	// that kind "handoff" may propose handing the item to (#13562).
-	HandoffTargets []InboxHandoffTarget
-	// LinkedAgents lists non-deleted ChainAgent sessions already started for this item so kind "agent"
-	// can pass machine and session to continue them with context instead of starting over.
-	LinkedAgents []InboxLinkedAgent
-	Lark         *InboxAgentLark
-	Doc          *InboxAgentDoc
-	Moment       *InboxAgentMoment
-	Mail         *InboxAgentMail
-	// Connector: an item of a connector's (GitHub…).
-	Connector *InboxAgentConnector
-	KB        *KBContext // what the knowledge base knows about the item's chat
-	// KnowledgeDir: the knowledge base directory the KB part names; "" is the default ~/.persona/data.
-	KnowledgeDir string
-	// OwnerStyleSamples are recent pure human-typed messages written by the owner in the item's
-	// conversation, injected solely as untrusted style reference for kind reply drafting.
-	OwnerStyleSamples []string
-	// OwnerStyleTag is the per-request delimiter tag wrapping OwnerStyleSamples (defaults to
-	// "owner-style-samples" when OwnerStyleSamples is non-empty and OwnerStyleTag is unset).
-	OwnerStyleTag string
-	// OwnerStyleProfile is a cold-start KB entity communication_style note used only when fewer
-	// than 3 pure human historical samples exist, wrapped inside <OwnerStyleProfileTag>.
-	OwnerStyleProfile string
-	// OwnerStyleProfileTag is the per-request delimiter tag wrapping OwnerStyleProfile (defaults
-	// to "owner-style-profile" when OwnerStyleProfile is non-empty and OwnerStyleProfileTag is unset).
-	OwnerStyleProfileTag string
-	// ToneCard is the owner's tone card bound where the reply goes, already inside its guardrail (RenderToneCard, as
-	// the owner), in its own section after the style sections; empty renders the message as it was before cards.
-	ToneCard string
-	// RichContext carries bounded, privacy-filtered local background for the AI twin's first turn
-	// (sender metadata without private DM summaries, project progress logs, active/recent tasks
-	// without internal IDs, and earlier same-chat history). Nil leaves the rendered prompt byte-identical.
-	RichContext *InboxAgentRichContext
-}
-
-// EffectiveAutoStartDelaySeconds returns AutoStartDelaySeconds when set, falling back to AutoStartDelayMinutes*60.
-func (a InboxAgent) EffectiveAutoStartDelaySeconds() int {
-	if a.AutoStartDelaySeconds > 0 {
-		return a.AutoStartDelaySeconds
-	}
-	if a.AutoStartDelayMinutes > 0 {
-		return a.AutoStartDelayMinutes * 60
-	}
-	return 0
-}
-
-// AutoStartDelayIsWholeMinutes reports whether the effective auto-start delay is a positive exact multiple of 60 seconds.
-func (a InboxAgent) AutoStartDelayIsWholeMinutes() bool {
-	s := a.EffectiveAutoStartDelaySeconds()
-	return s > 0 && s%60 == 0
-}
-
-// AutoStartDelayDisplayMinutes returns the effective auto-start delay in whole minutes.
-func (a InboxAgent) AutoStartDelayDisplayMinutes() int {
-	return a.EffectiveAutoStartDelaySeconds() / 60
-}
-
-// InboxAgentRichContext holds bounded, privacy-filtered local context for the automatic Inbox AI twin
-// (inbox/agent_rich_context). All fields are optional; nil omits the entire block.
-type InboxAgentRichContext struct {
-	Now          string                  // latest message timestamp in the owner's timezone
-	ReplyTarget  string                  // latest sender and preview anchor
-	ReplyTo      string                  // destination label when known
-	PersonName   string                  // sender display name from KB metadata
-	PersonInfo   string                  // bounded sender metadata (never private DM summary sections)
-	Projects     []InboxAgentRichProject // relevant project updates / recent logs
-	Tasks        []InboxAgentRichTask    // active & recently completed relevant tasks (internal IDs stripped)
-	ExtraHistory string                  // bounded earlier messages from the same conversation only
-}
-
-// InboxAgentRichProject is one relevant project update for the automatic Inbox AI twin.
-type InboxAgentRichProject struct {
-	Name    string
-	Summary string   // omitted when already rendered in KBContext.Projects
-	Recent  []string // latest timeline log lines
-}
-
-// InboxAgentRichTask is one active or recently completed task summary for the automatic Inbox AI twin.
-type InboxAgentRichTask struct {
-	Title  string
-	State  string
-	Detail string
-}
-
-// InboxHandoffTarget is an eligible existing conversation on this manager listed in inbox/agent (#13562).
-type InboxHandoffTarget struct {
-	Machine string
-	Session string
-	Role    string // main | leader | task
-	Title   string
-}
-
-// InboxLinkedAgent is a previously linked ChainAgent session on the current item listed in inbox/agent.
-type InboxLinkedAgent struct {
-	Machine string
-	Session string
-	Title   string
-}
-
-// InboxRecentChatMatter summarizes one recently closed matter from the same chat for short-window continuity.
-type InboxRecentChatMatter struct {
-	Title   string
-	Summary string
-	Recap   string
-	Outcome string
-	Closed  string // human-readable time in the owner's timezone
-}
-
-// InboxAgentLark is the item's Feishu chat; Account is the gateway account it is in when that is not lark.account.
-type InboxAgentLark struct {
-	FeedID  string
-	Account int
-}
-
-// InboxAgentConnector is the thread of a connector's item: Source is the connector's id (a subscription's id for a
-// subscription's item). ReplyTo says where a reply goes (with CanReply false, how the user replies themself:
-// iMessage's "reply in Messages"); none, no line. A subscription's item names the subscription (Name), the connector it
-// reads (Via) and that source's name (ViaSource, #6222).
-type InboxAgentConnector struct {
-	Source    string
-	URL       string
-	ReplyTo   string
-	Name      string
-	Via       string
-	ViaSource string
-}
-
-type InboxAgentDoc struct {
-	URL  string
-	Rows bool // rows the agent may move the status of
-}
-
-type InboxAgentMoment struct{ PostID string }
-
-type InboxAgentMail struct {
-	Account, Mailbox string
-	UID              uint32 // the newest message
-}
-
-func sanitizeSuggestedToken(s string) string {
-	var b strings.Builder
-	b.Grow(len(s))
-	lastSpace := false
-	for _, r := range strings.TrimSpace(s) {
-		switch {
-		case r == '<' || r == '>' || r == '\u2028' || r == '\u2029' || unicode.IsControl(r) || unicode.IsSpace(r):
-			if !lastSpace && b.Len() > 0 {
-				b.WriteByte(' ')
-				lastSpace = true
-			}
-		default:
-			b.WriteRune(r)
-			lastSpace = false
-		}
-	}
-	return strings.TrimSpace(b.String())
-}
-
-func RenderInboxAgent(a InboxAgent) string {
-	if len(a.OwnerStyleSamples) > 0 && a.OwnerStyleTag == "" {
-		a.OwnerStyleTag = "owner-style-samples"
-	}
-	if a.OwnerStyleProfile != "" && a.OwnerStyleProfileTag == "" {
-		a.OwnerStyleProfileTag = "owner-style-profile"
-	}
-	if len(a.SuggestedTasks) > 0 {
-		cleaned := make([]InboxSuggestedTask, len(a.SuggestedTasks))
-		for i, st := range a.SuggestedTasks {
-			st.ID = sanitizeSuggestedToken(st.ID)
-			st.State = sanitizeSuggestedToken(st.State)
-			st.Confidence = sanitizeSuggestedToken(st.Confidence)
-			cleaned[i] = st
-		}
-		a.SuggestedTasks = cleaned
-	}
-	return render("inbox/agent", a)
-}
-
-// InboxHandlingNote is what the program tells an event's processing conversation (inbox/handling/<name>): new
-// messages (Context), the user's confirmation, rejection or words (Text, Edited), the Agent it started (Machine,
-// Session), a due follow-up check (Who, Next and Checks), or that the event is closed (Text says how: self_replied,
-// replied, dismissed, read, user).
+// InboxHandlingNote is what the program tells the conversation an event was handed to (inbox/handling/<name>, wrapped
+// by inbox/handoff_note): the user's confirmation, rejection or words (Text, Edited), or the Agent it started (Machine,
+// Session).
 type InboxHandlingNote struct {
 	Language         string // Native language name; empty preserves the legacy Chinese output.
 	Owner            string
 	Text             string
 	Edited           bool
-	AutoStarted      bool
-	Failed           bool
-	Context          string
-	Who              string // who or what a due check waits on; "" means the other side's reply
-	Next             string // the next step to consider on a due check
-	Checks           int    // the consecutive due check's number, starting at 1
 	Machine, Session string
-	Continued        bool   // true when NoteAgentStarted reports continuing an existing Agent via agent_send
-	TaskID           string // linked task id for NoteTaskEvent
-	Handoff          bool   // the note goes to a conversation the event was handed to (wrapped by inbox/handoff_note)
+	Continued        bool // NoteAgentStarted reports continuing an existing Agent via agent_send
 }
 
 // The notes (their templates).
 const (
-	NoteNewMessages  = "inbox/handling/new_messages"
 	NoteSent         = "inbox/handling/sent"
-	NoteCheck        = "inbox/handling/check"
-	NoteTaskEvent    = "inbox/handling/task_event"
 	NoteAgentStarted = "inbox/handling/agent_started"
-	NoteAgentStopped = "inbox/handling/agent_stopped"
 	NoteHandback     = "inbox/handling/handback"
 	NoteRejected     = "inbox/handling/rejected"
 	NoteInstructed   = "inbox/handling/instructed"
-	NoteContinue     = "inbox/handling/continue"
-	NoteClosed       = "inbox/handling/closed"
-	NoteSelfReplied  = "inbox/handling/self_replied"
-	NoteSelfRead     = "inbox/handling/self_read"
 )
 
 func RenderInboxHandlingNote(name string, n InboxHandlingNote) string {
-	if name == NoteTaskEvent {
-		n.TaskID = sanitizeSuggestedToken(n.TaskID)
-		n.Text = sanitizeSuggestedToken(n.Text)
-	}
 	return render(name, n)
 }
 

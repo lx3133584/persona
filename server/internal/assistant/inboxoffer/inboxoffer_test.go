@@ -34,14 +34,6 @@ func (n *names) VisitClosed()                    { n.add("closed") }
 func (n *names) VisitChat()                      { n.add("chat") }
 func (n *names) VisitMail()                      { n.add("mail") }
 func (n *names) VisitNone()                      { n.add("none") }
-func (n *names) VisitOpen()                      { n.add("open") }
-func (n *names) VisitDone()                      { n.add("done") }
-func (n *names) VisitNoCard()                    { n.add("no card") }
-func (n *names) VisitReplyCard()                 { n.add("reply card") }
-func (n *names) VisitOtherCard()                 { n.add("other card") }
-func (n *names) VisitFree()                      { n.add("free") }
-func (n *names) VisitQuarantined()               { n.add("quarantined") }
-func (n *names) VisitPolicy()                    { n.add("policy") }
 func (n *names) VisitReply()                     { n.add("reply") }
 func (n *names) VisitAgent()                     { n.add("agent") }
 func (n *names) VisitHandoff()                   { n.add("handoff") }
@@ -72,14 +64,6 @@ func TestEveryClosedSetTellsEachValue(t *testing.T) {
 	for _, c := range []inboxoffer.Channel{inboxoffer.ChannelConnector(), inboxoffer.ChannelClosed(), inboxoffer.ChannelChat(), inboxoffer.ChannelMail(), inboxoffer.ChannelNone()} {
 		c.Accept(&n)
 	}
-	inboxoffer.LifeOpen().Accept(&n)
-	inboxoffer.LifeDone().Accept(&n)
-	inboxoffer.CardNone().Accept(&n)
-	inboxoffer.CardReply().Accept(&n)
-	inboxoffer.CardOther().Accept(&n)
-	inboxoffer.GuardFree().Accept(&n)
-	inboxoffer.GuardQuarantined().Accept(&n)
-	inboxoffer.GuardPolicy().Accept(&n)
 	for _, k := range []inboxoffer.Kind{inboxoffer.KindReply(), inboxoffer.KindAgent(), inboxoffer.KindHandoff(), inboxoffer.KindConclusion(), inboxoffer.KindTodo(), inboxoffer.KindOther()} {
 		k.Accept(&n)
 	}
@@ -91,8 +75,7 @@ func TestEveryClosedSetTellsEachValue(t *testing.T) {
 	for _, s := range []inboxoffer.Standing{inboxoffer.StandingAgent(), inboxoffer.StandingReadOnly(), inboxoffer.StandingConversation(), inboxoffer.StandingArchived()} {
 		s.Accept(&n)
 	}
-	want := []string{"connector", "closed", "chat", "mail", "none", "open", "done", "no card", "reply card", "other card",
-		"free", "quarantined", "policy", "reply", "agent", "handoff", "conclusion", "todo", "other", "execute", "back",
+	want := []string{"connector", "closed", "chat", "mail", "none", "reply", "agent", "handoff", "conclusion", "todo", "other", "execute", "back",
 		"live", "offline", "away", "taking agent", "read only", "conversation", "archived"}
 	if !slices.Equal(n.got, want) {
 		t.Errorf("Accept told %q, want %q", n.got, want)
@@ -102,35 +85,22 @@ func TestEveryClosedSetTellsEachValue(t *testing.T) {
 func TestTheZeroValuesAreDefects(t *testing.T) {
 	var (
 		channel    inboxoffer.Channel
-		life       inboxoffer.Life
-		card       inboxoffer.Card
-		guard      inboxoffer.Guard
 		kind       inboxoffer.Kind
 		hand       inboxoffer.Hand
 		preset     inboxoffer.Preset
 		reach      inboxoffer.Reach
 		standing   inboxoffer.Standing
-		item       inboxoffer.Item
 		suggestion inboxoffer.Suggestion
 		candidate  inboxoffer.Candidate
 	)
 	raises(t, "inboxoffer.Channel.Accept: the zero Channel", func() { channel.Accept(nil) })
-	raises(t, "inboxoffer.Life.Accept: the zero Life", func() { life.Accept(nil) })
-	raises(t, "inboxoffer.Card.Accept: the zero Card", func() { card.Accept(nil) })
-	raises(t, "inboxoffer.Guard.Accept: the zero Guard", func() { guard.Accept(nil) })
 	raises(t, "inboxoffer.Kind.Accept: the zero Kind", func() { kind.Accept(nil) })
 	raises(t, "inboxoffer.Hand.Accept: the zero Hand", func() { hand.Accept(nil) })
 	raises(t, "inboxoffer.Preset.Accept: the zero Preset", func() { preset.Accept(nil) })
 	raises(t, "inboxoffer.Reach.Accept: the zero Reach", func() { reach.Accept(nil) })
 	raises(t, "inboxoffer.Standing.Accept: the zero Standing", func() { standing.Accept(nil) })
-	raises(t, "inboxoffer.Item.CanReply: the zero Item", func() { item.CanReply() })
-	raises(t, "inboxoffer.Item.CanDraft: the zero Item", func() { item.CanDraft() })
+	raises(t, "inboxoffer.Channel.Answers: the zero Channel", func() { channel.Answers() })
 	raises(t, "inboxoffer.Suggestion.Accept: the zero Suggestion", func() { suggestion.Accept(nil) })
-	chat, open, none, free := inboxoffer.ChannelChat(), inboxoffer.LifeOpen(), inboxoffer.CardNone(), inboxoffer.GuardFree()
-	raises(t, "inboxoffer.NewItem: the zero Channel", func() { inboxoffer.NewItem(channel, open, none, free) })
-	raises(t, "inboxoffer.NewItem: the zero Life", func() { inboxoffer.NewItem(chat, life, none, free) })
-	raises(t, "inboxoffer.NewItem: the zero Card", func() { inboxoffer.NewItem(chat, open, card, free) })
-	raises(t, "inboxoffer.NewItem: the zero Guard", func() { inboxoffer.NewItem(chat, open, none, guard) })
 	raises(t, "inboxoffer.NewSuggestion: the zero Kind", func() { inboxoffer.NewSuggestion(kind, inboxoffer.HandExecute()) })
 	raises(t, "inboxoffer.NewSuggestion: the zero Hand", func() { inboxoffer.NewSuggestion(inboxoffer.KindReply(), hand) })
 	at := instant.At(time.Unix(1, 0))
@@ -155,35 +125,8 @@ func TestAReplyGoesOutOnlyWhereTheItemHasAWayBack(t *testing.T) {
 		{"mail", inboxoffer.ChannelMail(), true},
 		{"none", inboxoffer.ChannelNone(), false},
 	} {
-		for _, life := range []inboxoffer.Life{inboxoffer.LifeOpen(), inboxoffer.LifeDone()} {
-			it := inboxoffer.NewItem(c.channel, life, inboxoffer.CardReply(), inboxoffer.GuardPolicy())
-			if got := it.CanReply(); got != c.want {
-				t.Errorf("%s: CanReply = %v, want %v (done or not, whatever waits or guards it)", c.name, got, c.want)
-			}
-		}
-	}
-}
-
-func TestDraftNeedsAnOpenAnswerableItemWithoutASuggestedReplyOrAGuard(t *testing.T) {
-	chat, open, none, free := inboxoffer.ChannelChat(), inboxoffer.LifeOpen(), inboxoffer.CardNone(), inboxoffer.GuardFree()
-	for _, c := range []struct {
-		name string
-		it   inboxoffer.Item
-		want bool
-	}{
-		{"open chat", inboxoffer.NewItem(chat, open, none, free), true},
-		{"another suggestion waits", inboxoffer.NewItem(chat, open, inboxoffer.CardOther(), free), true},
-		{"mail", inboxoffer.NewItem(inboxoffer.ChannelMail(), open, none, free), true},
-		{"connector", inboxoffer.NewItem(inboxoffer.ChannelConnector(), open, none, free), true},
-		{"closed connector", inboxoffer.NewItem(inboxoffer.ChannelClosed(), open, none, free), false},
-		{"no way back", inboxoffer.NewItem(inboxoffer.ChannelNone(), open, none, free), false},
-		{"done", inboxoffer.NewItem(chat, inboxoffer.LifeDone(), none, free), false},
-		{"a suggested reply waits", inboxoffer.NewItem(chat, open, inboxoffer.CardReply(), free), false},
-		{"quarantined", inboxoffer.NewItem(chat, open, none, inboxoffer.GuardQuarantined()), false},
-		{"the policy routes it elsewhere", inboxoffer.NewItem(chat, open, none, inboxoffer.GuardPolicy()), false},
-	} {
-		if got := c.it.CanDraft(); got != c.want {
-			t.Errorf("%s: CanDraft = %v, want %v", c.name, got, c.want)
+		if got := c.channel.Answers(); got != c.want {
+			t.Errorf("%s: Answers = %v, want %v", c.name, got, c.want)
 		}
 	}
 }

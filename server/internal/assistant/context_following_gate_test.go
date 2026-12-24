@@ -49,7 +49,8 @@ func TestTakeSnapshotReadsInboxBeforeKnowledge(t *testing.T) {
 	}
 }
 
-func TestSnapshotFollowingDisabledOmitsSectionAndItemTitles(t *testing.T) {
+// The retired twin's switch no longer hides what waits on someone: only an inbox that cannot be read does.
+func TestSnapshotFollowingIgnoresTheRetiredTwinSwitch(t *testing.T) {
 	h := newInboxHub(t)
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = false })
 	waiting := followingReviewItem("gate-disabled", &InboxFollow{Who: "对方", Next: "再问一次"},
@@ -57,11 +58,8 @@ func TestSnapshotFollowingDisabledOmitsSectionAndItemTitles(t *testing.T) {
 	h.putItems(waiting)
 
 	text := followingGateSnapshot(t, h)
-	if strings.Contains(text, "- 在跟的事") {
-		t.Errorf("a disabled inbox still has a Following up section:\n%s", text)
-	}
-	if strings.Contains(text, waiting.Title) {
-		t.Errorf("a disabled inbox leaked the waiting matter title %q:\n%s", waiting.Title, text)
+	if !strings.Contains(text, "- 在跟的事") || !strings.Contains(text, waiting.Title) {
+		t.Errorf("the old switch hid what is still waited for:\n%s", text)
 	}
 }
 
@@ -120,35 +118,28 @@ func TestTakeSnapshotSlowKnowledge(t *testing.T) {
 }
 
 func TestInboxConfigRefreshOrder(t *testing.T) {
-	for _, notify := range []bool{false, true} {
-		for _, cached := range []bool{false, true} {
-			h := newInboxHub(t)
-			s := h.Service
-			ctx := t.Context()
-			s.inbox.handing.Lock()
-			if !cached && !notify {
-				h.enableTwin()
-			}
-			started, resume, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
-			h.in.configHook = func() { close(started); <-resume }
-			go func() { _, err := s.readInboxConfig(ctx, cached); done <- err }()
-			<-started
-			h.in.mu.Lock()
-			h.in.configHook = nil
-			h.in.cfg.Agent.Enabled = notify || cached
-			h.in.mu.Unlock()
-			var err error
-			if notify {
-				_, err = s.inboxTwinChangedCall(ctx, assistantwire.InboxTwinChanged{Enabled: true})
-			} else {
-				_, err = s.readInboxConfig(ctx, !cached)
-			}
-			close(resume)
-			readErr := <-done
-			s.inbox.handing.Unlock()
-			if err != nil || readErr != nil || !s.inbox.cfg.Agent.Enabled {
-				t.Fatalf("notify=%v cached=%v: %v %v", notify, cached, err, readErr)
-			}
+	for _, cached := range []bool{false, true} {
+		h := newInboxHub(t)
+		s := h.Service
+		ctx := t.Context()
+		s.inbox.handing.Lock()
+		if !cached {
+			h.enableTwin()
+		}
+		started, resume, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+		h.in.configHook = func() { close(started); <-resume }
+		go func() { _, err := s.readInboxConfig(ctx, cached); done <- err }()
+		<-started
+		h.in.mu.Lock()
+		h.in.configHook = nil
+		h.in.cfg.Agent.Enabled = cached
+		h.in.mu.Unlock()
+		_, err := s.readInboxConfig(ctx, !cached)
+		close(resume)
+		readErr := <-done
+		s.inbox.handing.Unlock()
+		if err != nil || readErr != nil || !s.inbox.cfg.Agent.Enabled {
+			t.Fatalf("cached=%v: %v %v", cached, err, readErr)
 		}
 	}
 }

@@ -20,14 +20,14 @@ import {
 import type { DraftImage } from "../../lib/drafts";
 import { imageLimitsFor, MAX_PICTURE_SOURCE, pictureRoom } from "../../lib/image-limits";
 import { itemKey, type InboxItem } from "../../lib/inbox";
-import { handOffPresets, sessionTargetPath, setTypedAsk, storedHandOffTarget, useTypedAsk, type HandOffJob, type HandOffPreset, type HandOffTarget } from "../../lib/inbox-handoff";
+import { handOffPresets, mainPreset, sessionTargetPath, setTypedAsk, storedHandOffTarget, useTypedAsk, type HandOffJob, type HandOffPreset, type HandOffTarget } from "../../lib/inbox-handoff";
 import { browserStartKeys } from "../../lib/new-agent";
 import type { OutboxImage } from "../../lib/outbox";
 import { useStore } from "../../lib/store";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
 import { t } from "../../i18n";
 import { AttachmentTray } from "../../ui/AttachmentTray";
-import { cx, EASE, Menu, Spinner, toast, useMenu, type MenuItem } from "../../ui/atoms";
+import { Button, cx, EASE, Menu, Spinner, toast, useMenu, type MenuItem } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
 import { PHONE, useMedia } from "../../lib/viewport";
 import { HandoffSheet, destinationField } from "./HandoffSheet";
@@ -208,6 +208,10 @@ export function InboxHandOffBar({ item, page, handOff, draft, field, control }: 
     if (blocked) return;
     queueHandOff(item, target, ask, { page, settleImages });
   };
+  // "Hand to main chat" goes to the main conversation whatever the composer's destination; the same ask stays among the
+  // chips only while they go to somebody else
+  const main = mainPreset(presets);
+  const chips = presets.filter((p) => p.id !== main?.id || target.kind !== "main");
   const sendTyped = () => {
     if (preparingImages) {
       toast(t("chat-comments.preparing_images"), "info");
@@ -400,7 +404,14 @@ export function InboxHandOffBar({ item, page, handOff, draft, field, control }: 
           <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
             {handOff && presets.length > 0 && (
               <div role="group" aria-label={t("inbox-quick.quick_actions")} className="flex min-w-0 max-w-full flex-wrap gap-1.5">
-                {presets.map((p) => (
+                {main && (
+                  // the item's primary action: hands it to the main conversation (host-owned hand-off bar)
+                  <Button tone="accent" icon="spark" disabled={pending === "sending"} testId="inbox-hand-to-main" title={main.ask}
+                    onClick={() => queueHandOff(item, { kind: "main" }, { preset: main }, { page })}>
+                    {t("inbox-quick.hand_to_main")}
+                  </Button>
+                )}
+                {chips.map((p) => (
                   // sends a quick hand-off preset from the host-owned hand-off bar
                   <button key={p.id} type="button" disabled={blocked} data-handoff-chip={p.id} onClick={() => send({ preset: p })}
                     title={PRESET_KEYS[p.id] ? withKey(p.ask, PRESET_KEYS[p.id]) : p.ask} aria-keyshortcuts={PRESET_KEYS[p.id]}

@@ -23,9 +23,6 @@ func TestModelCodexAgentCategoryAcceptsExplicitEffort(t *testing.T) {
 	if err != nil || b.Provider != "launcher.codex" || b.Model != "specific" || b.Effort != "high" {
 		t.Fatalf("saved binding: %+v, %v", b, err)
 	}
-	if inherited, err := s.ResolveModel(ctx, "inbox.agent"); err != nil || inherited != b {
-		t.Fatalf("child did not inherit the Agents binding: %+v, %v", inherited, err)
-	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for _, call := range f.calls {

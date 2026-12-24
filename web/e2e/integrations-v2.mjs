@@ -260,7 +260,6 @@ async function scenario(browser, width, theme) {
           return route.fulfill({ response, json: { ...await response.json(), inbox_todo_forward: false, tasks_kernel: true } });
         }
         if (url.pathname === "/api/v1/settings/web-fonts") return route.fulfill({ json: { sans: { preset: "default" }, mono: { preset: "default" } } });
-        if (url.pathname === "/api/v1/settings/inbox-twin") return route.fulfill({ json: { enabled: false, writable: true } });
         if (url.pathname === "/api/v1/assistant/memory/dreams") return route.fulfill({ json: { current: { state: "idle" }, history: [] } });
         if (url.pathname === "/api/v1/assistant/memory/dreams/proposals") return route.fulfill({ json: { proposals: [], regression_count: 0 } });
         if (url.pathname === "/api/v1/bots/feishu/sync") return route.fulfill({ json: { available: false } });

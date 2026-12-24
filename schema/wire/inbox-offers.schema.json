@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "inbox-offers.schema.json",
   "title": "Inbox offers",
-  "description": "What an Inbox item offers the user now, decided once by the item's manager (#19151, docs/protocol/protocol.md \"Inbox API\", docs/assistant/inbox.md \"Item actions\"): its reply and draft affordances, suggestion buttons, and, on the item's own page, localized hand-off presets and available destinations. Older managers can omit offers.",
+  "description": "What an Inbox item offers the user now, decided once by the item's manager (#19151, docs/protocol/protocol.md \"Inbox API\", docs/assistant/inbox.md \"Item actions\"): its reply affordance, suggestion buttons, and, on the item's own page, localized hand-off presets and available destinations. Older managers can omit offers.",
   "x-out": {
     "go": "server/internal/assistantwire/inbox_offers_gen.go",
     "ts": "web/src/lib/inbox-offers-wire.ts"
@@ -26,7 +26,7 @@
         "can_draft": {
           "type": "boolean",
           "x-tristate": "InboxOffered",
-          "description": "Draft reply is offered: can_reply, the item is open, no suggested reply waits for confirmation, the visibility boundary does not keep the AI off it, and the reply policy's classification of what it holds now does not route it away from an owner draft. POST /api/v1/inbox/{id}/draft still checks the live policy."
+          "description": "Draft reply is offered. Always false since the AI twin was retired: a client offers handing the item to a conversation instead. It is still written so a client that has the button hides it."
         }
       }
     },

@@ -6,7 +6,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -21,7 +20,7 @@ func assertReadonlyUnsupported(t *testing.T, err error) {
 }
 
 // Shortcuts the tests use into the assistant's own code paths, with the defaults a test wants. Production calls the
-// functions underneath (triage, replyInboxFrom, linkTaskFor, acceptTry, inboxAgentFor) with its own arguments.
+// functions underneath (triage, replyInboxFrom, linkTaskFor, acceptTry) with its own arguments.
 
 // len is how many cards have a lock kept.
 func (c *cardLocks) len() int {
@@ -53,11 +52,6 @@ func (s *Service) replyInboxAs(ctx context.Context, id, text, clientID string, c
 	return s.replyInboxDoMode(ctx, id, text, clientID, false, true, true, changes...)
 }
 
-// linkTask is linkTaskFor on an item with no write pending.
-func (s *Service) linkTask(ctx context.Context, it *InboxItem, tasks []prompts.InboxTask) bool {
-	return s.linkTaskFor(ctx, it, tasks, nil)
-}
-
 // accepted is acceptTry without the error.
 func (s *Service) accepted(ctx context.Context, id, card string) bool {
 	ok, _ := s.acceptTry(ctx, id, card)
@@ -79,20 +73,6 @@ func (svc *Service) agentArchiveChanges(machine string) map[string]time.Time {
 		}
 	}
 	return out
-}
-
-// inboxAgentPrompt is the AI twin's first message for an item (prompts/inbox/agent.md).
-func (b *inboxBook) inboxAgentPrompt(it *InboxItem, owner string, kbc *prompts.KBContext) string {
-	return b.inboxAgentPromptFor(it, owner, kbc, nil, 1, time.UTC)
-}
-
-// inboxAgentPromptFor is inboxAgentPrompt for an item about one of the user's tasks (linked: its progress).
-// larkDefault is lark.account: the Feishu account lark_messages reads unless the prompt names another.
-// loc: the user's time zone, which the chain's times are read in.
-func (b *inboxBook) inboxAgentPromptFor(it *InboxItem, owner string, kbc *prompts.KBContext, linked *prompts.InboxTask, larkDefault int, loc *time.Location) string {
-	a := b.inboxAgentFor(it, owner, linked, larkDefault, loc)
-	a.KB = kbc
-	return prompts.RenderInboxAgent(a)
 }
 
 // waitWorkEvents returns once the events recorded so far are in the store (or failed): what reads the stats right

@@ -507,6 +507,9 @@ chosen by a `runtime` in the main chat's model binding. Each pair keeps working:
 
 ### Inbox AI-twin permission mode (#13245)
 
+The AI twin is retired (see "The Inbox's AI twin (retired)"): a manager now always sends `default` for a conversation it
+left. The table is about managers from before.
+
 The AI twin's own saved mode is authorization metadata, not a caller's model choice. The manager sends it as
 `inbox_permission_mode` on `assistant.send`, `session.send` and `assistant.model`, separately from the ordinary
 `permission_mode`. The dedicated field needs no version negotiation and does not raise the protocol floor:
@@ -1268,6 +1271,142 @@ Clients adopt the tray entry by entry (#25810 phases 2 to 4); the fallback goes 
 | New manager and an extension manager without `inbox.thread_page` | It answers an unknown method: `schedule_followup` refuses `wake_on` and says to schedule without it. A follow-up already waiting keeps its time and runs at it. |
 | Older manager reading a task list a newer one saved | The unknown `wake_on` is ignored and dropped when that manager saves the list: the follow-up runs at its time, without waiting for a reply. |
 | Older clients | They ignore `wake_on` on a task, and their edits keep it: no app route sets or clears it. |
+
+## The Inbox's AI twin (retired)
+
+The Inbox no longer has an AI twin ([inbox.md](../assistant/inbox.md) "The retired AI twin"): no message starts or wakes a
+conversation of its own, and an item is handed to the main chat or another conversation instead. No capability announces
+it. The routes and fields stay where an older peer reads them:
+
+| Pair | Behavior |
+| --- | --- |
+| Older app: the switch | `GET /api/v1/settings/inbox-twin` answers `{"enabled":false,"writable":false,"retired":true}`, so its settings page shows the twin off and unchangeable. `PUT` is refused with 409 `inbox_twin_retired`. |
+| Older app: the item's actions | `can_draft` is always false, so Draft reply is not offered. `POST /inbox/{id}/retry`, `/draft-agent` and `/task-link/recheck` answer 409 `inbox_twin_retired` with the item as it is; nothing changes. An instruction (Say something) is still accepted and kept on the chain: the item is with the owner, and no conversation is told. |
+| Older app: rules | A rule's `twin` and `auto_agent` are still accepted, stored and returned, and do nothing. |
+| Older app: the model page | `GET /api/v1/model-config` lists no `inbox.agent`. A binding saved for it is kept and ignored. |
+| New app, older hub | The app leaves out the twin's switch, its model and Retry, and offers Hand to main chat through the same `/inbox/{id}/handoff` that hub has had since hand-offs exist. Draft reply appears only where that hub says `can_draft`; a draft its twin already wrote can still be read, sent or ignored. |
+| New manager, older hub or extension manager | The handshake's `models.inbox_agent_machine` is ignored, and so are the twin's settings in the `inbox.config` answer. |
+| Older manager, newer hub | The handshake names no machine for the twin, so that manager runs its own twin on the assistant's machine, and only when manager.json's `inbox.agent` turns it on: the switch in the settings store is no longer read. |
+| Items an older manager left unfinished | After the update, an item the twin was looking into goes back to the owner at its tier, with a line on its chain. A suggestion that waits for the owner stays and can be sent, edited or ignored. |
+| Rollback | The saved switch, rules, model binding and drafts are untouched, so an older manager goes on from them. Messages that arrived in between are not handed to its twin again. |
+
+## Messages sorted to a direction (`routed_direction`)
+
+The Inbox's sorting gives a message to a direction ([inbox.md](../assistant/inbox.md) "Routing"). Its receipt is a row of
+`assistant_external_inbox_events` like any other, with `routed_direction` in its input. A manager that does not know the
+field would deliver it as an ordinary event, to whoever the source is bound to. An update runs one manager after the
+other, but a crash, a lost lease or a rollback can leave an older one with such receipts, so they are kept where it does
+not look: `ready_at` is `infinity` and the due time is `routed_due` in the input. The older manager asks for
+`ready_at <= now`. No capability announces it and the table is unchanged.
+
+| Pair | Behavior |
+| --- | --- |
+| Older manager, receipts of a newer one | It never reads one, whether it was sent or not, and delivers its own as before. The item is filed as routed there, and can be moved back to the Inbox. |
+| Rollback, then the newer version again | The receipts that were not sent are still there and go out then, unless the item was closed meanwhile or the owner handed it to a conversation, which the older manager records in the item's row (`handoffs`). |
+| Rollback for good | Nobody sends them: see "Rolling back" below. A message that waits in the queue for its direction (`assistant.relay`) is sent from there by the older manager as any other, whoever has it by then (`inbox_key`, which says where to ask, goes away as that manager saves the queue). |
+| Older manager, a queued hand-off | It runs the turn as before and notes nothing. When it stops halfway, the newer one takes the hand-off for one that may have arrived (`unknown`): only a turn a newer manager claimed carries `handoff.unsent`, which goes away as its text leaves. |
+| New manager, receipts of an older one | Ordinary receipts keep their `ready_at` and are delivered as before. |
+
+### Rolling back
+
+An older manager neither delivers a routed receipt nor brings its item back, and sends what waits in a queue without asking
+whose it is or whether it left before. So: **stop the hub and every manager, run both scripts, then start the older
+version.** What they say while a manager runs does not count, since it goes on sending, keeps the items in memory and
+writes over them.
+
+First see what is owed. This only reads:
+
+```sql
+WITH queued AS (
+    SELECT m->>'inbox_key' AS id
+    FROM settings, jsonb_each(value->'queue') AS q(session, messages), jsonb_array_elements(q.messages) AS m
+    WHERE key = 'assistant.relay' AND m ? 'inbox_key'
+    UNION
+    SELECT substr(client_msg_id, length('segment-once:external-inbox-') + 1)
+    FROM conversation_inputs WHERE state = 'queued' AND starts_with(client_msg_id, 'segment-once:external-inbox-')
+)
+SELECT CASE WHEN e.input ? 'owner_took' THEN 'owner'
+            WHEN e.input ? 'routed_left_at' THEN 'unknown'
+            WHEN q.id IS NOT NULL THEN 'queued'
+            ELSE 'unsent' END AS state, e.input->>'inbox_id' AS item, e.input->>'routed_direction' AS direction
+FROM assistant_external_inbox_events AS e LEFT JOIN queued AS q USING (id)
+WHERE e.input ? 'routed_direction' AND (NOT e.completed OR q.id IS NOT NULL)
+ORDER BY state, item;
+```
+
+- No rows: start the older version.
+- `unsent`: it never left. `owner`: the owner handed it over, and the direction's part is not ended yet. The script below
+  brings both back to the Inbox.
+- `queued`: it never left, and waits for its direction in `assistant.relay` or in the conversation's own queue
+  (`conversation_inputs`). The older manager sends it, once. The script leaves it.
+- `unknown`: it left, and nobody knows whether it arrived, also when it is still in a queue. The script takes it out of the
+  queue, so that the older manager does not send it again, and names it as `look`: somebody has to look into the
+  direction's conversation. Keep what the script says; one that only the queue still named is not listed a second time.
+
+Then this. It gives nothing to anybody else, takes back nothing that left, and running it again changes nothing.
+
+```sql
+BEGIN;
+-- 1. What the owner has, and what left before, goes out of both queues: an older manager asks about neither, and sends it.
+CREATE TEMP TABLE held ON COMMIT DROP AS
+SELECT id, input->>'inbox_id' AS item, input->>'routed_direction' AS direction, input ? 'owner_took' AS owner, completed
+FROM assistant_external_inbox_events WHERE input ? 'routed_direction' AND (input ? 'owner_took' OR input ? 'routed_left_at');
+
+CREATE TEMP TABLE pulled ON COMMIT DROP AS
+SELECT h.id FROM held AS h JOIN (
+    SELECT m->>'inbox_key' AS id
+    FROM settings, jsonb_each(value->'queue') AS q(session, messages), jsonb_array_elements(q.messages) AS m WHERE key = 'assistant.relay'
+    UNION
+    SELECT substr(client_msg_id, length('segment-once:external-inbox-') + 1)
+    FROM conversation_inputs WHERE state = 'queued' AND starts_with(client_msg_id, 'segment-once:external-inbox-')) AS q USING (id);
+
+UPDATE settings SET revision = revision + 1, updated_at = now(), value = jsonb_set(value, '{queue}', COALESCE((
+    SELECT jsonb_object_agg(session, kept) FROM (
+        SELECT q.session, jsonb_agg(m.message ORDER BY m.n) AS kept
+        FROM jsonb_each(value->'queue') AS q(session, messages), jsonb_array_elements(q.messages) WITH ORDINALITY AS m(message, n)
+        WHERE m.message->>'inbox_key' IS NULL OR m.message->>'inbox_key' NOT IN (SELECT id FROM pulled)
+        GROUP BY q.session) AS left_over), '{}'))
+WHERE key = 'assistant.relay' AND EXISTS (
+    SELECT 1 FROM jsonb_each(value->'queue') AS q(session, messages), jsonb_array_elements(q.messages) AS m
+    WHERE m->>'inbox_key' IN (SELECT id FROM pulled));
+
+UPDATE conversation_inputs SET state = 'dismissed', payload = '{}', delivery_version = delivery_version + 1
+WHERE state = 'queued' AND client_msg_id IN (SELECT 'segment-once:external-inbox-' || id FROM pulled);
+
+-- 2. The items of unsent and owner are back in the Inbox, and their receipts are complete.
+CREATE TEMP TABLE back ON COMMIT DROP AS
+SELECT e.id, e.event_id, e.input->>'inbox_id' AS item FROM assistant_external_inbox_events AS e
+WHERE e.input ? 'routed_direction' AND NOT e.completed AND (e.input ? 'owner_took' OR NOT e.input ? 'routed_left_at' AND NOT EXISTS (
+    SELECT 1 FROM settings, jsonb_each(value->'queue') AS q(session, messages), jsonb_array_elements(q.messages) AS m
+    WHERE key = 'assistant.relay' AND m->>'inbox_key' = e.id) AND NOT EXISTS (
+    SELECT 1 FROM conversation_inputs WHERE state = 'queued' AND client_msg_id = 'segment-once:external-inbox-' || e.id));
+
+UPDATE inbox_items AS i SET done_at = NULL, updated_at = now(),
+    data = ((was.data - 'done_at' - 'done_by' - 'external_route_of') || jsonb_build_object(
+        'updated_at', now(),
+        'external_route', (was.data->'external_route') - 'active' - 'handoff_op',
+        'handoffs', COALESCE((SELECT jsonb_agg(h ORDER BY n) FROM jsonb_array_elements(was.data->'handoffs') WITH ORDINALITY AS x(h, n)
+            WHERE h->>'op' IS DISTINCT FROM was.data->'external_route'->>'handoff_op'), '[]')))::json
+FROM back JOIN LATERAL (SELECT data::jsonb FROM inbox_items WHERE id = back.item) AS was ON TRUE
+WHERE i.id = back.item AND was.data->>'done_by' = 'routed' AND was.data->'external_route'->>'event_id' = back.event_id;
+
+UPDATE assistant_external_inbox_events AS e SET completed = TRUE, ready_at = now(),
+    plan = CASE WHEN e.input ? 'routed_left_at' THEN e.plan END,
+    input = (SELECT jsonb_object_agg(key, value) FROM jsonb_each(e.input)
+        WHERE key IN ('key', 'ref', 'event_id', 'inbox_id', 'cursor', 'routed_direction', 'routed_left_at', 'owner_took'))
+FROM back WHERE e.id = back.id;
+
+-- back: the item is in the Inbox again. look: it may have arrived, and nothing sends it again; look into the direction's conversation.
+SELECT 'back' AS result, item, NULL AS direction FROM back
+UNION ALL
+SELECT 'look', item, direction FROM held WHERE NOT owner AND (NOT completed OR id IN (SELECT id FROM pulled))
+ORDER BY result, item;
+COMMIT;
+```
+
+Known limit: this is for one hub that is stopped, replaced and started. Two versions that run side by side are not covered:
+an older manager that saves `assistant.relay` drops `inbox_key` from what waits there, and neither the newer manager nor
+these scripts can then tell that such a message is an item's.
 
 ## Collaboration roles (`model_roles`)
 

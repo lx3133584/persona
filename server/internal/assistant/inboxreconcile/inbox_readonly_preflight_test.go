@@ -417,15 +417,14 @@ func TestServiceInboxReadonlyPreflightAndConfirmPropagation(t *testing.T) {
 			proto.Session{MachineID: "server", SessionID: "s-proc", Assistant: true, Status: proto.StatusIdle, Capabilities: &proto.SessionCapabilities{Read: true, Send: true}},
 		)
 		const itemID = "lark:ro:bad-tier"
-		seedOpenInboxItemForCwdTest(t, st, itemID, "turn-1", nil)
+		seedOpenInboxItemForCwdTest(t, st, itemID, nil)
 		svc := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return st }, Modules: []modapi.Module{}, Logf: safeTestLogf(t)})
 
 		raw, _ := json.Marshal(map[string]any{
-			"kind":            "agent",
-			"tier":            "light",
-			"readonly":        true,
-			"text":            "Read logs and summarize the issue",
-			"processing_turn": "turn-1",
+			"item": itemID, "kind": "agent",
+			"tier":     "light",
+			"readonly": true,
+			"text":     "Read logs and summarize the issue",
 		})
 		res := svc.Tool(ctx, assistant.ToolCall{MachineID: "server", SessionID: "s-proc", Name: "inbox_suggest", Arguments: raw})
 		if !res.IsError || len(res.Content) == 0 {
@@ -443,11 +442,10 @@ func TestServiceInboxReadonlyPreflightAndConfirmPropagation(t *testing.T) {
 
 		// Same tier with readonly=false passes cleanly.
 		writableRaw, _ := json.Marshal(map[string]any{
-			"kind":            "agent",
-			"tier":            "light",
-			"readonly":        false,
-			"text":            "Fix build script",
-			"processing_turn": "turn-1",
+			"item": itemID, "kind": "agent",
+			"tier":     "light",
+			"readonly": false,
+			"text":     "Fix build script",
 		})
 		if resOK := svc.Tool(ctx, assistant.ToolCall{MachineID: "server", SessionID: "s-proc", Name: "inbox_suggest", Arguments: writableRaw}); resOK.IsError {
 			t.Fatalf("writable light tier should pass: %+v", resOK)
@@ -455,11 +453,10 @@ func TestServiceInboxReadonlyPreflightAndConfirmPropagation(t *testing.T) {
 
 		// Compatible readonly tier deep (claude) passes cleanly and confirms on claude.
 		deepRaw, _ := json.Marshal(map[string]any{
-			"kind":            "agent",
-			"tier":            "deep",
-			"readonly":        true,
-			"text":            "Inspect logs read-only",
-			"processing_turn": "turn-1",
+			"item": itemID, "kind": "agent",
+			"tier":     "deep",
+			"readonly": true,
+			"text":     "Inspect logs read-only",
 		})
 		if resDeep := svc.Tool(ctx, assistant.ToolCall{MachineID: "server", SessionID: "s-proc", Name: "inbox_suggest", Arguments: deepRaw}); resDeep.IsError {
 			t.Fatalf("compatible readonly tier deep should pass: %+v", resDeep)
@@ -485,10 +482,10 @@ func TestServiceInboxReadonlyPreflightAndConfirmPropagation(t *testing.T) {
 			proto.Session{MachineID: "server", SessionID: "s-proc", Assistant: true, Status: proto.StatusIdle, Capabilities: &proto.SessionCapabilities{Read: true, Send: true}},
 		)
 		const itemAuto = "lark:ro:default-auto"
-		seedOpenInboxItemForCwdTest(t, st, itemAuto, "turn-1", nil)
+		seedOpenInboxItemForCwdTest(t, st, itemAuto, nil)
 		svc := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return st }, Modules: []modapi.Module{}, Logf: safeTestLogf(t)})
 
-		raw, _ := json.Marshal(map[string]any{"kind": "agent", "readonly": true, "text": "Audit repository state", "processing_turn": "turn-1"})
+		raw, _ := json.Marshal(map[string]any{"item": itemAuto, "kind": "agent", "readonly": true, "text": "Audit repository state"})
 		if res := svc.Tool(ctx, assistant.ToolCall{MachineID: "server", SessionID: "s-proc", Name: "inbox_suggest", Arguments: raw}); res.IsError {
 			t.Fatalf("auto-routable default agent.new=agy with claude available should pass: %+v", res)
 		}
@@ -505,9 +502,10 @@ func TestServiceInboxReadonlyPreflightAndConfirmPropagation(t *testing.T) {
 			proto.Session{MachineID: "server", SessionID: "s-proc", Assistant: true, Status: proto.StatusIdle, Capabilities: &proto.SessionCapabilities{Read: true, Send: true}},
 		)
 		const itemOnlyAgy = "lark:ro:only-agy"
-		seedOpenInboxItemForCwdTest(t, stOnlyAgy, itemOnlyAgy, "turn-1", nil)
+		seedOpenInboxItemForCwdTest(t, stOnlyAgy, itemOnlyAgy, nil)
 		svcOnlyAgy := assistant.New(assistant.Options{Hub: hubOnlyAgy, Store: func() assistant.Store { return stOnlyAgy }, Modules: []modapi.Module{}, Logf: safeTestLogf(t)})
 
+		raw, _ = json.Marshal(map[string]any{"item": itemOnlyAgy, "kind": "agent", "readonly": true, "text": "Audit repository state"})
 		resOnlyAgy := svcOnlyAgy.Tool(ctx, assistant.ToolCall{MachineID: "server", SessionID: "s-proc", Name: "inbox_suggest", Arguments: raw})
 		if !resOnlyAgy.IsError || !strings.Contains(resOnlyAgy.Content[0].Text, "cannot enforce read-only mode") {
 			t.Fatalf("only-agy target must refuse readonly suggestion, got %+v", resOnlyAgy)
@@ -541,9 +539,10 @@ func TestServiceInboxReadonlyPreflightAndConfirmPropagation(t *testing.T) {
 			proto.Session{MachineID: "server", SessionID: "s-proc", Assistant: true, Status: proto.StatusIdle, Capabilities: &proto.SessionCapabilities{Read: true, Send: true}},
 		)
 		const itemRole = "lark:ro:pinned-role"
-		seedOpenInboxItemForCwdTest(t, stRoles, itemRole, "turn-1", nil)
+		seedOpenInboxItemForCwdTest(t, stRoles, itemRole, nil)
 		svcRoles := assistant.New(assistant.Options{Hub: hubRoles, Store: func() assistant.Store { return stRoles }, Modules: []modapi.Module{}, Logf: safeTestLogf(t)})
 
+		raw, _ = json.Marshal(map[string]any{"item": itemRole, "kind": "agent", "readonly": true, "text": "Audit repository state"})
 		resRole := svcRoles.Tool(ctx, assistant.ToolCall{MachineID: "server", SessionID: "s-proc", Name: "inbox_suggest", Arguments: raw})
 		if !resRole.IsError || !strings.Contains(resRole.Content[0].Text, "cannot enforce read-only mode") || !strings.Contains(resRole.Content[0].Text, "review (claude)") {
 			t.Fatalf("default collaboration role pinned to agy must fail with review (claude) suggestion, got %+v", resRole)
@@ -593,15 +592,14 @@ func TestServiceInboxReadonlyPreflightAndConfirmPropagation(t *testing.T) {
 			proto.Session{MachineID: "server", SessionID: "s-proc", Assistant: true, Status: proto.StatusIdle, Capabilities: &proto.SessionCapabilities{Read: true, Send: true}},
 		)
 		const itemRoleModel = "lark:ro:default-role-bad-model"
-		seedOpenInboxItemForCwdTest(t, stRoleModel, itemRoleModel, "turn-1", nil)
+		seedOpenInboxItemForCwdTest(t, stRoleModel, itemRoleModel, nil)
 		svcRoleModel := assistant.New(assistant.Options{Hub: hubRoleModel, Store: func() assistant.Store { return stRoleModel }, Modules: []modapi.Module{}, Logf: safeTestLogf(t)})
 
 		badDefaultModelRaw, _ := json.Marshal(map[string]any{
-			"kind":            "agent",
-			"model":           "unsupported-model",
-			"readonly":        true,
-			"text":            "Inspect code read-only",
-			"processing_turn": "turn-1",
+			"item": itemRoleModel, "kind": "agent",
+			"model":    "unsupported-model",
+			"readonly": true,
+			"text":     "Inspect code read-only",
 		})
 		resRoleModel := svcRoleModel.Tool(ctx, assistant.ToolCall{MachineID: "server", SessionID: "s-proc", Name: "inbox_suggest", Arguments: badDefaultModelRaw})
 		if !resRoleModel.IsError || !strings.Contains(resRoleModel.Content[0].Text, "review (claude)") {
@@ -635,15 +633,14 @@ func TestServiceInboxReadonlyPreflightAndConfirmPropagation(t *testing.T) {
 			proto.Session{MachineID: "server", SessionID: "s-proc", Assistant: true, Status: proto.StatusIdle, Capabilities: &proto.SessionCapabilities{Read: true, Send: true}},
 		)
 		const itemReadonlyRole = "lark:ro:readonly-role-flag-false"
-		seedOpenInboxItemForCwdTest(t, stReadonlyRole, itemReadonlyRole, "turn-1", nil)
+		seedOpenInboxItemForCwdTest(t, stReadonlyRole, itemReadonlyRole, nil)
 		svcReadonlyRole := assistant.New(assistant.Options{Hub: hubReadonlyRole, Store: func() assistant.Store { return stReadonlyRole }, Modules: []modapi.Module{}, Logf: safeTestLogf(t)})
 
 		roRoleRaw, _ := json.Marshal(map[string]any{
-			"kind":            "agent",
-			"tier":            "audit",
-			"readonly":        false,
-			"text":            "Audit logs via read-only role",
-			"processing_turn": "turn-1",
+			"item": itemReadonlyRole, "kind": "agent",
+			"tier":     "audit",
+			"readonly": false,
+			"text":     "Audit logs via read-only role",
 		})
 		resRORole := svcReadonlyRole.Tool(ctx, assistant.ToolCall{MachineID: "server", SessionID: "s-proc", Name: "inbox_suggest", Arguments: roRoleRaw})
 		if !resRORole.IsError || !strings.Contains(resRORole.Content[0].Text, `tier "audit"`) || !strings.Contains(resRORole.Content[0].Text, "review (claude)") {
@@ -686,16 +683,15 @@ func TestServiceInboxReadonlyPreflightAndConfirmPropagation(t *testing.T) {
 			proto.Session{MachineID: "server", SessionID: "s-proc", Assistant: true, Status: proto.StatusIdle, Capabilities: &proto.SessionCapabilities{Read: true, Send: true}},
 		)
 		const itemID = "lark:ro:bad-model"
-		seedOpenInboxItemForCwdTest(t, st, itemID, "turn-1", nil)
+		seedOpenInboxItemForCwdTest(t, st, itemID, nil)
 		svc := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return st }, Modules: []modapi.Module{}, Logf: safeTestLogf(t)})
 
 		badModelRaw, _ := json.Marshal(map[string]any{
-			"kind":            "agent",
-			"tier":            "deep",
-			"model":           "gemini-2.5-flash",
-			"readonly":        true,
-			"text":            "Inspect code read-only",
-			"processing_turn": "turn-1",
+			"item": itemID, "kind": "agent",
+			"tier":     "deep",
+			"model":    "gemini-2.5-flash",
+			"readonly": true,
+			"text":     "Inspect code read-only",
 		})
 		res := svc.Tool(ctx, assistant.ToolCall{MachineID: "server", SessionID: "s-proc", Name: "inbox_suggest", Arguments: badModelRaw})
 		if !res.IsError || !strings.Contains(res.Content[0].Text, "gemini-2.5-flash") || !strings.Contains(res.Content[0].Text, "claude-sonnet-4-6") {
@@ -706,12 +702,11 @@ func TestServiceInboxReadonlyPreflightAndConfirmPropagation(t *testing.T) {
 		}
 
 		goodModelRaw, _ := json.Marshal(map[string]any{
-			"kind":            "agent",
-			"tier":            "deep",
-			"model":           "claude-sonnet-4-6",
-			"readonly":        true,
-			"text":            "Inspect code read-only",
-			"processing_turn": "turn-1",
+			"item": itemID, "kind": "agent",
+			"tier":     "deep",
+			"model":    "claude-sonnet-4-6",
+			"readonly": true,
+			"text":     "Inspect code read-only",
 		})
 		if resOK := svc.Tool(ctx, assistant.ToolCall{MachineID: "server", SessionID: "s-proc", Name: "inbox_suggest", Arguments: goodModelRaw}); resOK.IsError {
 			t.Fatalf("supported model on fixed-catalog readonly launcher should pass: %+v", resOK)
@@ -744,15 +739,14 @@ func TestServiceInboxReadonlyPreflightAndConfirmPropagation(t *testing.T) {
 			proto.Session{MachineID: "server", SessionID: "s-proc", Assistant: true, Status: proto.StatusIdle, Capabilities: &proto.SessionCapabilities{Read: true, Send: true}},
 		)
 		const itemID = "lark:ro:multi-tier"
-		seedOpenInboxItemForCwdTest(t, st, itemID, "turn-1", nil)
+		seedOpenInboxItemForCwdTest(t, st, itemID, nil)
 		svc := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return st }, Modules: []modapi.Module{}, Logf: safeTestLogf(t)})
 
 		raw, _ := json.Marshal(map[string]any{
-			"kind":            "agent",
-			"tier":            "light",
-			"readonly":        true,
-			"text":            "Inspect build failures read-only",
-			"processing_turn": "turn-1",
+			"item": itemID, "kind": "agent",
+			"tier":     "light",
+			"readonly": true,
+			"text":     "Inspect build failures read-only",
 		})
 		if res := svc.Tool(ctx, assistant.ToolCall{MachineID: "server", SessionID: "s-proc", Name: "inbox_suggest", Arguments: raw}); res.IsError {
 			t.Fatalf("multi-candidate [agy, claude] tier should pass readonly suggest, got %+v", res)
@@ -778,15 +772,14 @@ func TestServiceInboxReadonlyPreflightAndConfirmPropagation(t *testing.T) {
 			proto.Session{MachineID: "server", SessionID: "ag-linked", Title: "Build helper", Cwd: "/work/app", Agent: "claude", Status: proto.StatusIdle, StartedByPersona: true, Capabilities: &proto.SessionCapabilities{Read: true, Send: true}},
 		)
 		const itemID = "lark:ro:continue"
-		seedOpenInboxItemForCwdTest(t, st, itemID, "turn-1", nil)
+		seedOpenInboxItemForCwdTest(t, st, itemID, nil)
 		svc := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return st }, Modules: []modapi.Module{}, Logf: safeTestLogf(t)})
 
 		raw, _ := json.Marshal(map[string]any{
-			"kind":            "agent",
-			"machine":         "server",
-			"session":         "ag-linked",
-			"text":            "Continue inspecting build logs",
-			"processing_turn": "turn-1",
+			"item": itemID, "kind": "agent",
+			"machine": "server",
+			"session": "ag-linked",
+			"text":    "Continue inspecting build logs",
 		})
 		if res := svc.Tool(ctx, assistant.ToolCall{MachineID: "server", SessionID: "s-proc", Name: "inbox_suggest", Arguments: raw}); res.IsError {
 			t.Fatalf("continuing existing session must not be blocked: %+v", res)
@@ -813,13 +806,13 @@ func TestServiceInboxReadonlyPreflightAndConfirmPropagation(t *testing.T) {
 		hub.launcherListErr["engine-box"] = errors.New("temporary listing timeout")
 		hub.roMu.Unlock()
 		const itemID = "lark:ro:failopen"
-		seedOpenInboxItemForCwdTest(t, st, itemID, "turn-1", nil)
+		seedOpenInboxItemForCwdTest(t, st, itemID, nil)
 		svc := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return st }, Modules: []modapi.Module{}, Logf: safeTestLogf(t)})
 
 		// Offline machine fails open even with agy tier.
 		offRaw, _ := json.Marshal(map[string]any{
-			"kind": "agent", "machine": "worker", "tier": "light", "readonly": true,
-			"text": "Inspect when worker is back", "processing_turn": "turn-1",
+			"item": itemID, "kind": "agent", "machine": "worker", "tier": "light", "readonly": true,
+			"text": "Inspect when worker is back",
 		})
 		if res := svc.Tool(ctx, assistant.ToolCall{MachineID: "server", SessionID: "s-proc", Name: "inbox_suggest", Arguments: offRaw}); res.IsError {
 			t.Fatalf("offline target must fail open, got %+v", res)
@@ -827,8 +820,8 @@ func TestServiceInboxReadonlyPreflightAndConfirmPropagation(t *testing.T) {
 
 		// Runtime engine host with ReadinessUnknown (listing error) fails open.
 		engRaw, _ := json.Marshal(map[string]any{
-			"kind": "agent", "machine": "engine-box", "tier": "light", "readonly": true,
-			"text": "Inspect via runtime engine", "processing_turn": "turn-1",
+			"item": itemID, "kind": "agent", "machine": "engine-box", "tier": "light", "readonly": true,
+			"text": "Inspect via runtime engine",
 		})
 		if res := svc.Tool(ctx, assistant.ToolCall{MachineID: "server", SessionID: "s-proc", Name: "inbox_suggest", Arguments: engRaw}); res.IsError {
 			t.Fatalf("runtime engine host with ReadinessUnknown must fail open, got %+v", res)
@@ -836,8 +829,8 @@ func TestServiceInboxReadonlyPreflightAndConfirmPropagation(t *testing.T) {
 
 		// Terminal host with ReadinessUnknown and default launcher (no tier) fails open.
 		unkRaw, _ := json.Marshal(map[string]any{
-			"kind": "agent", "machine": "server", "readonly": true,
-			"text": "Inspect with unknown readiness", "processing_turn": "turn-1",
+			"item": itemID, "kind": "agent", "machine": "server", "readonly": true,
+			"text": "Inspect with unknown readiness",
 		})
 		if res := svc.Tool(ctx, assistant.ToolCall{MachineID: "server", SessionID: "s-proc", Name: "inbox_suggest", Arguments: unkRaw}); res.IsError {
 			t.Fatalf("ReadinessUnknown default launcher must fail open, got %+v", res)
@@ -866,7 +859,7 @@ func TestServiceInboxReadonlyPreflightAndConfirmPropagation(t *testing.T) {
 			proto.Session{MachineID: "server", SessionID: "s-handed", Status: proto.StatusIdle, Capabilities: &proto.SessionCapabilities{Read: true, Send: true}},
 		)
 		const itemID = "lark:ro:handoff"
-		seedOpenInboxItemForCwdTest(t, st, itemID, "turn-1", map[string]any{
+		seedOpenInboxItemForCwdTest(t, st, itemID, map[string]any{
 			"handoffs": []map[string]any{
 				{"machine_id": "server", "session_id": "s-handed", "at": time.Now().UTC()},
 			},
@@ -889,7 +882,7 @@ func TestServiceInboxReadonlyPreflightAndConfirmPropagation(t *testing.T) {
 		}
 	})
 
-	t.Run("pre-existing incompatible readonly card propagates launcher and alternatives into Handling.Error, Agent.Error, ChainFailed.Detail, and retry prompt", func(t *testing.T) {
+	t.Run("pre-existing incompatible readonly card propagates launcher and alternatives into Handling.Error, Agent.Error and ChainFailed.Detail", func(t *testing.T) {
 		st := &failingReconcileStore{}
 		seedProfile(t, ctx, st, models.ModelProfile{
 			ID:   "main",
@@ -910,7 +903,7 @@ func TestServiceInboxReadonlyPreflightAndConfirmPropagation(t *testing.T) {
 			proto.Session{MachineID: "server", SessionID: "s-proc", Assistant: true, Status: proto.StatusIdle, Capabilities: &proto.SessionCapabilities{Read: true, Send: true}},
 		)
 		const itemID = "lark:ro:legacy-confirm-fail"
-		seedOpenInboxItemForCwdTest(t, st, itemID, "turn-1", map[string]any{
+		seedOpenInboxItemForCwdTest(t, st, itemID, map[string]any{
 			"chain":       []map[string]any{},
 			"suggest_seq": 1,
 			"suggestion": map[string]any{
@@ -945,21 +938,5 @@ func TestServiceInboxReadonlyPreflightAndConfirmPropagation(t *testing.T) {
 		if last.Kind != assistant.ChainFailed || !strings.Contains(last.Detail, wantDetail) {
 			t.Fatalf("ChainFailed.Detail missing concrete readonly reason: %+v, want %q", last, wantDetail)
 		}
-
-		// User retries -> AI twin receives the concrete readonly launcher + alternatives in its retry prompt.
-		retryCode, retryOut := postInboxRetryHTTP(t, svc, itemID)
-		if retryCode != http.StatusOK {
-			t.Fatalf("retry failed: code=%d out=%v", retryCode, retryOut)
-		}
-		waitUntil(t, 5*time.Second, "retry prompt delivered with readonly launcher and alternatives", func() bool {
-			hub.mu.Lock()
-			defer hub.mu.Unlock()
-			for _, text := range hub.sentTexts {
-				if strings.Contains(text, wantDetail) {
-					return true
-				}
-			}
-			return false
-		})
 	})
 }

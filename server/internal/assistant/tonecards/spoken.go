@@ -62,15 +62,6 @@ func (c *Component) Spoken(id string) proto.ToneCardRef {
 	return c.spoken[id].card
 }
 
-// SpokenOr is Spoken(id), or card when that is none: the AI twin's first message's card, persisted with its item, which
-// it writes with while no override rides its slot, also after a restart forgot what its prompt carries.
-func (c *Component) SpokenOr(id string, card proto.ToneCardRef) proto.ToneCardRef {
-	if got := c.Spoken(id); got != (proto.ToneCardRef{}) {
-		return got
-	}
-	return card
-}
-
 // note notes card for session s when the block SessionBlock returns goes into its prompt: always for its slot, and for
 // its live snapshot only where the owner reads it (ownerFacing: the snapshot carries the card there and nowhere else).
 // A start's card ("" while it has no id) goes to the start ctx holds (Starting), if any.

@@ -93,7 +93,7 @@ extension InboxItem {
         var machineID: String?
         var changes: [DocChange]?
         var at: Date?
-        /// The conversation the item was handed to that handed it in (Hand to AI); nil for the item's own AI twin.
+        /// The conversation the item was handed to that handed it in (Hand to AI); nil for one the Inbox's retired AI twin left.
         var conversation: Handoff?
 
         enum CodingKeys: String, CodingKey {
@@ -102,9 +102,6 @@ extension InboxItem {
         }
 
         var isHandback: Bool { handback == true }
-
-        /// Version zero addresses an item with no current suggestion, for an instruction outside the suggestion card.
-        static var withoutSuggestion: Self { Self(version: 0, kind: "", text: "") }
     }
 
     /// One key call of the chain. Decoded leniently: a field of an unexpected shape is left out rather than failing
@@ -370,10 +367,6 @@ nonisolated enum InboxEventText {
     }
 
     static var assistantSays: String { String(localized: "Assistant says") }
-    static var saySomething: String { String(localized: "Say something") }
-    static var tryAgain: String { String(localized: "Try again [Inbox Detail]") }
-    /// What Try Again says to the processing conversation on a hub from before `POST /api/v1/inbox/{id}/retry`.
-    static var retryInstruction: String { String(localized: "Please try again.") }
 
     /// The suggestion card's buttons, in order: the main one first.
     enum Action: Equatable {
@@ -422,20 +415,13 @@ extension APIClient {
         try await post("/api/v1/inbox/" + id + "/suggestion", body: body, timeout: 60, as: InboxItem.self)
     }
 
-    /// Turns a message card's draft down with the owner's words: they go to the conversation that wrote it, the card
-    /// leaves Needs You, and what is written next is a new card. The card says which draft, so no version is asked.
+    /// Turns a message card's draft down with the owner's words, on a hub whose AI twin is there to write it again (a
+    /// card offers `reject` only then): the card leaves Needs You, and what is written next is a new card. The card says
+    /// which draft, so no version is asked.
     func rejectDraft(_ id: String, card: String, reason: String) async throws {
         try await post("/api/v1/inbox/" + id + "/suggestion",
                        body: InboxSuggestionBody(version: 0, action: "instruct", text: reason, card: card,
                                                  clientID: UUID().uuidString.lowercased()), timeout: 60)
-    }
-
-    /// Try Again on handling that failed (docs/assistant/inbox.md "Retry failed handling"): the item's manager retries the
-    /// handling itself and answers the item with its new handling state. A 409 `inbox_retry_stale` (it moved on) or
-    /// `inbox_retry_disabled` (settings or policy keep the AI twin off it) carries the item as it is
-    /// (`InboxSuggestionOutcome.retried`).
-    func retryInbox(_ id: String) async throws -> InboxItem {
-        try await post("/api/v1/inbox/" + id + "/retry", timeout: 60, as: InboxItem.self)
     }
 }
 
@@ -449,8 +435,6 @@ nonisolated enum InboxSuggestionOutcome: Equatable, Sendable {
     case failed(String, InboxItem?)
 
     static let staleCode = "suggestion_stale"
-    /// A Try Again the hub turned down because the item moved on meanwhile.
-    static let retryStaleCode = "inbox_retry_stale"
 
     /// The outcome of a failed request. When `expectedItemID` is set, an embedded `item` for another id is ignored so a
     /// mismatched error body can neither overwrite an unrelated row nor close the current editor.
@@ -462,16 +446,7 @@ nonisolated enum InboxSuggestionOutcome: Equatable, Sendable {
         return .failed(message(for: e), item)
     }
 
-    /// The outcome of a Try Again the hub turned down (`APIClient.retryInbox`): stale with the item as it is when it moved
-    /// on; otherwise failed with the hub's words (and the item, when the hub sent it).
-    static func retried(_ error: Error, expectedItemID: String? = nil) -> InboxSuggestionOutcome {
-        if let e = error as? APIError, e.status == 409, e.code == retryStaleCode {
-            return .stale(embeddedItem(e.details, expectedItemID: expectedItemID))
-        }
-        return of(error, expectedItemID: expectedItemID)
-    }
-
-    /// User-facing words for a suggestion or retry API error: prefer localized `user_message` or `businessMessage`
+    /// User-facing words for a suggestion API error: prefer localized `user_message` or `businessMessage`
     /// (and generic 5xx `internal` wording so internal diagnostics stay hidden), keep non-empty server `message`
     /// verbatim otherwise, and fall back to HTTP status text or a localized generic prompt when `message` is blank.
     static func message(for e: APIError) -> String {

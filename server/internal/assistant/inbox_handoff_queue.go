@@ -9,6 +9,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -17,14 +18,15 @@ import (
 // queuedInboxHandoff holds the context visible to the owner at Send. The
 // version binds it to that Inbox item and also guards the optional filing.
 type queuedInboxHandoff struct {
-	Item     string        `json:"item"`
-	Version  string        `json:"version,omitempty"`
-	Text     string        `json:"text"`
-	Images   []proto.Image `json:"images,omitempty"`
-	Main     bool          `json:"main,omitempty"`
-	Session  *SessionRef   `json:"session,omitempty"`
-	Title    string        `json:"title,omitempty"`
-	MarkDone bool          `json:"mark_done,omitempty"`
+	Item     string                             `json:"item"`
+	Version  string                             `json:"version,omitempty"`
+	Text     string                             `json:"text"`
+	Images   []proto.Image                      `json:"images,omitempty"`
+	Main     bool                               `json:"main,omitempty"`
+	Session  *SessionRef                        `json:"session,omitempty"`
+	Preset   assistantwire.InboxHandoffPresetID `json:"preset,omitempty"` // as handoffReq.Preset
+	Title    string                             `json:"title,omitempty"`
+	MarkDone bool                               `json:"mark_done,omitempty"`
 }
 
 func (s *Service) queueInboxHandoff(w http.ResponseWriter, r *http.Request) {
@@ -82,6 +84,43 @@ func (s *Service) validateQueuedHandoff(ctx context.Context, in queuedInboxHando
 	return nil
 }
 
+// runQueuedInboxHandoff hands the item over when its turn has come. The app that asked may wait no more by then, so when
+// certainly nothing arrived, the main chat says so.
+func (s *Service) runQueuedInboxHandoff(ctx context.Context, in queuedInboxHandoff, id string, device wireids.DeviceID) (result interactiveTurnResult, err error) {
+	err = s.handingOver(ctx, in.handover(id), func(ctx context.Context, _ assistantwire.InboxOwnerTake) (to SessionRef, err error) { // handOff asks again what to send under
+		if result, err = s.deliverQueuedInboxHandoff(ctx, in, id, device); err == nil && result.Session != nil {
+			to = SessionRef{MachineID: result.Session.MachineID, SessionID: result.Session.SessionID}
+		}
+		return to, err
+	})
+	if err != nil && !sendInDoubt(err) && writeDelivered(err) == "none" {
+		s.sayHandoffNotSent(ctx, in.Item, id)
+	}
+	return result, err
+}
+
+func (s *Service) sayHandoffNotSent(ctx context.Context, item, op string) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	title, there := s.inboxTitle(item)
+	main := s.settings(ctx).Main
+	if !there || main == "" {
+		return
+	}
+	text := i18n.T(s.lang(ctx), "assistant-inbox_handoff.not_sent", i18n.Args{"title": title})
+	if _, err := s.appendFeedOnce(ctx, "inbox-handoff-not-sent-"+op, main, feedNotice, "", noticeBody{Text: text}); err != nil {
+		s.logf("inbox: %s was not handed over, and the main chat does not say so: %v", item, err)
+	}
+}
+
+func (in *queuedInboxHandoff) handover(op string) inboxHandover {
+	h := inboxHandover{item: in.Item, version: in.Version, op: op, main: in.Main, preset: in.Preset, text: in.Text}
+	if in.Session != nil {
+		h.to = *in.Session
+	}
+	return h
+}
+
 func (s *Service) deliverQueuedInboxHandoff(ctx context.Context, in queuedInboxHandoff, id string, device wireids.DeviceID) (interactiveTurnResult, error) {
 	began := time.Now()
 	err := s.validateQueuedHandoff(ctx, in)
@@ -91,8 +130,9 @@ func (s *Service) deliverQueuedInboxHandoff(ctx context.Context, in queuedInboxH
 	}
 	if in.Main {
 		ctx = context.WithValue(ctx, appStartTimingKey{}, true)
-		_, target, err := s.handOff(ctx, in.Item, handoffReq{Text: in.Text, Images: in.Images, ClientID: id, version: in.Version})
-		return interactiveTurnResult{Session: &proto.Session{MachineID: target.MachineID, SessionID: target.SessionID}}, err
+		reused := false
+		_, target, err := s.handOff(ctx, in.Item, handoffReq{Text: in.Text, Images: in.Images, Preset: in.Preset, ClientID: id, reused: &reused, version: in.Version})
+		return interactiveTurnResult{Session: &proto.Session{MachineID: target.MachineID, SessionID: target.SessionID}, Reused: reused}, err
 	}
 	if in.Session == nil {
 		started, err := s.launchAppConversation(ctx, appConversationStart{Start: StartParams{Text: in.Text, Images: in.Images, Origin: OriginUser, ClientMsgID: id}, Device: device})
@@ -120,6 +160,7 @@ func (s *Service) completeQueuedInboxHandoff(ctx context.Context, in queuedInbox
 		return err
 	}
 	to := SessionRef{MachineID: sess.MachineID, SessionID: sess.SessionID}
+	id = s.sentHandoff(ctx, in.Item, in.Version, id)
 	_, _, err := s.recordHandoff(ctx, in.Item, handoffReq{Session: &to, ClientID: id, Kind: "conversation", Title: firstNonEmpty(sess.Title, in.Title), durable: true, markDone: in.MarkDone, targetSess: sess})
 	if errors.Is(err, errNoInboxItem) {
 		return nil // the user may have removed the source while the turn was going in
@@ -128,6 +169,10 @@ func (s *Service) completeQueuedInboxHandoff(ctx context.Context, in queuedInbox
 		return err
 	}
 	if in.MarkDone && in.Version != "" {
+		// filed by its route, it would stay so, and come back once the route is ended (endRoute)
+		if err := s.takeBackFromRoute(ctx, in.Item, inboxMessage(in.Item, in.Version, nil).EventID, ""); err != nil {
+			return err
+		}
 		filed := s.setInboxBulk(ctx, bulkDone, []inboxBulkTarget{{ID: in.Item, Version: in.Version}}, nil, time.Time{}, time.Now())
 		if len(filed.Failed) > 0 {
 			return errInboxNotPersisted

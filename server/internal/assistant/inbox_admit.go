@@ -2,12 +2,10 @@ package assistant
 
 import (
 	"context"
-	"slices"
 	"sort"
 	"sync"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/triagepace"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -97,11 +95,12 @@ func (s *Service) admitInbox(ctx context.Context, batch *inboxBatch, todo []*Inb
 	}()
 }
 
-// admit lets in the items that got a tier: the model's, or — when the model can't (not set up, held, failing, too
-// slow) — their fallback tier with "By rule". One the model failed on (an error, too slow) is asked again once it
-// answers (RuleOf, retryRuled, #8298); under no model or a held connection the rule tier is final. The rest are
-// dropped this round and counted as held back. One whose row could not be written is forgotten again
-// (#4981): like one held back, its connector hands it in again next round, and it is triaged then.
+// admit lets the items in with the model's tier or, when the model can't answer (not set up, held, failing, too slow),
+// their fallback tier with "By rule", never noise (unsortedTier). One the model failed on (an error, too slow) is asked
+// again once it answers (RuleOf, retryRuled, #8298), one under a held connection by the pass after it is back; with no
+// model the rule tier is final. The ones the round had no time to ask about are dropped this round and counted as held
+// back. One whose row could not be written is forgotten again (#4981): like one held back, its connector hands it in
+// again next round, and it is triaged then.
 func (s *Service) admit(ctx context.Context, batch *inboxBatch, todo []*InboxItem) {
 	b := &s.inbox
 	verdicts := make([]triageVerdict, len(todo))
@@ -110,10 +109,6 @@ func (s *Service) admit(ctx context.Context, batch *inboxBatch, todo []*InboxIte
 	sem := make(chan struct{}, triageConcurrency)
 	var wg sync.WaitGroup
 	for i, it := range todo {
-		if state, why, held := b.pace.AdmitHeld(it.ID, triagepace.Now()); held { // its failed asks' backoff (triagepace)
-			verdicts[i] = triageVerdict{state: state, why: why}
-			continue
-		}
 		select {
 		case sem <- struct{}{}:
 		case <-window.Done():
@@ -146,40 +141,37 @@ func (s *Service) admit(ctx context.Context, batch *inboxBatch, todo []*InboxIte
 			continue
 		}
 		v := verdicts[i]
-		fallback := b.ruleTier(it)
 		switch {
 		case v.state == triageExcluded:
 			// An older source can hand in an excluded item before the source-side veto is installed. Keep it visible to
 			// the owner, but admit it without triage and persist the same retroactive boundary as an existing item.
 			it.VisibilityExcluded = true
-			it.Tier, it.Reason, it.ResponseTier = TierAction, i18n.T(b.userLang(), "assistant-inbox_agent.never"), ""
+			it.Tier, it.Reason = TierAction, i18n.T(b.userLang(), "assistant-inbox_admit.excluded")
 		case v.state == "":
 			it.Tier, it.Summary, it.Reason = v.tier, v.summary, v.reason
-			it.ResponseTier = inboxautoagent.ResolveTriageResponseTier(it.Tier, string(v.responseTier), it.Title, it.Summary, it.Preview, it.Context, it.Doc != nil, it.Mail != nil, it.Moment != nil)
+			it.routeTo(v.direction)
 			b.pace.RuledAnswered()
-		case v.state != triageBehind && fallback != "":
-			it.Tier, it.Reason, it.ResponseTier = fallback, b.byRules(), ""
+		case v.state != triageBehind:
+			it.Tier, it.Reason = unsortedTier(b.ruleTier(it)), b.byRules()
 		default:
-			b.pace.Held(it.ID, v.state, v.why, v.asked, triagepace.Now()) // a held one was no call: it counts nothing
 			src := batch.from[it.ID]
 			x := held[src]
-			x.Waiting++
-			if x.State == "" || slices.Index(triageStates, v.state) < slices.Index(triageStates, x.State) {
-				x.State, x.Reason, x.err = v.state, v.why, v.err
-			}
+			x.Waiting, x.Reason = x.Waiting+1, v.why
 			held[src] = x
-			behind = behind || v.state == triageBehind
+			behind = true
 			continue
 		}
 		it.Urgent = v.state == "" && v.urgent && it.Tier == TierAction
 		if v.state != triageExcluded {
 			b.applyPolicyTier(it)
 		}
-		it.TriageRev = inboxTriageRev
-		if v.state == triageFailed || v.state == triageTimeout {
+		it.TriageRev = sortedRev(v.state == "" || v.state == triageExcluded, b.ruleTier(it))
+		switch v.state {
+		case triageFailed, triageTimeout:
 			it.RuleOf = it.Last
 			b.pace.DeferRuled(triagepace.Now())
-		} else {
+		case triagePaused: // left untriaged, as triage leaves an item in the list: asked once the model is back
+		default:
 			it.TriagedAt = it.Last
 		}
 		b.noteTriaged(it)
@@ -190,7 +182,10 @@ func (s *Service) admit(ctx context.Context, batch *inboxBatch, todo []*InboxIte
 		b.publishItem(it.ID, it)
 		w := newWrite(it)
 		b.settle(w)
-		w.paced, in = b.pace.Admitted(it.ID, v.seen, v.state == ""), append(in, w) // once its row is saved
+		if v.state == "" {
+			w.paced = b.pace.Sort(it.ID, v.seen) // once its row is saved
+		}
+		in = append(in, w)
 	}
 	in = b.reconcileAdmittedExternalEntityStateLocked(in, rc, time.Now())
 	changed := s.recordHeld(batch, held)
@@ -211,7 +206,7 @@ func (s *Service) admit(ctx context.Context, batch *inboxBatch, todo []*InboxIte
 	}
 	came := len(in) - len(failed) // stored; while rows fail, a kick would only triage the undone ones again
 	if came > 0 {
-		s.handInbox(ctx) // a new "Needs you" may be the AI twin's
+		s.handInbox(ctx) // delivers what was sorted to a direction
 	}
 	if behind && came > 0 {
 		// More to sort, and the model is getting through them: the next round comes now.
@@ -221,13 +216,12 @@ func (s *Service) admit(ctx context.Context, batch *inboxBatch, todo []*InboxIte
 	}
 }
 
-// inboxHeld is a source's new items its last collection held back: not triaged, so not in the inbox yet.
+// inboxHeld is a source's new items its last collection held back: more than a round sorts (triageBehind), so not in the
+// inbox yet.
 type inboxHeld struct {
 	Name    string
 	Waiting int
-	State   string // why, the most telling of theirs (triageStates)
-	Reason  string // the same for people
-	err     error
+	Reason  string // why, for people
 }
 
 // recordHeld keeps a round's held-back counts, under b.mu: the sources it read get theirs (none: nothing waits);
@@ -246,29 +240,24 @@ func (s *Service) recordHeld(batch *inboxBatch, held map[string]inboxHeld) bool 
 	}
 	for src, x := range held {
 		x.Name = batch.read[src]
-		if prev, ok := b.held[src]; !ok || prev.State != x.State {
-			why := x.Reason
-			if x.err != nil {
-				why += ": " + x.err.Error()
-			}
-			s.logf("inbox: %s: %d new item(s) held back, not triaged (%s)", src, x.Waiting, why)
+		if _, ok := b.held[src]; !ok {
+			s.logf("inbox: %s: %d new item(s) held back, not triaged (%s)", src, x.Waiting, x.Reason)
 		}
 		next[src] = x
 	}
 	changed := len(next) != len(b.held)
 	for src, x := range next {
 		prev, ok := b.held[src]
-		changed = changed || !ok || prev.Name != x.Name || prev.State != x.State || prev.Reason != x.Reason || prev.Waiting != x.Waiting
+		changed = changed || !ok || prev.Name != x.Name || prev.Reason != x.Reason || prev.Waiting != x.Waiting
 	}
 	b.held = next
 	return changed
 }
 
 // InboxTriage is how triage stands for the apps (GET /api/v1/inbox triage): the new items held back by the last
-// collection of each source, because the model could not sort them and they have no fallback tier, or because the
-// round had more than it sorts. "ok" when none wait.
+// collection of each source, because the round had more than it sorts. "ok" when none wait.
 type InboxTriage struct {
-	State   string              `json:"state"`            // ok | unconfigured | paused | error | timeout | behind
+	State   string              `json:"state"`            // ok | behind (older servers also unconfigured | paused | error | timeout)
 	Reason  string              `json:"reason,omitempty"` // the state for people: "model out of quota"
 	Waiting int                 `json:"waiting"`
 	Sources []InboxTriageSource `json:"sources,omitempty"`
@@ -297,10 +286,8 @@ func (s *Service) inboxTriage() InboxTriage {
 	for src, x := range b.held {
 		out.Waiting += x.Waiting
 		at[src] = len(out.Sources)
-		out.Sources = append(out.Sources, InboxTriageSource{Source: src, Name: x.Name, State: x.State, Reason: x.Reason, Waiting: x.Waiting})
-		if out.State == "ok" || slices.Index(triageStates, x.State) < slices.Index(triageStates, out.State) {
-			out.State, out.Reason = x.State, x.Reason
-		}
+		out.Sources = append(out.Sources, InboxTriageSource{Source: src, Name: x.Name, State: triageBehind, Reason: x.Reason, Waiting: x.Waiting})
+		out.State, out.Reason = triageBehind, x.Reason
 	}
 	if len(b.readErrs) > 0 {
 		b.srcMu.RLock()

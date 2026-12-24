@@ -334,9 +334,7 @@
             "of": "20",
             "todo_id": "todo_example",
             "started_at": "2026-01-02T02:04:05Z",
-            "drafted_at": "2026-01-02T03:04:05Z",
-            "attempts": 1,
-            "retry_after": "2026-01-02T04:04:05Z"
+            "drafted_at": "2026-01-02T03:04:05Z"
           },
           "mutes": [
             {
@@ -488,7 +486,7 @@
             }
           ],
           "can_reply": true,
-          "can_draft": true
+          "can_draft": false
         }
       ]
     },

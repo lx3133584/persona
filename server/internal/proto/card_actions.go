@@ -33,11 +33,12 @@ func (ix Interaction) card() *PendingCard {
 }
 
 // ReplyDraftCard is a reply draft's card (assistantwire.MessageCard; #24104): something others see once the owner
-// confirms it, which they can put aside for later, not handle, turn down with a reason (it is written again), or ask
-// about first, in the main chat or, when the task belongs to one, in its direction's conversation (direction, "" none).
+// confirms it, which they can put aside for later, not handle, or ask about first, in the main chat or, when the task
+// belongs to one, in its direction's conversation (direction, "" none). Turning it down with a reason is not offered:
+// the Inbox's AI twin that wrote it, and would write it again, is retired.
 func ReplyDraftCard(direction string) *PendingCard {
 	c := &PendingCard{CardClass: PendingCardClassConfirmSend, Actions: []PendingCardAction{{Key: PendingCardActionKeyLater},
-		{Key: PendingCardActionKeyDismiss}, {Key: PendingCardActionKeyReject}, {Key: PendingCardActionKeyAskInMain}}}
+		{Key: PendingCardActionKeyDismiss}, {Key: PendingCardActionKeyAskInMain}}}
 	if direction != "" {
 		c.Actions = append(c.Actions, PendingCardAction{Key: PendingCardActionKeyAskInDirection, Target: direction})
 	}

@@ -285,24 +285,22 @@ func (s *Service) quarantineInboxVisibility(ctx context.Context, cfg *assistantw
 	var writes []*inboxWrite
 	now := time.Now()
 	for _, it := range b.items {
-		if !inboxVisibilityWithMembersExcludedLocked(b, it, cfg) {
+		if !inPass(ctx, it) || !inboxVisibilityWithMembersExcludedLocked(b, it, cfg) {
 			continue
 		}
-		active, pending := inboxAgentReleaseState(it)
-		if it.VisibilityExcluded && !active && !pending {
+		active := it.leftUnfinished()
+		if it.VisibilityExcluded && !active {
 			continue
 		}
 		w := beginWrite(it)
 		it.VisibilityExcluded = true
 		if active {
 			b.setHandling(it, HandlingDone, "", now)
-			b.chainAdd(it, InboxChainEntry{Kind: ChainConcluded, At: now.UTC(), Text: i18n.T(b.userLang(), "assistant-inbox_agent.never")})
+			b.chainAdd(it, InboxChainEntry{Kind: ChainConcluded, At: now.UTC(), Text: i18n.T(b.userLang(), "assistant-inbox_agent.retired")})
 		}
 		if a := it.Agent; a != nil {
-			a.Pending, a.Wake, a.Back, a.RetryAfter = nil, false, "", nil
-			a.DeferredAt, a.WakeSlot = nil, false
-			// Detach a live handling session as well as releasing its queue state. Its later tool calls can no longer
-			// find this item, while the origin-based outbound policy remains fail closed.
+			// Detach a conversation the retired AI twin left. Its later tool calls can no longer find this item, while the
+			// origin-based outbound policy remains fail closed.
 			a.MachineID, a.SessionID = "", ""
 			if it.Handling != nil {
 				it.Handling.MachineID, it.Handling.SessionID = "", ""

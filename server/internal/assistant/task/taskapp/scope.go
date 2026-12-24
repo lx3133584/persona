@@ -4,14 +4,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
-
-	"github.com/nwverse/persona/server/internal/prompts"
 )
 
 const (
 	inboxScopeKeyMin = 6
-	judgeEvidenceMin = 4
 )
 
 // InboxItemNumber returns the issue or PR number from a GitHub connector thread ("owner/repo#N"), or 0.
@@ -110,9 +106,6 @@ func TaskMatchesRepo(text string, paths []string, repo string) bool {
 	return false
 }
 
-// FoldSpace lower-cases s and collapses whitespace runs to single spaces.
-func FoldSpace(s string) string { return strings.ToLower(strings.Join(strings.Fields(s), " ")) }
-
 // InboxItemRefs extracts the URL ref and GitHub repo#N thread ref for an Inbox item.
 func InboxItemRefs(rawURL, repo string, n uint64) (link, thread string) {
 	if rawURL != "" {
@@ -122,42 +115,6 @@ func InboxItemRefs(rawURL, repo string, n uint64) (link, thread string) {
 		thread = GitHubRef(repo, n)
 	}
 	return link, thread
-}
-
-// JudgeEvidence reports whether ev is a valid quote copied from task's title or notes.
-func JudgeEvidence(task prompts.InboxTask, ev string) bool {
-	ev = FoldSpace(ev)
-	if utf8.RuneCountInString(ev) < judgeEvidenceMin {
-		return false
-	}
-	return strings.Contains(FoldSpace(task.Title), ev) || strings.Contains(FoldSpace(task.Notes), ev)
-}
-
-// ScopeInboxTasks filters tasks to those matching an Inbox item's repository or thread-key scope.
-func ScopeInboxTasks(repo string, keys []string, tasks []prompts.InboxTask, lookup func(id string) (inRepo bool, text string, ok bool)) []prompts.InboxTask {
-	if repo == "" && len(keys) == 0 {
-		return tasks
-	}
-	var out []prompts.InboxTask
-	for _, task := range tasks {
-		inRepo, text, ok := lookup(task.ID)
-		if !ok {
-			continue
-		}
-		if repo != "" {
-			if inRepo {
-				out = append(out, task)
-			}
-			continue
-		}
-		if slices.ContainsFunc(keys, func(k string) bool { return strings.Contains(text, k) }) {
-			out = append(out, task)
-		}
-	}
-	if repo == "" && len(out) == 0 {
-		return tasks
-	}
-	return out
 }
 
 // InboxTaskLinkEligible reports whether an Inbox item is eligible for automatic task linking.

@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/convswitch"
+	"github.com/nwverse/persona/server/internal/assistant/externalsourcestore"
 	"github.com/nwverse/persona/server/internal/assistant/matter/truth"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/promisecheck"
@@ -1310,6 +1311,7 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 	if err = json.Unmarshal(input.Payload, &queued); err != nil {
 		return err
 	}
+	ctx = s.withQueuedSendGate(ctx, input.ClientMsgID)
 	if queued.Transport != nil {
 		ctx = context.WithValue(ctx, logicalTransportKey{}, *queued.Transport)
 	}
@@ -1503,6 +1505,10 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 			dispatched = false
 			return sendErr
 		}
+		if sendHeld(sendErr) && !queuedInputWithdrawn(sendErr) {
+			dispatched = false // whose it is shows soon: it keeps its place until then
+			return errors.Join(errAskBoundaryRetry, sendErr)
+		}
 		if !preparedApplied && (sendErr == nil || (!errors.Is(sendErr, errStandalonePermissionStale) && !logicalNotTaken(sendErr))) {
 			notesTaken = true
 		}
@@ -1525,15 +1531,16 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 	// it is a separate question, which the kept messages it carries wait for (below).
 	outcome := "accepted"
 	switch {
-	case errors.Is(sendErr, errTurnUnread) || errors.Is(sendErr, safetyrefusal.ErrRefused):
+	case queuedInputWithdrawn(sendErr) || errors.Is(sendErr, safetyrefusal.ErrRefused):
 		outcome = db.ConversationDeliveryCancelled
 	case errors.Is(sendErr, errStandalonePermissionStale) || logicalNotTaken(sendErr):
 		outcome = "rejected"
+		sendRefused(ctx)
 	case sendErr != nil || sent == physicalSendUnproven:
 		outcome = "in_doubt" // a repeat nobody sent does not vouch for the original: the node's input receipt does
 	}
 	operation := ""
-	if c.Switch != nil && !errors.Is(sendErr, errStandalonePermissionStale) && !errors.Is(sendErr, errTurnUnread) {
+	if c.Switch != nil && !errors.Is(sendErr, errStandalonePermissionStale) && !queuedInputWithdrawn(sendErr) {
 		operation = c.Switch.OperationID
 	}
 	startupRefused := outcome == "rejected" && !croppedRefused && logicalStartupRefused(sendErr)
@@ -1552,7 +1559,7 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 		s.holdCarriedLater(ctx, carrier)
 	}
 	if c.Switch != nil {
-		if errors.Is(sendErr, errTurnUnread) {
+		if queuedInputWithdrawn(sendErr) {
 			// The switch stands: input behind this one is its first turn, and without any it is done as it is.
 			if _, err := st.AcceptIdleConversationSwitch(ctx, c.MachineID, c.SessionID, c.Switch.OperationID, c.Switch.ExpectedEpoch); err != nil {
 				s.logf("[%s] %s: accept the switch without a first turn: %v", c.MachineID, short(c.SessionID), err)
@@ -1583,11 +1590,19 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 	if errors.Is(sendErr, errStandalonePermissionStale) && queued.Wake != nil && queued.Wake.Signals != "" {
 		return nil // terminal digest withdrawal; standalone cards retain their stale result
 	}
+	if sendHeld(sendErr) {
+		return nil // withdrawn as it should be
+	}
 	if startupRefused {
 		s.logf("assistant: queued input %s of %s/%s refused before startup completed", short(input.ClientMsgID), c.MachineID, short(c.SessionID))
 		return nil
 	}
 	return sendErr
+}
+
+// queuedInputWithdrawn: this input is not to go any more, whatever becomes of the conversation and the input behind it.
+func queuedInputWithdrawn(err error) bool {
+	return errors.Is(err, errTurnUnread) || errors.Is(err, externalsourcestore.ErrOwnerHasInboxItem)
 }
 
 // logicalStartupRefused requires both a startup refusal code and explicit non-delivery.

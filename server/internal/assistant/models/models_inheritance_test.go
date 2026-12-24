@@ -52,7 +52,6 @@ func newInheritanceTestHost(t *testing.T) (*Component, *inheritanceTestHost, *us
 	}
 	f.sessions["inbox"] = nil
 	f.hello.Assistant.Machines = []string{"server", "inbox"}
-	f.hello.Models.InboxAgentMachine = "inbox"
 	f.modelExts = []assistantwire.ModelExtension{{ID: "example", StorageID: "stored-example", Name: "Example extension"}}
 	f.zshrc = map[string][]proto.Launcher{
 		"server": {{Name: "shared", Agent: "agy", Source: "path"}},
@@ -83,7 +82,6 @@ func newInheritanceTestHost(t *testing.T) (*Component, *inheritanceTestHost, *us
 		"agent.new":              {Revision: 2, Binding: assistantwire.ModelBinding{Provider: "launcher.unseen", PermissionMode: "acceptEdits"}},
 		"kb":                     {Revision: 2, Binding: assistantwire.ModelBinding{Provider: "launcher.screening"}},
 		PurposeMain:              {Revision: 3, Binding: assistantwire.ModelBinding{Model: "gemini-pro-orchestrator"}},
-		PurposeAgent:             {Revision: 3, Binding: assistantwire.ModelBinding{Provider: "launcher.claude"}},
 		PurposeLarkAgent:         {Revision: 3, Binding: assistantwire.ModelBinding{Model: "gemini-lark"}},
 		PurposeSupervise:         {Revision: 3, Role: &supervisionRole{DisplayName: "Supervision", Prompt: "Role wording"}},
 		kb.PurposeMeetingRoom:    {Revision: 3, Binding: assistantwire.ModelBinding{Provider: "launcher.claude"}},
@@ -152,7 +150,7 @@ func TestModelInheritanceCatalog(t *testing.T) {
 	_, h, st := newInheritanceTestHost(t)
 	before, puts := profileStoreSnapshot(st.MemStore)
 	catalog := inheritanceTestCatalog(t, h, "en")
-	wantCounts := assistantwire.ModelInheritanceCounts{Total: 11, ByRoot: map[string]int{"assistant": 5, "agent.new": 1, "kb": 5}, Plugins: 1}
+	wantCounts := assistantwire.ModelInheritanceCounts{Total: 10, ByRoot: map[string]int{"assistant": 5, "agent.new": 0, "kb": 5}, Plugins: 1}
 	if catalog.LayoutVersion != 1 || len(catalog.OverridesRevision) != 64 || !reflect.DeepEqual(catalog.Counts, wantCounts) {
 		t.Fatalf("unexpected catalog metadata: %+v", catalog.ModelInheritanceCatalog)
 	}
@@ -160,7 +158,6 @@ func TestModelInheritanceCatalog(t *testing.T) {
 		id, root, parent string
 	}{
 		{PurposeLarkAgent, "assistant", "assistant"},
-		{PurposeAgent, "agent.new", "agent.new"},
 		{kb.PurposeMeetingMinutes, "kb", "kb"},
 		{"extension.stored-example", "kb", "kb"},
 		{"inbox.triage", "kb", "kb"},
@@ -257,15 +254,6 @@ func TestModelInheritanceResetChecksTheTargetComputer(t *testing.T) {
 	)
 	check(kb.PurposeMeetingRoom, "launcher.shared", no, "meeting_guest_isolation_required")
 	check(PurposeLarkAgent, "launcher.shared", no, "lark_launcher_unsupported")
-	check(PurposeAgent, "launcher.unseen", unknown, "capability_unknown")
-	setModel(t, c, "agent.new", assistantwire.ModelBinding{Provider: "launcher.shared"})
-	check(PurposeAgent, "launcher.shared", yes, "")
-	withoutInboxPolicy := h.zshrc["inbox"][0]
-	withoutInboxPolicy.InboxPolicy = false
-	c.models.ZshrcMu.Lock()
-	c.models.Zshrc["inbox"] = []proto.Launcher{withoutInboxPolicy}
-	c.models.ZshrcMu.Unlock()
-	check(PurposeAgent, "launcher.shared", no, "inbox_launcher_unsupported")
 	guestWithoutAssistant := h.zshrc["inbox"][0]
 	guestWithoutAssistant.Assistant = false
 	c.models.ZshrcMu.Lock()
@@ -283,13 +271,6 @@ func TestModelInheritanceResetChecksTheTargetComputer(t *testing.T) {
 	// In-room chat also accepts direct Messages.
 	setModel(t, c, "assistant", assistantwire.ModelBinding{Provider: "launcher.screening"})
 	check(kb.PurposeMeetingRoom, "launcher.screening", yes, "")
-	setModel(t, c, "agent.new", assistantwire.ModelBinding{Provider: "launcher.claude-desktop"})
-	check(PurposeAgent, "launcher.claude", unknown, "desktop_fallback_unknown")
-	h.devices[1].ClaudeVersion = "2.1.0"
-	check(PurposeAgent, "launcher.claude", yes, "desktop_fallback")
-	// A known unsupported approval mode blocks a reset even when the launcher can start.
-	setModel(t, c, PurposeAgent, assistantwire.ModelBinding{Provider: "launcher.claude", PermissionMode: proto.ModePlan})
-	check(PurposeAgent, "launcher.claude", no, "permission_mode_unsupported")
 	putInheritanceSetting(t, st, ModelRecordKey(PurposeSupervise), ModelRecord{
 		Revision: 4, Binding: assistantwire.ModelBinding{Model: "claude-supervision"},
 		Role: &supervisionRole{DisplayName: "Supervision", Speed: "fast", Fallbacks: []TierCandidate{{Launcher: "claude"}}},

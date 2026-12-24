@@ -1,7 +1,7 @@
 package kbwire
 
 // ChatContext and ChatProject are what the knowledge base knows about a chat and its projects: the manager answers
-// kb.context with them, and the prompts render them (prompts' shared/kb_blocks.md).
+// kb.context with them.
 type ChatProject struct {
 	Name, Summary string
 }

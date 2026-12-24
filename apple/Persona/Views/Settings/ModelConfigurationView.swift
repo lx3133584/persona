@@ -648,9 +648,8 @@ struct ModelPurposeEditorView: View {
                         .accessibilityIdentifier("model-config-effort")
                     }
                     if !page.permissionModes.isEmpty {
-                        Picker(page.isInboxAgent ? String(localized: "Inbox Permissions") : String(localized: "Permissions"),
-                               selection: optional(\.permissionMode)) {
-                            Text(page.permissionModeDefaultLabel).tag("")
+                        Picker("Permissions", selection: optional(\.permissionMode)) {
+                            Text("Default [Model Configuration View a44f9f]").tag("")
                             ForEach(page.permissionModes) { Text($0.title).tag($0.id) }
                             if let mode = page.draft.permissionMode, !page.permissionModes.contains(where: { $0.id == mode }) {
                                 Text(SessionModes.listedOption(mode).title).tag(mode)
@@ -747,7 +746,7 @@ struct ModelPurposeEditorView: View {
             : page.isLarkAgent
             ? String(localized: "Only applies to Lark /agent requests started by the trigger prefix or self-mention, not the main chat or scheduled tasks. Empty fields follow Conversation defaults. Changing the provider clears the previous model and thinking effort. Choose Follow Conversation defaults and save to clear the independent settings.")
             : page.isAgentsOverride
-            ? String(localized: "Only applies to the Inbox's AI twin, not other Agents. Empty fields follow Agents. Changing the provider clears the previous model and thinking effort. Choose Follow Agents and save to clear the independent settings.")
+            ? String(localized: "Only applies to this use, not other Agents. Empty fields follow Agents. Changing the provider clears the previous model and thinking effort. Choose Follow Agents and save to clear the independent settings.")
             : String(localized: "Every use in this category uses this setting. Leave fields empty to keep the current default. Changing the provider clears the previous model and reasoning effort. Custom model IDs must be supported by the provider.")
     }
 

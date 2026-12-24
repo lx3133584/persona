@@ -16,7 +16,6 @@ func TestModelPurposeLaunch(t *testing.T) {
 		{"schedule", "assistant", "headless"},
 		{"task.example", "assistant", "headless"},
 		{"agent.new", "", "engine"},
-		{"inbox.agent", "agent.new", "headless"},
 		{"lark.agent", "agent.new", "headless"},
 		{kb.PurposeMeetingRoom, "assistant", "headless"},
 		{"child", "assistant", "headless"},
@@ -46,7 +45,7 @@ func TestApplyModelOverwritesCallerLaunchWithoutChangingPicks(t *testing.T) {
 	s, f, _ := modelService(t)
 	h := useHostM7(s, f)
 	ctx := context.Background()
-	for id, want := range map[string]string{"assistant": "headless", "schedule": "headless", "inbox.agent": "headless", "agent.new": "engine", "lark.agent": "headless"} {
+	for id, want := range map[string]string{"assistant": "headless", "schedule": "headless", "agent.new": "engine", "lark.agent": "headless"} {
 		params := map[string]any{"launch": "caller", "launcher": "picked", "model": "picked-model", "effort": "high"}
 		if err := s.ApplyModel(ctx, id, params); err != nil {
 			t.Fatal(err)

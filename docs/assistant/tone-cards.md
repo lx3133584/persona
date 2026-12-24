@@ -45,7 +45,7 @@ A **surface** is where Persona speaks. It also fixes **who** speaks; a card neve
 | `briefing` | Persona to the owner | A scheduled task's run in its own conversation |
 | `voice` | Persona to the owner | A live voice call with the owner |
 | `push` | Persona to the owner | Notification and card text the model writes for the owner (`notify_user`, `ask_user`) |
-| `inbox_draft` | The owner, first person | Inbox reply drafts and the AI twin's handling conversations |
+| `inbox_draft` | The owner, first person | Inbox reply drafts (`POST /inbox/{id}/draft`), and the retired AI twin's stored conversations |
 | `tone_adapt` | The owner, first person | Rewriting a draft into the owner's voice before it is sent |
 | `channel_reply` | The owner, first person | A turn answering a public mention, and conversations started by `lark_agent` or `extension` origins or with an extension's token |
 
@@ -158,7 +158,7 @@ by name; the persona extension's "Internal sources", such as `lark` and `larksyn
 all colleagues. Every place goes through one step before its setting is derived (`reached` in
 `server/internal/assistant/tonecards/reach.go`): a place with no reach whose channel is one of those sources (both
 folded as places name channels: Lark's family, `lark…` and `feishu`, is `lark`) gets reach `internal`. So an Inbox
-draft, a tone rewrite, the AI twin, a public mention, the voice route and an extension's `style.resolve` read the
+draft, a tone rewrite, a public mention, the voice route and an extension's `style.resolve` read the
 owner's word the same way, in one place. A reach the caller said (`external` from a channel's external flag included)
 stays, as do a place with a given setting, one with no channel and one for the owner or an Agent. The extension manager
 reads the setting of every enabled, compatible extension granted `style.write` by name, the legacy full-hub grant not
@@ -506,7 +506,7 @@ it had before and compares the hashes with ones the same test wrote on the code 
 - Inbox items carry no member count, so an Inbox draft in a group is `large_group` at most; outside internal mail and
   the owner's internal sources it is `public_professional` unless a conversation or contact binding, or a channel or
   surface binding with no setting binding above it, says otherwise.
-- The AI twin's first message is where its chain runs, so after a compaction only an override (its slot) remains.
+- A stored conversation of the retired AI twin had its chain in the first message, so after a compaction only an override (its slot) remains.
 - The assistant's name from a look package is cleaned to one line of at most 64 characters with no tags.
 - A `lark_agent` or `extension` conversation's first start does not know its extension's channel, so a binding that
   names only that channel applies from its second message (setting bindings, the defaults, apply from the first).

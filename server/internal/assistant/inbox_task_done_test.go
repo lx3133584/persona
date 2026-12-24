@@ -22,8 +22,8 @@ func TestInboxTaskDoneFilesLinkedItem(t *testing.T) {
 		{name: "cancelled", done: true, cancelled: true},
 		{name: "open"},
 		{name: "waiting without reply obligation", done: true, handling: HandlingWaiting, wantFiled: true},
-		{name: "looking turn in flight defers", done: true, handling: HandlingLooking},
-		{name: "idle twin session without reply obligation", done: true, twin: true, wantFiled: true},
+		{name: "a retired turn does not hold it", done: true, handling: HandlingLooking, wantFiled: true},
+		{name: "a retired twin session without reply obligation", done: true, twin: true, wantFiled: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			ctx := context.Background()
@@ -64,8 +64,8 @@ func TestInboxTaskDoneFilesLinkedItem(t *testing.T) {
 			if !c.wantFiled {
 				return
 			}
-			if it.DoneBy != doneByManager || (it.Agent != nil && len(it.Agent.Pending) > 0) {
-				t.Fatalf("done_by %q pending %+v, want %q and 0 pending notes", it.DoneBy, it.Agent.Pending, doneByManager)
+			if it.DoneBy != doneByManager {
+				t.Fatalf("done_by %q, want %q", it.DoneBy, doneByManager)
 			}
 			want := i18n.T(s.inbox.userLang(), "assistant-inbox_chain.done_task")
 			var found bool

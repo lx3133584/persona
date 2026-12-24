@@ -60,6 +60,9 @@ func (s *Service) sweepExternalInbox(ctx context.Context, now time.Time) error {
 	if store == nil {
 		return nil
 	}
+	if err := store.SettleInboxTakes(ctx, now); err != nil {
+		return err
+	}
 	work, err := store.ReadyExternalInboxEvents(ctx, now, 1)
 	if err != nil || len(work) == 0 {
 		return err
@@ -109,7 +112,7 @@ func (s *Service) routeReadyExternalInbox(ctx context.Context, store externalInb
 		// M2: Reconcile any already-attempted (Tried && !Delivered) owner delivery BEFORE
 		// gating/selection so a post-send mute, Visibility exclude, archive, Noise policy, or
 		// path change can never skip read-only transcript reconciliation or drop an uncertain result.
-		if ev.Plan != nil && ev.Plan.Owner != nil && ev.Plan.Owner.Tried && !ev.Plan.Owner.Delivered {
+		if ev.Plan != nil && ev.Plan.Owner != nil && ev.Plan.Owner.Tried && !ev.Plan.Owner.Delivered && len(ev.OwnerTook) == 0 {
 			failures = append(failures, s.reconcileTriedExternalOwner(ctx, store, now, ev, cfg.Visibility))
 			continue
 		}
@@ -117,6 +120,10 @@ func (s *Service) routeReadyExternalInbox(ctx context.Context, store externalInb
 		tier, closed, err := s.externalInboxGate(ctx, store, ev, cfg.Visibility)
 		if err != nil {
 			failures = append(failures, s.externalEventWaits(ctx, store, ev, err, now))
+			continue
+		}
+		if len(ev.OwnerTook) != 0 {
+			failures = append(failures, s.endRoute(ctx, store, ev, now))
 			continue
 		}
 		// Manual one-shot forwards (ManualTask != "") and watch-only events do not perform
@@ -315,11 +322,43 @@ func (s *Service) externalSelection(ctx context.Context, store externalInboxStor
 		cand := taskapp.NewExternalCandidate(target, "", "", "", policy, true, false, work.ReceivedAt)
 		return taskapp.NewExternalSelection(w.ExternalRef{}, []taskapp.ExternalCandidate{cand}, nil, work.ReceivedAt, false), nil
 	}
+	if work.RoutedDirection != "" {
+		return s.routedSelection(ctx, store, work)
+	}
 	config, err := store.ExternalRoutingConfiguration(ctx, work.Path)
 	if err != nil {
 		return externalSelection{}, err
 	}
 	return s.externalSelectionFromConfig(ctx, work, config)
+}
+
+// routedSelection is who takes a message the Inbox triage model gave to a direction. Nobody, and the item goes back to
+// the Inbox, when the owner has meanwhile turned automatic routing off for its source. The owner's hard rules are asked
+// first, each time, so that one saved since the message was sorted has it; only with none does the direction. The
+// watches are left out: the source's own receipt answers for them. Whether the owner took the message is not asked here:
+// the record of who has it says so when the delivery takes it (takeForDirection).
+func (s *Service) routedSelection(ctx context.Context, store externalInboxStore, work w.ExternalInboxWork) (externalSelection, error) {
+	if len(work.Path) > 0 { // without one no rule can name the message
+		config, err := store.ExternalRoutingConfiguration(ctx, work.Path)
+		if err != nil {
+			return externalSelection{}, err
+		}
+		ruled, err := s.externalSelectionFromConfig(ctx, work, config)
+		if err != nil {
+			return externalSelection{}, err
+		}
+		if ruled.HasHardRule() {
+			return taskapp.NewExternalSelection(ruled.Scope(), ruled.Candidates(), nil, ruled.ReadyAt(), false), nil
+		}
+		if off, err := taskapp.AutomaticRoutingOff(work.Path, config); err != nil || off {
+			return externalSelection{}, err
+		}
+	}
+	target := externalTarget{ID: work.RoutedDirection, Kind: w.ExternalTargetDirection}
+	if !s.inboxDirectionLive(ctx, target) {
+		return externalSelection{}, nil // ended since: the worker puts the item back in the Inbox
+	}
+	return taskapp.NewExternalSelection(w.ExternalRef{}, []taskapp.ExternalCandidate{taskapp.NewRoutedCandidate(target, work.ReceivedAt)}, nil, work.ReceivedAt, false), nil
 }
 
 func (s *Service) externalSelectionFromConfig(ctx context.Context, work w.ExternalInboxWork, config w.ExternalRoutingConfiguration) (externalSelection, error) {
@@ -429,6 +468,7 @@ func (s *Service) externalInboxGate(ctx context.Context, store externalInboxStor
 		it = b.items[id]
 		if it == nil && !b.inDoubt(id) {
 			b.stored(&row)
+			row.inStore = sumOf(raw, false)
 			b.publishItem(id, &row)
 			it = &row
 		}
@@ -490,8 +530,10 @@ func (s *Service) externalInboxGate(ctx context.Context, store externalInboxStor
 		return TierNoise, false, nil
 	}
 	// The legacy reservation stamped the cursor with no triage revision. Grouping fallbacks
-	// also stamp it, but their structural tier does not authorize a human update.
-	if it.Last == work.Cursor && it.TriagedAt == work.Cursor && it.TriageRev > 0 && (it.Group == nil || it.TriagedBy == "model") {
+	// also stamp it, but their structural tier does not authorize a human update. A message the
+	// triage gave to a direction is not only for information there, whatever tier it has here:
+	// one that a hard rule reopened on its way is still owed to the leader.
+	if work.RoutedDirection == "" && it.Last == work.Cursor && it.TriagedAt == work.Cursor && it.TriageRev > 0 && (it.Group == nil || it.TriagedBy == "model") {
 		if it.Tier == TierFYI || it.Tier == TierAction && !taskapp.HumanConversationRef(work.Ref, it.Kind) {
 			return it.Tier, false, nil
 		}

@@ -7,5 +7,8 @@
   "background_title": "查背景",
   "background_ask": "查清楚背景再告诉我",
   "handle_title": "帮我处理",
-  "handle_ask": "直接帮我处理，回复前先问我"
+  "handle_ask": "直接帮我处理，回复前先问我",
+  "moved_to_main": "收件箱「{title}」：这条已改交主对话，不用再处理。（{id}）",
+  "moved": "收件箱「{title}」：这条已改交另一个对话，不用再处理。（{id}）",
+  "not_sent": "收件箱「{title}」没有送达，条目还在收件箱里，可以再交一次。"
 }

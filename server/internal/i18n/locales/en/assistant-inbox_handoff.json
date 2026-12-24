@@ -7,5 +7,8 @@
   "background_title": "Look into it",
   "background_ask": "Look into the background, then tell me",
   "handle_title": "Handle it",
-  "handle_ask": "Handle it for me, but ask before replying"
+  "handle_ask": "Handle it for me, but ask before replying",
+  "moved_to_main": "Inbox “{title}”: the user has handed this message to the main conversation instead. Nothing more to do on it here. ({id})",
+  "moved": "Inbox “{title}”: the user has handed this message to another conversation instead. Nothing more to do on it here. ({id})",
+  "not_sent": "Inbox “{title}” could not be handed over: nothing was sent. It is still in the Inbox, where you can hand it over again."
 }

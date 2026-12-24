@@ -23,7 +23,7 @@ type Candidate struct {
 	userFolder, handoffs, followed bool
 	handled                        bool
 	todoForward, todoParent        bool
-	agentTodo, agentDeferred       bool
+	agentTodo                      bool
 	agedOutBefore                  bool
 }
 
@@ -31,7 +31,7 @@ type Candidate struct {
 func NewCandidate(
 	updatedAt time.Time, noise, folded bool,
 	userFolder, handoffs, followed, handled bool,
-	todoForward, todoParent, agentTodo, agentDeferred bool,
+	todoForward, todoParent, agentTodo bool,
 	agedOutBefore bool,
 ) Candidate {
 	return Candidate{
@@ -45,7 +45,6 @@ func NewCandidate(
 		todoForward:   todoForward,
 		todoParent:    todoParent,
 		agentTodo:     agentTodo,
-		agentDeferred: agentDeferred,
 		agedOutBefore: agedOutBefore,
 	}
 }
@@ -55,5 +54,5 @@ func NewCandidate(
 func (c Candidate) Eligible(cutoff time.Time) bool {
 	return PastCutoff(c.updatedAt, cutoff) && c.noise && c.folded && !c.agedOutBefore &&
 		!c.userFolder && !c.handoffs && !c.followed && !c.handled &&
-		!c.todoForward && !c.todoParent && !c.agentTodo && !c.agentDeferred
+		!c.todoForward && !c.todoParent && !c.agentTodo
 }

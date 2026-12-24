@@ -4784,7 +4784,6 @@ func privacyService(t *testing.T) (*Service, *fleetDevs, *privacyHub, *privacyEx
 	t.Helper()
 	f := &privacyHub{fakeHub: newFakeHub().withMachine()}
 	f.hello.Assistant.Machines = []string{"server", "twin", "other", "work"}
-	f.hello.Models.InboxAgentMachine = "twin"
 	d := newFleetDevs()
 	for _, id := range f.hello.Assistant.Machines {
 		d.add(id, id)

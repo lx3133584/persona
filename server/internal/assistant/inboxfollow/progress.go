@@ -140,89 +140,6 @@ func (b FollowBudget) IsExhausted() bool {
 	return b.followBudget == followBudgetExhausted
 }
 
-// ExternalSyncNeed captures whether an Inbox item waiting on a task has a planned external follow-up step
-// on a replyable channel (Follow.Next != "" && CanReply). The zero ExternalSyncNeed is invalid.
-type ExternalSyncNeed struct{ externalSyncNeed uint8 }
-
-const (
-	externalSyncNone uint8 = iota + 1
-	externalSyncWanted
-)
-
-// ExternalSyncNeedNone marks an item with no external status-update step owed while a task awaits the owner.
-func ExternalSyncNeedNone() ExternalSyncNeed {
-	return ExternalSyncNeed{externalSyncNeed: externalSyncNone}
-}
-
-// ExternalSyncNeedWanted marks an item with a planned follow-up step on a replyable thread that may warrant
-// one constrained twin check to sync waiting status externally.
-func ExternalSyncNeedWanted() ExternalSyncNeed {
-	return ExternalSyncNeed{externalSyncNeed: externalSyncWanted}
-}
-
-// ExternalSyncNeedVisitor receives each external-sync state.
-type ExternalSyncNeedVisitor interface {
-	VisitExternalSyncNone()
-	VisitExternalSyncWanted()
-}
-
-// Accept visits n's external-sync state.
-func (n ExternalSyncNeed) Accept(v ExternalSyncNeedVisitor) {
-	switch n.externalSyncNeed {
-	case externalSyncNone:
-		v.VisitExternalSyncNone()
-	case externalSyncWanted:
-		v.VisitExternalSyncWanted()
-	default:
-		defect.Raise("inboxfollow.ExternalSyncNeed.Accept", "the zero ExternalSyncNeed")
-	}
-}
-
-// ProgressWakeCooldown captures whether a recent progress wake on the same linked task is still within its cooldown window.
-// The zero ProgressWakeCooldown is invalid and every method raises a defect on it.
-type ProgressWakeCooldown struct{ progressWakeCooldown uint8 }
-
-const (
-	progressWakeReady uint8 = iota + 1
-	progressWakeCoolingDown
-)
-
-// ProgressWakeCooldownReady marks a task with no active progress-wake cooldown (or a deferred event awaiting coalescing).
-func ProgressWakeCooldownReady() ProgressWakeCooldown {
-	return ProgressWakeCooldown{progressWakeCooldown: progressWakeReady}
-}
-
-// ProgressWakeCooldownCoolingDown marks a task whose prior admitted progress wake occurred within the cooldown window.
-func ProgressWakeCooldownCoolingDown() ProgressWakeCooldown {
-	return ProgressWakeCooldown{progressWakeCooldown: progressWakeCoolingDown}
-}
-
-// ProgressWakeCooldownVisitor receives each progress-wake cooldown state.
-type ProgressWakeCooldownVisitor interface {
-	VisitWakeReady()
-	VisitWakeCoolingDown()
-}
-
-// Accept visits c's cooldown state.
-func (c ProgressWakeCooldown) Accept(v ProgressWakeCooldownVisitor) {
-	switch c.progressWakeCooldown {
-	case progressWakeReady:
-		v.VisitWakeReady()
-	case progressWakeCoolingDown:
-		v.VisitWakeCoolingDown()
-	default:
-		defect.Raise("inboxfollow.ProgressWakeCooldown.Accept", "the zero ProgressWakeCooldown")
-	}
-}
-
-// IsCoolingDown reports whether progress wakes for this task are currently in cooldown.
-func (c ProgressWakeCooldown) IsCoolingDown() bool {
-	if c.progressWakeCooldown == 0 {
-		defect.Raise("inboxfollow.ProgressWakeCooldown.IsCoolingDown", "the zero ProgressWakeCooldown")
-	}
-	return c.progressWakeCooldown == progressWakeCoolingDown
-}
-
 // ProgressContext carries every pure domain fact needed to decide how an Inbox item responds to
 // a non-terminal task progress transition. The zero ProgressContext is invalid; construct via NewProgressContextBuilder.
 type ProgressContext struct {
@@ -231,18 +148,11 @@ type ProgressContext struct {
 	settlement  SettlementState
 	waitLink    TaskWaitLink
 	budget      FollowBudget
-	syncNeed    ExternalSyncNeed
-	twinState   TwinState
-	cooldown    ProgressWakeCooldown
 }
 
 // ProgressContextFollowStep is the second stage of ProgressContextBuilder.
 // The zero ProgressContextFollowStep is a skipped stage and Build refuses what it leaves out.
 type ProgressContextFollowStep struct{ progressContextFollowStep ProgressContext }
-
-// ProgressContextTwinStep is the third stage of ProgressContextBuilder.
-// The zero ProgressContextTwinStep is a skipped stage and Build refuses what it leaves out.
-type ProgressContextTwinStep struct{ progressContextTwinStep ProgressContext }
 
 // ProgressContextBuilder finalizes a validated ProgressContext.
 // The zero ProgressContextBuilder is a skipped stage and Build refuses what it leaves out.
@@ -259,17 +169,10 @@ func NewProgressContextBuilder(kind TaskProgressKind, eligibility ItemEligibilit
 	}
 }
 
-// Follow supplies explicit task-follow match, remaining check budget, and external status-sync need.
-func (s ProgressContextFollowStep) Follow(waitLink TaskWaitLink, budget FollowBudget, syncNeed ExternalSyncNeed) ProgressContextTwinStep {
+// Follow supplies explicit task-follow match and remaining check budget.
+func (s ProgressContextFollowStep) Follow(waitLink TaskWaitLink, budget FollowBudget) ProgressContextBuilder {
 	c := s.progressContextFollowStep
-	c.waitLink, c.budget, c.syncNeed = waitLink, budget, syncNeed
-	return ProgressContextTwinStep{progressContextTwinStep: c}
-}
-
-// Twin supplies AI twin session availability and per-task progress-wake cooldown state.
-func (s ProgressContextTwinStep) Twin(twinState TwinState, cooldown ProgressWakeCooldown) ProgressContextBuilder {
-	c := s.progressContextTwinStep
-	c.twinState, c.cooldown = twinState, cooldown
+	c.waitLink, c.budget = waitLink, budget
 	return ProgressContextBuilder{progressContextBuilder: c}
 }
 
@@ -282,9 +185,6 @@ func (b ProgressContextBuilder) Build() (out outcome.Of[ProgressContext, Fail]) 
 	parts = wrong(parts, c.settlement != (SettlementState{}), "inboxfollow.progress.no_settlement", "settlement")
 	parts = wrong(parts, c.waitLink != (TaskWaitLink{}), "inboxfollow.progress.no_wait_link", "waitLink")
 	parts = wrong(parts, c.budget != (FollowBudget{}), "inboxfollow.progress.no_budget", "budget")
-	parts = wrong(parts, c.syncNeed != (ExternalSyncNeed{}), "inboxfollow.progress.no_sync_need", "syncNeed")
-	parts = wrong(parts, c.twinState != (TwinState{}), "inboxfollow.progress.no_twin_state", "twinState")
-	parts = wrong(parts, c.cooldown != (ProgressWakeCooldown{}), "inboxfollow.progress.no_cooldown", "cooldown")
 	if len(parts) > 0 {
 		return out.Err(invalidParts(parts))
 	}
@@ -299,7 +199,6 @@ const (
 	progressDecisionNoop uint8 = iota + 1
 	progressDecisionDefer
 	progressDecisionRecordChainOnly
-	progressDecisionWakeTwinOnce
 	progressDecisionSurfaceOwnerDue
 	progressDecisionSurfaceFollowUpAsk
 )
@@ -309,22 +208,17 @@ func ProgressDecisionNoop() ProgressDecision {
 	return ProgressDecision{progressDecision: progressDecisionNoop}
 }
 
-// ProgressDecisionDefer skips an in-flight turn or pending policy check without stamping dedup.
+// ProgressDecisionDefer skips an in-flight Agent without stamping dedup.
 func ProgressDecisionDefer() ProgressDecision {
 	return ProgressDecision{progressDecision: progressDecisionDefer}
 }
 
-// ProgressDecisionRecordChainOnly records a deduplicated chain note while keeping the item waiting (0 wake, 0 owner-due escalation).
+// ProgressDecisionRecordChainOnly records a deduplicated chain note while keeping the item waiting (0 owner-due escalation).
 func ProgressDecisionRecordChainOnly() ProgressDecision {
 	return ProgressDecision{progressDecision: progressDecisionRecordChainOnly}
 }
 
-// ProgressDecisionWakeTwinOnce records the chain note and queues one unified twin wake with sanitized progress context.
-func ProgressDecisionWakeTwinOnce() ProgressDecision {
-	return ProgressDecision{progressDecision: progressDecisionWakeTwinOnce}
-}
-
-// ProgressDecisionSurfaceOwnerDue surfaces a blocked follow-up to the owner as check_due when the twin cannot run.
+// ProgressDecisionSurfaceOwnerDue surfaces a blocked follow-up to the owner as check_due.
 func ProgressDecisionSurfaceOwnerDue() ProgressDecision {
 	return ProgressDecision{progressDecision: progressDecisionSurfaceOwnerDue}
 }
@@ -339,7 +233,6 @@ type ProgressDecisionVisitor interface {
 	VisitNoop()
 	VisitDefer()
 	VisitRecordChainOnly()
-	VisitWakeTwinOnce()
 	VisitSurfaceOwnerDue()
 	VisitSurfaceFollowUpAsk()
 }
@@ -353,8 +246,6 @@ func (d ProgressDecision) Accept(v ProgressDecisionVisitor) {
 		v.VisitDefer()
 	case progressDecisionRecordChainOnly:
 		v.VisitRecordChainOnly()
-	case progressDecisionWakeTwinOnce:
-		v.VisitWakeTwinOnce()
 	case progressDecisionSurfaceOwnerDue:
 		v.VisitSurfaceOwnerDue()
 	case progressDecisionSurfaceFollowUpAsk:
@@ -380,7 +271,7 @@ func (d ProgressDecision) IsDefer() bool {
 	return d.progressDecision == progressDecisionDefer
 }
 
-// IsRecordChainOnly reports whether d writes only the deduplicated chain entry with zero wakes.
+// IsRecordChainOnly reports whether d writes only the deduplicated chain entry.
 func (d ProgressDecision) IsRecordChainOnly() bool {
 	if d.progressDecision == 0 {
 		defect.Raise("inboxfollow.ProgressDecision.IsRecordChainOnly", "the zero ProgressDecision")
@@ -388,15 +279,7 @@ func (d ProgressDecision) IsRecordChainOnly() bool {
 	return d.progressDecision == progressDecisionRecordChainOnly
 }
 
-// IsWakeTwinOnce reports whether d queues one unified twin wake.
-func (d ProgressDecision) IsWakeTwinOnce() bool {
-	if d.progressDecision == 0 {
-		defect.Raise("inboxfollow.ProgressDecision.IsWakeTwinOnce", "the zero ProgressDecision")
-	}
-	return d.progressDecision == progressDecisionWakeTwinOnce
-}
-
-// IsSurfaceOwnerDue reports whether d downgrades to owner check_due.
+// IsSurfaceOwnerDue reports whether d surfaces the item as owner check_due.
 func (d ProgressDecision) IsSurfaceOwnerDue() bool {
 	if d.progressDecision == 0 {
 		defect.Raise("inboxfollow.ProgressDecision.IsSurfaceOwnerDue", "the zero ProgressDecision")
@@ -417,8 +300,7 @@ func (d ProgressDecision) IsSurfaceFollowUpAsk() bool {
 func DecideTaskProgressSignal(ctx ProgressContext) ProgressDecision {
 	if ctx.kind == (TaskProgressKind{}) || ctx.eligibility == (ItemEligibility{}) ||
 		ctx.settlement == (SettlementState{}) || ctx.waitLink == (TaskWaitLink{}) ||
-		ctx.budget == (FollowBudget{}) || ctx.syncNeed == (ExternalSyncNeed{}) ||
-		ctx.twinState == (TwinState{}) || ctx.cooldown == (ProgressWakeCooldown{}) {
+		ctx.budget == (FollowBudget{}) {
 		defect.Raise("inboxfollow.DecideTaskProgressSignal", "the zero ProgressContext")
 	}
 	if ctx.eligibility == ItemEligibilityBlocked() || ctx.waitLink != TaskWaitLinkExplicit() {
@@ -430,29 +312,11 @@ func DecideTaskProgressSignal(ctx ProgressContext) ProgressDecision {
 	if ctx.settlement == SettlementStateDuplicateEvent() {
 		return ProgressDecisionNoop()
 	}
-	if ctx.kind.IsNeedsOwner() {
-		if ctx.syncNeed == ExternalSyncNeedWanted() && !ctx.budget.IsExhausted() && !ctx.cooldown.IsCoolingDown() {
-			switch ctx.twinState {
-			case TwinStateReady():
-				return ProgressDecisionWakeTwinOnce()
-			case TwinStatePending():
-				return ProgressDecisionDefer()
-			}
-		}
+	if ctx.kind.IsNeedsOwner() { // the task itself asks the owner
 		return ProgressDecisionRecordChainOnly()
 	}
 	if ctx.budget.IsExhausted() {
 		return ProgressDecisionSurfaceFollowUpAsk()
 	}
-	if ctx.cooldown.IsCoolingDown() {
-		return ProgressDecisionRecordChainOnly()
-	}
-	switch ctx.twinState {
-	case TwinStateReady():
-		return ProgressDecisionWakeTwinOnce()
-	case TwinStatePending():
-		return ProgressDecisionDefer()
-	default:
-		return ProgressDecisionSurfaceOwnerDue()
-	}
+	return ProgressDecisionSurfaceOwnerDue()
 }

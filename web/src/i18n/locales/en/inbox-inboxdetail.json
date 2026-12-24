@@ -46,9 +46,5 @@
   "forward_reason_stopped": "The linked Agent has stopped",
   "forward_reason_offline": "The Agent's computer is offline",
   "assistant_says": "Assistant says",
-  "say_something": "Say something",
-  "retry": "Try again",
-  "retry_requested": "Asked AI to try again",
-  "retry_failed": "Couldn’t retry: {error}",
   "open_kb_chat": "Knowledge page"
 }

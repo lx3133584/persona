@@ -237,6 +237,8 @@ func validSessionID(id string) bool                                             
 type relayMsg struct {
 	// OnceID preserves a relay's delivery identity when its queued text is refreshed
 	OnceID string `json:"once_id,omitempty"`
+	// InboxKey is the record of who has the Inbox item's message this tells its direction of (inbox_holder.go).
+	InboxKey string `json:"inbox_key,omitempty"`
 	// LogicalReceipt names the immutable input hash for a deferred digest whose body was narrowed.
 	LogicalReceipt *logicalRelayReceipt `json:"logical_receipt,omitempty"`
 	// The admission identity stays with the delivery even if an untried relay moves to another conversation.
@@ -1073,6 +1075,9 @@ func (s *Service) sendRelayMut(ctx context.Context, machine, to string, msgPtr *
 		text = prompts.RelayMessageText(text, source, onceID)
 	}
 	hold := s.shouldHoldSupervisionPushes(ctx, to, msg)
+	if msg.InboxKey != "" {
+		ctx = withSendGate(ctx, &inboxSend{s: s, message: assistantwire.ExternalInboxEvent{Key: msg.InboxKey}})
+	}
 	params := map[string]any{"session_id": to, "text": text, "message_source": source, "resume_only": true, holdPushesParam: hold,
 		"once_id": onceID} // every try of it under one id: the node sends it once (relay_once.go)
 	relaypriority.ApplyRelayInterject(params, msg.Interject, msg.Owner, relaypriority.BoolPtrOn(s.settings(ctx).RelayNoInterruptOwnerTurn), s.a2aOwnerTurnActive(to, time.Now()),

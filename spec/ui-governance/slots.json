@@ -1898,6 +1898,18 @@
     },
     {
       "client": "apple",
+      "surface": "page-toolbar",
+      "adapter": "swiftui",
+      "binding": {
+        "apple/Persona/Views/Inbox/InboxHandOffBar.swift": {
+          "containers": [
+            "InboxHandOffBar"
+          ]
+        }
+      }
+    },
+    {
+      "client": "apple",
       "surface": "task-toolbar",
       "adapter": "swiftui",
       "binding": {

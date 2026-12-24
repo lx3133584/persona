@@ -24,7 +24,7 @@ struct InboxHandOffNewAgentDeliveryTests {
     private func handOff(_ calls: Calls, app: AppModel? = nil) -> InboxHandOffModel {
         InboxHandOffModel(itemID: "mail:a:1", deps: .init(
             load: { _ in try JSON.decoder.decode(InboxItem.self, from: Data(Self.item.utf8)) },
-            handOff: { _, _, _ in SessionKey(machineID: "m", sessionID: "main") },
+            handOff: { _, _, _, _ in (SessionKey(machineID: "m", sessionID: "main"), false) },
             record: { id, key, kind, title, clientID in
                 calls.records.append((id, key, kind, title, clientID))
             },

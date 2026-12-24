@@ -448,8 +448,6 @@ func fixtureShellRoute(w http.ResponseWriter, r *http.Request) bool {
 		writeJSONFixture(w, map[string]any{"dirs": []any{}})
 	case path == "/api/v1/machines/demo/claude-dirs":
 		writeJSONFixture(w, map[string]any{"dirs": []any{}, "blocked": []any{}, "home": "/tmp", "live": false})
-	case path == "/api/v1/settings/inbox-twin":
-		writeJSONFixture(w, map[string]any{})
 	case path == "/api/v1/assistant/standing-authorizations":
 		writeJSONFixture(w, map[string]any{"authorizations": []any{}})
 	case path == "/api/v1/extensions/-/operations":

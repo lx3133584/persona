@@ -64,7 +64,6 @@ func inboxExternalEventIDs(it *InboxItem) []string {
 type entityReconCtx struct {
 	index           *inboxview.EntityIndex[*InboxItem]
 	visCfg          *assistantwire.InboxVisibilityConfig
-	twinEnabled     bool
 	ok              bool
 	providerAllowed func(string) bool
 }
@@ -76,7 +75,6 @@ func (s *Service) entityReconContext(ctx context.Context) entityReconCtx {
 	}
 	return entityReconCtx{
 		visCfg:          cfg.Visibility,
-		twinEnabled:     cfg.Agent.Enabled,
 		ok:              true,
 		providerAllowed: func(src string) bool { return s.inboxVisibilityProviderAllowed(cfg.Visibility, src) },
 	}
@@ -153,8 +151,6 @@ func (b *inboxBook) reconcileExternalEntityStateLocked(excludeIDs map[string]boo
 			it.Agent != nil && strings.TrimSpace(it.Agent.Draft) != "" ||
 			hasPendingSendAttempt(it)
 		activeHandling := sug != nil && (sug.Kind != SuggestConclusion || sug.Handback || isExtFollow) ||
-			it.Handling != nil && (it.Handling.State == HandlingLooking || it.Handling.State == HandlingAgent) ||
-			it.Agent != nil && (it.Agent.Wake || it.Agent.DeferredAt != nil || it.Agent.State == AgentRunning || it.Agent.State == AgentQueued) ||
 			it.Follow != nil && !isExtFollow && (it.Follow.CheckAt != nil || it.Follow.Due || it.Handling != nil && it.Handling.State == HandlingWaiting)
 		fKind, fRef, fPending := inboxview.EntityFollowState(it.Follow, now)
 		cands = append(cands, inboxview.NewEntityCandidate(
@@ -203,7 +199,7 @@ func (b *inboxBook) reconcileExternalEntityStateLocked(excludeIDs map[string]boo
 			reason := inboxview.EntitySupersededReason(lang, state)
 			target.Reason = reason
 			target.done(now, "superseded")
-			b.closeHandling(target, "superseded", now)
+			b.closeHandling(target, now)
 			b.chainAdd(target, InboxChainEntry{Kind: ChainDone, At: now.UTC(), By: "superseded", Text: inboxview.EntitySupersededChainText(lang), Detail: reason})
 		})
 	}
@@ -218,16 +214,10 @@ func (b *inboxBook) reconcileExternalEntityStateLocked(excludeIDs map[string]boo
 			if n := len(target.Chain); n == 0 || target.Chain[n-1].Kind != ChainCheck || target.Chain[n-1].Text != text {
 				b.chainAdd(target, InboxChainEntry{Kind: ChainCheck, At: now.UTC(), Via: ViaAssistant, Text: text, Detail: target.Follow.Next})
 			}
-			if rc.twinEnabled && target.Agent != nil && target.Agent.SessionID != "" && target.Agent.Of == target.Last &&
-				target.Handling != nil && target.Handling.State == HandlingWaiting {
-				nowUTC := now.UTC()
-				target.Follow.CheckAt, target.Follow.Due = &nowUTC, false
-			} else {
-				target.Follow.CheckAt, target.Follow.Due = nil, true
-				target.Tier = TierAction
-				if target.Handling != nil {
-					b.setHandling(target, HandlingDone, "", now)
-				}
+			target.Follow.CheckAt, target.Follow.Due = nil, true
+			target.Tier = TierAction
+			if target.Handling != nil {
+				b.setHandling(target, HandlingDone, "", now)
 			}
 		})
 	}

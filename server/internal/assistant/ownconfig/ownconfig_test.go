@@ -32,7 +32,7 @@ func TestOwnConfigOverTheHello(t *testing.T) {
 		t.Fatal(err)
 	}
 	hub := assistantwire.Hello{OwnerNotes: "the hub's notes", Assistant: assistantwire.Placement{MachineID: "server", Machines: []string{"server", "laptop"}},
-		Models: assistantwire.HubModels{JudgeAI: &aiwire.Config{Model: "old"}, InboxAgentMachine: "server"},
+		Models: assistantwire.HubModels{JudgeAI: &aiwire.Config{Model: "old"}},
 		Notify: assistantwire.NotifyTimings{LongTurnMS: 5}}
 	h := c.Over(hub)
 	if h.Owner != "Example" || h.OwnerNotes != "the hub's notes" || h.Assistant.MachineID != "laptop" || h.Assistant.Launcher != "codex" ||
@@ -48,7 +48,7 @@ func TestOwnConfigOverTheHello(t *testing.T) {
 	}
 	// Of inbox each of the hello's keys is replaced only when manager.json has it: its judge model stays the hello's.
 	if h.Models.AI.Model != "m" || h.Models.TriageAI == nil || h.Models.TriageAI.Model != "t" || h.Models.JudgeAI == nil ||
-		h.Models.JudgeAI.Model != "old" || h.Models.InboxAgentMachine != "" {
+		h.Models.JudgeAI.Model != "old" {
 		t.Fatalf("models %+v", h.Models)
 	}
 	if h.Notify.HookTimeoutMS != 1800000 || h.Notify.LongTurnMS != 5 {

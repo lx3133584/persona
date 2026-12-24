@@ -75,8 +75,6 @@ const (
 	// round older than one it applied is dropped; while it could not read what it keeps it refuses the round
 	// (CodeInboxUnavailable) and the extension manager hands it again.
 	MethodInboxCollected = "inbox.collected"
-	// MethodInboxTwinChanged: a saved AI twin switch invalidates the configuration cache and wakes the assistant.
-	MethodInboxTwinChanged = "inbox.twin_changed"
 	// MethodInboxItem: {id} → {item, ok}: one item as it is stored (JSON), for an extension's inbox_item slot.
 	MethodInboxItem = "inbox.item"
 	// MethodInboxForget: {source} → {deleted}: the user deleted a source's data; its items go too.
@@ -380,6 +378,8 @@ const (
 	CodeInboxSendUnrecorded = "inbox_send_unrecorded"
 	// CodeInboxReplyPolicyBlocked: inbox.reply_policy vetoed sending this reply suggestion; nothing was sent.
 	CodeInboxReplyPolicyBlocked = "inbox_reply_policy_blocked"
+	// CodeInboxTwinRetired: the request asked for the Inbox's AI twin, which is retired; nothing was changed.
+	CodeInboxTwinRetired = "inbox_twin_retired"
 )
 
 // Reply policy routes (inbox.reply_policy, docs/assistant/inbox.md "Reply policy").
@@ -588,11 +588,8 @@ type InboxMailMessage struct {
 // InboxConfig is what the inbox goes by of the extension manager's (manager.json's inbox section, its settings, the
 // devices' mail languages it gets from the hub): asked for when it is needed, kept a few seconds.
 type InboxConfig struct {
-	// Rules are the user's own triage rules (setting inbox.rules, else manager.json's inbox.rules); AgentRules guide the
-	// judge linking a Needs you item to one of the user's tasks (inbox.agent_rules); what the AI twin takes on is set
-	// by inbox policies (docs/assistant/inbox.md "Policies").
+	// Rules are the user's own triage rules (setting inbox.rules, else manager.json's inbox.rules).
 	Rules       string                  `json:"rules,omitempty"`
-	AgentRules  string                  `json:"agent_rules,omitempty"`
 	Agent       InboxAgentConfig        `json:"agent"`
 	Visibility  *InboxVisibilityConfig  `json:"visibility,omitempty"`
 	ReplyPolicy *InboxReplyPolicyConfig `json:"reply_policy,omitempty"`
@@ -635,163 +632,30 @@ func (c *InboxVisibilityConfig) AppliesTo(source string) bool {
 	return false
 }
 
-const (
-	// DefaultInboxAutoStartDelayMinutes is the default wait window before auto-starting a kind="agent" suggestion.
-	DefaultInboxAutoStartDelayMinutes = 5
-	// MaxInboxAutoStartDelayMinutes is the upper bound for the configurable auto-start wait window.
-	MaxInboxAutoStartDelayMinutes = 60
-	// DefaultInboxAutoStartDelaySeconds is the default wait window in seconds (5 min = 300 s).
-	DefaultInboxAutoStartDelaySeconds = DefaultInboxAutoStartDelayMinutes * 60
-	// MaxInboxAutoStartDelaySeconds is the upper bound for the configurable auto-start wait window in seconds (60 min = 3600 s).
-	MaxInboxAutoStartDelaySeconds = MaxInboxAutoStartDelayMinutes * 60
-	// DefaultInboxAgentConcurrency is the default number of Inbox AI twin agents running concurrently.
-	DefaultInboxAgentConcurrency = 1
-	// MinInboxAgentConcurrency is the lower bound for configurable Inbox AI twin concurrency.
-	MinInboxAgentConcurrency = 1
-	// MaxInboxAgentConcurrency is the upper bound for configurable Inbox AI twin concurrency.
-	MaxInboxAgentConcurrency = 5
-	// DefaultInboxGroupDebounceSeconds is the default inbound debounce window for group chats (0 = disabled).
-	DefaultInboxGroupDebounceSeconds = 0
-	// MaxInboxGroupDebounceSeconds is the upper bound for configurable group chat inbound debounce in seconds.
-	MaxInboxGroupDebounceSeconds = 120
-	// DefaultInboxDMDebounceSeconds is the default inbound debounce window for direct chats (0 = disabled).
-	DefaultInboxDMDebounceSeconds = 0
-	// MaxInboxDMDebounceSeconds is the upper bound for configurable direct chat inbound debounce in seconds.
-	MaxInboxDMDebounceSeconds = 120
-	// DefaultInboxActiveChatCooldownSeconds is the default cooldown window after the owner's own reply in a chat.
-	DefaultInboxActiveChatCooldownSeconds = 180
-	// MaxInboxActiveChatCooldownSeconds is the upper bound for configurable active-chat cooldown in seconds (30 min).
-	MaxInboxActiveChatCooldownSeconds = 1800
-	// DefaultInboxSessionReuseMinutes is the default short window (in minutes) for same-chat AI twin context/session reuse.
-	DefaultInboxSessionReuseMinutes = 20
-	// MaxInboxSessionReuseMinutes is the upper bound for configurable same-chat AI twin reuse window in minutes.
-	MaxInboxSessionReuseMinutes = 60
-)
-
-// InboxResponseTier classifies how an action Inbox item should be handled by the AI twin:
-// L0 ("notify_only"): notify owner only, do not auto-start AI twin (owner may still manually draft/instruct).
-// L1 ("direct_reply"): lightweight AI twin direct reply only; forbids starting a downstream Agent.
-// L2 ("agent_eligible"): allows suggesting kind="agent" (and auto-start per policy) for genuine multi-step work.
-// Empty preserves legacy default behavior.
-type InboxResponseTier string
-
-const (
-	ResponseTierNotifyOnly    InboxResponseTier = "notify_only"
-	ResponseTierDirectReply   InboxResponseTier = "direct_reply"
-	ResponseTierAgentEligible InboxResponseTier = "agent_eligible"
-)
-
-// Valid reports whether t is empty or one of the closed response tier values.
-func (t InboxResponseTier) Valid() bool {
-	return t == "" || t == ResponseTierNotifyOnly || t == ResponseTierDirectReply || t == ResponseTierAgentEligible
-}
-
-// InboxAgentConfig is manager.json's inbox.agent: the AI twin (docs/assistant/inbox.md).
+// InboxAgentConfig is manager.json's inbox.agent: the Inbox's AI twin, retired (docs/assistant/inbox.md "The retired AI
+// twin"). The file still parses; only ReadProfile and ConnectorTools do anything.
 type InboxAgentConfig struct {
-	Enabled bool `json:"enabled"`
-	// AutoStartAgent automatically starts kind="agent" suggestions after the configured delay when Enabled is true.
-	AutoStartAgent bool `json:"auto_start_agent,omitempty"`
-	// AutoStartDelayMinutes is how many minutes to wait before auto-starting (0 starts immediately; nil defaults to 5; range 0..60).
-	AutoStartDelayMinutes *int `json:"auto_start_delay_minutes,omitempty"`
-	// AutoStartDelaySeconds is how many seconds to wait before auto-starting (0..3600; takes precedence over AutoStartDelayMinutes when set).
-	AutoStartDelaySeconds *int `json:"auto_start_delay_seconds,omitempty"`
-	// AutoStartOffHoursOnly restricts global auto-start to off-hours (outside Mon–Fri 09:00–19:00 in the user's timezone).
-	AutoStartOffHoursOnly bool `json:"auto_start_off_hours_only,omitempty"`
-	// AutoStartOffHoursDelayMinutes overrides the auto-start wait window during off-hours (nil uses AutoStartDelayMinutes; range 0..60).
-	AutoStartOffHoursDelayMinutes *int `json:"auto_start_off_hours_delay_minutes,omitempty"`
-	// Machine and Launcher run the agent; default: the assistant's.
-	Machine  string `json:"machine,omitempty"`
-	Launcher string `json:"launcher,omitempty"`
-	// Concurrency is how many agents work at once (default 1; configurable 1..5).
-	Concurrency int `json:"concurrency,omitempty"`
-	// GroupDebounceSeconds delays starting/delivering inbound group chat turns until rapid messages settle (default 0; range 0..120).
-	GroupDebounceSeconds int `json:"group_debounce_seconds,omitempty"`
-	// DMDebounceSeconds delays starting/delivering inbound 1:1 direct chat turns until rapid messages settle (default 0; range 0..120).
-	DMDebounceSeconds int `json:"dm_debounce_seconds,omitempty"`
-	// ActiveChatCooldownSeconds extends the start buffer when a chat receives a new message shortly after the owner's own reply (nil defaults to 180; 0 disables; range 0..1800).
-	ActiveChatCooldownSeconds *int `json:"active_chat_cooldown_seconds,omitempty"`
-	// SessionReuseWindowMinutes bounds the short window in minutes for same-chat AI twin context and healthy session reuse (nil defaults to 20; 0 disables; range 0..60).
-	SessionReuseWindowMinutes *int `json:"session_reuse_window_minutes,omitempty"`
-	// TimeoutMinutes gives up on an agent that has not drafted by then (default 15).
-	TimeoutMinutes int `json:"timeout_minutes,omitempty"`
-	// MaxAgeHours: items whose newest message is older are not handed over (default 24), so turning this on does
-	// not start an agent for every old item.
-	MaxAgeHours int `json:"max_age_hours,omitempty"`
-	// ReadProfile "source_only" limits model handling to the current item and explicitly allowlisted read-only
-	// connector tools. The empty profile preserves the legacy read-only investigation tools and knowledge-base context.
+	Enabled                       bool   `json:"enabled"`
+	AutoStartAgent                bool   `json:"auto_start_agent,omitempty"`
+	AutoStartDelayMinutes         *int   `json:"auto_start_delay_minutes,omitempty"`
+	AutoStartDelaySeconds         *int   `json:"auto_start_delay_seconds,omitempty"`
+	AutoStartOffHoursOnly         bool   `json:"auto_start_off_hours_only,omitempty"`
+	AutoStartOffHoursDelayMinutes *int   `json:"auto_start_off_hours_delay_minutes,omitempty"`
+	Machine                       string `json:"machine,omitempty"`
+	Launcher                      string `json:"launcher,omitempty"`
+	Concurrency                   int    `json:"concurrency,omitempty"`
+	GroupDebounceSeconds          int    `json:"group_debounce_seconds,omitempty"`
+	DMDebounceSeconds             int    `json:"dm_debounce_seconds,omitempty"`
+	ActiveChatCooldownSeconds     *int   `json:"active_chat_cooldown_seconds,omitempty"`
+	SessionReuseWindowMinutes     *int   `json:"session_reuse_window_minutes,omitempty"`
+	TimeoutMinutes                int    `json:"timeout_minutes,omitempty"`
+	MaxAgeHours                   int    `json:"max_age_hours,omitempty"`
+	// ReadProfile "source_only" limits what a conversation the twin left may read, when it is resumed, to its item and
+	// explicitly allowlisted read-only connector tools. The empty profile keeps the read-only investigation tools
+	// (assistant/inbox_policy.go).
 	ReadProfile    string   `json:"read_profile,omitempty"`
 	ConnectorTools []string `json:"connector_tools,omitempty"`
-	// Rules is manager.json's inbox.agent.rules: the file default for the settings key `inbox.agent_rules`
-	// (extmgr/self_settings.go inboxAgentRules). The database value wins once set; without either, what the twin takes on
-	// is set by inbox policies. Kept so older hub.json files still parse.
-	Rules string `json:"rules,omitempty"`
-}
-
-// EffectiveAutoStartDelaySeconds returns the clamped wait window in seconds, preferring AutoStartDelaySeconds when set,
-// falling back to AutoStartDelayMinutes * 60, and defaulting unset pointers to DefaultInboxAutoStartDelaySeconds.
-func (c InboxAgentConfig) EffectiveAutoStartDelaySeconds() int {
-	if c.AutoStartDelaySeconds != nil {
-		return min(max(*c.AutoStartDelaySeconds, 0), MaxInboxAutoStartDelaySeconds)
-	}
-	if c.AutoStartDelayMinutes != nil {
-		return min(max(*c.AutoStartDelayMinutes, 0), MaxInboxAutoStartDelayMinutes) * 60
-	}
-	return DefaultInboxAutoStartDelaySeconds
-}
-
-// EffectiveAutoStartDelayMinutes returns the clamped wait window in whole minutes, preserving an explicit 0 while
-// defaulting nil (unset) to DefaultInboxAutoStartDelayMinutes.
-func (c InboxAgentConfig) EffectiveAutoStartDelayMinutes() int {
-	if c.AutoStartDelaySeconds != nil {
-		return c.EffectiveAutoStartDelaySeconds() / 60
-	}
-	if c.AutoStartDelayMinutes == nil {
-		return DefaultInboxAutoStartDelayMinutes
-	}
-	return min(max(*c.AutoStartDelayMinutes, 0), MaxInboxAutoStartDelayMinutes)
-}
-
-// EffectiveAutoStartOffHoursDelayMinutes returns a clamped copy of the off-hours wait override, or nil when unset.
-func (c InboxAgentConfig) EffectiveAutoStartOffHoursDelayMinutes() *int {
-	if c.AutoStartOffHoursDelayMinutes == nil {
-		return nil
-	}
-	v := min(max(*c.AutoStartOffHoursDelayMinutes, 0), MaxInboxAutoStartDelayMinutes)
-	return &v
-}
-
-// EffectiveConcurrency returns the clamped AI twin concurrency (default 1, range 1..5).
-func (c InboxAgentConfig) EffectiveConcurrency() int {
-	if c.Concurrency <= 0 {
-		return DefaultInboxAgentConcurrency
-	}
-	return min(max(c.Concurrency, MinInboxAgentConcurrency), MaxInboxAgentConcurrency)
-}
-
-// EffectiveGroupDebounceSeconds returns the clamped group inbound debounce window in seconds (default 0, range 0..120).
-func (c InboxAgentConfig) EffectiveGroupDebounceSeconds() int {
-	return min(max(c.GroupDebounceSeconds, 0), MaxInboxGroupDebounceSeconds)
-}
-
-// EffectiveDMDebounceSeconds returns the clamped direct chat inbound debounce window in seconds (default 0, range 0..120).
-func (c InboxAgentConfig) EffectiveDMDebounceSeconds() int {
-	return min(max(c.DMDebounceSeconds, 0), MaxInboxDMDebounceSeconds)
-}
-
-// EffectiveActiveChatCooldownSeconds returns the clamped active-chat cooldown window in seconds (default 180, range 0..1800; 0 disables).
-func (c InboxAgentConfig) EffectiveActiveChatCooldownSeconds() int {
-	if c.ActiveChatCooldownSeconds == nil {
-		return DefaultInboxActiveChatCooldownSeconds
-	}
-	return min(max(*c.ActiveChatCooldownSeconds, 0), MaxInboxActiveChatCooldownSeconds)
-}
-
-// EffectiveSessionReuseWindowMinutes returns the clamped same-chat reuse window in minutes (default 20, range 0..60; 0 disables).
-func (c InboxAgentConfig) EffectiveSessionReuseWindowMinutes() int {
-	if c.SessionReuseWindowMinutes == nil {
-		return DefaultInboxSessionReuseMinutes
-	}
-	return min(max(*c.SessionReuseWindowMinutes, 0), MaxInboxSessionReuseMinutes)
+	Rules          string   `json:"rules,omitempty"`
 }
 
 // InboxReplyPolicyConfig is manager.json's opt-in inbox.reply_policy configuration.

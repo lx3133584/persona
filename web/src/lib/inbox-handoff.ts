@@ -31,6 +31,10 @@ export function handOffPresets(offers?: Pick<InboxHandoffOffers, "presets"> | nu
   return OWN_PRESETS.map(([id, ask]) => ({ id, title: t(`inbox-quick.preset_${id}`), ask: t(ask) }));
 }
 
+/** The item's primary action, "Hand to main chat": the "handle" ask, the hub's words when it lists one. */
+export const mainPreset = (presets: HandOffPreset[]): HandOffPreset | undefined =>
+  [...presets, ...handOffPresets()].find((p) => p.id === "handle");
+
 /** An Agent a hand-off can go to, as the bar's menu names it. */
 export interface AgentChoice {
   machine_id: string;

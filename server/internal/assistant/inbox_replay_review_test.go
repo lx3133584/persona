@@ -129,49 +129,6 @@ func TestInboxOrdinaryCollectionAdvancesLatestStoredReplay(t *testing.T) {
 	}
 }
 
-func TestInboxReplayDoesNotEscalateOrdinaryFollowup(t *testing.T) {
-	h := newInboxHub(t)
-	ctx := context.Background()
-	if err := h.Service.inboxReady(ctx); err != nil {
-		t.Fatal(err)
-	}
-	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
-	h.Service.inbox.handing.Lock()
-	t.Cleanup(h.Service.inbox.handing.Unlock)
-
-	at := time.Now().Add(-4 * 24 * time.Hour)
-	selected := replayWriteFailureThing("thread:selected", "om_selected", "mention", connector.TierAction)
-	sentinel := replayWriteFailureThing("thread:sentinel", "om_sentinel", "mention", connector.TierAction)
-	selected.At, sentinel.At = at, at
-	followup := selected
-	followup.Last, followup.At = "om_followup", at.Add(time.Second)
-	func() {
-		h.Service.inbox.triaging.Lock()
-		defer h.Service.inbox.triaging.Unlock()
-		if err := h.Service.InboxCollected(ctx, replayWriteFailureRound(selected, sentinel)); err != nil {
-			t.Fatal(err)
-		}
-		round := assistantwire.InboxRound{
-			Sources: []assistantwire.InboxSource{{ID: "larkcli", Things: []connector.InboxThing{followup}}},
-		}
-		if err := h.Service.InboxCollected(ctx, round); err != nil {
-			t.Fatal(err)
-		}
-	}()
-	waitFor(t, "the still-selected replay item was queued", func() bool {
-		h.Service.inbox.mu.Lock()
-		defer h.Service.inbox.mu.Unlock()
-		it := h.Service.inbox.items[replayWriteFailureItemID(sentinel)]
-		return it != nil && it.Agent != nil && it.Agent.State == AgentQueued
-	})
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
-	it := h.Service.inbox.items[replayWriteFailureItemID(selected)]
-	if it == nil || it.Last != followup.Last || it.Agent != nil {
-		t.Fatalf("ordinary followup inherited the earlier replay's escalation: %+v", it)
-	}
-}
-
 func TestInboxReplayHandledCardRefreshesAssignmentAndMuteIdentity(t *testing.T) {
 	mute := InboxMute{ID: "synthetic-sender-mute", Source: "larkcli", Tag: connector.TagSender,
 		Value: ownerAssignmentSender, Name: "Example Alert Sender"}

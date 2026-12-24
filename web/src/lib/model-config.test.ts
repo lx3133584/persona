@@ -39,13 +39,12 @@ it("groups launcher sources by Agent even when a hub reports an alias", () => {
 });
 
 describe("用途配置", () => {
-  it("offers TRAE thread permissions for assistant tasks and preserves the Inbox and terminal scopes", () => {
+  it("offers TRAE thread permissions for assistant tasks and preserves the terminal scope", () => {
     const modes = (id: string, launch: ModelPurpose["launch"]) => permissionModesForProvider(
       { ...purpose, id, launch, fields: ["permission_mode"] }, undefined, "traex",
     ).map((mode) => mode.id);
     expect(modes("task.report", "headless")).toContain("plan");
     expect(executionForm({ ...purpose, id: "task.report", launch: "headless", effective: { provider: "launcher.traex" } }).backend).toBe("traex app-server");
-    expect(modes("inbox.agent", "headless")).not.toContain("plan");
     expect(modes("agent.new", "engine")).toEqual([]);
   });
 
@@ -135,9 +134,9 @@ describe("用途配置", () => {
     expect(modelSummary(purpose, providers)).toBe("常用启动器 · main · 思考 high");
   });
   it("sets apart only the uses of Agents the hub gives fields of their own", () => {
-    expect(agentsOverride({ ...purpose, id: "inbox.agent", parent: "agent.new" })).toBe(true);
-    expect(agentsOverride({ ...purpose, id: "inbox.agent", parent: "agent.new", fields: [] })).toBe(false); // an older hub: read-only
-    expect(agentsOverride({ ...purpose, id: "inbox.agent", parent: "agent.new", fields: undefined })).toBe(false);
+    expect(agentsOverride({ ...purpose, id: "agent.example", parent: "agent.new" })).toBe(true);
+    expect(agentsOverride({ ...purpose, id: "agent.example", parent: "agent.new", fields: [] })).toBe(false); // an older hub: read-only
+    expect(agentsOverride({ ...purpose, id: "agent.example", parent: "agent.new", fields: undefined })).toBe(false);
     // Lark follows Conversation defaults since #25834, even when an older hub still says agent.new.
     expect(agentsOverride({ ...purpose, id: "lark.agent", parent: "agent.new" })).toBe(false);
     expect(agentsOverride({ ...purpose, id: "agent.new" })).toBe(false); // the category itself
@@ -269,13 +268,13 @@ describe("后台督办的用途 (#5082)", () => {
   });
 
   it("a hub since #5806 lists it last among its own: it is moved up to right after Main chat, once (#5806)", () => {
-    const twin: ModelPurpose = { ...purpose, id: "inbox.agent", name: "AI 分身执行", parent: "agent.new" };
-    const listed = { purposes: [main, agents, twin, supervise], providers };
+    const child: ModelPurpose = { ...purpose, id: "agent.example", name: "示例 Agent 执行", parent: "agent.new" };
+    const listed = { purposes: [main, agents, child, supervise], providers };
     expect(catalogLists(listed, "assistant.supervise")).toBe(true);
     const placed = withPurposeAfter(listed, "assistant.supervise", "assistant");
-    expect(ids(placed)).toEqual(["assistant", "assistant.supervise", "agent.new", "inbox.agent"]);
+    expect(ids(placed)).toEqual(["assistant", "assistant.supervise", "agent.new", "agent.example"]);
     expect(placed.purposes[1]).toBe(supervise); // the hub's row, as sent
-    expect(ids(listed)).toEqual(["assistant", "agent.new", "inbox.agent", "assistant.supervise"]); // the answer is left as it was
+    expect(ids(listed)).toEqual(["assistant", "agent.new", "agent.example", "assistant.supervise"]); // the answer is left as it was
     // the listed row wins over one read apart, and nothing is listed twice
     expect(ids(withPurposeAfter(listed, "assistant.supervise", "assistant", { ...supervise, name: "stale" }))).toEqual(ids(placed));
     expect(withPurposeAfter(listed, "assistant.supervise", "assistant", { ...supervise, name: "stale" }).purposes[1].name).toBe("后台督办");
@@ -318,14 +317,14 @@ describe("the two meeting uses (#7980)", () => {
   const use = (id: string, parent: ModelPurpose, extra: Partial<ModelPurpose> = {}): ModelPurpose => ({
     ...purpose, id, name: id, kind: parent.kind, launch: parent.launch, parent: parent.id, category_id: parent.id, override: {}, fields, ...extra,
   });
-  const twin = use("inbox.agent", agents, { launch: "headless" });
+  const child = use("agent.example", agents, { launch: "headless" });
   const lark = use("lark.agent", main, { launch: "headless", group: "Agents" });
   const supervise = use("assistant.supervise", main, { inherited_from: "主对话" });
   const room = use("meeting.room", main, { inherited_from: "主对话", provider_ids: ["strong", "api"] });
   const minutes = use("meeting.minutes", kb, { inherited_from: "信息处理" });
   const extension = use("extension.notes", kb);
   // the hub's order since #7980: the categories, the uses of Agents, the background supervisor, then the two meeting uses
-  const hub = { purposes: [main, agents, kb, triage, delegate, twin, lark, supervise, room, minutes, extension], providers };
+  const hub = { purposes: [main, agents, kb, triage, delegate, child, lark, supervise, room, minutes, extension], providers };
   const ids = (catalog: { purposes: ModelPurpose[] }) => catalog.purposes.map((p) => p.id);
   const all = hub.purposes;
 
@@ -344,7 +343,7 @@ describe("the two meeting uses (#7980)", () => {
     expect(setApartFrom(minutes, [main, { ...kb, category_id: "assistant" }])).toBeUndefined();
     expect(setApartFrom(room, [agents, kb])).toBeUndefined();
     // the uses of Agents run in another group than Agents, an extension's purpose is under Extensions: theirs stay as they were
-    expect(setApartFrom(twin, all)).toBeUndefined();
+    expect(setApartFrom(child, all)).toBeUndefined();
     expect(setApartFrom(lark, all)).toBeUndefined();
     expect(setApartFrom(extension, all)).toBeUndefined();
   });
@@ -353,7 +352,7 @@ describe("the two meeting uses (#7980)", () => {
     expect(followedCategory(room, all)).toBe(main);
     expect(followedCategory(minutes, all)).toBe(kb);
     expect(followedCategory(supervise, all)).toBeUndefined();
-    expect(followedCategory(twin, all)).toBeUndefined();
+    expect(followedCategory(child, all)).toBeUndefined();
     expect(overridden({})).toBe(false);
     expect(overridden({ effort: "low" })).toBe(true);
     expect(overridden({ runtime: "agentsdk" })).toBe(false);
@@ -365,12 +364,12 @@ describe("the two meeting uses (#7980)", () => {
     const placed = withUsesAfterCategories(withPurposeAfter(hub, "assistant.supervise", "assistant"));
     expect(ids(placed)).toEqual([
       "assistant", "assistant.supervise", "meeting.room", "agent.new", "kb", "meeting.minutes", "inbox.triage", "agent.delegate",
-      "inbox.agent", "lark.agent", "extension.notes",
+      "agent.example", "lark.agent", "extension.notes",
     ]);
     expect(placed.purposes[2]).toBe(room); // the hub's rows, as sent
     expect(ids(hub)[8]).toBe("meeting.room"); // the hub's answer is left as it was
     expect(purposeGroups(placed.purposes, "").map(([group, rows]) => [group, rows.map((p) => p.id)])).toEqual([
-      ["Persona 对话 · 后台进程", ["assistant", "assistant.supervise", "meeting.room", "inbox.agent", "lark.agent"]],
+      ["Persona 对话 · 后台进程", ["assistant", "assistant.supervise", "meeting.room", "agent.example", "lark.agent"]],
       ["Agents · 交互式", ["agent.new"]],
       ["后台处理 · 直接 API", ["kb", "meeting.minutes", "inbox.triage", "agent.delegate"]],
       ["扩展", ["extension.notes"]],
@@ -384,9 +383,9 @@ describe("the two meeting uses (#7980)", () => {
   });
 
   it("changes nothing against a hub before #7980", () => {
-    const older = withPurposeAfter({ purposes: [main, agents, kb, triage, delegate, twin, lark, supervise, extension], providers }, "assistant.supervise", "assistant");
+    const older = withPurposeAfter({ purposes: [main, agents, kb, triage, delegate, child, lark, supervise, extension], providers }, "assistant.supervise", "assistant");
     expect(withUsesAfterCategories(older)).toBe(older);
-    const beforeSupervisor = { purposes: [main, agents, kb, twin, lark, extension], providers };
+    const beforeSupervisor = { purposes: [main, agents, kb, child, lark, extension], providers };
     expect(withUsesAfterCategories(beforeSupervisor)).toBe(beforeSupervisor);
   });
 
@@ -394,8 +393,8 @@ describe("the two meeting uses (#7980)", () => {
     expect(resetPatch({ ...minutes, revision: 4, fields: ["provider", "model"] })).toEqual({ revision: 4, provider: null, model: null, effort: null });
     // told by the purpose's own data, whatever group it is listed in: an extension's purpose and the uses of Agents too
     expect(resetPatch({ ...extension, revision: 2, fields: ["provider", "model"] })).toEqual({ revision: 2, provider: null, model: null, effort: null });
-    expect(resetPatch({ ...twin, revision: 6 })).toEqual({ revision: 6, provider: null, model: null, effort: null });
-    expect([room, minutes, supervise, twin, lark, extension].every(ownRecord)).toBe(true);
+    expect(resetPatch({ ...child, revision: 6 })).toEqual({ revision: 6, provider: null, model: null, effort: null });
+    expect([room, minutes, supervise, child, lark, extension].every(ownRecord)).toBe(true);
     // a category resets the fields it takes, and keeps the runtime the draft has
     expect(ownRecord(kb) || ownRecord({ ...minutes, fields: [] })).toBe(false);
     expect(resetPatch({ ...kb, revision: 9, fields: ["provider", "model"] })).toEqual({ revision: 9, provider: null, model: null });
@@ -409,7 +408,7 @@ describe("the two meeting uses (#7980)", () => {
   it("follows the category's binding from the catalog once its own is cleared", () => {
     expect(parentCategory(room, all)).toBe(main);
     expect(parentCategory(minutes, all)).toBe(kb);
-    expect(parentCategory(twin, all)).toBe(agents);
+    expect(parentCategory(child, all)).toBe(agents);
     expect(parentCategory(extension, all)).toBe(kb);
     expect(parentCategory(kb, all)).toBeUndefined(); // a category follows nothing
     expect(parentCategory({ ...minutes, fields: [] }, all)).toBeUndefined(); // a read-only use

@@ -446,13 +446,14 @@ func TestInboxSuggestionSelectedSenderDispatchRetryAndGuards(t *testing.T) {
 		it := &InboxItem{ID: "lark:adv", Source: "lark", Kind: KindGroup, Last: "700999", UpdatedAt: now, Lark: &InboxLark{AccountID: 2, FeedID: "700123456", ReplyTo: "700999"}, Agent: &InboxAgent{MachineID: "server", SessionID: "s_adv"}}
 		h.Service.inbox.items["lark:adv"] = it
 		h.Service.inbox.mu.Unlock()
-		if _, err := h.Service.toolInboxSuggest(context.Background(), "s_adv", json.RawMessage(`{"kind":"reply","text":"`+draft+`"}`)); err != nil {
+		it.Handoffs = append(it.Handoffs, InboxHandoff{MachineID: "server", SessionID: "s_adv", At: now})
+		if _, err := h.Service.toolInboxSuggest(context.Background(), "s_adv", json.RawMessage(`{"item":"lark:adv","kind":"reply","text":"`+draft+`"}`)); err != nil {
 			t.Fatalf("inbox_suggest err = %v", err)
 		}
 		h.Service.inbox.mu.Lock()
 		live := h.Service.inbox.items["lark:adv"]
 		listedItem := live.listed()
-		sameIgnoringTelemetry := live.Suggestion != nil && samePendingReply(live, &InboxSuggestion{Version: 99, Kind: SuggestReply, Text: draft, SourceOf: live.Suggestion.SourceOf, MailTarget: live.Suggestion.MailTarget, Owner: live.Suggestion.Owner})
+		sameIgnoringTelemetry := live.Suggestion != nil && samePendingReply(live, &InboxSuggestion{Version: 99, Kind: SuggestReply, Text: draft, Conversation: live.Suggestion.Conversation, SourceOf: live.Suggestion.SourceOf, MailTarget: live.Suggestion.MailTarget, Owner: live.Suggestion.Owner})
 		h.Service.inbox.mu.Unlock()
 		wireJSON, _ := json.Marshal(listedItem)
 		if listedItem.Suggestion == nil || listedItem.Suggestion.LintReport == nil || len(listedItem.Suggestion.LintReport.HardBlocks) != 0 ||
@@ -723,15 +724,14 @@ func (s *taskCardOutboundStore) MarkFeedSent(_ context.Context, kind, ref string
 	return changed, nil
 }
 
-// The AI twin writes with its first message's card until the owner's override for its item rides its slot, and with it
-// again once that override is removed: its reply suggestion and its message_send name the same card (#28985). After a
-// restart forgot the note, a suggestion keeps the first message's card the item keeps.
-func TestTwinOverrideCardForSuggestionsAndSends(t *testing.T) {
+// A conversation the retired AI twin left writes with its first message's card until the owner's override for its item
+// rides its slot, and with it again once that override is removed: its message_send names that card (#28985).
+func TestTwinOverrideCardForSends(t *testing.T) {
 	h, st, _, it := outboundTestHub(t)
 	ctx, yes, first, override := context.Background(), true, proto.ToneCardRef{ID: "tc_00000000000000f1", Version: 3}, proto.ToneCardRef{ID: "tc_00000000000000b2", Version: 1}
 	styleFleet(h.Service, "server", proto.Session{SessionID: "s1", Origin: OriginInbox, OriginRef: it.ID})
 	h.Service.inbox.mu.Lock()
-	it.Agent.ToneCard = first
+	it.Agent.MachineID, it.Agent.SessionID, it.Agent.ToneCard = "server", "s1", first
 	h.Service.inbox.mu.Unlock()
 	if err := st.PutSetting(ctx, outboundIdentityKey, "user"); err != nil {
 		t.Fatal(err)
@@ -751,9 +751,6 @@ func TestTwinOverrideCardForSuggestionsAndSends(t *testing.T) {
 			if err := h.Service.call(ctx, "server", DeviceAssistantSend, map[string]any{"session_id": "s1", "text": "Wake up."}, nil); err != nil {
 				t.Fatal(err)
 			}
-		}
-		if _, err := suggestTool(t, h, fmt.Sprintf(`{"kind":"reply","text":"Suggested reply %d."}`, i)); err != nil || it.Suggestion == nil || it.Suggestion.ToneCard != want {
-			t.Fatalf("%d: suggestion %v %+v (place %+v)", i, err, it.Suggestion, place)
 		}
 		card, done := startMessageSendCard(t, h.Service, "server", "s1", fmt.Sprintf(`{"channel":"larkcli","target":"oc_example_group","text":"Sent %d.","idempotency_key":"twin-%d"}`, i, i))
 		if _, err := h.Service.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: standingJSON(t, proto.Resolution{Allow: &yes})}); err != nil {

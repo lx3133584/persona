@@ -271,9 +271,8 @@ final class WatchModel {
     }
 
     private func applyInbox(_ items: [InboxItem]) {
-        let open = items.filter { !$0.isDone && $0.triage == .action }
-        let hadNew = open.contains { it in !inbox.contains { $0.id == it.id } } && !inbox.isEmpty
-        inbox = open
+        let now = WatchInbox.listing(items, after: inbox), hadNew = now.hasNew && !inbox.isEmpty
+        inbox = now.open
         if hadNew { WKInterfaceDevice.current().play(.notification) }
     }
 
@@ -454,19 +453,48 @@ final class WatchModel {
     func setDone(_ item: InboxItem) async {
         guard let firstGroup = groups.first, let api = api(firstGroup) else { return }
         do {
-            try await api.setInboxDone(item.id, true)
-            inbox.removeAll { $0.id == item.id }
+            try await WatchInbox.done(item, api)
+            inbox = WatchInbox.without(item, in: inbox)
             WKInterfaceDevice.current().play(.success)
         } catch {
             handleActionError(error, group: firstGroup)
         }
     }
 
+    /// Hands the item to the main chat, as the phone's Hand to Main Chat does: the manager puts what it is ahead of the
+    /// words, and links the item to that chat. True once it went.
+    func handToMain(_ item: InboxItem, id: UUID) async -> SessionKey? {
+        guard let firstGroup = groups.first, let api = api(firstGroup) else { return nil }
+        do {
+            let chat = try await WatchInbox.handToMain(item, ask: String(localized: "Handle it for me, but ask before replying"), id: id, api)
+            WKInterfaceDevice.current().play(.success)
+            return chat
+        } catch {
+            handleActionError(error, group: firstGroup)
+            return nil
+        }
+    }
+
+    /// The conversation `key` to open, also one the watch does not list.
+    func conversation(_ key: SessionKey) async -> Session? {
+        if let listed = sessions.first(where: { $0.key == key }) { return listed }
+        guard let api = api(key.group) else { return nil }
+        do {
+            guard let found = try await api.sessionListDetail(key, title: "") else {
+                throw APIError(status: 404, message: String(localized: "Couldn’t open the conversation"))
+            }
+            return found
+        } catch {
+            handleActionError(error, group: key.group)
+            return nil
+        }
+    }
+
     func reply(_ item: InboxItem, _ text: String) async -> Bool {
         guard let firstGroup = groups.first, let api = api(firstGroup) else { return false }
         do {
-            try await api.inboxReply(item.id, text: text)
-            inbox.removeAll { $0.id == item.id }
+            try await WatchInbox.reply(item, text, api)
+            inbox = WatchInbox.without(item, in: inbox)
             WKInterfaceDevice.current().play(.success)
             return true
         } catch {
@@ -560,7 +588,7 @@ struct WatchRootView: View {
                                 }
                                 .watchCard()
                             }
-                            ForEach(model.inbox) { it in
+                            ForEach(model.inbox, id: \.key) { it in
                                 NavigationLink { WatchInboxItemView(item: it) } label: { WatchInboxRow(item: it) }
                                     .watchCard()
                             }
@@ -1244,15 +1272,18 @@ struct WatchInboxRow: View {
     }
 }
 
-/// An inbox item on the wrist: the summary and the latest message; AI Reply drafts a reply to read and send,
-/// Done files it. A connector's item is read-only here (its reply goes through its own thread on the phone).
+/// An inbox item on the wrist: the summary and the latest message; Hand to Main Chat gives it to the main chat, Done files
+/// it. A draft the retired AI twin left can still be read and sent; a connector's goes through its own thread on the phone.
 struct WatchInboxItemView: View {
     @Environment(WatchModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     var item: InboxItem
-    @State private var draft: String?
-    @State private var drafting = false
     @State private var sending = false
+    /// One hand-off, whatever became of its answer: pressed again after a failure, the hub sends it once.
+    @State private var handOffID = UUID()
+    /// The main chat once it has the item, and that chat once it is opened: the button that handed it over opens it.
+    @State private var handed: SessionKey?
+    @State private var chat: Session?
 
     var body: some View {
         ScrollView {
@@ -1262,9 +1293,7 @@ struct WatchInboxItemView: View {
                 }
                 Text([item.sender, item.preview].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: String(localized: ": ", comment: "Separator between a label and its value")))
                     .font(.footnote).foregroundStyle(.secondary)
-                if item.connector != nil {
-                    Text("Reply on Your iPhone").font(.footnote).foregroundStyle(.tertiary)
-                } else if let draft {
+                if item.connector == nil, let draft = item.agentDraft {
                     Text(draft)
                         .font(.footnote)
                         .padding(Theme.Watch.bubblePadding)
@@ -1284,22 +1313,15 @@ struct WatchInboxItemView: View {
                     } label: {
                         if sending { ProgressView() } else { Text("Send").lineLimit(1) }
                     }
-                    .buttonStyle(.borderedProminent)
                     .disabled(sending || !reply.isReady)
-                } else {
-                    Button {
-                        drafting = true
-                        Task {
-                            draft = try? await model.api?.inboxDraft(item.id)
-                            drafting = false
-                            if draft == nil { WKInterfaceDevice.current().play(.failure) }
-                        }
-                    } label: {
-                        if drafting { ProgressView() } else { Label("AI Reply", systemImage: Theme.Icon.ai).lineLimit(1) }
-                    }
-                    .buttonStyle(.borderedProminent)
-                    .disabled(drafting)
                 }
+                Button { handToMain() } label: {
+                    if sending { ProgressView() }
+                    else if handed != nil { Label("Handed to Main Chat", systemImage: Theme.Icon.done).lineLimit(1) }
+                    else { Label("Hand to Main Chat", systemImage: Theme.Icon.handToAI).lineLimit(1) }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(sending)
                 Button {
                     Task {
                         await model.setDone(item)
@@ -1308,8 +1330,17 @@ struct WatchInboxItemView: View {
                 } label: { Label("Done [Inbox View 59f6c8]", systemImage: Theme.Icon.done).lineLimit(1) }
             }
         }
+        .navigationDestination(item: $chat) { WatchSessionView(session: $0) }
         .navigationTitle(item.title)
-        .onAppear { if draft == nil { draft = item.agentDraft } } // the AI twin's, ready to send
+    }
+
+    /// Hands the item over; once the main chat has it, opens that chat.
+    private func handToMain() {
+        sending = true
+        Task {
+            if let handed { chat = await model.conversation(handed) } else { handed = await model.handToMain(item, id: handOffID) }
+            sending = false
+        }
     }
 }
 

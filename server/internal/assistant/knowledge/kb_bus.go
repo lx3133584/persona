@@ -162,9 +162,8 @@ func (c *Component) agentTurnEvent(ctx context.Context, params json.RawMessage) 
 	return nil
 }
 
-// ChatContext is what the knowledge base knows about a chat and its first three projects (shared/kb_blocks.md):
-// the inbox's AI twin starts with it, a plugin's /agent reads it (GET /api/v1/kb/chats/{id}/context). nil without
-// such a chat.
+// ChatContext is what the knowledge base knows about a chat and its first three projects: a plugin's /agent reads
+// it (GET /api/v1/kb/chats/{id}/context). nil without such a chat.
 func (s *Component) ChatContext(ctx context.Context, id string) *prompts.KBContext {
 	e, _ := s.Get(ctx)
 	if e == nil || id == "" {

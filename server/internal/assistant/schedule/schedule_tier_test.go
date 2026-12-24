@@ -78,7 +78,7 @@ func TestTraexAssistantLauncherScope(t *testing.T) {
 		capable, want bool
 	}{
 		{"assistant", true, true}, {"schedule", true, true}, {"task.report", true, true},
-		{"assistant", false, false}, {models.PurposeAgent, false, true}, {kb.PurposeMeetingRoom, true, false}, {models.PurposeLarkAgent, true, false},
+		{"assistant", false, false}, {kb.PurposeMeetingRoom, true, false}, {models.PurposeLarkAgent, true, false},
 	} {
 		p := models.ModelPurpose{ID: tc.id, Kind: "launcher", MachineID: "server"}
 		l := assistantwire.ConfiguredLauncher{Launcher: proto.Launcher{Name: "traex", Agent: "traex", Source: "zshrc", Assistant: tc.capable}}

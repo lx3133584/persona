@@ -238,7 +238,7 @@ func (c *Component) migrateTierAliases(ctx context.Context, stored []StoredLaunc
 			return migratedTierAliases{}, fmt.Errorf("read %s: %w", key, err)
 		}
 		id, ok := modelRecordKeyID(key)
-		if !ok {
+		if !ok || id == retiredTwinPurpose { // a retired use's record has no effect and stays as it was left
 			continue
 		}
 		records = append(records, record{key: key, id: id, value: value})

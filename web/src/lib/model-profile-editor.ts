@@ -218,7 +218,7 @@ function providerSupportsPermission(providerId: string, mode: string, providers:
   const agent = providerAgent(provider, providerId);
   // The hub always offers all five modes for Claude, regardless of a narrowed advertised list.
   if (agent === "claude") return permissionModesForLauncher(undefined, agent).some((item) => item.id === mode);
-  if (purpose && (purpose.id === "inbox.agent" || agent === "traex")) return permissionModesForProvider(purpose, provider, agent).some((item) => item.id === mode);
+  if (purpose && agent === "traex") return permissionModesForProvider(purpose, provider, agent).some((item) => item.id === mode);
   if (provider?.permission_modes?.length) return provider.permission_modes.includes(mode);
   return permissionModesForLauncher(provider, providerAgent(provider, providerId)).some((item) => item.id === mode);
 }

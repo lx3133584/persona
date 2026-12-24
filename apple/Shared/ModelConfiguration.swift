@@ -282,10 +282,14 @@ nonisolated enum AssistantRuntime {
 
 extension APIClient {
     func modelConfiguration(view: String? = nil) async throws -> ModelConfiguration {
-        if let view, !view.isEmpty {
-            return try await get("/api/v1/model-config", query: ["view": view])
+        var catalog: ModelConfiguration = if let view, !view.isEmpty {
+            try await get("/api/v1/model-config", query: ["view": view])
+        } else {
+            try await get("/api/v1/model-config")
         }
-        return try await get("/api/v1/model-config")
+        // A hub from before the Inbox's AI twin was retired still lists its use: this app starts no twin to set it for.
+        catalog.purposes.removeAll { $0.id == "inbox.agent" }
+        return catalog
     }
 
     func modelPurpose(_ id: String) async throws -> ModelPurposeDetail {

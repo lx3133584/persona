@@ -198,7 +198,7 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 		"assistant.standing_authorizations": {
 			Title: "Standing authorizations",
 			About: "user-confirmed computer/directory actions or exact outward-message scopes; only the main conversation may set them, and every change requires the user’s own permission approval",
-			Value: "{revision, authorizations: [{id?, machine_id, directory, actions, conditions, quote, source, reversible, messages?}]}; messages: {channel: larkcli, target: exact oc_ chat or empty for all chats, scenario: inbox_reply or assistant_message, identity: bot or user}; message grants require actions [send], reversible true, empty conditions/computer/directory. Get first; retain existing entries unchanged or remove them; omit id for new grants; granted_at is set by the server",
+			Value: "{revision, authorizations: [{id?, machine_id, directory, actions, conditions, quote, source, reversible, messages?}]}; messages: {channel: larkcli, target: exact oc_ chat or empty for all chats, scenario: assistant_message (an older inbox_reply grant is kept, and sends nothing), identity: bot or user}; message grants require actions [send], reversible true, empty conditions/computer/directory. Get first; retain existing entries unchanged or remove them; omit id for new grants; granted_at is set by the server",
 		},
 		"assistant.notes": {
 			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_notes"),
@@ -841,12 +841,12 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 		},
 		"assistant.inbox_signals": {
 			Title: "Tell a task's supervisor about new Inbox messages on it",
-			About: "off (the default): an Inbox message the AI twin's judge links to a task only reaches the twin's handling chat " +
-				"(and a message card once it drafts a reply). on: new messages from other people linked to a supervised task also " +
-				"reach the task's supervisor (its leader conversation, else the main conversation) as an inbox entry of the next " +
-				"supervision message, several collapsed into one per task with their count. Needs the Inbox AI twin, which makes the " +
-				"link; Persona's own sends, bot chats and tasks waiting for the user's decision never raise one. Costs supervisor " +
-				"turns. Applies from the next new message",
+			About: "off (the default): an Inbox message linked to a task stays in the Inbox. on: new messages from other people " +
+				"linked to a supervised task also reach the task's supervisor (its leader conversation, else the main conversation) " +
+				"as an inbox entry of the next supervision message, several collapsed into one per task with their count. An item is " +
+				"linked by an address the task has (its pull request, an issue) or by handing it to the task; Persona's own sends, " +
+				"bot chats and tasks waiting for the user's decision never raise one. Costs supervisor turns. Applies from the next " +
+				"new message",
 			Value: "true or false",
 		},
 		"assistant.auto_supervision_mode": {

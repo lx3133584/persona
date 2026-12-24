@@ -289,93 +289,81 @@ func TestInboxUnknownProofSurvivesResolvedHistory(t *testing.T) {
 }
 
 func TestInboxActiveHistoricalBindingSettlesOnlyItsAliases(t *testing.T) {
-	for _, handed := range []bool{false, true} {
-		for _, failed := range []bool{false, true} {
-			t.Run(fmt.Sprintf("handed=%t/failed=%t", handed, failed), func(t *testing.T) {
-				c := &recoveryReplier{entered: make(chan struct{}), release: make(chan struct{})}
-				if failed {
-					c.err = &rpc.Error{Code: assistantwire.CodeInboxSendFailed}
+	for _, failed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("failed=%t", failed), func(t *testing.T) {
+			c := &recoveryReplier{entered: make(chan struct{}), release: make(chan struct{})}
+			if failed {
+				c.err = &rpc.Error{Code: assistantwire.CodeInboxSendFailed}
+			}
+			t.Cleanup(c.proceed)
+			h, it := recoverySuggestion(t, true, c)
+			finished := make(chan error, 1)
+			go func() {
+				text := "Edited reply"
+				_, err := h.Service.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm, Text: &text, ClientID: recoveryFirstID}, true)
+				finished <- err
+			}()
+			select {
+			case <-c.entered:
+			case <-time.After(3 * time.Second):
+				t.Fatal("first sender did not enter")
+			}
+			for _, text := range []string{"A different action", "Edited reply"} {
+				if _, err := mainSuggest(h, "m1", fmt.Sprintf(`{"item":"lark:f1:100","kind":"reply","text":%q}`, text)); err != nil {
+					t.Fatal(err)
 				}
-				t.Cleanup(c.proceed)
-				h, it := recoverySuggestion(t, handed, c)
-				finished := make(chan error, 1)
-				go func() {
-					text := "Edited reply"
-					_, err := h.Service.actOnSuggestion(t.Context(), it.ID, suggestionReq{Version: 1, Action: suggestConfirm, Text: &text, ClientID: recoveryFirstID}, true)
-					finished <- err
-				}()
-				select {
-				case <-c.entered:
-				case <-time.After(3 * time.Second):
-					t.Fatal("first sender did not enter")
+			}
+			h.Service.inbox.mu.Lock()
+			version := it.Suggestion.Version
+			h.Service.inbox.mu.Unlock()
+			alias := recoveryAttempt(t, h, it, version)
+			if alias.Status != suggestionUnknown || alias.Retryable || alias.active || alias.ClientID != recoveryFirstID || alias.Proposal.Text != "Edited reply" {
+				t.Fatalf("invalid projected binding: %+v", alias)
+			}
+			if code, out := suggestionCall(t, h, it.ID, fmt.Sprintf(`{"version":%d,"action":"confirm","client_id":%q}`, version, recoveryFreshID)); code != 502 || out["delivered"] != "unknown" || len(c.calls()) != 1 {
+				t.Fatalf("active alias was resent: %d %v calls=%+v", code, out, c.calls())
+			}
+			c.proceed()
+			select {
+			case <-finished:
+			case <-time.After(3 * time.Second):
+				t.Fatal("owned sender did not finish")
+			}
+			after := recoveryAttempt(t, h, it, version)
+			want := suggestionSent
+			if failed {
+				want = suggestionFailed
+			}
+			h.Service.inbox.mu.Lock()
+			current := it.listed()
+			h.Service.inbox.mu.Unlock()
+			if after.Status != want || after.Retryable != failed || after.ClientID != recoveryFirstID || len(c.calls()) != 1 {
+				t.Fatalf("canonical outcome did not settle its alias: %+v", after)
+			}
+			if failed {
+				if current.Suggestion == nil || current.Suggestion.Version != version || current.Suggestion.Text != "Edited reply" || current.DoneAt != nil {
+					t.Fatalf("known-none lost its current retry: %+v", current)
 				}
-				for _, text := range []string{"A different action", "Edited reply"} {
-					var err error
-					if handed {
-						_, err = mainSuggest(h, "m1", fmt.Sprintf(`{"item":"lark:f1:100","kind":"reply","text":%q}`, text))
-					} else {
-						_, err = suggestTool(t, h, fmt.Sprintf(`{"kind":"reply","text":%q}`, text))
-					}
-					if err != nil {
-						t.Fatal(err)
-					}
+				c.answer(nil)
+				if code, out := suggestionCall(t, h, it.ID, fmt.Sprintf(`{"version":%d,"action":"confirm","client_id":%q}`, version, recoveryFreshID)); code != 200 {
+					t.Fatalf("settled alias cannot safely retry: %d %v", code, out)
 				}
-				h.Service.inbox.mu.Lock()
-				version := it.Suggestion.Version
-				h.Service.inbox.mu.Unlock()
-				alias := recoveryAttempt(t, h, it, version)
-				if alias.Status != suggestionUnknown || alias.Retryable || alias.active || alias.ClientID != recoveryFirstID || alias.Proposal.Text != "Edited reply" {
-					t.Fatalf("invalid projected binding: %+v", alias)
+				calls := c.calls()
+				if len(calls) != 2 || calls[1].ClientID != recoveryFirstID || calls[1].Text != "Edited reply" {
+					t.Fatalf("alias retry lost its frozen operation: %+v", calls)
 				}
-				if code, out := suggestionCall(t, h, it.ID, fmt.Sprintf(`{"version":%d,"action":"confirm","client_id":%q}`, version, recoveryFreshID)); code != 502 || out["delivered"] != "unknown" || len(c.calls()) != 1 {
-					t.Fatalf("active alias was resent: %d %v calls=%+v", code, out, c.calls())
+			} else {
+				if current.Suggestion != nil {
+					t.Fatalf("sent alias left an already fulfilled card pending: %+v", current.Suggestion)
 				}
-				c.proceed()
-				select {
-				case <-finished:
-				case <-time.After(3 * time.Second):
-					t.Fatal("owned sender did not finish")
+				if current.DoneAt == nil || current.DoneBy != "replied" {
+					t.Fatalf("handed alias did not use the existing replied policy: %+v", current)
 				}
-				after := recoveryAttempt(t, h, it, version)
-				want := suggestionSent
-				if failed {
-					want = suggestionFailed
+				if code, _ := suggestionCall(t, h, it.ID, fmt.Sprintf(`{"version":%d,"action":"confirm"}`, version)); code != 409 || len(c.calls()) != 1 {
+					t.Fatal("delivered alias was sent again")
 				}
-				h.Service.inbox.mu.Lock()
-				current := it.listed()
-				h.Service.inbox.mu.Unlock()
-				if after.Status != want || after.Retryable != failed || after.ClientID != recoveryFirstID || len(c.calls()) != 1 {
-					t.Fatalf("canonical outcome did not settle its alias: %+v", after)
-				}
-				if failed {
-					if current.Suggestion == nil || current.Suggestion.Version != version || current.Suggestion.Text != "Edited reply" || current.DoneAt != nil {
-						t.Fatalf("known-none lost its current retry: %+v", current)
-					}
-					c.answer(nil)
-					if code, out := suggestionCall(t, h, it.ID, fmt.Sprintf(`{"version":%d,"action":"confirm","client_id":%q}`, version, recoveryFreshID)); code != 200 {
-						t.Fatalf("settled alias cannot safely retry: %d %v", code, out)
-					}
-					calls := c.calls()
-					if len(calls) != 2 || calls[1].ClientID != recoveryFirstID || calls[1].Text != "Edited reply" {
-						t.Fatalf("alias retry lost its frozen operation: %+v", calls)
-					}
-				} else {
-					if current.Suggestion != nil {
-						t.Fatalf("sent alias left an already fulfilled card pending: %+v", current.Suggestion)
-					}
-					if handed {
-						if current.DoneAt == nil || current.DoneBy != "replied" {
-							t.Fatalf("handed alias did not use the existing replied policy: %+v", current)
-						}
-					} else if current.Now != NowWaiting || current.Follow == nil || current.Handling.State != HandlingWaiting || current.DoneAt != nil {
-						t.Fatalf("processing alias did not wait for the other side: %+v", current)
-					}
-					if code, _ := suggestionCall(t, h, it.ID, fmt.Sprintf(`{"version":%d,"action":"confirm"}`, version)); code != 409 || len(c.calls()) != 1 {
-						t.Fatal("delivered alias was sent again")
-					}
-				}
-			})
-		}
+			}
+		})
 	}
 }
 
@@ -917,7 +905,6 @@ func TestInboxReplyAttemptReconstruction(t *testing.T) {
 	}
 	// Finish the successful manager's actual note writer before its owned database is closed. Do not write a
 	// synthetic older state through h while this fresh manager still owns the completed item.
-	s.deliverNotes(t.Context(), loaded)
 }
 
 func TestInboxSendingReplyAttemptReconstruction(t *testing.T) {
@@ -973,7 +960,6 @@ func TestInboxSendingReplyAttemptReconstruction(t *testing.T) {
 	case <-time.After(3 * time.Second):
 		t.Fatal("the owned sender did not finish after release")
 	}
-	h.Service.deliverNotes(t.Context(), it)
 	if len(c.calls()) != 1 {
 		t.Fatal("release/reconstruction duplicated the provider call")
 	}

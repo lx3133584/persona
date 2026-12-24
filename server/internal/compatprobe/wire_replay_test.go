@@ -24,7 +24,10 @@ const wireCorpusFiles = "testdata/wire-corpus-*.json"
 // type and JSON path, each with the docs/protocol/rolling-upgrade-compatibility.md row that says what an older peer
 // gets instead.
 var retiredWireFields = map[string]map[string]string{
-	"assistantwire.Hello": {".web_bundle_review_selection": "Custom Web page authorization (#31301)"},
+	"assistantwire.Hello": {
+		".web_bundle_review_selection": "Custom Web page authorization (#31301)",
+		".models.inbox_agent_machine":  "The Inbox's AI twin (retired)",
+	},
 }
 
 // wireLeaves are a JSON value's leaves by path (".a.b[0]"), each as its JSON text: scalars, and empty objects and

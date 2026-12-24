@@ -59,7 +59,7 @@ it("keeps automatic sending off and requires an exact chat or explicit all-chats
   await input("oc_example_group");
   expect(button("Request one-time approval").disabled).toBe(false);
   await act(async () => button("Request one-time approval").click());
-  expect(requests[0].body).toEqual({ revision: 0, scope: { channel: "larkcli", target: "oc_example_group", scenario: "inbox_reply", identity: "bot" } });
+  expect(requests[0].body).toEqual({ revision: 0, scope: { channel: "larkcli", target: "oc_example_group", scenario: "assistant_message", identity: "bot" } });
   expect(new Headers(requests[0].headers).get(MANAGER_HEADER)).toBe("example-manager");
   expect(host.textContent).toContain("Waiting for your permission card");
   expect(changed).not.toHaveBeenCalled();

@@ -1546,7 +1546,7 @@ export function rowMenu(it: InboxItem, done: boolean, folders = false, select?: 
     // creates a to-do from the current Inbox item
     { key: "todo", label: t("inbox-inboxlist.todo_add_short"), icon: "todo", onSelect: () => openTodoDialog([it]) });
   (it.mutes ?? []).forEach((m, i) => items.push({ key: `mute:${m.tag}:${m.value}`, label: muteTitle(m), detail: muteShortName(m), icon: "bellOff", divider: i === 0, onSelect: () => void muteItem(it, m) }));
-  // then a rule for each (docs/assistant/inbox.md "Policies"): the tier its items get, what the AI twin does with them
+  // then a rule for each (docs/assistant/inbox.md "Policies"): the tier its items get
   (it.mutes ?? []).forEach((m, i) => items.push({ key: `policy:${m.tag}:${m.value}`, label: policyMenuTitle(m), detail: muteShortName(m), icon: "target", divider: i === 0, onSelect: () => openPolicyDialog({ item: it, option: m, source: it.source }) }));
   if (folders) items.push(
     // opens the folder dialog for the current item

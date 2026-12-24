@@ -25,7 +25,6 @@ const calls = vi.hoisted(() => ({
   suggestion: undefined as (() => Promise<unknown>) | undefined,
   handoff: undefined as (() => Promise<unknown>) | undefined,
   detail: undefined as unknown,
-  retry: undefined as (() => Promise<unknown>) | undefined,
 }));
 vi.mock("../../lib/api", async (orig) => ({
   ...(await orig<typeof import("../../lib/api")>()),
@@ -41,7 +40,6 @@ vi.mock("../../lib/api", async (orig) => ({
     }
     if (path.endsWith("/suggestion")) return calls.suggestion ? calls.suggestion() : Promise.reject(new Error("offline"));
     if (path.endsWith("/handoff")) return calls.handoff ? calls.handoff() : Promise.reject(new Error("offline"));
-    if (path.endsWith("/retry")) return calls.retry ? calls.retry() : Promise.reject(new Error("offline"));
     return Promise.resolve({});
   },
 }));
@@ -137,7 +135,6 @@ beforeEach(() => {
   calls.suggestion = undefined;
   calls.handoff = undefined;
   calls.detail = undefined;
-  calls.retry = undefined;
   vi.mocked(toast).mockClear();
   host = document.createElement("div");
   document.body.append(host);
@@ -756,73 +753,11 @@ describe("收件箱事件：详情", () => {
     expect(host.querySelector("[data-suggestion]")).toBeNull();
     act(() => root.render(<EventBody item={failed} onSource={() => {}} />));
     expect(host.querySelector("[data-event-failed]")?.textContent).toContain("处理超时了");
-    expect(buttons()).toContain("再试一次");
+    expect(buttons()).not.toContain("再试一次"); // the retired AI twin's: it is handed to the main chat instead
+    expect(buttons()).not.toContain("补充说明");
     act(() => root.render(<EventBody item={waiting} onSource={() => {}} />));
     expect(host.querySelector('[data-event-handling="waiting"]')?.textContent).toContain("等待对方回复");
     expect(host.querySelector("[data-event-related]")?.textContent).toContain("评审材料");
-  });
-  it("说一句 without a suggestion sends version zero, the words and the item's manager", async () => {
-    const item: InboxItem = { ...failed, manager: "m-work", handling: undefined };
-    calls.suggestion = () => Promise.resolve({ ...item, handling: { owner: "manager", state: "looking" } });
-    act(() => root.render(<EventBody item={item} onSource={() => {}} />));
-    expect(buttons()).not.toContain("再试一次");
-    await press("补充说明");
-    const input = host.querySelector<HTMLTextAreaElement>("[data-event-say-input]")!;
-    const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!;
-    await act(async () => {
-      setValue.call(input, "接着看一下");
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await press("补充说明");
-    await flush();
-    const sent = calls.list.find((c) => c.path.endsWith("/suggestion"));
-    expect(sent?.path).toBe("/inbox/lark:oc_demo6:600/suggestion");
-    expect(sent?.json).toMatchObject({ version: 0, action: "instruct", text: "接着看一下" });
-    expect(sent?.headers).toEqual({ "X-Persona-Manager": "m-work" });
-    expect(host.querySelector("[data-event-say]")).toBeNull();
-    expect(vi.mocked(toast).mock.calls.at(-1)).toEqual(["已交给 AI，正在重新生成建议", "ok"]);
-  });
-  it("retries failed handling on the item's manager and shows the accepted state", async () => {
-    const item: InboxItem = { ...plain(failed), manager: "m-work", now: "failed" };
-    const retried: InboxItem = { ...item, now: "looking", handling: { owner: "manager", state: "looking" } };
-    calls.items = [item];
-    const Detail = () => <InboxDetail item={useInbox((s) => s.items[0])} loaded />;
-    let resolveRetry!: (item: InboxItem) => void;
-    calls.retry = () => new Promise((resolve) => { resolveRetry = resolve; });
-    act(() => root.render(<Detail />));
-    await flush();
-    expect(buttons()).toContain("再试一次");
-    expect(buttons()).not.toContain("补充说明");
-    await press("再试一次");
-    const button = host.querySelector<HTMLButtonElement>('[data-testid="inbox-retry"]')!;
-    expect(button.disabled).toBe(true);
-    expect(button.getAttribute("aria-busy")).toBe("true");
-    await act(async () => button.click());
-    expect(calls.list.filter((c) => c.method === "POST")).toEqual([
-      { path: "/inbox/lark:oc_demo6:600/retry", method: "POST", headers: { "X-Persona-Manager": "m-work" } },
-    ]);
-    await act(async () => resolveRetry(retried));
-    expect(host.querySelector('[data-event-handling="looking"]')).not.toBeNull();
-    expect(host.querySelector('[data-testid="inbox-retry"]')).toBeNull();
-    expect(vi.mocked(toast).mock.calls.at(-1)).toEqual(["已请 AI 重新处理", "ok"]);
-  });
-  it("a stale retry refreshes the item and says why", async () => {
-    calls.retry = () => Promise.reject(new ApiError(409, "这件事已经不需要重试", { code: "inbox_retry_stale" }));
-    act(() => root.render(<EventBody item={failed} onSource={() => {}} />));
-    await press("再试一次");
-    await flush();
-    expect(calls.list.some((c) => c.path.startsWith("/inbox?sources=all"))).toBe(true); // the list again, a delta when it can
-    expect(vi.mocked(toast).mock.calls.at(-1)).toEqual(["这件事已经不需要重试", "info"]);
-  });
-  it("keeps a failed item retryable after a request failure and hides Retry for running and filed items", async () => {
-    act(() => root.render(<EventBody item={failed} onSource={() => {}} />));
-    await press("再试一次");
-    expect(host.querySelector<HTMLButtonElement>('[data-testid="inbox-retry"]')?.disabled).toBe(false);
-    expect(vi.mocked(toast).mock.calls.at(-1)).toEqual(["无法重试：offline", "error"]);
-    act(() => root.render(<EventBody item={{ ...failed, now: "failed", handling: { owner: "manager", state: "looking" } }} onSource={() => {}} />));
-    expect(host.querySelector('[data-testid="inbox-retry"]')).toBeNull();
-    act(() => root.render(<EventBody item={{ ...failed, done_at: failed.updated_at }} onSource={() => {}} />));
-    expect(host.querySelector('[data-testid="inbox-retry"]')).toBeNull();
   });
   it("修改: edits the text and confirms it, or 说一句话 goes back as an instruction", async () => {
     act(() => root.render(<EventBody item={reply} onSource={() => {}} />));

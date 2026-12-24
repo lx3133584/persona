@@ -33,7 +33,8 @@ func TestAssistantMachineAuthorization(t *testing.T) {
 		allowed          bool
 	}{
 		{"server", "main", true}, {"server", "health", true}, {"server", "", true},
-		{"server", "proc-starting", true}, {"twin", "starting-twin", true},
+		{"server", "proc-starting", true},
+		{"twin", "starting-twin", false}, // the AI twin is retired: where it ran is a machine like any other
 		{"server", "pane", false}, {"server", "ordinary", false},
 		{"other", "", false}, {"other", "main", false}, {"work", "main", false},
 	} {

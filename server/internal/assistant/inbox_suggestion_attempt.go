@@ -251,7 +251,6 @@ func sameReplySuggestionMode(a, b *InboxSuggestion, ignoreDraftingProvenance boo
 	x.Mentions, y.Mentions = nil, nil
 	x.Links, y.Links = nil, nil
 	x.ReplyPolicy, y.ReplyPolicy = nil, nil
-	x.Drafted, y.Drafted = nil, nil // SourceOf says whether they answer the same message
 	x.LintReport, y.LintReport, x.TelemetryLintReport, y.TelemetryLintReport, x.ComposeAnnotated, y.ComposeAnnotated = nil, nil, nil, nil, false, false
 	x.Version, y.Version, x.At, y.At, x.ToneCard = 0, 0, time.Time{}, time.Time{}, y.ToneCard // the card is no part of the reply
 	return reflect.DeepEqual(x, y)
@@ -499,12 +498,6 @@ func (s *Service) confirmSuggestionReplyLocked(ctx context.Context, it *InboxIte
 		}
 	}
 	if g.RouteOp != "" && !handedLayer1SuggestionCurrentLocked(it, g) {
-		out := it.listed()
-		b.mu.Unlock()
-		return out, errSuggestionStale
-	}
-	if approval, ok := ctx.Value(outboundApprovalKey{}).(outboundApproval); ok && approval.Kind == "standing_authorization" && it.blocksClassicAutoReplyLocked() {
-		// Never allow classic standing-authorization reservation on an item under active or evaluating Layer-1 routing.
 		out := it.listed()
 		b.mu.Unlock()
 		return out, errSuggestionStale
@@ -933,9 +926,6 @@ func (s *Service) confirmSuggestionReplyLocked(ctx context.Context, it *InboxIte
 	b.mu.Lock()
 	conflict := b.replyAttemptConflict(it, a)
 	routeCurrent := g.RouteOp == "" || handedLayer1SuggestionCurrentLocked(it, g)
-	if approval, ok := ctx.Value(outboundApprovalKey{}).(outboundApproval); ok && approval.Kind == "standing_authorization" && it.blocksClassicAutoReplyLocked() {
-		routeCurrent = false
-	}
 	current := conflict == nil && routeCurrent && replyPolicySendGate(it, g, freshCfg.ReplyPolicy) == nil &&
 		!inboxVisibilityWithMembersExcludedLocked(b, it, freshCfg.Visibility)
 	policyErr := verifyReplyPolicySendAttemptLocked(it, a, livePolicy)
@@ -1030,10 +1020,6 @@ func (s *Service) recordReplyPolicySendFailureLocked(ctx context.Context, it *In
 	b.settleReplyAliases(it, a)
 	reason := i18n.T(b.userLang(), reasonKey)
 	if a.Conversation == nil {
-		if it.Agent != nil {
-			it.Agent.Wake = false
-		}
-		b.dropInboxWakes(it)
 		b.setHandling(it, HandlingFailed, reason, now)
 	}
 	b.chainAdd(it, InboxChainEntry{Kind: ChainFailed, At: now, Text: i18n.T(b.userLang(), "assistant-inbox_chain.failed"), Detail: reason})
@@ -1088,14 +1074,9 @@ func (s *Service) finishSuggestionReply(ctx context.Context, it *InboxItem, a *I
 	// their display receipts, while the normal current-version fence below still protects newer local work.
 	b.settleReplyAliases(it, a)
 	var note *inboxNote
-	tellProcessing := false
 	if current {
 		if err != nil {
 			if a.Conversation == nil {
-				if it.Agent != nil {
-					it.Agent.Wake = false
-				}
-				b.dropInboxWakes(it)
 				reason := i18n.T(b.userLang(), "assistant-inbox_chain.failed_send")
 				b.setHandling(it, HandlingFailed, reason, now)
 				b.chainAdd(it, InboxChainEntry{Kind: ChainFailed, At: now, Text: i18n.T(b.userLang(), "assistant-inbox_chain.failed"), Detail: reason})
@@ -1113,12 +1094,10 @@ func (s *Service) finishSuggestionReply(ctx context.Context, it *InboxItem, a *I
 					it.Agent = &InboxAgent{State: AgentSkipped}
 				}
 				it.Agent.SentOf = it.Last
-				b.waitForOtherSide(it, defaultInboxFollow(now), ViaUser, now, loc, false)
-				b.tell(it, inboxNote{Name: prompts.NoteSent, Text: a.Text, Edited: a.Text != a.Proposal.Text}, false, now)
-				tellProcessing = true
+				b.waitForOtherSide(it, defaultInboxFollow(now), ViaUser, now, loc)
 			} else {
 				it.done(now, "replied")
-				tellProcessing = b.closeHandling(it, "replied", now)
+				b.closeHandling(it, now)
 				note = &inboxNote{Name: prompts.NoteSent, Text: a.Text, Edited: a.Text != a.Proposal.Text}
 			}
 		}
@@ -1145,9 +1124,6 @@ func (s *Service) finishSuggestionReply(ctx context.Context, it *InboxItem, a *I
 		draftsOf(s).MarkSent(ctx, it.ID, now, a.Text, true)
 		if note != nil {
 			s.tellHandoff(ctx, it.ID, clip(oneLine(it.Title), 80), *a.Conversation, *note)
-		}
-		if tellProcessing {
-			s.tellSoon(ctx, it)
 		}
 		settleInboxSpawnedTodos(ctx, s, it.ID, inboxcontext.TriggerReplied)
 	}

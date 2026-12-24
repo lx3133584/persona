@@ -29,7 +29,7 @@ func TestInboxReplayScopesMaintenanceToSelectedItem(t *testing.T) {
 	h.Service.inbox.items[orphan.ID] = orphan
 	h.Service.inbox.readErrs = map[string]string{"unrelated": assistantwire.ReadTimeout}
 	h.Service.inbox.mailReadErrs = map[string]assistantwire.InboxMailFailed{"acc-work": {ID: "acc-work", Email: "work@example.com", ReadError: assistantwire.ReadFailed}}
-	h.Service.inbox.held = map[string]inboxHeld{"extension": {Name: "Extension", Waiting: 3, State: triagePaused, Reason: "busy"}}
+	h.Service.inbox.held = map[string]inboxHeld{"extension": {Name: "Extension", Waiting: 3, Reason: "busy"}}
 	h.Service.inbox.mutes = []InboxMute{{ID: "mute-1", Source: "example", Tag: connector.TagRepo, Value: "org/private", Name: "org/private"}}
 	h.Service.inbox.mu.Unlock()
 
@@ -49,7 +49,7 @@ func TestInboxReplayScopesMaintenanceToSelectedItem(t *testing.T) {
 	if !reflect.DeepEqual(h.Service.inbox.mailReadErrs, wantMailErrs) {
 		t.Fatalf("mail read errors changed: %v", h.Service.inbox.mailReadErrs)
 	}
-	wantHeld := map[string]inboxHeld{"extension": {Name: "Extension", Waiting: 3, State: triagePaused, Reason: "busy"}}
+	wantHeld := map[string]inboxHeld{"extension": {Name: "Extension", Waiting: 3, Reason: "busy"}}
 	if !reflect.DeepEqual(h.Service.inbox.held, wantHeld) {
 		t.Fatalf("held triage state changed: %v", h.Service.inbox.held)
 	}
@@ -73,7 +73,7 @@ func TestInboxZeroTargetReplayPreservesInboxState(t *testing.T) {
 	h.Service.inbox.items[item.ID] = item
 	h.Service.inbox.readErrs = map[string]string{"unrelated": assistantwire.ReadTimeout}
 	h.Service.inbox.mailReadErrs = map[string]assistantwire.InboxMailFailed{"acc-work": {ID: "acc-work", Email: "work@example.com", ReadError: assistantwire.ReadFailed}}
-	h.Service.inbox.held = map[string]inboxHeld{"extension": {Name: "Extension", Waiting: 2, State: triagePaused, Reason: "held"}}
+	h.Service.inbox.held = map[string]inboxHeld{"extension": {Name: "Extension", Waiting: 2, Reason: "held"}}
 	h.Service.inbox.mutes = []InboxMute{{ID: "mute-1", Source: "example", Tag: connector.TagRepo, Value: "org/private", Name: "org/private"}}
 	h.Service.inbox.mu.Unlock()
 
@@ -186,61 +186,15 @@ func TestInboxReplayDoesNotRetierOrRewindNewerConnectorItem(t *testing.T) {
 	}
 }
 
-func TestRecoveredReplayQueuesOnlySelectedOldActionWithOriginalDate(t *testing.T) {
+func TestRecoveredReplayStartsNobody(t *testing.T) {
 	h := newInboxHub(t)
 	ctx := context.Background()
 	if err := h.Service.inboxReady(ctx); err != nil {
 		t.Fatal(err)
 	}
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
-	now := time.Now()
-	started := now.Add(-4*24*time.Hour - 15*time.Minute)
-	updated := now.Add(-4 * 24 * time.Hour)
-	selected := replayScopeItem("recovered-old", "example", "thread:old", "last:old", "Example", updated)
-	selected.StartedAt, selected.UpdatedAt, selected.Context, selected.TriagedAt = started, updated, "old selected action context", selected.Last
-	recent := replayScopeItem("unrelated-recent", "example", "thread:recent", "last:recent", "Example", now.Add(-time.Minute))
-	recent.Context, recent.TriagedAt = "unrelated recent action context", recent.Last
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[selected.ID], h.Service.inbox.items[recent.ID] = selected, recent
-	h.Service.inbox.mu.Unlock()
-
-	h.Service.inbox.handing.Lock()
-	t.Cleanup(func() { h.Service.inbox.handing.Unlock() })
-	h.Service.handleRecoveredInbox(ctx, []inboxMove{{selected.ID, selected.Last}})
-	deadline := time.Now().Add(time.Second)
-	tick := time.NewTicker(10 * time.Millisecond)
-	defer tick.Stop()
-	for time.Now().Before(deadline) {
-		h.Service.inbox.mu.Lock()
-		queued := selected.Agent != nil && selected.Agent.State == AgentQueued && selected.Agent.Of == selected.Last
-		h.Service.inbox.mu.Unlock()
-		if queued {
-			break
-		}
-		<-tick.C
-	}
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
-	if selected.Agent == nil || selected.Agent.State != AgentQueued || selected.Agent.Of != selected.Last {
-		t.Fatalf("old selected action was not queued: %+v", selected.Agent)
-	}
-	if recent.Agent != nil {
-		t.Fatalf("unrelated recent action was queued: %+v", recent.Agent)
-	}
-	if !selected.StartedAt.Equal(started) || !selected.UpdatedAt.Equal(updated) {
-		t.Fatalf("recovery changed the selected item's dates: started=%s updated=%s", selected.StartedAt, selected.UpdatedAt)
-	}
-}
-
-func TestRecoveredReplayDoesNothingWhenTwinIsDisabled(t *testing.T) {
-	h := newInboxHub(t)
-	ctx := context.Background()
-	if err := h.Service.inboxReady(ctx); err != nil {
-		t.Fatal(err)
-	}
-	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = false })
 	updated := time.Now().Add(-4 * 24 * time.Hour)
-	selected := replayScopeItem("disabled-old", "example", "thread:old", "last:old", "Example", updated)
+	selected := replayScopeItem("recovered-old", "example", "thread:old", "last:old", "Example", updated)
 	selected.Context, selected.TriagedAt = "old selected action context", selected.Last
 	h.Service.inbox.mu.Lock()
 	h.Service.inbox.items[selected.ID] = selected
@@ -250,7 +204,7 @@ func TestRecoveredReplayDoesNothingWhenTwinIsDisabled(t *testing.T) {
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
 	if selected.Agent != nil || selected.Handling != nil || !selected.UpdatedAt.Equal(updated) {
-		t.Fatalf("disabled twin changed recovered item: agent=%+v handling=%+v updated=%s", selected.Agent, selected.Handling, selected.UpdatedAt)
+		t.Fatalf("the recovery changed the item: agent=%+v handling=%+v updated=%s", selected.Agent, selected.Handling, selected.UpdatedAt)
 	}
 }
 

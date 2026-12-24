@@ -217,46 +217,6 @@ func TestInboxTaskURLRoutingStartsWithTwinOff(t *testing.T) {
 	}
 }
 
-// With no unique URL match, the original judge still gets the event and can link it.
-func TestInboxTaskURLJudgeFallback(t *testing.T) {
-	for _, ambiguous := range []bool{false, true} {
-		t.Run(map[bool]string{false: "no URL", true: "ambiguous URL"}[ambiguous], func(t *testing.T) {
-			ctx := context.Background()
-			h := agentHub(t)
-			todo, err := h.Service.createTodo(ctx, "Review the change", "", "conv1", "")
-			if err != nil {
-				t.Fatal(err)
-			}
-			it := actionItem("github:fallback", time.Now())
-			if ambiguous {
-				other, err := h.Service.createTodo(ctx, "Another change", "", "conv1", "")
-				if err != nil {
-					t.Fatal(err)
-				}
-				h.Service.todos.mu.Lock()
-				for _, id := range []string{todo.ID, other.ID} {
-					h.Service.todos.todos[id].PRURL = "https://github.com/example/project/pull/123"
-				}
-				h.Service.todos.mu.Unlock()
-				it.Connector = &InboxConnector{URL: "https://github.com/example/project/pull/123#discussion_r456"}
-			}
-			h.setConfig(func(cfg *assistantwire.InboxConfig) { cfg.Agent.Enabled = true })
-			model, calls := captureModel(t, `{"task_id":"`+todo.ID+`","evidence":"Review the change"}`)
-			h.in.setModel(model)
-			h.Service.inbox.mu.Lock()
-			h.Service.inbox.items[it.ID] = it
-			h.Service.inbox.mu.Unlock()
-			h.Service.handPass(ctx)
-			if it.Agent == nil || it.Agent.TodoID != "" {
-				t.Fatalf("unconfirmed judge fallback should not populate TodoID: %+v", it.Agent)
-			}
-			if got := calls(); len(got) != 1 {
-				t.Fatalf("judge calls=%d, want 1", len(got))
-			}
-		})
-	}
-}
-
 // Two different items on one task must count only new messages across repeated passes.
 func TestInboxTaskURLRepeatedPassCountsOnce(t *testing.T) {
 	ctx := context.Background()
@@ -286,57 +246,6 @@ func TestInboxTaskURLRepeatedPassCountsOnce(t *testing.T) {
 	h.Service.handPass(ctx)
 	if g, ok := pendingInbox(h.Service, todo.ID); !ok || g.Inbox.Count != 3 {
 		t.Fatalf("new comment: %+v, %v", g.Inbox, ok)
-	}
-}
-
-func TestInboxTaskURLRoutingKeepsTheTwinsAgeLimit(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		hours int
-		age   time.Duration
-	}{
-		{"default limit", 0, 48 * time.Hour},
-		{"configured limit", 2, 3 * time.Hour},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := context.Background()
-			h := agentHub(t)
-			h.setConfig(func(c *assistantwire.InboxConfig) {
-				c.Agent.Enabled, c.Agent.MaxAgeHours = false, tc.hours
-			})
-			todo := supervisedTodo(t, h.Service, "Review the change")
-			h.Service.todos.mu.Lock()
-			h.Service.todos.todos[todo.ID].PRURL = "https://github.com/example/project/pull/123"
-			h.Service.todos.mu.Unlock()
-			model, calls := captureModel(t, `{"task_id":"wrong-task"}`)
-			h.in.setModel(model)
-			it := actionItem("github:old-review", time.Now().Add(-tc.age))
-			it.Connector = &InboxConnector{URL: "https://github.com/example/project/pull/123#issuecomment-456"}
-			h.Service.inbox.mu.Lock()
-			h.Service.inbox.items[it.ID] = it
-			h.Service.inbox.mu.Unlock()
-			h.Service.handPass(ctx)
-			if it.Agent == nil || it.Agent.TodoID != todo.ID || it.Handling != nil {
-				t.Fatalf("old message was not linked without starting work: %+v / %+v", it.Agent, it.Handling)
-			}
-			h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
-			h.Service.handPass(ctx)
-			if it.Handling != nil || it.Agent.Of != "" || it.Agent.StartedAt != nil || it.Agent.SessionID != "" {
-				t.Fatalf("enabling the twin processed old backlog: %+v / %+v", it.Agent, it.Handling)
-			}
-			checkNoTwinWork(t, h)
-			if got := calls(); len(got) != 0 {
-				t.Fatalf("old linked message called the judge: %d", len(got))
-			}
-
-			h.Service.inbox.mu.Lock()
-			it.Last, it.TriagedAt, it.UpdatedAt = "fresh-review", "fresh-review", time.Now()
-			h.Service.inbox.mu.Unlock()
-			h.Service.handPass(ctx)
-			if it.Handling == nil || it.Handling.State != HandlingLooking || it.Agent.SessionID == "" || it.Agent.Of != it.Last {
-				t.Fatalf("a fresh message did not start handling: %+v / %+v", it.Agent, it.Handling)
-			}
-		})
 	}
 }
 

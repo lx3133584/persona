@@ -10,6 +10,8 @@ import PersonaWire
 struct InboxHandOffModelTests {
     private final class Calls {
         var handOffs: [(id: String, text: String, clientID: UUID)] = []
+        var presets: [InboxAsk?] = []
+        var reused = false
         var opened: [(key: SessionKey, text: String, clientID: UUID)] = []
         var asked: [String] = []
         var askedClientIDs: [UUID] = []
@@ -51,11 +53,15 @@ struct InboxHandOffModelTests {
                 if let p = calls.preview { it.preview = p }
                 return it
             },
-            handOff: { id, text, clientID in
+            handOff: { id, text, preset, clientID in
                 calls.handOffs.append((id, text, clientID))
-                if let hub { return try await hub.inboxHandoff(id, text: text, clientID: clientID).session }
+                calls.presets.append(preset)
+                if let hub {
+                    let answer = try await hub.inboxHandoff(id, text: text, preset: preset?.rawValue, clientID: clientID)
+                    return (answer.session, answer.reused)
+                }
                 if !calls.failures.isEmpty { throw calls.failures.removeFirst() }
-                return Self.main
+                return (Self.main, calls.reused)
             },
             record: { _, _, _, _, _ in },
             showMain: { calls.opened.append(($0, $1, $2)) },
@@ -478,6 +484,34 @@ struct InboxHandOffModelTests {
         #expect(body == ["text": "看看", "client_id": id.uuidString.lowercased()])
     }
 
+    /// Hand to Main Chat says that it is that button, in whatever words the device has it, also when it is tried again; what
+    /// the user typed says nothing of the kind.
+    @Test func theButtonNamesItself() async throws {
+        let hub = FakeHub(), path = "/api/v1/inbox/lark:f1:11/handoff"
+        hub.on("POST", path, json: #"{"session":{"machine_id":"server","session_id":"main-1"}}"#)
+        let m = model(Calls(), hub: hub.client)
+        m.queue(ask: InboxAsk.handle.ask, preset: .handle, after: .seconds(60))
+        #expect(await m.sendQueued())
+        #expect(await m.send(ask: "帮我查一下"))
+        let presets = try hub.sent("POST", path).map { try JSON.decoder.decode([String: String].self, from: try #require($0.body))["preset"] }
+        #expect(presets == ["handle", nil] && InboxAsk.handle.rawValue == "handle")
+
+        let calls = Calls(), failing = model(calls)
+        calls.failures = [URLError(.timedOut)]
+        _ = await failing.send(ask: InboxAsk.handle.ask, preset: .handle)
+        #expect(await failing.send(ask: try #require(failing.lastAsk), preset: failing.lastPreset))
+        #expect(calls.presets == [.handle, .handle] && calls.handOffs[0].clientID == calls.handOffs[1].clientID)
+    }
+
+    /// The main chat has it from an earlier tap, here or on another device: the user is told that it was handed over and
+    /// can open the chat, which gets no second bubble for a message nobody sent.
+    @Test func aSecondTapOpensTheChatThatHasIt() async {
+        let calls = Calls(), m = model(calls)
+        calls.reused = true
+        #expect(await m.send(ask: InboxAsk.handle.ask, preset: .handle))
+        #expect(m.sent?.key == Self.main && m.error == nil && calls.opened.isEmpty)
+    }
+
     /// A retry while the hub still runs the first hand-off gets its receipt (202 pending), not an answer: the hand-off may
     /// still go, so the next try keeps the client id.
     @Test func aHandOffTheHubStillRunsKeepsItsClientID() async throws {
@@ -577,6 +611,29 @@ struct InboxHandOffModelTests {
         for _ in 0..<200 where calls.handOffs.isEmpty || m.sending { try await Task.sleep(for: .milliseconds(10)) }
         #expect(calls.handOffs.count == 1 && ContextRef.parse(calls.handOffs[0].text).rest == "a")
         #expect(m.queued == nil && m.sent?.key == Self.main && calls.went.isEmpty)
+    }
+
+    /// The item's primary action: the item alone goes to the main chat, no words needed, and the item stays open.
+    @Test func thePrimaryActionHandsTheItemToTheMainChat() async throws {
+        let calls = Calls(), m = model(calls)
+        var finished = 0
+        m.queue(ask: "", after: .milliseconds(10)) { finished += 1 }
+        #expect(m.target == .main && finished == 0)
+        for _ in 0..<200 where finished == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(calls.handOffs.count == 1 && calls.handOffs[0].id == "lark:f1:11")
+        #expect(ContextRef.parse(calls.handOffs[0].text).rest.isEmpty)
+        #expect(m.sent?.key == Self.main && calls.done == 0 && finished == 1)
+        #expect(InboxHandOffModel.mainTitle == "交给主对话")
+    }
+
+    /// A refused one says so to whoever waits for it, and the item is still there to hand over again.
+    @Test func aRefusedPrimaryActionFinishesWithItsError() async throws {
+        let calls = Calls(), m = model(calls)
+        calls.failures = [APIError(status: 502, message: "The computer is offline")]
+        var finished = 0
+        m.queue(ask: "", after: .milliseconds(10)) { finished += 1 }
+        for _ in 0..<200 where finished == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        #expect(finished == 1 && m.sent == nil && m.error != nil && calls.done == 0)
     }
 
     @Test func viewSendsTheQueuedAskAtOnceAndOnlyOnce() async throws {

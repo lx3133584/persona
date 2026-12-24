@@ -1,7 +1,7 @@
 // Package replydraft is the reply drafts that wait in a task's conversation (docs/assistant/agent-work.md "Message
-// drafts and task work"): the card an Inbox item's reply gets there, what the card says and offers when it is read, and
-// what the owner decides on it: sent, not handled, or turned down with a reason, whose rewrite is a card of its own. The
-// draft itself, its sending and the conversation that writes it are the Inbox's, reached through Host.
+// drafts and task work"): what such a card says and offers when it is read, and what the owner decides on it: sent or
+// not handled. The Inbox's AI twin wrote them and is retired, so no card is added and no draft is written again. The
+// draft's sending is the Inbox's, reached through Host.
 //
 //persona:layer application
 package replydraft
@@ -36,24 +36,17 @@ type (
 type Host interface {
 	platform.Base
 
-	// Append puts a card into conversation's feed under id and tells the apps, unless the feed has that id already
-	// (looked for only when once) or its draft was dismissed (Fence, db.AppendDraftFeed). db.ErrFeedRewriteCame when the
-	// card it rewrites has its rewrite.
-	Append(ctx context.Context, id string, once bool, conversation, ref string, body Card) error
 	// Tell has the apps told of a card that changed, by the goroutine that tells of the cards (Queue): it does not wait.
 	Tell(id string)
 	// FeedItem is one item by its id; nil when there is none.
 	FeedItem(ctx context.Context, id string) (*Item, error)
 	// Kept runs do with the feeds the assistant keeps without a database, by conversation, under their lock.
 	Kept(do func(feeds map[string][]Item))
-	// Hold takes the lock of a card's id, the one its Send, Don't handle and Reject with a reason share, and returns
-	// what lets go of it.
+	// Hold takes the lock of a card's id, the one its Send and Don't handle share, and returns what lets go of it.
 	Hold(id string) func()
 
 	// Task is the to-do a draft is about; false when there is none.
 	Task(ctx context.Context, id string) (Task, bool, error)
-	// Progress is the sessions of the to-do's agents, and whether every one of them could be read.
-	Progress(ctx context.Context, todoID string) ([]proto.Session, bool)
 	// Leads says whether conversation is a current direction's.
 	Leads(ctx context.Context, conversation string) bool
 	// Decided tells the to-do's readers that its decisions changed at at.
@@ -61,32 +54,21 @@ type Host interface {
 
 	// InboxReady reads the Inbox into memory once; an error when it cannot be read.
 	InboxReady(ctx context.Context) error
-	// LastMessage is the version of the last message Inbox item id holds; "" when there is none.
-	LastMessage(id string) string
 	// SentAt is when the replies to the Inbox items ids that Persona sent went out, ClosedAt since when those that take
 	// no reply from a card any more take none, by what is stored: a closing on its way there may not come about.
 	SentAt(ctx context.Context, ids []string) map[string]time.Time
 	ClosedAt(ctx context.Context, ids []string) map[string]time.Time
-	// Instruct hands reason to the conversation that wrote itemID's reply, as said on card cardID, and returns once the
-	// Inbox has stored it: nobody is told a reason that was not. refused is asked first, with the item as it is taken.
-	Instruct(ctx context.Context, itemID, cardID, reason string, refused func(*Answered) error) error
-	// StoreItem stores Inbox item id as it is now, and has its conversation told what it was not told yet.
-	StoreItem(ctx context.Context, id string) error
-	// RewriteAwaited is whether itemID's suggestion is version, written after the owner turned card's draft down.
-	RewriteAwaited(itemID, card string, version int) bool
 }
 
 // Task is what the drafts read of a to-do.
 type Task struct {
-	origin    string // the conversation that opened it, where its cards are; "" for none
-	done      bool
 	direction string // the conversation of the direction it belongs to, if it is one (Host.Leads)
 }
 
 // TaskOf is a to-do opened from conversation origin. owners are the conversations it may belong to as a direction's, in
 // the order of ownership ("" for none), before origin itself.
-func TaskOf(origin string, done bool, owners ...string) Task {
-	t := Task{origin: origin, done: done}
+func TaskOf(origin string, owners ...string) Task {
+	var t Task
 	for _, id := range append(owners, origin) {
 		t.direction = cmp.Or(t.direction, strings.TrimSpace(id))
 	}
@@ -100,15 +82,14 @@ type Component struct{ h Host }
 func New(h Host) *Component { return &Component{h} }
 
 var (
-	errNotFound  = errors.New("task reply card not found")
-	errStale     = i18n.ErrEnglish("assistant-tasks.draft_changed")
-	errNoRewrite = i18n.ErrEnglish("assistant-tasks.draft_rewrite_off")
-	errNoStore   = errors.New("decisions need the hub's database")
+	errNotFound = errors.New("task reply card not found")
+	errStale    = i18n.ErrEnglish("assistant-tasks.draft_changed")
+	errNoStore  = errors.New("decisions need the hub's database")
 
 	// ErrDismissed: the card was put away, and its draft is not sent.
 	ErrDismissed = i18n.ErrEnglish("assistant-tasks.draft_dismissed")
-	// ErrItemDone: the Inbox item takes no reply any more.
-	ErrItemDone = errors.New("the draft's inbox item takes no reply any more")
+	// ErrNoRewrite: a draft turned down with a reason, which older apps still offer, has nobody to write it again.
+	ErrNoRewrite = i18n.ErrEnglish("assistant-tasks.draft_rewrite_off")
 )
 
 // WriteError answers what a decision on a draft was refused for; false for any other error.
@@ -118,7 +99,7 @@ func WriteError(w http.ResponseWriter, err error) bool {
 		apierr.Write(w, http.StatusNotFound, err)
 	case errors.Is(err, errStale):
 		apierr.WriteBody(w, http.StatusConflict, map[string]any{"code": "task_draft_stale", "error": i18n.T(i18n.OfWriter(w), "assistant-tasks.draft_changed")})
-	case errors.Is(err, errNoRewrite):
+	case errors.Is(err, ErrNoRewrite):
 		apierr.WriteBody(w, http.StatusUnprocessableEntity, map[string]any{"code": "inbox_agent_off", "error": i18n.T(i18n.OfWriter(w), "assistant-tasks.draft_rewrite_off")})
 	default:
 		return false

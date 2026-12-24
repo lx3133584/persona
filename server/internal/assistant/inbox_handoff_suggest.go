@@ -100,63 +100,9 @@ func (s *Service) deviceByMachine(devices []Device, id string) (Device, bool) {
 	return Device{}, false
 }
 
-// inboxHandoffTargets returns active, non-archived, non-deleted eligible conversations on this manager (without s.inbox.mu).
-func (s *Service) inboxHandoffTargets(ctx context.Context, todoID, selfSid string) []inboxHandoffTarget {
-	candidates := s.handoffCandidates(ctx, s.settings(ctx), todoID)
-	archived, archOK := s.archivedSet()
-	if len(candidates) == 0 || !archOK {
-		return nil
-	}
-	devices := s.devices(ctx)
-	titles, _ := s.conversationTitles()
-	byMachine, failedMachine, seen := map[string][]proto.Session{}, map[string]bool{}, map[[2]string]bool{}
-	var out []inboxHandoffTarget
-	for _, cand := range candidates {
-		if _, isArch := archived[cand.session]; cand.session == selfSid || isArch {
-			continue
-		}
-		m, ok := s.deviceByMachine(devices, cand.machine)
-		key := [2]string{m.ID, cand.session}
-		if !ok || seen[key] || s.conversationAvailable(ctx, m.ID, cand.session) != nil {
-			continue
-		}
-		list, listed := byMachine[m.ID]
-		if !listed && !failedMachine[m.ID] {
-			var err error
-			if list, err = s.sessions(ctx, m.ID); err != nil {
-				failedMachine[m.ID] = true
-				continue
-			}
-			byMachine[m.ID] = list
-		}
-		if failedMachine[m.ID] {
-			continue
-		}
-		i := slices.IndexFunc(list, func(c proto.Session) bool { return c.SessionID == cand.session })
-		if i < 0 || !s.sessionEligibleForHandoff(ctx, m.ID, list[i]) {
-			continue
-		}
-		seen[key] = true
-		out = append(out, buildHandoffTarget(m.ID, cand, list[i], titles))
-	}
-	return out
-}
-
 func (s *Service) sessionEligibleForHandoff(ctx context.Context, machine string, c proto.Session) bool {
 	return c.Assistant && !c.Archived && !c.IsDeleted() && c.Origin != OriginInbox && spaceOf(c) == "" &&
 		!s.isGuest(ctx, machine, c.SessionID) && !s.isBackground(ctx, c.SessionID)
-}
-
-func (s *Service) inboxPromptHandoffTargets(ctx context.Context, todoID string) []prompts.InboxHandoffTarget {
-	targets := s.inboxHandoffTargets(ctx, todoID, "")
-	if len(targets) == 0 {
-		return nil
-	}
-	out := make([]prompts.InboxHandoffTarget, len(targets))
-	for i, t := range targets {
-		out[i] = prompts.InboxHandoffTarget{Machine: t.MachineID, Session: t.SessionID, Role: t.Role, Title: t.Title}
-	}
-	return out
 }
 
 func handoffTargetErr(format string, args ...any) (inboxHandoffTarget, error) {

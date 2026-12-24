@@ -11,12 +11,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 )
 
-// OccupiesSlot counts one conversation even if both representations are present.
-// A held note is not an ordinary turn. A separately admitted wake still counts.
-func OccupiesSlot(open bool, session string, deferred, looking, wakeSlot bool) bool {
-	return open && session != "" && (wakeSlot || !deferred && looking)
-}
-
 // Closures tracks a row between its optimistic disappearance and the store's
 // decision. All accesses except waiting on the returned signal use the book lock.
 type Closures[T comparable] struct {
@@ -73,58 +67,6 @@ func (c *Closures[T]) Finish(item T, committed bool, queue *inboxautoagent.HardB
 		queue.Enqueue(p.target)
 	}
 	return p.held
-}
-
-// OrderWakes joins source notifications and follow-ups on the same row, preserving
-// the earlier eligibility time. An item ID breaks ties independently of map order.
-type Wake[T comparable] struct {
-	item          T
-	at            time.Time
-	source, check bool
-}
-
-func (w Wake[T]) Parts() (T, bool, bool) { return w.item, w.source, w.check }
-
-func OrderWakes[T comparable](items map[string]T, due []T, sourceAt, checkAt func(T) *time.Time, id func(T) string) []Wake[T] {
-	byItem := map[T]Wake[T]{}
-	for _, it := range items {
-		if at := sourceAt(it); at != nil {
-			byItem[it] = Wake[T]{item: it, at: *at, source: true}
-		}
-	}
-	for _, it := range due {
-		if at := checkAt(it); at != nil {
-			w := byItem[it]
-			if !w.source || at.Before(w.at) {
-				w.at = *at
-			}
-			w.item, w.check = it, true
-			byItem[it] = w
-		}
-	}
-	out := make([]Wake[T], 0, len(byItem))
-	for _, w := range byItem {
-		out = append(out, w)
-	}
-	slices.SortFunc(out, func(a, b Wake[T]) int {
-		if c := a.at.Compare(b.at); c != 0 {
-			return c
-		}
-		return cmp.Compare(id(a.item), id(b.item))
-	})
-	return out
-}
-
-// ClassifyTurn distinguishes a live conversation from a stale start reservation.
-// A deferred Agent stop does not represent an active processing turn.
-func ClassifyTurn(deferred, agent, stopped, hasSession, running, looking, retry bool, started *time.Time, expiry time.Time) (inspect, requeue bool) {
-	if deferred && (!agent || stopped) {
-		return false, false
-	}
-	if hasSession && (running || looking || agent) || agent && retry {
-		return true, false
-	}
-	return false, running && !hasSession && (started == nil || started.Before(expiry))
 }
 
 // RequestPass coalesces notifications without losing an arrival during unlock.

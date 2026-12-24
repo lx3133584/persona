@@ -183,6 +183,7 @@ func (s *Service) loadInbox(ctx context.Context) bool {
 	err := st.InboxItems(ctx, now.Add(-inboxForget), func(raw []byte) error {
 		var it InboxItem
 		if json.Unmarshal(raw, &it) == nil && it.ID != "" {
+			it.inStore = sumOf(raw, false)
 			loaded = append(loaded, &it)
 		}
 		return nil
@@ -567,7 +568,7 @@ func (s *Service) commitInbox(ctx context.Context, c inboxSave) map[string]bool 
 	if len(plans) > 0 {
 		go executeInboxHardBrakes(context.WithoutCancel(ctx), s, plans)
 	}
-	if released && !c.replay {
+	if released && !c.replay && !recoveryPass(ctx) {
 		// A queue pass is global. Never propagate a request's guarded writer
 		// (possibly a failed successor filing) into unrelated delivery receipts.
 		s.handInbox(context.Background())
@@ -577,7 +578,7 @@ func (s *Service) commitInbox(ctx context.Context, c inboxSave) map[string]bool 
 	if visible > 0 {
 		s.inboxChanged(ctx, told)
 	}
-	if len(journaled) > 0 {
+	if len(journaled) > 0 && !c.replay && !recoveryPass(ctx) { // as above: the worker sends every receipt that is due
 		s.wakeExternalInbox()
 	}
 	if len(failed) == 0 {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"hash/fnv"
 	"reflect"
 	"slices"
 	"strings"
@@ -94,6 +95,7 @@ func (b *inboxBook) confirm(id string, row []byte) {
 	delete(b.ledgers, d.it)
 	if it := new(InboxItem); json.Unmarshal(row, it) == nil && it.ID == id {
 		b.stored(it)
+		it.inStore = sumOf(row, false)
 		b.publishItem(id, it)
 		b.cards.follow(id, !it.open())
 	}
@@ -148,6 +150,25 @@ func rowTree(raw []byte) any {
 	delete(row, "arrived_at")
 	return row
 }
+
+// inboxRowSum tells the row storage was last known to hold of an item from any other. Memory alone cannot say whether
+// another manager stored one since: it may hold more than its own row, which the item's next save writes.
+type inboxRowSum struct {
+	sum   uint64
+	wrote bool // of a row this manager wrote, which storage spells its own way; else of the bytes as they were read
+}
+
+func sumOf(raw []byte, wrote bool) inboxRowSum {
+	if wrote {
+		raw, _ = json.Marshal(rowTree(raw))
+	}
+	h := fnv.New64a()
+	_, _ = h.Write(raw)
+	return inboxRowSum{h.Sum64(), wrote}
+}
+
+// is says stored is that row. No row is known: it is not.
+func (s inboxRowSum) is(stored []byte) bool { return s != inboxRowSum{} && s == sumOf(stored, s.wrote) }
 
 func sameRow(a, b []byte) bool {
 	return bytes.Equal(a, b) || reflect.DeepEqual(rowTree(a), rowTree(b))
@@ -380,6 +401,7 @@ func (b *inboxBook) rowStored(it *InboxItem, row []byte, carried []*inboxChange,
 	}
 	l.changes = slices.DeleteFunc(l.changes, func(c *inboxChange) bool { return slices.Contains(carried, c) })
 	l.row, l.known, l.seq, l.owed = row, true, 0, false
+	it.inStore = sumOf(row, true)
 	if overtaken {
 		if own.plain != nil {
 			l.row = own.plain // the closure is published once the store has answered (saveInboxFilings)
@@ -402,11 +424,13 @@ func (b *inboxBook) takeBack(it *InboxItem, ws []*inboxWrite, row []byte, read b
 	if read {
 		wrote := func(form []byte) bool { return form != nil && sameRow(row, form) }
 		d := b.doubt[it.ID]
-		if !l.known && !sameRow(row, l.row) && !wrote(tried) && (d == nil || !wrote(d.tried)) {
-			// Memory held more than its row before the ledger began (progress no save has stored): that waits too.
+		if theirs := it.inStore != (inboxRowSum{}) && !it.inStore.is(row); !l.known && !theirs && !sameRow(row, l.row) && !wrote(tried) && (d == nil || !wrote(d.tried)) {
+			// Memory held more than its row before the ledger began (progress no save has stored): that waits too. Of a
+			// row another manager stored since, the difference is theirs, and memory follows it.
 			l.changes = slices.Insert(l.changes, 0, &inboxChange{nil, row, l.row})
 		}
 		l.row, l.known = row, true
+		it.inStore = sumOf(row, false)
 		delete(b.doubt, it.ID)
 		var stored InboxItem
 		if json.Unmarshal(row, &stored) == nil {

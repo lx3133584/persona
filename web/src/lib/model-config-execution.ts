@@ -113,7 +113,7 @@ export function resolvedEffortFallback(
 export function purposeLaunch(p: ModelPurpose): ModelPurpose["launch"] {
   if (p.kind !== "launcher") return undefined;
   if (p.launch) return p.launch;
-  if (p.id === "inbox.agent" || p.id === "lark.agent" || p.id === "larkx.guest") return "headless";
+  if (p.id === "lark.agent" || p.id === "larkx.guest") return "headless";
   return [p.id, p.parent].some((id) => id === "assistant" || id === "schedule" || id?.startsWith("task.")) ? "headless" : "engine";
 }
 
@@ -207,11 +207,11 @@ function ownFields(p: ModelPurpose): boolean {
  *  a `category_id` other than its id, and a `parent` that is a category of `purposes` (its `category_id` its own id)
  *  listed in the same group of this page. Main chat for the background supervisor and the In-meeting conversation,
  *  Information processing for Meeting minutes. None for the categories and their read-only uses, nor for the uses of
- *  Agents (AI twin, Lark /agent: they run in another group than Agents, with words of their own, `agentsOverride`) or
+ *  Agents (Lark /agent: they run in another group than Agents, with words of their own, `agentsOverride`) or
  *  an extension's purpose (under Extensions). */
 export function setApartFrom(p: ModelPurpose, purposes: ModelPurpose[]): ModelPurpose | undefined {
   if (!ownFields(p) || p.uses?.length || !p.category_id || p.category_id === p.id || !p.parent) return undefined;
-  if (larkAgentOverride(p)) return undefined; // Lark stays beside the AI twin, with its own Conversation-default words.
+  if (larkAgentOverride(p)) return undefined; // Lark keeps its own Conversation-default words.
   const parent = purposes.find((c) => c.id === p.parent && c.category_id === c.id);
   return parent && groupKey(parent) === groupKey(p) ? parent : undefined;
 }
@@ -283,22 +283,25 @@ export function permissionModesForLauncher(chosen: ModelProvider | undefined, ag
   return permissionModes();
 }
 
-/** Permission options for launcher-backed purposes. Inbox TRAE uses the app-server policies. */
+/** Permission options for launcher-backed purposes. */
 export function permissionModesForProvider(p: ModelPurpose, chosen: ModelProvider | undefined, agent: string): ModeOption[] {
   if (p.kind !== "launcher" || !supportsField(p, "permission_mode")) return [];
-  if (p.id === "inbox.agent" && agent === "traex") {
-    return permissionModes().filter((mode) => mode.id !== "plan");
-  }
   if (agent === "traex" && p.launch === "headless") {
     if (["assistant", "assistant.main", SUPERVISE_PURPOSE, "schedule"].includes(p.id) || p.id.startsWith("task.")) return permissionModes();
   }
   return permissionModesForLauncher(chosen, agent);
 }
 
-export const modelConfiguration = (manager?: string) => api<ModelConfigurationBody>("/model-config", { headers: manager ? { [MANAGER_HEADER]: manager } : undefined });
+/** The model of the Inbox's AI twin is retired; a hub from before still lists it, and it is offered nowhere. */
+const withoutRetired = (body: ModelConfigurationBody): ModelConfigurationBody =>
+  Array.isArray(body.purposes) ? { ...body, purposes: body.purposes.filter((p) => p.id !== "inbox.agent") } : body;
 
-export const modelInheritanceConfiguration = (manager?: string) =>
-  api<ModelConfigurationBody>("/model-config?view=inheritance", { headers: manager ? { [MANAGER_HEADER]: manager } : undefined });
+const readConfiguration = (path: string, manager?: string) =>
+  api<ModelConfigurationBody>(path, { headers: manager ? { [MANAGER_HEADER]: manager } : undefined }).then(withoutRetired);
+
+export const modelConfiguration = (manager?: string) => readConfiguration("/model-config", manager);
+
+export const modelInheritanceConfiguration = (manager?: string) => readConfiguration("/model-config?view=inheritance", manager);
 
 export function resetModelOverrides(request: ModelOverrideResetRequest, manager?: string): Promise<ModelOverrideResetResult> {
   return api<ModelOverrideResetResult>("/model-config/overrides/reset", {
@@ -470,7 +473,6 @@ export function summarizeResetImpact(purposes: ModelPurpose[]): ResetImpactSumma
 }
 
 const ASSISTANT_CHILD_ORDER = ["assistant.main", "assistant.supervise", "meeting.room", "lark.agent", "larkx.guest", "owner_words.progress"];
-const AGENT_CHILD_ORDER = ["inbox.agent"];
 const KB_DIRECT_CHILD_ORDER = ["meeting.minutes", "inbox.triage"];
 const TRIAGE_CHILD_ORDER = ["agent.delegate", "translate", "owner_words.triage"];
 
@@ -486,13 +488,7 @@ function sortChildrenForRoot(rootId: ModelInheritanceRoot, children: ModelPurpos
     };
     return [...children].sort((a, b) => rank(a) - rank(b) || orig(a) - orig(b));
   }
-  if (rootId === "agent.new") {
-    const rank = (p: ModelPurpose) => {
-      const fixed = AGENT_CHILD_ORDER.indexOf(p.id);
-      return fixed >= 0 ? fixed : 500;
-    };
-    return [...children].sort((a, b) => rank(a) - rank(b) || orig(a) - orig(b));
-  }
+  if (rootId === "agent.new") return children;
   // kb: direct children (meeting.minutes, inbox.triage), then inbox.triage's nested children immediately under inbox.triage, then extensions and others
   const directRank = (p: ModelPurpose) => {
     const fixed = KB_DIRECT_CHILD_ORDER.indexOf(p.id);
@@ -665,7 +661,7 @@ export function supportsField(p: ModelPurpose, field: Exclude<keyof ModelDraft, 
   return (p.fields ?? ["provider", "model"]).includes(field);
 }
 
-/** A use of Agents the hub lets the user set apart (Lark /agent, the AI twin): it says so with fields of its own, and
+/** A use of Agents the hub lets the user set apart: it says so with fields of its own, and
  * follows Agents while they are empty. Other uses of a category have no fields and stay read-only. */
 export function agentsOverride(p: ModelPurpose): boolean {
   return p.id !== "lark.agent" && p.parent === "agent.new" && ownFields(p);
@@ -683,7 +679,7 @@ export function overridden(b: ModelBinding): boolean {
 }
 
 /** A use with a record of its own under a category, told by its own data, whatever group this page lists it in and
- *  whether the catalog loaded at all: fields to write and a `category_id` other than its id (the AI twin, Lark /agent,
+ *  whether the catalog loaded at all: fields to write and a `category_id` other than its id (Lark /agent,
  *  the background supervisor, a task's own, the two meeting uses of #7980, an extension's purpose). Empty, it follows
  *  that category. */
 export function ownRecord(p: ModelPurpose): boolean {
@@ -743,10 +739,7 @@ export function modelPatch(p: ModelPurpose, draft: ModelDraft, effort = supports
   } else if (normalizeOrchestratorConfig(p.override?.orchestrator)) {
     patch.orchestrator = null;
   }
-  if (p.kind === "launcher" && p.id === "inbox.agent" && p.override?.permission_mode === "plan") {
-    // Legacy Inbox Plan predates the current safe-default rule. Keep origin's normalization on every model write.
-    patch.permission_mode = null;
-  } else if (p.kind === "launcher" && "provider" in patch && p.override?.permission_mode) {
+  if (p.kind === "launcher" && "provider" in patch && p.override?.permission_mode) {
     const nextProvider = patch.provider ?? "";
     if (typeof nextProvider === "string" && nextProvider !== (p.override.provider ?? "")) {
       // patchModel on the hub clears permission_mode as soon as provider changes; this field in the same write wins

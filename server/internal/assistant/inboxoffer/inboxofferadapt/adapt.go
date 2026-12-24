@@ -16,12 +16,10 @@ import (
 	"github.com/nwverse/persona/server/internal/wireids"
 )
 
-// Reply is an Inbox item's reply affordances as they are read from the manager's item: tell it what the item is, then
-// ask for Offers. The zero Reply is an open item with no way back to a source, no suggestion and nothing guarding its
-// drafts.
+// Reply is an Inbox item's reply affordances as they are read from the manager's item: tell it how the item is
+// reached, then ask for Offers. The zero Reply is an item with no way back to a source.
 type Reply struct {
-	connector, replies, thread, mail, done, handback, quarantined bool
-	suggestion, route                                             string
+	connector, replies, thread, mail bool
 }
 
 // Connector: the item is a connector's thread, whose connector takes replies when replies (connector.can_reply).
@@ -33,23 +31,11 @@ func (r *Reply) Thread() { r.thread = true }
 // Mail: the item is a mail.
 func (r *Reply) Mail() { r.mail = true }
 
-// Done: the item was dealt with (done, ignored, filed).
-func (r *Reply) Done() { r.done = true }
-
-// Suggestion: kind (InboxSuggestion.Kind) is the current suggestion's, handed back to its conversation when handback.
-func (r *Reply) Suggestion(kind string, handback bool) { r.suggestion, r.handback = kind, handback }
-
-// Quarantined: the visibility boundary keeps the AI off the item.
-func (r *Reply) Quarantined() { r.quarantined = true }
-
-// Policy: route is the reply policy's route for exactly what the item holds now.
-func (r *Reply) Policy(route string) { r.route = route }
-
-// Offers is what the item offers: whether a reply can go out from here and whether Draft reply is offered. Both are
-// always written, so a client tells this manager's answer from an older manager's silence.
+// Offers is what the item offers: whether a reply can go out from here. Draft reply is never offered: the owner hands
+// an item to a conversation instead. Both are always written, so a client that still has the button hides it, and tells
+// this manager's answer from an older manager's silence.
 func (r *Reply) Offers() assistantwire.InboxItemOffers {
-	it := inboxoffer.NewItem(r.channel(), r.life(), r.card(), r.guard())
-	return assistantwire.InboxItemOffers{CanReply: offered(it.CanReply()), CanDraft: offered(it.CanDraft())}
+	return assistantwire.InboxItemOffers{CanReply: offered(r.channel().Answers()), CanDraft: assistantwire.InboxOfferedFalse}
 }
 
 // channel is how a reply goes out, in the order the reply route tries them: a connector's thread through its connector
@@ -66,33 +52,6 @@ func (r *Reply) channel() inboxoffer.Channel {
 		return inboxoffer.ChannelMail()
 	}
 	return inboxoffer.ChannelNone()
-}
-
-func (r *Reply) life() inboxoffer.Life {
-	if r.done {
-		return inboxoffer.LifeDone()
-	}
-	return inboxoffer.LifeOpen()
-}
-
-func (r *Reply) card() inboxoffer.Card {
-	switch {
-	case r.suggestion == "":
-		return inboxoffer.CardNone()
-	case r.suggestion == "reply" && !r.handback:
-		return inboxoffer.CardReply()
-	}
-	return inboxoffer.CardOther()
-}
-
-func (r *Reply) guard() inboxoffer.Guard {
-	switch {
-	case r.quarantined:
-		return inboxoffer.GuardQuarantined()
-	case r.route != "" && r.route != assistantwire.ReplyRouteOwnerDraft:
-		return inboxoffer.GuardPolicy()
-	}
-	return inboxoffer.GuardFree()
 }
 
 func offered(b bool) assistantwire.InboxOffered {

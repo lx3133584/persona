@@ -91,11 +91,7 @@ struct InboxEventBlocks: View {
     var openSource: ((InboxSourceRoute) -> Void)?
     @Environment(AppModel.self) private var appModel
     @Environment(\.pushInboxChat) private var pushChat
-    @State private var saying = false
-    @State private var words = ""
-
-    private var canSay: Bool { !item.isDone && item.currentSuggestion == nil }
-    private var failed: Bool { canSay && (item.now == "failed" || item.handling?.state == "failed") }
+    private var failed: Bool { !item.isDone && item.currentSuggestion == nil && (item.now == "failed" || item.handling?.state == "failed") }
     private var nowSymbol: InboxNow.Symbol? { InboxNow.symbol(for: item) }
     private var handlingConversationKey: SessionKey? {
         showsConversation ? Self.conversationKey(for: item) : nil
@@ -106,9 +102,8 @@ struct InboxEventBlocks: View {
         item.handling?.sessionKey
     }
 
-    /// Feedback shown below the summary when neither `InboxSuggestionCard` nor the open-item instruction row owns it:
-    /// a filed (`isDone`) item surfaces `model.error` ahead of `model.notice` so an `inbox_item_done` / terminal error
-    /// never disappears silently after closing the card or editor.
+    /// Feedback shown below the summary when no `InboxSuggestionCard` owns it: `model.error` ahead of `model.notice`, so an
+    /// `inbox_item_done` / terminal error never disappears silently after closing the card or editor.
     enum FallbackBanner: Equatable, Sendable {
         case error(String)
         case notice(String)
@@ -116,14 +111,14 @@ struct InboxEventBlocks: View {
 
     static func fallbackBanner(for item: InboxItem, error: String?, notice: String?) -> FallbackBanner? {
         guard item.isDone || item.currentSuggestion == nil else { return nil }
-        if item.isDone, let error, !error.isEmpty { return .error(error) }
+        if let error, !error.isEmpty { return .error(error) }
         if let notice, !notice.isEmpty { return .notice(notice) }
         return nil
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.l) {
-            statusAndInstruction
+            status
             if showsSummary {
                 summary
                 suggestionOrNotice
@@ -198,43 +193,6 @@ struct InboxEventBlocks: View {
                     .foregroundStyle(Theme.caution)
                     .lineLimit(1)
             }
-        }
-    }
-
-    /// The processing state, its processing-conversation link, and the no-suggestion instruction in the same place as the
-    /// web's status actions. Without a link, the status and instruction button keep their original shared row.
-    @ViewBuilder private var statusAndInstruction: some View {
-        if canSay {
-            VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                HStack(alignment: failed ? .top : .center, spacing: Theme.Space.s) {
-                    status
-                    Spacer(minLength: 0)
-                    instructionButton
-                }
-                .disabled(model.busy != nil)
-                if saying && !failed { instructionEditor }
-                if let error = model.error {
-                    Label(error, systemImage: Theme.Icon.error)
-                        .font(Theme.Font.caption).foregroundStyle(Theme.danger)
-                        .accessibilityIdentifier("inbox.instruction.error")
-                }
-            }
-        } else {
-            status
-        }
-    }
-
-    @ViewBuilder private var instructionButton: some View {
-        if failed {
-            // The hub retries the handling itself (`InboxSuggestionModel.retry`), as on the web (#19152).
-            InboxSuggestionButton(title: InboxEventText.tryAgain, symbol: Theme.Icon.retry, prominent: false,
-                                  spinning: model.busy == "retry" || model.busy == "instruct") { Task { await model.retry() } }
-                .accessibilityIdentifier("inbox.instruction.retry")
-        } else if !saying {
-            InboxSuggestionButton(title: InboxEventText.saySomething, symbol: Theme.Icon.instructed, prominent: false, spinning: false) {
-                saying = true
-            }
-            .accessibilityIdentifier("inbox.instruction.say")
         }
     }
 
@@ -368,47 +326,6 @@ struct InboxEventBlocks: View {
         }
     }
 
-    /// The same input pattern as the suggestion editor, but version zero addresses an item with no suggestion.
-    private var instructionEditor: some View {
-        VStack(alignment: .leading, spacing: Theme.Space.s) {
-            TextField(String(localized: "Say a word, e.g. “Don't reply like that, ask about the time first”"), text: $words, axis: .vertical)
-                .lineLimit(1...3)
-                .padding(.horizontal, Theme.Space.m).padding(.vertical, Theme.Space.s)
-                .background(Theme.Fill.well, in: .rect(cornerRadius: Theme.Radius.control))
-                .disabled(model.busy != nil)
-                .onSubmit { instruct(words) }
-                .accessibilityIdentifier("inbox.instruction.text")
-            HStack(spacing: Theme.Space.s) {
-                Spacer(minLength: 0)
-                InboxSuggestionButton(title: String(localized: "Cancel"), prominent: false, spinning: false) {
-                    words = ""
-                    saying = false
-                }
-                .accessibilityIdentifier("inbox.instruction.cancel")
-                InboxSuggestionButton(title: InboxEventText.saySomething, prominent: true, spinning: model.busy == "instruct") {
-                    instruct(words)
-                }
-                .disabled(model.busy != nil || words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .accessibilityIdentifier("inbox.instruction.send")
-            }
-        }
-        .accessibilityElement(children: .contain)
-    }
-
-    private func instruct(_ text: String) {
-        let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !words.isEmpty else { return }
-        Task {
-            guard let outcome = await model.instruct(.withoutSuggestion, words) else { return }
-            switch outcome {
-            case .done(_), .stale(_):
-                self.words = ""
-                saying = false
-            case .failed:
-                break // the error stays beside the recoverable words
-            }
-        }
-    }
 }
 
 /// A block's small title (recap, chain, related items).
@@ -1167,9 +1084,9 @@ struct InboxSourcePage: View {
 
 // MARK: - iPhone
 
-/// One event opened on the iPhone or iPad: metadata with 'view original'; the current state, processing conversation and
-/// instruction; the AI summary; the suggestion and its buttons; the background recap; the chain and related items; then the
-/// thread line. Hand to AI (with Draft Reply among its chips) is the bar along the bottom (`InboxHandOffBar`). The source is
+/// One event opened on the iPhone or iPad: metadata with 'view original'; the current state and processing
+/// conversation; the AI summary; the suggestion and its buttons; the background recap; the chain and related items; then the
+/// thread line. Hand to Main Chat and Hand to AI are the bar along the bottom (`InboxHandOffBar`). The source is
 /// a push away (view original, the received entry).
 struct InboxEventPage: View {
     var item: InboxItem
@@ -1207,7 +1124,7 @@ struct InboxEventPage: View {
         .textLookupSurface("inbox") // its words look up on a tap (#10977)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             InboxHandOffBar(item: item, draft: canDraft ? draft : nil,
-                            draftTitle: item.agentDraft == nil ? nil : String(localized: "View Draft"),
+                            draftTitle: item.draftTitle,
                             showsHandOff: showsHandOff)
         }
         .themedPage()
@@ -1252,10 +1169,11 @@ struct InboxEventPage: View {
         return [source, it.title].filter { !$0.isEmpty }.joined(separator: " · ")
     }
 
-    /// Draft Reply is offered when the item can be answered from here and no suggested reply is there already.
+    /// The draft sheet is offered to write a reply by hand, for a draft that is there (the retired AI twin's, or words typed
+    /// and not sent), or where an older hub still drafts; not beside a suggested reply.
     private var canDraft: Bool {
         // A mail's reply goes out through the hub's mail module: not offered while it is off (#15995).
-        let canReply = (item.connector.map { $0.canReply == true } ?? true) && MailModule.access.offersReply(to: item)
-        return canReply && item.currentSuggestion?.kind != "reply" && !item.isDone
+        (item.offersDraft || item.offersOwnReply || InboxStore.shared.unsentReplies[item.key] != nil) && MailModule.access.offersReply(to: item)
+            && item.currentSuggestion?.kind != "reply" && !item.isDone
     }
 }

@@ -95,6 +95,9 @@ func (f *fakeExternalWatchInboxStore) SaveExternalInboxItems(context.Context, []
 func (f *fakeExternalWatchInboxStore) ClaimLegacyExternalInbox(context.Context, []w.ExternalInboxEvent, string, time.Time) (bool, error) {
 	return false, nil
 }
+func (f *fakeExternalWatchInboxStore) SaveRoutedInboxItem(context.Context, db.InboxRow, func([]byte) error, w.ExternalInboxEvent, []w.ExternalInboxEvent, string, time.Time) error {
+	return nil
+}
 func (f *fakeExternalWatchInboxStore) ExternalRoutingConfiguration(context.Context, []w.ExternalRef) (w.ExternalRoutingConfiguration, error) {
 	return w.ExternalRoutingConfiguration{}, nil
 }
@@ -126,6 +129,36 @@ func (*fakeExternalWatchInboxStore) DropExternalInboxEvent(context.Context, stri
 
 func (*fakeExternalWatchInboxStore) CommitExternalProjection(context.Context, w.ExternalRoutingConfiguration, []db.FeedRow, *db.InboxRow, string, time.Time, *w.ExternalInboxPlan) ([]string, error) {
 	return nil, errors.New("watch test does not project scoped deliveries")
+}
+
+func (*fakeExternalWatchInboxStore) SaveInboxItemOver(context.Context, db.InboxRow, func([]byte) error) error {
+	return nil
+}
+func (*fakeExternalWatchInboxStore) TakeInboxItem(_ context.Context, _ w.ExternalInboxEvent, op string, take w.InboxOwnerTake) (w.InboxOwnerTake, error) {
+	return take.Among(op, nil), nil
+}
+func (*fakeExternalWatchInboxStore) InboxItemLeaves(context.Context, w.ExternalInboxEvent, string, w.InboxOwnerTake, time.Time) (bool, error) {
+	return true, nil
+}
+func (*fakeExternalWatchInboxStore) InboxRouteQueues(context.Context, string, time.Time) error {
+	return nil
+}
+func (*fakeExternalWatchInboxStore) InboxRouteLeaves(context.Context, string, time.Time) (bool, error) {
+	return true, nil
+}
+func (*fakeExternalWatchInboxStore) InboxRouteStayed(context.Context, string) error    { return nil }
+func (*fakeExternalWatchInboxStore) SettleInboxTakes(context.Context, time.Time) error { return nil }
+func (*fakeExternalWatchInboxStore) ReleaseInboxItem(context.Context, string, string, bool) error {
+	return nil
+}
+func (*fakeExternalWatchInboxStore) InboxItemSent(context.Context, string, string, string, string) error {
+	return nil
+}
+func (*fakeExternalWatchInboxStore) InboxItemTakes(context.Context, string) (map[string]w.InboxOwnerTake, error) {
+	return nil, nil
+}
+func (*fakeExternalWatchInboxStore) TakeRoutedInboxItem(context.Context, string, *w.ExternalInboxPlan, time.Time, func([]byte) bool) error {
+	return nil
 }
 
 type failingNotifyHub struct {

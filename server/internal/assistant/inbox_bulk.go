@@ -438,18 +438,16 @@ func (h inboxReconcileHost) snapshotLocked(b *inboxBook, it *InboxItem, vis *ass
 	if it == nil {
 		return inboxreconcile.ItemSnapshot{}
 	}
-	inFlight := it.Handling != nil && (it.Handling.State == HandlingLooking || it.Handling.State == HandlingAgent) ||
-		it.Agent != nil && (it.Agent.Wake || it.Handling == nil && it.Agent.State == AgentRunning)
 	followNext, explicitTask := "", false
 	if it.Follow != nil {
 		followNext, explicitTask = it.Follow.Next, it.Follow.TargetKind == assistantwire.FollowTargetTask
 	}
 	snap := inboxreconcile.NewItemSnapshot(it.open(), inboxVisibilityWithMembersExcludedLocked(b, it, vis), it.MergedInto != "",
 		it.externallyRouted(), b.hasPendingFilingLocked(it), inboxVersion(it), it.UpdatedAt, it.DoneBy).
-		WithWorkflow(inFlight, currentSuggestion(it) != nil, it.OwnerResponse != nil && it.OwnerResponse.Position != "").
+		WithWorkflow(currentSuggestion(it) != nil, it.OwnerResponse != nil && it.OwnerResponse.Position != "").
 		WithReply(itemOffers(it).CanReply == assistantwire.InboxOfferedTrue, it.Kind, it.Source, it.Tier,
 			it.Lark != nil && it.Lark.AtMe, it.RepliedOf != "" && it.RepliedOf == it.Last || ownSend(it, ""),
-			it.Agent != nil && it.Agent.SessionID != "", explicitTask, followNext)
+			explicitTask, followNext)
 	for _, e := range slices.Backward(it.Chain) {
 		if e.Kind == ChainDone {
 			return snap.WithLatestDone(inboxreconcile.MatchLatestDone(it.DoneAt, e.ID, e.By, e.At))
@@ -480,12 +478,12 @@ func (h inboxReconcileHost) Apply(ctx context.Context, req inboxreconcile.Parsed
 		b.mu.Unlock()
 		return res, err
 	}
-	w, recID, tell := beginWrite(it), "", false
+	w, recID := beginWrite(it), ""
 	if undo {
 		it.reopen()
 	} else {
 		it.done(now, doneByManager)
-		tell = b.closeHandling(it, doneByManager, now)
+		b.closeHandling(it, now)
 		it.Suggestion = nil
 		if it.Follow != nil {
 			it.Follow.CheckAt, it.Follow.Due = nil, false
@@ -498,9 +496,6 @@ func (h inboxReconcileHost) Apply(ctx context.Context, req inboxreconcile.Parsed
 	b.mu.Unlock()
 	if h.s.saveWrites(ctx, []*inboxWrite{w}, "its inbox reconciliation")[id] {
 		return assistantwire.InboxReconcileResult{}, errInboxNotPersisted
-	}
-	if tell {
-		h.s.tellSoon(ctx, it)
 	}
 	if undo {
 		return inboxreconcile.UndoResult(req, true, ver), nil

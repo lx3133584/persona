@@ -9,7 +9,7 @@
   "identity_change": "Change the default outward-message sender to {identity}. Existing message grants remain bound to their approved identity. A bot failure never falls back to your account.",
   "all_chats": "All chats in this channel",
   "scope_confirm": "Allow automatic sends without another confirmation?\nChannel: {channel}\nChat: {target}\nScenario: {scenario}\nSender: {identity}\nEach attempt is audited. Revoke this grant at any time in Standing authorizations. Revocation stops future sends, not an already started send.",
-  "inbox_reply": "Suggested Inbox replies",
+  "inbox_reply": "Suggested Inbox replies (retired, sends nothing)",
   "assistant_message": "Assistant-authored messages",
   "bot": "Bot",
   "user": "Me",

@@ -13526,12 +13526,11 @@ HANDOFF_PRESET_WORDS = {  # server/internal/i18n/locales/*/assistant-inbox_hando
 
 
 def inbox_offers(x):
-    """can_reply: a way back to its source; can_draft: that, open, and no suggested reply waiting."""
+    """can_reply: a way back to its source; can_draft: never, the AI twin that drafted is retired."""
     if INBOX_OFFERS_OLD or not isinstance(x, dict): return x
-    c, s = x.get("connector") or {}, x.get("suggestion") or {}
+    c = x.get("connector") or {}
     reply = bool(x.get("lark") or x.get("mail") or x.get("doc") or x.get("moment") or c.get("can_reply"))
-    waiting = s.get("kind") == "reply" and not s.get("handback")
-    return dict(x, can_reply=reply, can_draft=reply and not x.get("done_at") and not waiting)
+    return dict(x, can_reply=reply, can_draft=False)
 
 
 def inbox_handoff_offers(lang):
@@ -14644,6 +14643,16 @@ def _chain_add(x, kind, text, **more):
     x.setdefault("chain", []).append(dict({"id": "c%d" % (len(x["chain"]) + 1), "at": ago(), "kind": kind, "text": text}, **more))
 
 
+INBOX_TWIN_RETIRED = "AI 分身已停用，这条已回到你这里；需要处理时可以交给主对话。"  # server/internal/i18n/locales/zh-Hans/assistant-inbox_agent.json
+
+
+def inbox_released(x, unheard=False):
+    """The item is back in the Inbox, nobody handling it: the AI twin a suggestion was from is retired (assistant's unheard)."""
+    x.pop("handling", None)
+    x["status"] = x.get("tier") or "action"
+    if unheard: _chain_add(x, "concluded", INBOX_TWIN_RETIRED)
+
+
 def inbox_suggestion(iid, body):
     """POST /api/v1/inbox/{id}/suggestion (MOCK_INBOX_EVENTS): confirm / reject / instruct the current suggestion."""
     x = next((x for x in INBOX if x["id"] == iid), None)
@@ -14651,7 +14660,7 @@ def inbox_suggestion(iid, body):
     if x.get("done_at"): return {"error": "这件事已经处理了", "code": "inbox_item_done"}, 409
     s, action = x.get("suggestion"), body.get("action")
     if action not in ("confirm", "reject", "instruct"): return {"error": "action 不对", "code": "bad_request"}, 400
-    # Say something / Try again on an event with no suggestion (#6611): version 0, as the hub takes it
+    # An older app's Say something on an event with no suggestion (#6611): version 0, as the hub takes it
     # (assistant/inbox_suggestion_any_test.go); every other mismatch is stale
     loose = action == "instruct" and not s and body.get("version") == 0
     if not loose and (not s or body.get("version") != s.get("version")):
@@ -14662,16 +14671,15 @@ def inbox_suggestion(iid, body):
     x.pop("agent", None)
     # a hand-off conversation's suggestion leaves the item's processing state alone (assistant/inbox_handoff.go)
     h = {} if s and s.get("conversation") else x.setdefault("handling", {"owner": "manager"})
-    if loose: h.pop("error", None)
     if action == "reject":
         _chain_add(x, "rejected", "你驳回了")
-        h.update(state="looking", since=ago()); x["status"] = "working"
+        inbox_released(x)
     elif action == "instruct":
         _chain_add(x, "instructed", "你说：" + body["text"], detail=body["text"])
-        h.update(state="looking", since=ago()); x["status"] = "working"
+        if not (s and s.get("conversation")): inbox_released(x, unheard=True)
     elif s.get("handback"):
         _chain_add(x, "confirmed", "你确认了", detail=s["text"])
-        h.update(state="looking", since=ago()); x["status"] = "working"
+        inbox_released(x, unheard=True)
     else:
         text = body.get("text") or s["text"]
         edited = text != s["text"]
@@ -14698,25 +14706,11 @@ def inbox_suggestion(iid, body):
     return x, 200
 
 
-# POST /api/v1/inbox/{id}/retry (MOCK_INBOX_EVENTS; docs/assistant/inbox.md "Retry failed handling"), as the hub's: an
-# open item whose handling failed goes back to looking with "请 AI 分身再试一次" in its chain; any other is 409
-# inbox_retry_stale with the item as it is. Each request is kept at /mock/inbox_retry. The pre-route 404 variant
-# (MOCK_INBOX_RETRY=old) moved to scripts/mock/guard_switches_mock.py, whose route answers first.
-INBOX_RETRIES = []
-
-
-def inbox_retry(iid):
+def inbox_twin_retired(iid):
+    """What only the retired AI twin answered (assistant/inbox_api.go, inboxRetiredRoutes): 409 with the item as it is."""
     x = next((x for x in INBOX if x["id"] == iid), None)
     if x is None: return {"error": "收件箱里没有这一条", "code": "not_found"}, 404
-    INBOX_RETRIES.append({"id": iid})
-    h = x.get("handling") or {}
-    if x.get("done_at") or h.get("state") != "failed" or x.get("suggestion"):
-        return {"error": "这件事已经不需要重试", "code": "inbox_retry_stale", "item": x}, 409
-    _chain_add(x, "instructed", "请 AI 分身再试一次", via="user", detail=h.get("error") or "")
-    h.pop("error", None)
-    h.update(state="looking", since=ago())
-    x["status"], x["updated_at"] = "working", ago()
-    return x, 200
+    return {"error": INBOX_TWIN_RETIRED, "code": "inbox_twin_retired", "item": x}, 409
 
 
 def inbox_suggestion_bump(iid):
@@ -15191,9 +15185,8 @@ MODEL_DEFINITIONS = [
     ("agent.new", "Agents", "默认模型", "launcher"),
     ("kb", "信息处理", "默认模型", "api"),
     ("inbox.triage", "信息筛选", "默认模型", "api"),
-    ("inbox.agent", "AI 分身执行", "Agents", "launcher"),
     ("lark.agent", "飞书 /agent", "Agents", "launcher"),
-    ("inbox.judge", "AI 分身判断", "信息筛选", "api"),
+    ("inbox.judge", "任务判断", "信息筛选", "api"),
     ("inbox.draft", "草拟回复", "信息处理", "api"),
     ("translate", "文本与邮件翻译", "信息处理", "api"),
     ("kb.compress", "会话压缩与打标", "信息处理", "api"),
@@ -15207,7 +15200,7 @@ MODEL_DEFINITIONS = [
 ]
 MODEL_SCOPES = {
     "assistant": ["与当前 persona 的直接对话", "定时任务"],
-    "agent.new": ["新建 Agent", "AI 分身执行", "飞书 /agent"],
+    "agent.new": ["新建 Agent", "飞书 /agent"],
     "kb": ["文本与邮件翻译", "草拟回复", "知识整理与会话压缩", "项目整理与事项提取", "对话标题与 Agent 标签名"],
     "inbox.triage": ["收件箱分拣与摘要", "重要性判断", "判断是否需要回复或交给 Agent"],
 }
@@ -28322,7 +28315,6 @@ class H(BaseHTTPRequestHandler):
         if p == "/mock/inbox_drafts": return self.send_json({"drafts": INBOX_DRAFTS})
         if p == "/mock/inbox_bulk": return self.send_json({"requests": INBOX_BULK})
         if p == "/mock/inbox_actions": return self.send_json({"requests": INBOX_ACTIONS})
-        if p == "/mock/inbox_retry": return self.send_json({"requests": INBOX_RETRIES})
         if p in ("/mock/inbox_done_hold", "/mock/inbox_done_release"):  # Done's group pages held / let go (#6661)
             if p.endswith("hold"): INBOX_DONE_GATE.clear()
             else: INBOX_DONE_GATE.set()
@@ -30199,8 +30191,8 @@ class H(BaseHTTPRequestHandler):
         if p.startswith("/api/v1/inbox/") and p.endswith("/handoff") and self.command == "POST":  # Hand to AI, main chat
             return self.send_json(*inbox_handoff(unquote(p[len("/api/v1/inbox/"):-len("/handoff")]), json.loads(self.last_body or b"{}"),
                                                  self.headers.get("X-Persona-Manager") or ""))
-        if p.startswith("/api/v1/inbox/") and p.endswith("/retry") and self.command == "POST":  # "Try again" on failed handling
-            return self.send_json(*inbox_retry(unquote(p[len("/api/v1/inbox/"):-len("/retry")])))
+        if p.startswith("/api/v1/inbox/") and p.endswith(("/retry", "/draft-agent", "/task-link/recheck")) and self.command == "POST":
+            return self.send_json(*inbox_twin_retired(unquote(p[len("/api/v1/inbox/"):].removesuffix("/task-link/recheck").removesuffix("/draft-agent").removesuffix("/retry"))))
         if p.startswith("/api/v1/inbox/") and p.endswith("/suggestion") and self.command == "POST":  # "Confirm" / "Reject" / "Say something"
             return self.send_json(*inbox_suggestion(unquote(p[len("/api/v1/inbox/"):-len("/suggestion")]), json.loads(self.last_body or b"{}")))
         if p.startswith("/api/v1/inbox/") and p.endswith("/draft"):  # AI draft reply

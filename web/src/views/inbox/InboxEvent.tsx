@@ -4,13 +4,13 @@
 // Drawn only for an item that carries this phase's fields (lib/inbox-events.ts `hasEvent`).
 import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import {
-  actOnSuggestion, autoStartNotice, canExpand, chainRows, chainTap, chainTime, firstLine, handlingFailed, handlingWord, isContinueAgentSuggestion, preparing, safeSuggestionLinks, suggestionButtons, suggestionTitle,
+  autoStartNotice, canExpand, chainRows, chainTap, chainTime, firstLine, handlingFailed, handlingWord, isContinueAgentSuggestion, preparing, safeSuggestionLinks, suggestionButtons, suggestionTitle,
   type AgentConfirmOptions, type ChainEntry, type ChainTap, type InboxSuggestion, type InboxSuggestionLink,
 } from "../../lib/inbox-events";
-import { getInbox, handOffToMain, isDone, itemKey, itemPath, itemRequest, itemRoute, reloadInbox, replaceItem, sameItem, suggestionAct, uncertainReplyKey, useInbox, type InboxItem } from "../../lib/inbox";
+import { handOffToMain, isDone, itemKey, itemPath, itemRequest, itemRoute, suggestionAct, uncertainReplyKey, useInbox, type InboxItem } from "../../lib/inbox";
 import { conversationRoute } from "../../lib/conversation-page";
 import { draftBlank } from "../../lib/draft-blank";
-import { api, ApiError, errorText } from "../../lib/api";
+import { api, errorText } from "../../lib/api";
 import { markdownBody, markdownInSummary, withoutMarks } from "../../lib/inbox-markdown";
 import { docChangeLine, handOffMessage, inboxSessionRoute, openInboxConversation } from "../../lib/inbox-page";
 import { mainConversationMachine } from "../../lib/feed-cache";
@@ -410,7 +410,6 @@ function AssistantBody({ item, text }: { item: InboxItem; text: string }) {
   );
 }
 
-/** The active state, its processing conversation, and a way to instruct an open item without a suggestion. */
 /** The ✦ summary, before the suggestion (`marked`, #7473) or with the recap: one paragraph style for both. */
 function EventSummary({ text, marked = false }: { text: string; marked?: boolean }) {
   return (
@@ -435,20 +434,6 @@ function assistantHandlingFallback(item: InboxItem, mid: string, sid: string): b
 }
 
 function HandlingLine({ item, now, scope, resolveHref, onRouteClick }: { item: InboxItem; now?: string } & FollowRouteOptions) {
-  const [sayOpen, setSayOpen] = useState(false);
-  const [say, setSay] = useState("");
-  const [acting, setActing] = useState(false);
-  const ime = useComposition();
-  const enterSend = usePrefersEnterSend();
-  const { onBlur: resetIme } = ime;
-  const inFlightRef = useRef(false);
-  const mountedRef = useRef(true);
-  useEffect(() => {
-    mountedRef.current = true;
-    return () => {
-      mountedRef.current = false;
-    };
-  }, []);
   const h = item.handling;
   const mid = h?.machine_id;
   const sid = h?.session_id;
@@ -456,10 +441,6 @@ function HandlingLine({ item, now, scope, resolveHref, onRouteClick }: { item: I
   const effectiveNow = done && item.now === "waiting" ? undefined : now;
   const canSay = !done && !item.suggestion;
   const failed = canSay && (h ? handlingFailed(item) : item.now === "failed" || item.agent?.state === "failed");
-  const showSay = sayOpen && canSay && !failed;
-  useEffect(() => {
-    if (!showSay) resetIme();
-  }, [showSay, resetIme]);
   const showPreparing = !done && preparing(item);
   const threadState = terminalThreadState(item);
   if (!h && !canSay && effectiveNow === undefined && !threadState && !(done && item.done_by === "superseded")) return null;
@@ -475,74 +456,14 @@ function HandlingLine({ item, now, scope, resolveHref, onRouteClick }: { item: I
   const showWaitingTaskProjection = !showPreparing && !failed && Boolean(word)
     && Boolean(waitingTask && (waitingTaskStatus || waitingTask.leader_name?.trim() || taskLeaderRoute(waitingTask)));
   const working = h?.state === "looking" || h?.state === "agent";
-  const instruct = async (words: string) => {
-    const text = words.trim();
-    if (!text || acting || inFlightRef.current) return;
-    inFlightRef.current = true;
-    setActing(true);
-    try {
-      const r = await actOnSuggestion(itemPath(item.id), 0, "instruct", text, undefined, item.manager);
-      if (r.ok) {
-        if (r.item?.id === item.id) replaceItem(r.item, item.manager);
-        if (mountedRef.current) {
-          setSay("");
-          setSayOpen(false);
-        }
-        toast(t("lib-inbox-events.instructed"), "ok");
-      } else if (r.stale) {
-        if (r.item) replaceItem(r.item, item.manager);
-        else void reloadInbox();
-        toast(r.error, "info");
-      } else {
-        toast(t("lib-inbox.suggestion_failed", { error: r.error }), "error");
-      }
-    } finally {
-      inFlightRef.current = false;
-      if (mountedRef.current) setActing(false);
-    }
-  };
-  const retry = async () => {
-    if (acting || inFlightRef.current) return;
-    inFlightRef.current = true;
-    setActing(true);
-    const current = () => getInbox().items.find((row) => sameItem(row, item));
-    const before = current();
-    const reconcile = (fresh?: InboxItem) => {
-      if (fresh?.id !== item.id || (fresh.manager && !sameItem(fresh, item))) return false;
-      // A push can report newer handling progress before this request's response arrives.
-      if (current() === before) replaceItem(fresh, item.manager);
-      return true;
-    };
-    try {
-      const fresh = await api<InboxItem>(`${itemPath(item.id)}/retry`, { method: "POST", headers: itemRequest(item) });
-      reconcile(fresh);
-      toast(t("inbox-inboxdetail.retry_requested"), "ok");
-    } catch (err) {
-      if (err instanceof ApiError && err.status === 409 && err.body?.code === "inbox_retry_stale") {
-        if (!reconcile(err.body.item as InboxItem | undefined)) void reloadInbox();
-        toast(errorText(err), "info");
-      } else {
-        void reloadInbox();
-        toast(t("inbox-inboxdetail.retry_failed", { error: errorText(err) }), "error");
-      }
-    } finally {
-      inFlightRef.current = false;
-      if (mountedRef.current) setActing(false);
-    }
-  };
   const open = mid && sid && (
     <button type="button" onClick={() => openInboxConversation(mid, sid, item.manager, assistantHandlingFallback(item, mid, sid))} className="-mx-1 inline-flex h-6 shrink-0 items-center gap-1 rounded-[6px] px-1 text-label font-medium whitespace-nowrap text-accent-ink transition-colors hover:bg-hover">
       {t("inbox-inboxevent.open_conversation")}
       <Icon name="chevronRight" size={11} stroke={2.4} />
     </button>
   );
-  const action = canSay && (failed ? (
-    <Button tone="quiet" size="sm" icon="retry" busy={acting} onClick={() => void retry()} testId="inbox-retry">{t("inbox-inboxdetail.retry")}</Button>
-  ) : !sayOpen ? (
-    <Button tone="quiet" size="sm" icon="chat" onClick={() => setSayOpen(true)} testId="inbox-say">{t("inbox-inboxdetail.say_something")}</Button>
-  ) : null);
-  const actions = (open || action) ? <div className="flex shrink-0 items-center gap-2" data-event-status-actions>{open}{action}</div> : null;
-  if (!showPreparing && !failed && !word && !threadState && !(done && open) && !action && !showSay) return null;
+  const actions = open ? <div className="flex shrink-0 items-center gap-2" data-event-status-actions>{open}</div> : null;
+  if (!showPreparing && !failed && !word && !threadState && !(done && open)) return null;
   return (
     <div className="flex flex-col gap-2">
       {showPreparing ? (
@@ -583,7 +504,7 @@ function HandlingLine({ item, now, scope, resolveHref, onRouteClick }: { item: I
           <ThreadStateBadge state={threadState} />
           {actions}
         </div>
-      ) : (done && open) || action ? <div className="flex justify-end gap-2">{open}{action}</div> : null}
+      ) : done && open ? <div className="flex justify-end gap-2">{open}</div> : null}
       {showWaitingTaskProjection && waitingTask && (
         <div className="flex min-w-0 flex-wrap items-center gap-1.5 pl-5 text-submeta" data-follow-task-progress={waitingTask.id}>
           {waitingTaskStatus && (
@@ -601,42 +522,6 @@ function HandlingLine({ item, now, scope, resolveHref, onRouteClick }: { item: I
             resolveHref={resolveHref ?? href}
             onRouteClick={onRouteClick ?? defaultFollowRouteClick}
           />
-        </div>
-      )}
-      {showSay && (
-        <div className="flex flex-col gap-2" data-event-say>
-          <label className="flex min-h-8 items-start gap-2 rounded-control bg-field px-2.5 py-1.5 focus-within:shadow-[inset_0_0_0_1px_var(--accent)]">
-            <Icon name="chat" size={13} className="mt-1 shrink-0 text-ink-3" />
-            <textarea
-              rows={Math.min(6, Math.max(1, say.split("\n").length))}
-              value={say}
-              enterKeyHint={enterSend ? "send" : "enter"}
-              onChange={(e) => setSay(e.target.value)}
-              disabled={acting}
-              placeholder={t("inbox-inboxevent.say_placeholder")}
-              aria-label={t("inbox-inboxdetail.say_something")}
-              className="max-h-32 min-w-0 flex-1 resize-none overflow-y-auto bg-transparent text-tree-row leading-5 text-ink outline-none placeholder:text-ink-3"
-              data-event-say-input
-              {...ime.handlers}
-              onBlur={ime.onBlur}
-              onKeyDown={(e) => {
-                if (ime.busy(e.nativeEvent)) return;
-                if (enterInsertsNewline(e)) {
-                  e.preventDefault();
-                  insertTextareaNewline(e.currentTarget, setSay);
-                  return;
-                }
-                if (enterSends(e) && !e.altKey) {
-                  e.preventDefault();
-                  if (say.trim() && !acting && !inFlightRef.current) void instruct(say);
-                }
-              }}
-            />
-          </label>
-          <div className="flex flex-wrap justify-end gap-2">
-            <Button tone="quiet" size="sm" disabled={acting} onClick={() => { if (inFlightRef.current) return; setSayOpen(false); setSay(""); }}>{t("common.cancel")}</Button>
-            <Button tone="accent" size="sm" icon="spark" disabled={!say.trim() || acting} busy={acting} onClick={() => void instruct(say)}>{t("inbox-inboxdetail.say_something")}</Button>
-          </div>
         </div>
       )}
     </div>

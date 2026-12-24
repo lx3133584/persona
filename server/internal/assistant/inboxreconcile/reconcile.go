@@ -194,7 +194,6 @@ type ItemSnapshot struct {
 	version            string
 	updatedAt          time.Time
 	doneBy             string
-	inFlight           bool
 	hasSuggestion      bool
 	hasOwnerResponse   bool
 	canReply           bool
@@ -203,7 +202,6 @@ type ItemSnapshot struct {
 	tier               string
 	atMe               bool
 	alreadyReplied     bool
-	hasTwinSession     bool
 	explicitTaskFollow bool
 	followNext         string
 	latestDoneID       string
@@ -227,22 +225,20 @@ func NewItemSnapshot(open, visExcluded, mergedInto, externallyRouted, hasPending
 }
 
 // WithWorkflow records in-flight handling, pending suggestions, and unjudged owner-response state.
-func (s ItemSnapshot) WithWorkflow(inFlight, hasSuggestion, hasOwnerResponse bool) ItemSnapshot {
-	s.inFlight = inFlight
+func (s ItemSnapshot) WithWorkflow(hasSuggestion, hasOwnerResponse bool) ItemSnapshot {
 	s.hasSuggestion = hasSuggestion
 	s.hasOwnerResponse = hasOwnerResponse
 	return s
 }
 
 // WithReply records reply-obligation inputs matching inboxfollow's reply-obligation guard.
-func (s ItemSnapshot) WithReply(canReply bool, itemKind, itemSource, tier string, atMe, alreadyReplied, hasTwinSession, explicitTaskFollow bool, followNext string) ItemSnapshot {
+func (s ItemSnapshot) WithReply(canReply bool, itemKind, itemSource, tier string, atMe, alreadyReplied, explicitTaskFollow bool, followNext string) ItemSnapshot {
 	s.canReply = canReply
 	s.itemKind = itemKind
 	s.itemSource = itemSource
 	s.tier = tier
 	s.atMe = atMe
 	s.alreadyReplied = alreadyReplied
-	s.hasTwinSession = hasTwinSession
 	s.explicitTaskFollow = explicitTaskFollow
 	s.followNext = strings.TrimSpace(followNext)
 	return s
@@ -288,9 +284,6 @@ func EvaluateDoneGuard(req ParsedRequest, snap ItemSnapshot) error {
 	if !snap.updatedAt.IsZero() && req.resolvedAt.Before(snap.updatedAt) {
 		return fmt.Errorf("watermark guard: resolved_at (%s) predates the item's latest update (%s); newer follow-up arrived after resolution",
 			req.resolvedAt.Format(time.RFC3339), snap.updatedAt.Format(time.RFC3339))
-	}
-	if snap.inFlight {
-		return errors.New("item has an active handling turn in flight; wait until it settles before reconciling")
 	}
 	if snap.hasSuggestion {
 		return errors.New("item holds a pending suggestion awaiting owner confirmation; cannot bypass it")
@@ -342,7 +335,7 @@ func owesExternalReply(snap ItemSnapshot) bool {
 		return false
 	case snap.alreadyReplied:
 		return false
-	case snap.itemKind == "group" && snap.tier == "" && !snap.atMe && !snap.hasTwinSession && !snap.explicitTaskFollow:
+	case snap.itemKind == "group" && snap.tier == "" && !snap.atMe && !snap.explicitTaskFollow:
 		return false
 	default:
 		return true

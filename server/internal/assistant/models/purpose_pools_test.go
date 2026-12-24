@@ -100,7 +100,7 @@ func TestPurposePoolPatchInheritanceAndFallback(t *testing.T) {
 	}
 
 	// 4. Inheritance: agent.new, assistant.supervise, inbox.agent, and lark.agent follow assistant.main.
-	for _, id := range []string{PurposeMain, "agent.new", PurposeSupervise, PurposeAgent, PurposeLarkAgent} {
+	for _, id := range []string{PurposeMain, "agent.new", PurposeSupervise, PurposeLarkAgent} {
 		if got := c.PurposeLaunchPool(ctx, id); got != "chat" {
 			t.Errorf("PurposeLaunchPool(%s) = %q, want chat", id, got)
 		}

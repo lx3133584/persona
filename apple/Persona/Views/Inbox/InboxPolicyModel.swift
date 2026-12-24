@@ -67,7 +67,7 @@ extension InboxPolicy {
     }
 }
 
-/// The rule sheet of one chat / sender / repository: where its items go and what the AI twin does with them, prefilled
+/// The rule sheet of one chat / sender / repository: where its items go, prefilled
 /// from the rule it has. Save shows the tier on the items it reaches at once (the hub does the same, the next push
 /// confirms it); a failure puts them back.
 @MainActor @Observable final class InboxPolicyModel {
@@ -90,7 +90,6 @@ extension InboxPolicy {
     private(set) var loaded: Bool
     private(set) var busy = false
     var tier: InboxPolicy.Tier
-    var twin: InboxPolicy.Twin
     @ObservationIgnored private let deps: Deps
 
     private let visit: UInt64
@@ -102,11 +101,10 @@ extension InboxPolicy {
         policy = target.policy
         loaded = target.policy != nil
         tier = target.policy?.tier ?? .unset
-        twin = target.policy?.twin ?? .unset
     }
 
-    /// Save is off until the rules are read, and for a new rule that sets neither part.
-    var canSave: Bool { visit == deps.currentVisit() && loaded && !busy && (policy != nil || tier != .unset || twin != .unset) }
+    /// Save is off until the rules are read, and for a new rule that sets no tier.
+    var canSave: Bool { visit == deps.currentVisit() && loaded && !busy && (policy != nil || tier != .unset) }
 
     /// The manager the sheet's requests name (`ManagerRoster.naming`).
     private var named: String? { deps.roster().map { $0.naming(target.manager) } ?? target.manager }
@@ -120,14 +118,13 @@ extension InboxPolicy {
         let same = list.first { $0.source == target.source && $0.tag == target.option.tag && $0.value == target.option.value }
         policy = same
         tier = same?.tier ?? .unset
-        twin = same?.twin ?? .unset
     }
 
-    /// Saves the parts chosen, or neither (`remove`), which removes the rule. True when the hub took it. Removing a rule
+    /// Saves the tier chosen, or none (`remove`), which removes the rule. True when the hub took it. Removing a rule
     /// opened from the Rules list names the manager the list read it from, even when that is the default now.
     func save(remove: Bool = false) async -> Bool {
-        let (tier, twin) = remove ? (InboxPolicy.Tier.unset, InboxPolicy.Twin.unset) : (self.tier, self.twin)
-        let stamped = target.item == nil && tier == .unset && twin == .unset
+        let tier = remove ? InboxPolicy.Tier.unset : self.tier
+        let stamped = target.item == nil && tier == .unset
         guard visit == deps.currentVisit(), let api = deps.api()?.manager(stamped ? target.manager : named), !busy else { return false }
         guard policy != nil || target.item != nil else { return false }
         busy = true
@@ -140,12 +137,12 @@ extension InboxPolicy {
         let name = target.option.name
         do {
             if let id = policy?.id {
-                try await api.updateInboxPolicy(id, tier: tier, twin: twin)
+                try await api.updateInboxPolicy(id, tier: tier)
             } else if let item = target.item {
-                try await api.setInboxPolicy(itemID: item.id, tag: target.option.tag, tier: tier, twin: twin)
+                try await api.setInboxPolicy(itemID: item.id, tag: target.option.tag, tier: tier)
             }
             guard visit == deps.currentVisit() else { return false }
-            let removed = tier == .unset && twin == .unset
+            let removed = tier == .unset
             deps.toast(Toast(removed ? String(localized: "Rule removed for “\(name)”.") : String(localized: "Rule saved for “\(name)”."), style: .success))
             return true
         } catch {

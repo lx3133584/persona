@@ -381,7 +381,7 @@ func TestInboxSettleGroup(t *testing.T) {
 	}
 }
 
-// What the pass leaves alone: FYI, an item its conversation handles, one with no anchor, ungrouped non-DM chats,
+// What the pass leaves alone: FYI, one with no anchor, ungrouped non-DM chats,
 // non-replaceable suggestions, Persona's own sends, visibility/external-routing guards, and one asked about recently.
 func TestInboxSettleSkips(t *testing.T) {
 	c := &settleLark{groupLark: groupLark{placed: map[string]bool{}}}
@@ -390,7 +390,6 @@ func TestInboxSettleSkips(t *testing.T) {
 	h, it := settleHub(t, c, model, false)
 	for _, change := range []func(*InboxItem){
 		func(it *InboxItem) { it.Tier = TierFYI },
-		func(it *InboxItem) { it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingLooking} },
 		func(it *InboxItem) { it.Lark.ReplyTo = "" },
 		func(it *InboxItem) { it.Group = nil; it.Lark.IsGroup = true; it.Kind = KindGroup },
 		func(it *InboxItem) { it.Group = nil; it.Kind = KindBot },
@@ -772,10 +771,6 @@ func TestInboxSettleReplyDraftSettledRepliedAndOver(t *testing.T) {
 			h.Service.inbox.mu.Unlock()
 
 			h.settleAndWait()
-			if tc.draftMode == "twin" {
-				// Serialize with tellSoon and drain the queued NoteClosed delivery.
-				h.Service.deliverNotes(context.Background(), it)
-			}
 
 			h.Service.inbox.mu.Lock()
 			open, doneBy, settledOf := it.open(), it.DoneBy, it.SettledOf
@@ -804,16 +799,8 @@ func TestInboxSettleReplyDraftSettledRepliedAndOver(t *testing.T) {
 			if tc.wantBy == "replied" && listed.DoneBy != "source_replied" {
 				t.Fatalf("listed.DoneBy=%q, want source_replied", listed.DoneBy)
 			}
-			if tc.draftMode == "twin" {
-				wantClose := "self_replied"
-				if tc.wantBy == doneByManager {
-					wantClose = "read"
-				}
-				wantPrompt := "s1: " + inboxProcessingPrompt("", renderNote(inboxNote{Name: prompts.NoteClosed, Text: wantClose}, h.Service.owner(context.Background())))
-				sent := h.f.sentToAgents()
-				if len(sent) != 1 || sent[0] != wantPrompt {
-					t.Fatalf("tellSoon NoteClosed deliveries=%q, want [%q]", sent, wantPrompt)
-				}
+			if sent := h.f.sentToAgents(); len(sent) != 0 {
+				t.Fatalf("the item's old conversation was told: %q", sent)
 			}
 			if tc.draftMode == "on_demand" {
 				if rejectedDraft != "示例：按需生成草稿" || !slices.Contains(rejectedDrafts, "示例：按需生成草稿") {
@@ -1295,7 +1282,6 @@ func TestInboxSettleConcurrentDraftRaceAndTellSoon(t *testing.T) {
 
 		inboxWriteFails(h.st, true)
 		h.settleAndWait()
-		h.Service.deliverNotes(context.Background(), it)
 		h.Service.inbox.mu.Lock()
 		open1, sug1 := it.open(), currentSuggestion(it)
 		h.Service.inbox.mu.Unlock()
@@ -1305,13 +1291,11 @@ func TestInboxSettleConcurrentDraftRaceAndTellSoon(t *testing.T) {
 
 		inboxWriteFails(h.st, false)
 		h.settleAndWait()
-		h.Service.deliverNotes(context.Background(), it)
-		wantPrompt := "s1: " + inboxProcessingPrompt("", renderNote(inboxNote{Name: prompts.NoteClosed, Text: "self_replied"}, h.Service.owner(context.Background())))
 		h.Service.inbox.mu.Lock()
 		open2, sug2 := it.open(), currentSuggestion(it)
 		h.Service.inbox.mu.Unlock()
 		sent := h.f.sentToAgents()
-		if open2 || sug2 != nil || len(sent) != 1 || sent[0] != wantPrompt {
+		if open2 || sug2 != nil || len(sent) != 0 {
 			t.Fatalf("retry failed to file or deliver NoteClosed: open=%v sug=%+v sent=%q", open2, sug2, sent)
 		}
 	})
@@ -1381,7 +1365,6 @@ func TestSettledAtOrAfterBoundaries(t *testing.T) {
 // Negative safety invariants for settleInbox when a reply draft or other suggestion is present: ownSend, active
 // conversationHandles states, non-reply/handback/active-attempt suggestions, VisibilityExcluded, and externallyRouted.
 func TestInboxSettleNegativeGuardsWithDrafts(t *testing.T) {
-	now := time.Now().UTC()
 	cases := []struct {
 		name  string
 		setup func(*InboxItem)
@@ -1398,41 +1381,9 @@ func TestInboxSettleNegativeGuardsWithDrafts(t *testing.T) {
 			attachReplyDraft(it, "twin")
 			it.ExternalRouteOf = it.Last
 		}},
-		{"HandlingLooking with reply draft", func(it *InboxItem) {
-			attachReplyDraft(it, "twin")
-			it.Handling.State = HandlingLooking
-		}},
-		{"HandlingAgent with reply draft", func(it *InboxItem) {
-			attachReplyDraft(it, "twin")
-			it.Handling.State = HandlingAgent
-		}},
 		{"HandlingWaiting with reply draft", func(it *InboxItem) {
 			attachReplyDraft(it, "twin")
 			it.Handling.State = HandlingWaiting
-		}},
-		{"Agent wake pending with reply draft", func(it *InboxItem) {
-			attachReplyDraft(it, "twin")
-			it.Agent.Wake = true
-		}},
-		{"Agent deferred wake with reply draft", func(it *InboxItem) {
-			attachReplyDraft(it, "twin")
-			it.Agent.DeferredAt = &now
-		}},
-		{"Agent wake slot active with reply draft", func(it *InboxItem) {
-			attachReplyDraft(it, "twin")
-			it.Agent.WakeSlot = true
-		}},
-		{"Agent savingRetry with reply draft", func(it *InboxItem) {
-			attachReplyDraft(it, "twin")
-			it.Agent.savingRetry = true
-		}},
-		{"AgentQueued without Handling", func(it *InboxItem) {
-			it.Handling = nil
-			it.Agent = &InboxAgent{State: AgentQueued}
-		}},
-		{"AgentRunning without Handling", func(it *InboxItem) {
-			it.Handling = nil
-			it.Agent = &InboxAgent{State: AgentRunning}
 		}},
 		{"SuggestReply publication pending tombstone", func(it *InboxItem) {
 			it.SuggestSeq = 1

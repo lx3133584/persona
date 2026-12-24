@@ -109,7 +109,7 @@ func TestEvaluateDoneGuardMatrix(t *testing.T) {
 
 	baseSnap := func() inboxreconcile.ItemSnapshot {
 		return inboxreconcile.NewItemSnapshot(true, false, false, false, false, ver, baseTime, "").
-			WithReply(false, "bot", "github", "action", false, false, false, false, "")
+			WithReply(false, "bot", "github", "action", false, false, false, "")
 	}
 
 	if err := inboxreconcile.EvaluateDoneGuard(baseReq, baseSnap()); err != nil {
@@ -139,32 +139,27 @@ func TestEvaluateDoneGuardMatrix(t *testing.T) {
 	}{
 		{
 			name: "human DM without reply",
-			snap: baseSnap().WithReply(true, "dm", "lark", "action", false, false, false, false, ""),
+			snap: baseSnap().WithReply(true, "dm", "lark", "action", false, false, false, ""),
 			want: "owed-reply",
 		},
 		{
 			name: "at-me group without reply",
-			snap: baseSnap().WithReply(true, "group", "lark", "action", true, false, false, false, ""),
+			snap: baseSnap().WithReply(true, "group", "lark", "action", true, false, false, ""),
 			want: "owed-reply",
 		},
 		{
 			name: "explicit follow next promise",
-			snap: baseSnap().WithReply(false, "bot", "github", "fyi", false, true, false, true, "Send summary"),
+			snap: baseSnap().WithReply(false, "bot", "github", "fyi", false, true, true, "Send summary"),
 			want: "owed-reply",
 		},
 		{
-			name: "in-flight handling turn",
-			snap: baseSnap().WithWorkflow(true, false, false),
-			want: "in flight",
-		},
-		{
 			name: "pending suggestion",
-			snap: baseSnap().WithWorkflow(false, true, false),
+			snap: baseSnap().WithWorkflow(true, false),
 			want: "pending suggestion",
 		},
 		{
 			name: "unjudged owner response",
-			snap: baseSnap().WithWorkflow(false, false, true),
+			snap: baseSnap().WithWorkflow(false, true),
 			want: "owner response",
 		},
 		{
@@ -192,12 +187,12 @@ func TestEvaluateDoneGuardMatrix(t *testing.T) {
 	}
 
 	// Human DM where owner already replied passes owed-reply guard.
-	repliedDM := baseSnap().WithReply(true, "dm", "lark", "action", false, true, false, false, "")
+	repliedDM := baseSnap().WithReply(true, "dm", "lark", "action", false, true, false, "")
 	if err := inboxreconcile.EvaluateDoneGuard(baseReq, repliedDM); err != nil {
 		t.Fatalf("already-replied DM rejected: %v", err)
 	}
 	// FYI / noise tiers pass owed-reply guard even when canReply is true.
-	fyiItem := baseSnap().WithReply(true, "dm", "mail", "fyi", false, false, false, false, "")
+	fyiItem := baseSnap().WithReply(true, "dm", "mail", "fyi", false, false, false, "")
 	if err := inboxreconcile.EvaluateDoneGuard(baseReq, fyiItem); err != nil {
 		t.Fatalf("FYI item rejected: %v", err)
 	}

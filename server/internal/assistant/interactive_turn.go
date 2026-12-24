@@ -28,6 +28,7 @@ type interactiveTurnInput struct {
 type interactiveTurnResult struct {
 	Session      *proto.Session `json:"session,omitempty"`
 	LauncherNote string         `json:"launcher_note,omitempty"`
+	Reused       bool           `json:"reused,omitempty"` // the conversation had this hand-off already: nothing was sent again
 	Error        map[string]any `json:"error,omitempty"`
 }
 
@@ -57,8 +58,15 @@ func (s *Service) admitInteractiveTurn(w http.ResponseWriter, r *http.Request, i
 	if !ok {
 		return false
 	}
-	// Replay compares only intent. Language and route version are admission metadata.
-	digest, err := startops.Digest(input)
+	st = s.handoffTurns(r.Context(), st, input.Handoff)
+	// Replay compares only intent. Language and route version are admission metadata, and a hand-off's preset says what
+	// its text does: a manager from before the field admits, and replays, the same turn without it.
+	intent := input
+	if input.Handoff != nil {
+		asked := *input.Handoff
+		asked.Preset, intent.Handoff = "", &asked
+	}
+	digest, err := startops.Digest(intent)
 	if err != nil {
 		apierr.Call(w, err)
 		return true
@@ -177,12 +185,12 @@ func (s *Service) executeInteractiveTurn(ctx context.Context, row db.AssistantTu
 		}
 		result = interactiveTurnResult{Session: &started.Session, LauncherNote: started.LauncherNote}
 	case in.Handoff != nil:
-		result, err = s.deliverQueuedInboxHandoff(ctx, *in.Handoff, row.ID, wireids.DeviceID(row.DeviceID))
+		result, err = s.runQueuedInboxHandoff(ctx, *in.Handoff, row.ID, wireids.DeviceID(row.DeviceID))
 	default:
 		err = errors.New("missing assistant turn input")
 	}
 	if err != nil {
-		if startResultUnknown(err) || nodeMayHaveTaken(err) || relayInDoubt(err) {
+		if sendInDoubt(err) {
 			return "unknown", interactiveTurnError(err), 0
 		}
 		return "failed", interactiveTurnError(err), 0

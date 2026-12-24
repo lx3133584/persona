@@ -336,10 +336,9 @@ func seedActiveModelProfile(t *testing.T, ctx context.Context, st *failingReconc
 	}
 }
 
-func TestServiceInboxContinueExistingAgentAndRoundTwoStop(t *testing.T) {
+func TestServiceInboxContinueExistingAgentAndResume(t *testing.T) {
 	ctx := t.Context()
 	t1 := time.Date(2026, 12, 11, 9, 0, 0, 0, time.UTC)
-	t2 := t1.Add(2 * time.Minute)
 	st := &failingReconcileStore{}
 	hub := newRoutingTestHub(
 		proto.Session{
@@ -414,20 +413,9 @@ func TestServiceInboxContinueExistingAgentAndRoundTwoStop(t *testing.T) {
 		"context":    "Owner colleague: can you add the latency column?",
 		"started_at": t1,
 		"updated_at": t1,
-		"handling": map[string]any{
-			"owner":      assistant.HandlingOwner,
-			"state":      assistant.HandlingLooking,
-			"machine_id": "server",
-			"session_id": "s-proc",
-			"since":      t1,
-		},
-		"agent": map[string]any{
-			"state":           assistant.AgentRunning,
-			"machine_id":      "server",
-			"session_id":      "s-proc",
-			"of":              "900",
-			"processing_turn": "turn-1",
-		},
+		"handling":   map[string]any{"owner": assistant.HandlingOwner, "state": assistant.HandlingDone, "since": t1},
+		"agent":      map[string]any{"state": assistant.AgentSkipped},
+		"handoffs":   []map[string]any{{"machine_id": "server", "session_id": "s-proc", "at": t1, "op": "handed-to-s-proc"}},
 		"chain": []map[string]any{
 			{
 				"id":   "c1",
@@ -472,7 +460,7 @@ func TestServiceInboxContinueExistingAgentAndRoundTwoStop(t *testing.T) {
 	// 1. Cross-item foreign Agent MUST be rejected.
 	if res := svc.Tool(ctx, assistant.ToolCall{
 		MachineID: "server", SessionID: "s-proc", Name: "inbox_suggest",
-		Arguments: json.RawMessage(`{"kind":"agent","machine":"server","session":"ag-other-item","text":"Hijack","processing_turn":"turn-1"}`),
+		Arguments: json.RawMessage(`{"item":"` + itemID + `","kind":"agent","machine":"server","session":"ag-other-item","text":"Hijack"}`),
 	}); !res.IsError || !strings.Contains(res.Content[0].Text, "not an Agent linked to this inbox item") {
 		t.Fatalf("foreign agent was not rejected: %+v", res)
 	}
@@ -480,7 +468,7 @@ func TestServiceInboxContinueExistingAgentAndRoundTwoStop(t *testing.T) {
 	// 2. Deleted Agent MUST be rejected with guidance to omit session.
 	if res := svc.Tool(ctx, assistant.ToolCall{
 		MachineID: "server", SessionID: "s-proc", Name: "inbox_suggest",
-		Arguments: json.RawMessage(`{"kind":"agent","machine":"server","session":"ag-deleted-1","text":"Continue deleted","processing_turn":"turn-1"}`),
+		Arguments: json.RawMessage(`{"item":"` + itemID + `","kind":"agent","machine":"server","session":"ag-deleted-1","text":"Continue deleted"}`),
 	}); !res.IsError || !strings.Contains(res.Content[0].Text, "deleted") {
 		t.Fatalf("deleted agent was not rejected: %+v", res)
 	}
@@ -488,7 +476,7 @@ func TestServiceInboxContinueExistingAgentAndRoundTwoStop(t *testing.T) {
 	// 3. Passing readonly/tier alongside session MUST be rejected.
 	if res := svc.Tool(ctx, assistant.ToolCall{
 		MachineID: "server", SessionID: "s-proc", Name: "inbox_suggest",
-		Arguments: json.RawMessage(`{"kind":"agent","machine":"server","session":"ag-linked-1","readonly":true,"text":"Continue","processing_turn":"turn-1"}`),
+		Arguments: json.RawMessage(`{"item":"` + itemID + `","kind":"agent","machine":"server","session":"ag-linked-1","readonly":true,"text":"Continue"}`),
 	}); !res.IsError || !strings.Contains(res.Content[0].Text, "starting a new Agent") {
 		t.Fatalf("readonly with session was not rejected: %+v", res)
 	}
@@ -496,7 +484,7 @@ func TestServiceInboxContinueExistingAgentAndRoundTwoStop(t *testing.T) {
 	// 4. Valid continue suggestion for live ag-linked-1 succeeds and exposes metadata.
 	if res := svc.Tool(ctx, assistant.ToolCall{
 		MachineID: "server", SessionID: "s-proc", Name: "inbox_suggest",
-		Arguments: json.RawMessage(`{"kind":"agent","machine":"server","session":"ag-linked-1","text":"Add p99 latency column","recap":"Continuing report agent","processing_turn":"turn-1"}`),
+		Arguments: json.RawMessage(`{"item":"` + itemID + `","kind":"agent","machine":"server","session":"ag-linked-1","text":"Add p99 latency column","recap":"Continuing report agent"}`),
 	}); res.IsError {
 		t.Fatalf("valid continue suggestion failed: %+v", res)
 	}
@@ -507,7 +495,7 @@ func TestServiceInboxContinueExistingAgentAndRoundTwoStop(t *testing.T) {
 		t.Fatalf("unexpected stored suggestion: %+v", stored.Suggestion)
 	}
 
-	// 5. Confirm calls agent_send (DeviceSessionSend) without starting a new session, adds ChainAgent + HandlingAgent.
+	// 5. Confirm calls agent_send (DeviceSessionSend) without starting a new session, adds ChainAgent.
 	code, out := postInboxSuggestionHTTP(t, svc, itemID, map[string]any{"version": 1, "action": "confirm"})
 	if code != http.StatusOK {
 		t.Fatalf("confirm continue agent failed: %d %v", code, out)
@@ -525,55 +513,17 @@ func TestServiceInboxContinueExistingAgentAndRoundTwoStop(t *testing.T) {
 		t.Fatalf("expected DeviceSessionSend to ag-linked-1, got %+v", hub.callsOf(assistant.DeviceSessionSend))
 	}
 	stored = readStoredInboxItem(t, st, itemID)
-	if stored.Handling == nil || stored.Handling.State != assistant.HandlingAgent {
-		t.Fatalf("expected HandlingAgent after confirm, got %+v", stored.Handling)
+	if stored.Handling == nil || stored.Handling.State != assistant.HandlingDone || stored.DoneAt != nil {
+		t.Fatalf("the item left the owner's list after confirm: %+v", stored.Handling)
 	}
 	lastEntry := stored.Chain[len(stored.Chain)-1]
 	if lastEntry.Kind != assistant.ChainAgent || lastEntry.Link == nil || lastEntry.Link.SessionID != "ag-linked-1" || lastEntry.TurnAt == nil || !lastEntry.TurnAt.Equal(t1) {
 		t.Fatalf("unexpected continued chain entry: %+v", lastEntry)
 	}
 
-	// 6. Premature sweep seeing stale T1 snapshot MUST NOT record a bogus Round 2 stop.
-	triggerInboxPass(t, ctx, svc, 1)
-	waitUntil(t, 5*time.Second, "stale sweep pass completed", func() bool {
-		hub.mu.Lock()
-		defer hub.mu.Unlock()
-		return hub.configCalls >= 2
-	})
-	stored = readStoredInboxItem(t, st, itemID)
-	if stored.Handling == nil || stored.Handling.State != assistant.HandlingAgent {
-		t.Fatalf("stale T1 sweep falsely ended HandlingAgent: %+v", stored.Handling)
-	}
-
-	// 7. Round 2 settles at T2 > T1: sweep records ChainAgentStopped and wakes processing conversation!
-	prevTurn := readStoredInboxItem(t, st, itemID).Agent.ProcessingTurn
-	hub.mu.Lock()
-	for i := range hub.sessions["server"] {
-		if hub.sessions["server"][i].SessionID == "ag-linked-1" {
-			hub.sessions["server"][i].UpdatedAt = t2
-			hub.sessions["server"][i].LastText = "Round 2 output with p99 latency"
-		}
-	}
-	hub.mu.Unlock()
-	triggerInboxPass(t, ctx, svc, 2)
-	waitUntil(t, 5*time.Second, "round 2 agent stop wakes AI twin", func() bool {
-		it := readStoredInboxItem(t, st, itemID)
-		if it.Agent == nil || it.Agent.ProcessingTurn == "" || it.Agent.ProcessingTurn == prevTurn || len(it.Agent.Pending) != 0 {
-			return false
-		}
-		for i := len(it.Chain) - 1; i >= 0; i-- {
-			if it.Chain[i].Kind == assistant.ChainAgentStopped && it.Chain[i].Detail == "Round 2 output with p99 latency" {
-				return true
-			}
-		}
-		return false
-	})
-
-	// 8. Continuing a STOPPED resumable Agent invokes agent_send(resume=true) -> DeviceSessionStart with resume_session_id!
-	resumeTurn := readStoredInboxItem(t, st, itemID).Agent.ProcessingTurn
+	// 6. Continuing a STOPPED resumable Agent invokes agent_send(resume=true) -> DeviceSessionStart with resume_session_id!
 	resumeArgs, _ := json.Marshal(map[string]any{
-		"kind": "agent", "machine": "server", "session": "ag-stopped-resumable",
-		"text": "Resume and polish", "processing_turn": resumeTurn,
+		"item": itemID, "kind": "agent", "machine": "server", "session": "ag-stopped-resumable", "text": "Resume and polish",
 	})
 	if res := svc.Tool(ctx, assistant.ToolCall{
 		MachineID: "server", SessionID: "s-proc", Name: "inbox_suggest",
@@ -634,20 +584,9 @@ func TestServiceInboxAgentTierModelReadonlyAndOverrides(t *testing.T) {
 		"context":    "Colleague: what was Q4 error rate?",
 		"started_at": now,
 		"updated_at": now,
-		"handling": map[string]any{
-			"owner":      assistant.HandlingOwner,
-			"state":      assistant.HandlingLooking,
-			"machine_id": "server",
-			"session_id": "s-proc",
-			"since":      now,
-		},
-		"agent": map[string]any{
-			"state":           assistant.AgentRunning,
-			"machine_id":      "server",
-			"session_id":      "s-proc",
-			"of":              "901",
-			"processing_turn": "turn-1",
-		},
+		"handling":   map[string]any{"owner": assistant.HandlingOwner, "state": assistant.HandlingDone, "since": now},
+		"agent":      map[string]any{"state": assistant.AgentSkipped},
+		"handoffs":   []map[string]any{{"machine_id": "server", "session_id": "s-proc", "at": now, "op": "handed-to-s-proc"}},
 		"chain": []map[string]any{
 			{
 				"id":   "c1",
@@ -669,7 +608,7 @@ func TestServiceInboxAgentTierModelReadonlyAndOverrides(t *testing.T) {
 	// Unknown tier rejected at inbox_suggest time.
 	if res := svc.Tool(ctx, assistant.ToolCall{
 		MachineID: "server", SessionID: "s-proc", Name: "inbox_suggest",
-		Arguments: json.RawMessage(`{"kind":"agent","text":"Check metrics","tier":"does-not-exist","processing_turn":"turn-1"}`),
+		Arguments: json.RawMessage(`{"item":"` + itemID + `","kind":"agent","text":"Check metrics","tier":"does-not-exist"}`),
 	}); !res.IsError {
 		t.Fatalf("unknown tier should be rejected: %+v", res)
 	}
@@ -677,7 +616,7 @@ func TestServiceInboxAgentTierModelReadonlyAndOverrides(t *testing.T) {
 	// Valid tier + model + readonly stored and listed, then confirmed into readonly agent_start (permission_mode=plan, never bypassPermissions).
 	if res := svc.Tool(ctx, assistant.ToolCall{
 		MachineID: "server", SessionID: "s-proc", Name: "inbox_suggest",
-		Arguments: json.RawMessage(`{"kind":"agent","machine":"server","text":"Query Q4 error rate","tier":"bulk","model":"claude-haiku-4-5","readonly":true,"processing_turn":"turn-1"}`),
+		Arguments: json.RawMessage(`{"item":"` + itemID + `","kind":"agent","machine":"server","text":"Query Q4 error rate","tier":"bulk","model":"claude-haiku-4-5","readonly":true}`),
 	}); res.IsError {
 		t.Fatalf("valid readonly tiered suggestion failed: %+v", res)
 	}
@@ -700,20 +639,9 @@ func TestServiceInboxAgentTierModelReadonlyAndOverrides(t *testing.T) {
 		t.Fatalf("expected model=claude-haiku-4-5, got %+v", starts[0].params)
 	}
 
-	// Wait for confirmAgent's async tellSoon to deliver NoteAgentStarted and rotate ProcessingTurn.
-	var overrideTurn string
-	waitUntil(t, 5*time.Second, "NoteAgentStarted rotates processing_turn", func() bool {
-		it := readStoredInboxItem(t, st, itemID)
-		if it.Agent != nil && it.Agent.ProcessingTurn != "" && it.Agent.ProcessingTurn != "turn-1" {
-			overrideTurn = it.Agent.ProcessingTurn
-			return true
-		}
-		return false
-	})
 	// Continue suggestion overridden by owner with start_new=true and readonly=true starts a brand-new readonly Agent instead of sending to ag-existing.
 	overrideArgs, _ := json.Marshal(map[string]any{
-		"kind": "agent", "machine": "server", "session": "ag-existing",
-		"text": "Fresh readonly check", "processing_turn": overrideTurn,
+		"item": itemID, "kind": "agent", "machine": "server", "session": "ag-existing", "text": "Fresh readonly check",
 	})
 	if res := svc.Tool(ctx, assistant.ToolCall{
 		MachineID: "server", SessionID: "s-proc", Name: "inbox_suggest",
@@ -742,26 +670,16 @@ func TestServiceInboxAgentTierModelReadonlyAndOverrides(t *testing.T) {
 func TestCheckSuggestCoreValidationAndHelpers(t *testing.T) {
 	// Reported text exceeding 120 runes is clipped with a trailing ellipsis.
 	longText := strings.Repeat("a", 140)
-	_, _, _, _, _, _, _, _, rText, rBy, err := inboxreconcile.CheckSuggestCore(
-		"", "", "", "", "", "", "", "", "", "",
-		false, false, false, false, false, false,
-		true, longText, "", nil, nil,
+	_, _, _, _, _, _, _, rText, rBy, err := inboxreconcile.CheckSuggestCore(
+		"", "", "", "", "", "", "", "",
+		false, false, false, false, false,
+		true, longText, "", nil,
 	)
 	if err != nil {
 		t.Fatalf("expected valid reported-only payload, got %v", err)
 	}
 	if rBy != "assistant" || rText != strings.Repeat("a", 120)+"…" {
 		t.Fatalf("reported clipping mismatch: rBy=%q runes=%d text=%q", rBy, len([]rune(rText)), rText)
-	}
-
-	// TaskLink validation callback errors propagate.
-	wantTaskErr := errors.New("invalid task_link")
-	if _, _, _, _, _, _, _, _, _, _, err := inboxreconcile.CheckSuggestCore(
-		"", "", "", "", "", "", "", "", "", "",
-		false, false, false, true, false, false,
-		false, "", "", func() error { return wantTaskErr }, nil,
-	); !errors.Is(err, wantTaskErr) {
-		t.Fatalf("expected validateTaskLink error %v, got %v", wantTaskErr, err)
 	}
 
 	// ReusePendingTarget prefers current suggestion, then latest matching pending handoff.
@@ -783,14 +701,17 @@ func TestCheckSuggestCoreValidationAndHelpers(t *testing.T) {
 		t.Fatalf("unexpected bounded handoffs: %+v", bounded)
 	}
 
-	// ResolveHandedItem guards missing, own-agent, unhanded, filed, and active handoff cases.
-	if ref, msg := inboxreconcile.ResolveHandedItem("i1", false, false, false, nil); ref != nil || !strings.Contains(msg, "no inbox item") {
+	// ResolveHandedItem guards missing, unhanded, filed, and active handoff cases.
+	if ref, msg := inboxreconcile.ResolveHandedItem("i1", false, false, nil); ref != nil || !strings.Contains(msg, "no inbox item") {
 		t.Fatalf("missing item: ref=%+v msg=%q", ref, msg)
 	}
-	if ref, msg := inboxreconcile.ResolveHandedItem("i1", true, true, true, nil); ref != nil || msg != "" {
-		t.Fatalf("own agent: ref=%+v msg=%q", ref, msg)
+	if ref, msg := inboxreconcile.ResolveHandedItem("i1", true, true, nil); ref != nil || !strings.Contains(msg, "was not handed to this conversation") {
+		t.Fatalf("not handed: ref=%+v msg=%q", ref, msg)
 	}
-	if ref, msg := inboxreconcile.ResolveHandedItem("i1", true, true, false, &hs[1]); ref == nil || ref.SessionID != "s-new" || msg != "" {
+	if ref, msg := inboxreconcile.ResolveHandedItem("i1", true, false, &hs[1]); ref != nil || !strings.Contains(msg, "already filed") {
+		t.Fatalf("filed: ref=%+v msg=%q", ref, msg)
+	}
+	if ref, msg := inboxreconcile.ResolveHandedItem("i1", true, true, &hs[1]); ref == nil || ref.SessionID != "s-new" || msg != "" {
 		t.Fatalf("active handoff: ref=%+v msg=%q", ref, msg)
 	}
 

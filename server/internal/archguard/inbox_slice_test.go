@@ -40,7 +40,6 @@ func inboxCore(name string) bool { return strings.HasPrefix(name, "inbox") && !i
 // file and add none. They leave the list when S9 gives the bridge the Links surface. Never add one.
 var inboxBookBridge = []string{
 	"inbox_task_links.go",
-	"inbox_task_recheck.go",
 	"inbox_todo.go",
 	"supervise_inbox.go",
 	"tasks_inbox.go",
@@ -54,7 +53,7 @@ var inboxBookReaders = map[string]struct {
 	sites int
 	seam  string
 }{
-	"context.go": {3, "followingInboxItems: the Reader's following items"},
+	"context.go": {1, "followingInboxItems: the Reader's following items"},
 	"origins.go": {1, "gatherOriginEvidence: the Reader's origin evidence"},
 	"service.go": {2, "the inbox field, and s.inbox.lang until the #8584 repair PRs land (step S4)"},
 }
@@ -66,7 +65,6 @@ var inboxBookOpenPRs = map[string]struct {
 	sites int
 	seam  string
 }{
-	"outbound_messages.go":    {1, "#9782: autoSendSuggestion reads an item under the book's lock; the Reader's item copy"},
 	"tasks_inbox_existing.go": {2, "#9744: the task bridge links an existing task's item, as tasks_inbox.go does"},
 }
 
@@ -276,7 +274,7 @@ func TestInboxBookSites(t *testing.T) {
 // inboxTools are the Inbox's tools toolNames (internal/assistant/tools.go) may list: main's, and those open PRs add.
 // An Inbox tool is one named inbox_* or described in prompts/mcp/inbox.
 var inboxTools = []string{
-	"inbox_draft", "inbox_folders", "inbox_move", "inbox_post", "inbox_suggest",
+	"inbox_folders", "inbox_move", "inbox_post", "inbox_suggest",
 	"inbox_replay", // #6539
 	"message_send", // #9782: described in prompts/mcp/inbox, it stays in toolNames when S5 moves the others
 }

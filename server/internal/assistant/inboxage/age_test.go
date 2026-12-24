@@ -32,7 +32,6 @@ func TestEligible(t *testing.T) {
 		{name: "forwarded to a to-do", edit: func(c *Candidate) { c.todoForward = true }},
 		{name: "to-do parent", edit: func(c *Candidate) { c.todoParent = true }},
 		{name: "Agent to-do", edit: func(c *Candidate) { c.agentTodo = true }},
-		{name: "deferred Agent", edit: func(c *Candidate) { c.agentDeferred = true }},
 		{name: "reopened after age-out", edit: func(c *Candidate) { c.agedOutBefore = true }},
 	}
 	for _, tc := range tests {

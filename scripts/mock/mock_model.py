@@ -1,10 +1,9 @@
-"""A made-up model for end-to-end tests of the hub's inbox (triage, grouping, the AI twin's judge): an Anthropic
+"""A made-up model for end-to-end tests of the hub's inbox (triage, grouping): an Anthropic
 Messages endpoint (POST /v1/messages) that answers deterministic JSON, so a real hub can be pointed at it.
 
     PORT=18790 python3 scripts/mock/mock_model.py
     echo fake > /tmp/mock-model.key
-    manager.json: "inbox": {"triage_ai": {"base_url": "http://127.0.0.1:18790", "api_key_file": "/tmp/mock-model.key", "model": "fake"},
-                            "judge_ai":  {"base_url": "http://127.0.0.1:18790", "api_key_file": "/tmp/mock-model.key", "model": "fake"}}
+    manager.json: "inbox": {"triage_ai": {"base_url": "http://127.0.0.1:18790", "api_key_file": "/tmp/mock-model.key", "model": "fake"}}
     (or "ai": {…} for every purpose; the key is never checked). Grouping uses the triage model (inbox.triage).
 
 What it answers, by the system prompt (server/internal/prompts/inbox/):
@@ -12,7 +11,6 @@ What it answers, by the system prompt (server/internal/prompts/inbox/):
   else into new:1; title "<Chinese mock prefix> <first new message>", tier action when the batch's text has a question mark,
   else fyi. With MOCK_MODEL_GROUP_TOOL=1 it first asks messages_before for the first message (once per batch).
 - triage (triage.md, matched by its Chinese heading): action when the item has a question mark or an @-me mention (in Chinese), else fyi.
-- the judge (judge.md, matched by its Chinese heading): never hands over.
 - translation (tools/translate_texts.md, translate_mail.md): each text, the subject and the body with the Chinese "[translated]" tag in front.
 - anything else: "ok".
 
@@ -35,8 +33,6 @@ def kind_of(system):
         return "group"
     if "替用户分拣" in system:
         return "triage"
-    if "AI 分身的调度员" in system:
-        return "judge"
     if "你是翻译" in system:
         return "translate_mail" if "「主题：…」" in system else "translate_texts"
     return "other"
@@ -76,8 +72,6 @@ def answer(kind, user, mode):
     if kind == "triage":
         tier = "action" if re.search(r"[?？]|@我", user) else "fyi"
         return {"tier": tier, "summary": "模拟的摘要", "reason": "模拟"}
-    if kind == "judge":
-        return {"handle": False, "reason": "模拟", "task": "", "task_id": ""}
     if kind == "translate_texts":
         try:
             texts = json.loads(user).get("texts") or []

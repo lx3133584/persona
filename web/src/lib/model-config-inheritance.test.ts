@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { ModelConfigurationBody, ModelPurposeBody } from "./model-config";
-import { agentsOverride, catalogLists, followedCategory, larkAgentOverride, withPurposeAfter, withUsesAfterCategories } from "./model-config-execution";
+import { catalogLists, followedCategory, larkAgentOverride, withPurposeAfter, withUsesAfterCategories } from "./model-config-execution";
 
 const fixture = JSON.parse(readFileSync(new URL("../../../spec/fixtures/model-inheritance/catalogs.json", import.meta.url), "utf8")) as {
   legacy: ModelConfigurationBody;
@@ -20,7 +20,7 @@ describe("model catalog rolling compatibility", () => {
     expect(catalogLists(legacy, "assistant.supervise")).toBe(true);
     expect(arranged.purposes.filter((p) => p.id === "assistant.supervise")).toHaveLength(1);
     const byID = new Map(arranged.purposes.map((purpose) => [purpose.id, purpose]));
-    expect(agentsOverride(byID.get("inbox.agent")!)).toBe(true);
+    expect(byID.has("inbox.agent")).toBe(false); // the retired AI twin's
     expect(larkAgentOverride(byID.get("lark.agent")!)).toBe(true);
     expect(followedCategory(byID.get("meeting.minutes")!, arranged.purposes)?.id).toBe("kb");
     expect(followedCategory(byID.get("translate")!, arranged.purposes)).toBeUndefined();
@@ -33,12 +33,11 @@ describe("model catalog rolling compatibility", () => {
     expect(legacy.layout_version).toBeUndefined();
     expect(legacy.purposes.every((p) => p.inheritance === undefined)).toBe(true);
     expect(inheritance.layout_version).toBe(1);
-    expect(inheritance.counts).toEqual({ total: 11, by_root: { assistant: 5, "agent.new": 1, kb: 5 }, plugins: 1 });
+    expect(inheritance.counts).toEqual({ total: 10, by_root: { assistant: 5, "agent.new": 0, kb: 5 }, plugins: 1 });
     const byID = new Map(inheritance.purposes.map((p) => [p.id, p.inheritance]));
     expect(byID.get("translate")?.reset).toMatchObject({
       target_id: "inbox.triage", effective_resolved: { model: "claude-haiku-custom" }, compatible: true,
     });
     expect(byID.get("meeting.room")?.reset?.compatible).toBe(false);
-    expect(byID.get("inbox.agent")?.reset?.compatible).toBeNull();
   });
 });

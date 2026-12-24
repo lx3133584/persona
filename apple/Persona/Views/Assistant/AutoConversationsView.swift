@@ -113,7 +113,7 @@ struct AutoConversationsView: View {
                                    message: String(localized: "Promote a chat to a direction to track its tasks and filed sessions here. [Direction Membership]"))
                 } else if filter != .archived, shown.isEmpty {
                     EmptyStateView(symbol: Theme.Icon.autoConversations, title: String(localized: "No Chats Here"),
-                                   message: String(localized: "Chats started by the Inbox's AI twin, scheduled tasks and Lark /agent are collected here by source."))
+                                   message: String(localized: "Chats started by scheduled tasks and Lark /agent are collected here by source."))
                 }
             }
             .navigationTitle("All Chats")

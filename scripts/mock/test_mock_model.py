@@ -71,10 +71,9 @@ class MockModelTests(unittest.TestCase):
         got = self.ask(GROUP_SYSTEM, GROUP_USER)
         self.assertEqual([a["message"] for a in got["assign"]], ["m1060"])
 
-    def test_triage_and_judge(self):
+    def test_triage(self):
         self.assertEqual(self.ask("你是用户的私人助理，替用户分拣收到的工作消息", "张三：明天能上线吗？")["tier"], "action")
         self.assertEqual(self.ask("你是用户的私人助理，替用户分拣收到的工作消息", "群里同步：已上线")["tier"], "fyi")
-        self.assertFalse(self.ask("你是用户（称呼：你）的 AI 分身的调度员。", "x")["handle"])
 
     def test_fail_and_quota(self):
         for mode, code in (("fail", 500), ("quota", 429)):

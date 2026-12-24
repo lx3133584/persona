@@ -6,7 +6,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/inboxautoagent"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -94,10 +93,6 @@ type InboxChainEntry struct {
 	// By is how a done entry filed the item, as a value rather than words: a done_by, or "muted" (filed by a mute,
 	// whose done_by is read). The state key tells done_muted from done_read by it.
 	By string `json:"by,omitempty"`
-	// Card is the message card whose draft an instruction turned down, and Turn the first processing turn that was told
-	// so ("" until one is). On InboxItem.ReplyInstruction alone, so neither is listed (inbox_drafts.go).
-	Card string `json:"card,omitempty"`
-	Turn string `json:"turn,omitempty"`
 }
 
 // InboxChainMessage is one message of a received batch.
@@ -192,7 +187,11 @@ func listedChain(it *InboxItem) []InboxChainEntry {
 }
 
 func triagedEntry(l i18n.Lang, it *InboxItem) InboxChainEntry {
-	text, detail := inboxcontext.TriagedEntryCopy(l, inboxautoagent.TriagedChainKey(it.Tier, it.Urgent, it.ResponseTier), it.Tier, it.Reason)
+	key := "assistant-inbox_chain.triaged"
+	if it.Tier == TierAction && it.Urgent {
+		key = "assistant-inbox_chain.triaged_urgent"
+	}
+	text, detail := inboxcontext.TriagedEntryCopy(l, key, it.Tier, it.Reason)
 	return InboxChainEntry{Kind: ChainTriaged, Text: text, Detail: detail, Via: ViaAssistant}
 }
 
@@ -358,17 +357,6 @@ func sentLink(it *InboxItem) *InboxChainLink {
 	return sourceLink(it)
 }
 
-// noteHandling records that a processing conversation took the item. Under b.mu.
-func (b *inboxBook) noteHandling(it *InboxItem, machineID, sessionID string, reused ...bool) {
-	if slices.ContainsFunc(it.Chain, func(e InboxChainEntry) bool {
-		return e.Kind == ChainHandling && e.Link != nil && e.Link.SessionID == sessionID
-	}) {
-		return
-	}
-	b.chainAdd(it, InboxChainEntry{Kind: ChainHandling, Text: i18n.T(b.userLang(), inboxcontext.HandlingChainKey(reused)),
-		Link: &InboxChainLink{Type: LinkSession, MachineID: machineID, SessionID: sessionID}})
-}
-
 // atomOf is the item's atom: the source's stable key of the thing (a chat, a mail thread, a PR), with its source.
 func atomOf(it *InboxItem) string {
 	switch {
@@ -413,14 +401,4 @@ func (it *InboxItem) handled() bool { return it.Suggestion != nil || it.handling
 func (it *InboxItem) handlingActive() bool {
 	h := it.Handling
 	return h != nil && (h.State == HandlingLooking || h.State == HandlingAgent || h.State == HandlingWaiting)
-}
-
-// handlesNewMessages requires a processing owner. A pending suggestion alone can only wait for the user.
-func (it *InboxItem) handlesNewMessages() bool {
-	a := it.Agent
-	if a != nil && a.SessionID == "" && a.State == AgentDrafted && it.Handling != nil && it.Handling.State == HandlingLooking {
-		return false // an older reply mirror took over the queue before it had a session
-	}
-	return it.handlingActive() || a != nil && a.SessionID != "" &&
-		(it.Suggestion != nil || it.Handling == nil && (a.State == AgentRunning || a.State == AgentDrafted))
 }

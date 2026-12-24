@@ -84,7 +84,6 @@
   "permission_mode": "权限模式",
   "permission_mode_inherit": "跟随默认 · {mode}",
   "permission_mode_hint": "保持默认将继承上级分类配置或沿用启动器默认权限，仅对新启动的会话生效。",
-  "permission_mode_hint_inbox": "若未在此单独指定，收件箱对话将采用「默认权限」，且不会继承 Agents 的「完全访问」。由于「计划模式」会拦截必需的 Persona 工具，因此不可选用。此设置适用于新对话以及停止后恢复的对话，正在运行的对话将保持原有模式。",
   "api_models": "可选模型",
   "api_model_id": "模型 ID",
   "api_model_other": "手动输入其他模型 ID…",

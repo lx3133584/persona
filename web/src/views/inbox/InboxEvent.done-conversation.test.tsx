@@ -111,16 +111,12 @@ describe("已处理条目的详情：处理对话入口与开放动作", () => {
     expect(conversationLinks()).toHaveLength(1);
   });
 
-  it("an open item still gets both the link and 说一句", () => {
-    act(() => root.render(<EventBody item={done({ done_at: undefined, done_by: undefined, handling: handling("waiting") })} onSource={() => {}} />));
-    expect(conversationLinks()).toHaveLength(1);
-    expect(openActions()).toContain("补充说明");
-  });
 
-  it("an open failed item gets 再试一次 and no 说一句", () => {
-    act(() => root.render(<EventBody item={done({ done_at: undefined, done_by: undefined, handling: handling("failed", { error: "超时" }) })} onSource={() => {}} />));
-    expect(conversationLinks()).toHaveLength(1);
-    expect(openActions()).toContain("再试一次");
-    expect(openActions()).not.toContain("补充说明");
+  it("an open item keeps the link, and nothing asks the retired AI twin to go on", () => {
+    for (const h of [handling("waiting"), handling("failed", { error: "超时" })]) {
+      act(() => root.render(<EventBody item={done({ done_at: undefined, done_by: undefined, handling: h })} onSource={() => {}} />));
+      expect(conversationLinks()).toHaveLength(1);
+      expect(openActions()).toEqual([]);
+    }
   });
 });

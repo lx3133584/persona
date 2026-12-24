@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"testing"
 	"time"
-
-	"github.com/nwverse/persona/server/internal/assistantwire"
 )
 
 // An Inbox item linked to a task that was closed and carried on by another (continues) follows it there (#6423,
@@ -146,34 +144,6 @@ func TestCurrentTaskOf(t *testing.T) {
 	}
 	if got, ok := s.currentTaskOf(p); ok || got != "" {
 		t.Fatalf("cycle: %q %v", got, ok)
-	}
-}
-
-// A link to a closed task with no task carrying it on counts as none: the next escalation asks the judge again, even
-// when the item already has its processing conversation.
-func TestInboxJudgeRelinksAClosedTask(t *testing.T) {
-	ctx := context.Background()
-	s, f := newQuietService(t)
-	in := newFakeInbox()
-	f.inbox, in.svc = in, s
-	h := &inboxHub{Service: s, f: f, in: in}
-	if err := h.Service.inboxReady(ctx); err != nil {
-		t.Fatal(err)
-	}
-	a := supervisedTodo(t, s, "核查会话关联")
-	b := supervisedTodo(t, s, "发版后核对补绑")
-	closeTodo(t, s, a.ID)
-	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
-	model, calls := captureModel(t, `{"task_id":"`+b.ID+`","evidence":"发版后核对补绑"}`)
-	in.setModel(model)
-	it := actionItem("lark:f1:12", time.Now())
-	it.Agent = &InboxAgent{State: AgentDrafted, MachineID: "server", SessionID: "handling-1", Of: "11", TodoID: a.ID}
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[it.ID] = it
-	h.Service.inbox.mu.Unlock()
-	h.Service.handPass(ctx)
-	if len(calls()) != 1 || linkOf(s, it) != a.ID {
-		t.Fatalf("closed-task judge: calls=%d linked=%q, want 1 call and unchanged %q", len(calls()), linkOf(s, it), a.ID)
 	}
 }
 

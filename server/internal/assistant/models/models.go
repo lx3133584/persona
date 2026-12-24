@@ -140,7 +140,7 @@ func (p ModelPurpose) LaunchForm() string {
 	}
 	for _, id := range []string{p.ID, p.Parent} {
 		switch id {
-		case "assistant", "schedule", "inbox.agent", "lark.agent":
+		case "assistant", "schedule", "lark.agent":
 			return "headless"
 		case "agent.new", PurposeReviewCode:
 			return "engine"
@@ -159,13 +159,13 @@ var ModelCategoryIDs = []string{"assistant", "agent.new", "kb", "inbox.triage", 
 // in the order of Agents' uses, then the background supervisor's (#5806), then the In-meeting conversation's and
 // Meeting minutes' (#7980), then Main chat and Code review (review.code), last so the rows the apps drew before each
 // was listed keep their order; category-default assignment and model profiles must not write them.
-var ModelConfigIDs = append(slices.Clone(ModelCategoryIDs), PurposeAgent, PurposeLarkAgent, PurposeLarkxGuest, PurposeSupervise, kb.PurposeMeetingRoom, kb.PurposeMeetingMinutes, PurposeMain, PurposeReviewCode, PurposeReviewPlan)
-
-// AgentsOverride: a use of Agents the user may set apart (the AI twin, #4232). Lark /agent keeps its own record and
-// storage namespace but follows the conversation defaults, so it is not an Agents override.
-func AgentsOverride(id string) bool { return id == PurposeAgent }
+var ModelConfigIDs = append(slices.Clone(ModelCategoryIDs), PurposeLarkAgent, PurposeLarkxGuest, PurposeSupervise, kb.PurposeMeetingRoom, kb.PurposeMeetingMinutes, PurposeMain, PurposeReviewCode, PurposeReviewPlan)
 
 const PurposeMain = dispatchcap.PurposeMain
+
+// purposeInboxSession names the launcher rules a former AI twin conversation (origin:inbox) still continues under. It
+// is no model purpose: nothing starts one, and Model configuration neither lists nor sets it.
+const purposeInboxSession = dispatchcap.PurposeAgent
 
 // LockModels remains for scheduled task grants and orphan task cleanup. Other callers use
 // ReadBinding and conditional edits owned by this component.
@@ -209,7 +209,6 @@ func (view SettingsView) WithAutomaticLimitFallbacks(enabled bool) SettingsView 
 
 // The purposes the rest of the assistant runs its models under, declared with the list that names them.
 const (
-	PurposeAgent = dispatchcap.PurposeAgent // the inbox's model 3: the AI twin's own conversation (a launcher)
 	// PurposeTranslate translates mail and short texts (translation, internal/assistant/inboxtranslate).
 	PurposeTranslate = "translate"
 	// PurposeCaptureSort is the model use that sorts and tags a capture: Sorting's model until it is given its own.
@@ -254,14 +253,13 @@ func sharedModelPurpose(p ModelPurpose, category string) ModelPurpose {
 // localized.
 var ModelPurposes = []ModelPurpose{
 	{ID: "assistant", Group: "group_default", Kind: "launcher", ConfigDirs: assistantConfigDirs, Uses: []modelUse{{Name: "use_chat"}, {Name: "use_schedule"}, {Name: "use_meeting_room"}, {Name: "use_lark_agent"}}},
-	{ID: "agent.new", Group: "group_default", Kind: "launcher", Uses: []modelUse{{Name: "use_new_agent"}, {Name: "use_inbox_agent"}}},
+	{ID: "agent.new", Group: "group_default", Kind: "launcher", Uses: []modelUse{{Name: "use_new_agent"}}},
 	{ID: "kb", Group: "group_default", Kind: "api", Uses: []modelUse{{Name: "use_draft"}, {Name: "use_knowledge"}, {Name: "use_projects"}, {Name: "use_titles"},
 		{Name: "use_meeting_minutes"}, {Name: "use_meeting_answer"}}},
 	{ID: "inbox.triage", Group: "group_default", Kind: "api", Uses: []modelUse{{Name: "use_triage"}, {Name: "use_importance"}, {Name: "use_reply_or_agent"}}, modelParent: "kb"},
 	// "Answering agents' questions" (delegate.go) is a category of its own, so it can run on a stronger model than the triage's (#3029).
 	{ID: "agent.delegate", Group: "group_default", Kind: "api", Uses: []modelUse{{Name: "use_delegate"}}, modelParent: "inbox.triage"},
 	{ID: PurposeTranslate, Group: "group_default", Kind: "api", Uses: []modelUse{{Name: "use_translate"}}, modelParent: "inbox.triage"},
-	inheritedModelPurpose(ModelPurpose{ID: "inbox.agent", Group: "group_agents", Kind: "launcher"}, "agent.new"),
 	// larkx's /agent and self-mention conversations run as ordinary assistant conversations unless this is set apart.
 	// It follows the conversation defaults, not interactive Agents: the unified channel pipeline already ran these
 	// on assistant before the purpose was connected (#25834).
@@ -419,11 +417,14 @@ const (
 
 func ModelKey(id string) string { return ModelKeyPrefix + id }
 
+// retiredTwinPurpose was the Inbox AI twin's use. Records stored for it stay as they were left and have no effect.
+const retiredTwinPurpose = "inbox.agent"
+
 // The AI twin, Lark /agent and a task's own use were retired with category-only settings. A fresh namespace keeps
 // dormant records (model_config.inbox.agent, model_config.lark.agent, model_config.task.<id>) inert, including their
 // revisions. Only a new user save creates such a record.
 func ModelRecordKey(id string) string {
-	if AgentsOverride(id) || id == PurposeLarkAgent || IsTaskPurpose(id) {
+	if id == PurposeLarkAgent || IsTaskPurpose(id) {
 		return ModelOverrideKeyPrefix + id
 	}
 	return ModelKey(id)
@@ -587,12 +588,6 @@ func (c *Component) ModelPurposeDef(ctx context.Context, id string) (ModelPurpos
 		p.CategoryID = cmp.Or(p.Parent, p.ID)
 		if p.Kind == "launcher" && p.ID != "agent.new" && p.ID != PurposeReviewCode {
 			p.MachineID = c.host.Settings(ctx).machineID
-		}
-		if p.ID == "inbox.agent" {
-			h := c.host.Hello(ctx)
-			if m := h.Models.InboxAgentMachine; m != "" && slices.Contains(h.Assistant.Machines, m) {
-				p.MachineID = m
-			}
 		}
 		return p, nil
 	}

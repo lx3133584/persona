@@ -1,4 +1,4 @@
-"""The five MOCK_* switches the 2026-12-01 guard-freeze batch moved out of mock_hub.py (#19405, freeze #12737).
+"""The four MOCK_* switches the 2026-12-01 guard-freeze batch moved out of mock_hub.py (#19405, freeze #12737).
 
 mock_hub.py takes no new MOCK_* switch (scripts/mock/mock_hub_switches.txt); each switch below keeps its exact
 behavior and defaults here, behind the domain registry:
@@ -7,8 +7,6 @@ behavior and defaults here, behind the domain registry:
   so "Ask on the side…" is not advertised (#19005).
 - MOCK_LOOSE=1 adds the Mac Studio idle herdr space "course" (one seen agent) and the three Agents outside any
   terminal workspace, one in the course folder and two in folders of their own (#19119).
-- MOCK_INBOX_RETRY=old makes POST /api/v1/inbox/{id}/retry answer the pre-route 404, as a hub from before the route
-  (#19152); any other value hands the request to mock_hub.py's built-in retry.
 - MOCK_HOST_LAUNCHERS_SECONDS=<s> delays the Paseo host launcher list (default 1 s) when MOCK_ENGINE_SETS=1 and
   ?host=paseo (#19313).
 - MOCK_SPACE_DIRTY=<n> drives the Close Space preview's dirty-file count on
@@ -27,7 +25,6 @@ HELP = (
     "off, so \"Ask on the side…\" on any Agent chat is not advertised (#19005)",
     "MOCK_LOOSE=1  On Mac Studio an idle herdr space \"course\", an Agent with no space in its folder and two in folders of "
     "their own (#19119: By Project lists one course with 2 Agents, and notes and drafts)",
-    "MOCK_INBOX_RETRY=old  POST /api/v1/inbox/{id}/retry answers 404 as a hub from before the retry route (#19152)",
     "MOCK_HOST_LAUNCHERS_SECONDS=<s>  With MOCK_ENGINE_SETS=1 and ?host=paseo: wait before answering the Paseo launcher "
     "list (default 1 second; New Agent's list waits meanwhile, #19313)",
     "MOCK_SPACE_DIRTY=<n>  With MOCK_AGENT_ARCHIVES: POST /api/v1/machines/{mid}/spaces/close (#19202) previews, confirms and "
@@ -59,13 +56,6 @@ def add_loose_fixtures(hub):
                     "tab_id", "workspace_id"):
             row.pop(key, None)
         hub.SESSIONS.append(row)
-
-
-def inbox_retry_old(h, req):
-    """MOCK_INBOX_RETRY=old: a hub from before POST /api/v1/inbox/{id}/retry (404 as an unknown route answers)."""
-    if os.environ.get("MOCK_INBOX_RETRY") != "old":
-        return False
-    return h.send_json({"error": "404 page not found", "code": "not_found"}, 404)
 
 
 def host_launchers(h, req, hub):
@@ -170,7 +160,6 @@ def register(d):
     d.feature("session_side",
               when=lambda: bool(hub.SIDE_FOLD) and os.environ.get("MOCK_SIDE_CHAT") != "0")
     add_loose_fixtures(hub)
-    d.route("POST", r"/api/v1/inbox/(?P<id>[^/]+)/retry", inbox_retry_old)
     d.route("GET", r"/api/v1/machines/(?P<mid>[^/]+)/launchers",
             lambda h, req: host_launchers(h, req, hub))
     d.route("POST", r"/api/v1/machines/(?P<mid>[^/]+)/spaces/close",

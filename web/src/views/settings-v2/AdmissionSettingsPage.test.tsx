@@ -191,7 +191,6 @@ describe("Settings v2 AdmissionSettingsPage", () => {
       if (path.endsWith("/assistant/admission")) return json(view);
       if (path.endsWith("/assistant")) return json({ manager: "assistant", start_requested_tasks: true });
       if (path.endsWith("/assistant/tasks")) return json({ tasks: [] });
-      if (path.endsWith("/settings/inbox-twin")) return json({ enabled: false, writable: true });
       if (path.endsWith("/agents/triage")) return json({ enabled: false });
       if (path.endsWith("/managers")) return json({ default: "assistant", managers: [{ id: "assistant", name: "Personal" }] });
       return json({});

@@ -24,11 +24,10 @@ const (
 	testFollowSupervisor = "lead-chat"
 )
 
-// persistedMark mirrors the on-disk shape of inboxTaskEventMark for inspecting WakeAt persistence.
+// persistedMark mirrors the on-disk shape of inboxTaskEventMark.
 type persistedMark struct {
-	TaskID string     `json:"task_id"`
-	Key    string     `json:"key"`
-	WakeAt *time.Time `json:"wake_at,omitempty"`
+	TaskID string `json:"task_id"`
+	Key    string `json:"key"`
 }
 
 type persistedInboxSnapshot struct {
@@ -503,23 +502,6 @@ func raisePendingCard(t *testing.T, svc *assistant.Service, hub *followUpTestHub
 	})
 }
 
-func recapTwinTurn(t *testing.T, svc *assistant.Service, sessionID, wakePayload string) {
-	t.Helper()
-	m := processingTurnRe.FindStringSubmatch(wakePayload)
-	if len(m) < 2 {
-		t.Fatalf("missing processing_turn in wake payload:\n%s", wakePayload)
-	}
-	raw, _ := json.Marshal(map[string]any{"processing_turn": m[1], "recap": "Noted update; continuing to wait"})
-	if res := svc.Tool(t.Context(), assistant.ToolCall{
-		MachineID: testFollowMachine,
-		SessionID: sessionID,
-		Name:      "inbox_suggest",
-		Arguments: raw,
-	}); res.IsError {
-		t.Fatalf("recap-only inbox_suggest failed: %+v", res.Content)
-	}
-}
-
 func newFollowUpAskItem(id, taskID, sessionID string, updatedAt, handlingSince time.Time) assistant.InboxItem {
 	return assistant.InboxItem{
 		ID: id, Source: "github", Kind: assistant.KindDM, Title: "Customer thread " + id,
@@ -571,258 +553,83 @@ func assertSelfHealed(t *testing.T, svc *assistant.Service, st *memFollowUpStore
 	}
 }
 
-func TestFixD1BurstyProgressEventsAndScheduledChecks(t *testing.T) {
+// A blocked task and a due check bring the item back to the owner once; a task that asks the owner itself only leaves a note.
+// None of them starts or messages a conversation.
+func TestTaskProgressAndDueChecksReturnToTheOwner(t *testing.T) {
 	ctx := t.Context()
 	now := time.Now().UTC()
-	checkAt := now.Add(72 * time.Hour)
-
+	past, later := now.Add(-time.Minute), now.Add(72*time.Hour)
 	st := newMemFollowUpStore(t)
 	hub := newFollowUpTestHub()
 	svc := newTestFollowUpService(t, hub, st)
-
-	burstTask := createTestTask(t, svc, "Investigate checkout latency")
-	schedTask := createTestTask(t, svc, "Wait on vendor confirmation")
-	bindTestWorker(t, svc, burstTask, "worker-burst")
+	burst, asks, sched := createTestTask(t, svc, "Investigate checkout latency"), createTestTask(t, svc, "Choose a rollout window"), createTestTask(t, svc, "Wait on vendor confirmation")
+	bindTestWorker(t, svc, burst, "worker-burst")
 	hub.setHostSessions(proto.Session{SessionID: "worker-burst", Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: now})
-
-	st.seedItem(t, assistant.InboxItem{
-		ID: "item:burst", Source: "github", Kind: assistant.KindDM, Title: "Checkout latency report",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
-		Connector: &assistant.InboxConnector{Thread: "org/repo#101", CanReply: true},
-		Agent:     &assistant.InboxAgent{State: assistant.AgentSkipped, MachineID: testFollowMachine, SessionID: "sess_burst", Of: "1", TodoID: burstTask},
-		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
-		Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: w.TaskID(burstTask), Who: "Investigate checkout latency", Next: "Update reporter", CheckAt: &checkAt},
-	})
+	waiting := func(id, taskID string, checkAt time.Time) assistant.InboxItem {
+		it := newFollowUpAskItem(id, taskID, "sess_"+id, now, now)
+		it.Handling = &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting}
+		it.Follow.Checks, it.Follow.CheckAt = 0, &checkAt
+		return it
+	}
+	st.seedItem(t, waiting("item:burst", burst, later))
+	st.seedItem(t, waiting("item:asks", asks, later))
+	st.seedItem(t, waiting("item:sched", sched, past))
 	st.unlockInbox()
-	_ = httpJSON[map[string]any](t, svc, http.MethodGet, "/api/v1/inbox", nil, http.StatusOK)
+	nowOf := func(id string) string {
+		return httpJSON[assistant.InboxItem](t, svc, http.MethodGet, "/api/v1/inbox/"+id, nil, http.StatusOK).Now
+	}
+	_ = nowOf("item:burst")
 
-	// Event #1: blocked -> wakes twin ONCE, Checks stays 0, WakeAt stamped on admission!
-	b1, _ := json.Marshal(map[string]any{"kind": "blocked", "text": "Waiting for staging credentials"})
-	if res := callAgentTool(t, svc, testFollowMachine, "worker-burst", "report_to_supervisor", b1); res.IsError {
-		t.Fatalf("blocked #1 failed: %+v", res.Content)
+	blocked := func(why string) {
+		raw, _ := json.Marshal(map[string]any{"kind": "blocked", "text": why})
+		if res := callAgentTool(t, svc, testFollowMachine, "worker-burst", "report_to_supervisor", raw); res.IsError {
+			t.Fatalf("blocked (%s) failed: %+v", why, res.Content)
+		}
 	}
-	waitUntil(t, "first blocked event wakes sess_burst", func() bool {
-		return len(hub.sendsFor("sess_burst")) == 1
-	})
-	recapTwinTurn(t, svc, "sess_burst", hub.sendsFor("sess_burst")[0])
-	after1 := st.loadItem(t, "item:burst")
-	if after1.Handling == nil || after1.Handling.State != assistant.HandlingWaiting ||
-		after1.Follow == nil || after1.Follow.Checks != 0 || after1.Follow.CheckAt == nil {
-		t.Fatalf("after burst #1: unexpected state handling=%+v follow=%+v", after1.Handling, after1.Follow)
+	blocked("Waiting for staging credentials")
+	waitUntil(t, "the blocked task's item back with the owner", func() bool { return nowOf("item:burst") == assistant.NowCheckDue })
+	first := st.loadItem(t, "item:burst")
+	if first.DoneAt != nil || first.Follow.CheckAt != nil || first.Follow.Checks != 0 || first.Follow.Next != "Reply to reporter" || len(first.TaskEventMarks) != 1 {
+		t.Fatalf("after the first block: done=%v follow=%+v marks=%+v", first.DoneAt, first.Follow, first.TaskEventMarks)
 	}
-	if len(after1.TaskEventMarks) != 1 || after1.TaskEventMarks[0].WakeAt == nil {
-		t.Fatalf("after burst #1: expected WakeAt stamped on TaskEventMarks, got %+v", after1.TaskEventMarks)
-	}
-	firstWakeAt := *after1.TaskEventMarks[0].WakeAt
-	firstKey := after1.TaskEventMarks[0].Key
 
-	// Event #2: distinct blocked reason within 30m -> cooled down (RecordChainOnly), 0 extra wakes, WakeAt preserved!
-	b2, _ := json.Marshal(map[string]any{"kind": "blocked", "text": "Waiting for database replica sync"})
-	if res := callAgentTool(t, svc, testFollowMachine, "worker-burst", "report_to_supervisor", b2); res.IsError {
-		t.Fatalf("blocked #2 failed: %+v", res.Content)
-	}
-	waitUntil(t, "second blocked recorded chain only", func() bool {
-		r := st.loadItem(t, "item:burst")
-		return len(r.TaskEventMarks) == 1 && r.TaskEventMarks[0].Key != firstKey
-	})
-	secondKey := st.loadItem(t, "item:burst").TaskEventMarks[0].Key
-
-	// Event #3: third distinct blocked reason within 30m -> cooled down (RecordChainOnly)!
-	b3, _ := json.Marshal(map[string]any{"kind": "blocked", "text": "Waiting for vendor TLS certificate"})
-	if res := callAgentTool(t, svc, testFollowMachine, "worker-burst", "report_to_supervisor", b3); res.IsError {
-		t.Fatalf("blocked #3 failed: %+v", res.Content)
-	}
-	waitUntil(t, "third blocked recorded chain only", func() bool {
-		r := st.loadItem(t, "item:burst")
-		return len(r.TaskEventMarks) == 1 && r.TaskEventMarks[0].Key != secondKey
-	})
-	thirdKey := st.loadItem(t, "item:burst").TaskEventMarks[0].Key
-
-	// Event #4: supervision needs_user within 30m -> cooled down (RecordChainOnly)!
+	// The owner already has it: more trouble in the same task adds nothing. item:asks is settled after them and marks the end of the queue.
+	blocked("Waiting for database replica sync")
+	blocked("Waiting for vendor TLS certificate")
 	needsArgs, _ := json.Marshal(map[string]any{
-		"todo_id": burstTask, "verdict": "needs_user",
+		"todo_id": asks, "verdict": "needs_user",
 		"why_owner": "priority", "reason": "Pick rollout window", "recommend": "Tonight", "cost_of_waiting": "Delayed fix", "prior_decision": "none", "new_context": "the fix is ready",
 		"options": []map[string]string{{"label": "Tonight", "leads_to": "Deploy tonight"}, {"label": "Tomorrow", "leads_to": "Deploy tomorrow"}},
 	})
 	if res := svc.Tool(ctx, assistant.ToolCall{MachineID: testFollowMachine, SessionID: testFollowSupervisor, Name: "task_review", Arguments: needsArgs}); res.IsError {
 		t.Fatalf("task_review(needs_user) failed: %+v", res.Content)
 	}
-	waitUntil(t, "needs_user recorded chain only", func() bool {
-		r := st.loadItem(t, "item:burst")
-		return len(r.TaskEventMarks) == 1 && r.TaskEventMarks[0].Key != thirdKey
-	})
-
-	afterBurst := st.loadItem(t, "item:burst")
-	if gotSends := len(hub.sendsFor("sess_burst")); gotSends != 1 {
-		t.Fatalf("4 bursty progress events woke sess_burst %d times, want 1", gotSends)
+	waitUntil(t, "the asking task noted on its item", func() bool { return len(st.loadItem(t, "item:asks").TaskEventMarks) == 1 })
+	if asked := st.loadItem(t, "item:asks"); asked.Handling.State != assistant.HandlingWaiting || asked.Follow.CheckAt == nil || asked.Follow.Checks != 0 || nowOf("item:asks") != assistant.NowWaiting {
+		t.Fatalf("a task that asks the owner itself moved its item: handling=%+v follow=%+v", asked.Handling, asked.Follow)
 	}
-	if afterBurst.Follow == nil || afterBurst.Follow.Checks != 0 || afterBurst.Follow.CheckAt == nil {
-		t.Fatalf("bursty progress events corrupted Follow: %+v", afterBurst.Follow)
-	}
-	if afterBurst.Handling == nil || afterBurst.Handling.State != assistant.HandlingWaiting {
-		t.Fatalf("bursty progress events left HandlingWaiting: %+v", afterBurst.Handling)
-	}
-	if afterBurst.TaskEventMarks[0].WakeAt == nil || !afterBurst.TaskEventMarks[0].WakeAt.Equal(firstWakeAt) {
-		t.Fatalf("chainOnly did not preserve WakeAt: got %v want %v", afterBurst.TaskEventMarks[0].WakeAt, firstWakeAt)
-	}
-	if got := httpJSON[assistant.InboxItem](t, svc, http.MethodGet, "/api/v1/inbox/item:burst", nil, http.StatusOK); got.Now != assistant.NowWaiting {
-		t.Fatalf("burst item projected Now = %q, want %q", got.Now, assistant.NowWaiting)
+	if again := st.loadItem(t, "item:burst"); len(again.Chain) != len(first.Chain) || !again.UpdatedAt.Equal(first.UpdatedAt) || nowOf("item:burst") != assistant.NowCheckDue {
+		t.Fatalf("repeated blocks moved the item again: chain %d -> %d, updated %v -> %v", len(first.Chain), len(again.Chain), first.UpdatedAt, again.UpdatedAt)
 	}
 
-	// Verify 3 real scheduled NoteCheck expirations STILL reach follow_up_ask cleanly.
-	past := now.Add(-time.Minute)
-	stSched := newMemFollowUpStore(t, assistant.InboxItem{
-		ID: "item:sched", Source: "github", Kind: assistant.KindDM, Title: "Scheduled checks thread",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
-		Connector: &assistant.InboxConnector{Thread: "org/repo#102", CanReply: true},
-		Agent:     &assistant.InboxAgent{State: assistant.AgentSkipped, MachineID: testFollowMachine, SessionID: "sess_sched", Of: "1", TodoID: schedTask},
-		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
-		Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: w.TaskID(schedTask), Who: "Vendor wait", Next: "Reply", CheckAt: &past, Checks: 0},
-	})
-	hubSched := newFollowUpTestHub()
-	for round := 1; round <= 3; round++ {
-		if round > 1 {
-			stSched.mutateStoredItem(t, "item:sched", func(it *assistant.InboxItem) {
-				p := time.Now().UTC().Add(-time.Minute)
-				it.Follow.CheckAt = &p
-			})
-		}
-		roundSvc := newTestFollowUpService(t, hubSched, stSched)
-		_ = httpJSON[map[string]any](t, roundSvc, http.MethodGet, "/api/v1/inbox", nil, http.StatusOK)
-		if err := roundSvc.InboxCollected(ctx, w.InboxRound{Epoch: "ep-sched", Seq: uint64(round)}); err != nil {
+	// A check that comes due goes to the owner at once, and only once.
+	for seq := uint64(1); seq <= 2; seq++ {
+		if err := svc.InboxCollected(ctx, w.InboxRound{Epoch: "ep-sched", Seq: seq}); err != nil {
 			t.Fatal(err)
 		}
-		waitUntil(t, "scheduled check wake delivered", func() bool {
-			return len(hubSched.sendsFor("sess_sched")) == round
-		})
-		recapTwinTurn(t, roundSvc, "sess_sched", hubSched.sendsFor("sess_sched")[round-1])
-		snap := stSched.loadItem(t, "item:sched")
-		if snap.Follow == nil || snap.Follow.Checks != round {
-			t.Fatalf("after scheduled check #%d: Checks = %+v, want %d", round, snap.Follow, round)
+		waitUntil(t, "the due check back with the owner", func() bool { return nowOf("item:sched") == assistant.NowCheckDue })
+	}
+	checks := 0
+	for _, e := range st.loadItem(t, "item:sched").Chain {
+		if e.Kind == assistant.ChainCheck {
+			checks++
 		}
 	}
-	// 4th expiry with Checks == 3 hands back to owner as follow_up_ask.
-	stSched.mutateStoredItem(t, "item:sched", func(it *assistant.InboxItem) {
-		p := time.Now().UTC().Add(-time.Minute)
-		it.Follow.CheckAt = &p
-	})
-	finalSvc := newTestFollowUpService(t, hubSched, stSched)
-	_ = httpJSON[map[string]any](t, finalSvc, http.MethodGet, "/api/v1/inbox", nil, http.StatusOK)
-	if err := finalSvc.InboxCollected(ctx, w.InboxRound{Epoch: "ep-sched", Seq: 4}); err != nil {
-		t.Fatal(err)
+	if checks != 1 {
+		t.Fatalf("the due check was recorded %d times, want once", checks)
 	}
-	waitUntil(t, "4th due check hands back to follow_up_ask", func() bool {
-		r := stSched.loadItem(t, "item:sched")
-		return r.Handling != nil && r.Handling.State == assistant.HandlingDone && r.Follow != nil && r.Follow.CheckAt == nil
-	})
-	finalGot := httpJSON[assistant.InboxItem](t, finalSvc, http.MethodGet, "/api/v1/inbox/item:sched", nil, http.StatusOK)
-	if finalGot.Now != assistant.NowFollowUpAsk || finalGot.Handling == nil || finalGot.Handling.State != assistant.HandlingDone ||
-		finalGot.Follow == nil || finalGot.Follow.Checks != 3 || finalGot.Follow.CheckAt != nil {
-		t.Fatalf("after 3 real NoteCheck passes: got Now=%q handling=%+v follow=%+v", finalGot.Now, finalGot.Handling, finalGot.Follow)
-	}
-}
-
-func TestFixD1DeferredCoalescingWithCooldown(t *testing.T) {
-	ctx := t.Context()
-	now := time.Now().UTC()
-	checkAt := now.Add(72 * time.Hour)
-
-	st := newMemFollowUpStore(t)
-	hub := newFollowUpTestHub()
-	hub.setInboxConfig(json.RawMessage(`{"agent":{"enabled":true,"concurrency":1}}`), nil)
-	svc := newTestFollowUpService(t, hub, st)
-
-	taskID := createTestTask(t, svc, "Coalesced blocker task")
-	bindTestWorker(t, svc, taskID, "worker-defer")
-	hub.setHostSessions(proto.Session{SessionID: "worker-defer", Status: proto.StatusWorking, State: proto.StateWorking, UpdatedAt: now})
-
-	// Occupy the single concurrency slot with an active item.
-	st.seedItem(t, assistant.InboxItem{
-		ID: "item:busy", Source: "github", Kind: assistant.KindDM, Title: "Busy item",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
-		Agent:    &assistant.InboxAgent{State: assistant.AgentRunning, MachineID: testFollowMachine, SessionID: "sess_busy", Of: "1"},
-		Handling: &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingLooking},
-	})
-	st.seedItem(t, assistant.InboxItem{
-		ID: "item:defer", Source: "github", Kind: assistant.KindDM, Title: "Deferred thread",
-		Tier: assistant.TierAction, TriagedAt: "1", Last: "1", StartedAt: now, UpdatedAt: now,
-		Connector: &assistant.InboxConnector{Thread: "org/repo#201", CanReply: true},
-		Agent:     &assistant.InboxAgent{State: assistant.AgentSkipped, MachineID: testFollowMachine, SessionID: "sess_defer", Of: "1", TodoID: taskID},
-		Handling:  &assistant.InboxHandling{Owner: assistant.HandlingOwner, State: assistant.HandlingWaiting},
-		Follow:    &assistant.InboxFollow{TargetKind: w.FollowTargetTask, TaskID: w.TaskID(taskID), Who: "Coalesced blocker task", Next: "Reply", CheckAt: &checkAt},
-	})
-	st.unlockInbox()
-	_ = httpJSON[map[string]any](t, svc, http.MethodGet, "/api/v1/inbox", nil, http.StatusOK)
-
-	// Block #1 while concurrency=1 -> deferred; WakeAt MUST remain nil until admission!
-	b1, _ := json.Marshal(map[string]any{"kind": "blocked", "text": "Blocker reason one"})
-	if res := callAgentTool(t, svc, testFollowMachine, "worker-defer", "report_to_supervisor", b1); res.IsError {
-		t.Fatalf("blocked #1 failed: %+v", res.Content)
-	}
-	waitUntil(t, "first blocked deferred", func() bool {
-		r := st.loadItem(t, "item:defer")
-		return len(r.TaskEventMarks) == 1 && r.Agent != nil && r.Agent.DeferredAt != nil
-	})
-	firstSnap := st.loadItem(t, "item:defer")
-	if firstSnap.TaskEventMarks[0].WakeAt != nil {
-		t.Fatalf("deferred block stamped WakeAt before admission: %+v", firstSnap.TaskEventMarks[0])
-	}
-	firstDeferredAt := *firstSnap.Agent.DeferredAt
-	firstKey := firstSnap.TaskEventMarks[0].Key
-
-	// Block #2 while still deferred -> coalesces latest reason in place without triggering cooldown!
-	b2, _ := json.Marshal(map[string]any{"kind": "blocked", "text": "Blocker reason two"})
-	if res := callAgentTool(t, svc, testFollowMachine, "worker-defer", "report_to_supervisor", b2); res.IsError {
-		t.Fatalf("blocked #2 failed: %+v", res.Content)
-	}
-	waitUntil(t, "second blocked coalesced in place", func() bool {
-		r := st.loadItem(t, "item:defer")
-		return len(r.TaskEventMarks) == 1 && r.TaskEventMarks[0].Key != firstKey
-	})
-	secondSnap := st.loadItem(t, "item:defer")
-	if secondSnap.Agent == nil || secondSnap.Agent.DeferredAt == nil || !secondSnap.Agent.DeferredAt.Equal(firstDeferredAt) {
-		t.Fatalf("coalescing changed DeferredAt: got %v want %v", secondSnap.Agent.DeferredAt, firstDeferredAt)
-	}
-	if secondSnap.TaskEventMarks[0].WakeAt != nil {
-		t.Fatalf("coalesced deferred block stamped WakeAt before admission: %+v", secondSnap.TaskEventMarks[0])
-	}
-
-	// Lift concurrency and admit -> wakes ONCE with latest reason, Checks==0, WakeAt now stamped!
-	hub.setInboxConfig(json.RawMessage(`{"agent":{"enabled":true,"concurrency":4}}`), nil)
-	if err := svc.InboxCollected(ctx, w.InboxRound{Epoch: "ep-admit-defer", Seq: 1}); err != nil {
-		t.Fatal(err)
-	}
-	waitUntil(t, "coalesced deferred wake admitted", func() bool {
-		return len(hub.sendsFor("sess_defer")) == 1
-	})
-	if !strings.Contains(hub.sendsFor("sess_defer")[0], "Blocker reason two") {
-		t.Fatalf("admitted wake missing latest coalesced reason:\n%s", hub.sendsFor("sess_defer")[0])
-	}
-	admitted := st.loadItem(t, "item:defer")
-	if admitted.Follow == nil || admitted.Follow.Checks != 0 {
-		t.Fatalf("admitted deferred wake burned Checks: %+v", admitted.Follow)
-	}
-	if len(admitted.TaskEventMarks) != 1 || admitted.TaskEventMarks[0].WakeAt == nil {
-		t.Fatalf("admitted deferred wake did not stamp WakeAt: %+v", admitted.TaskEventMarks)
-	}
-	admittedKey := admitted.TaskEventMarks[0].Key
-
-	// Return to waiting, then send Block #3 -> cooldown suppresses wake (RecordChainOnly)!
-	recapTwinTurn(t, svc, "sess_defer", hub.sendsFor("sess_defer")[0])
-	b3, _ := json.Marshal(map[string]any{"kind": "blocked", "text": "Blocker reason three"})
-	if res := callAgentTool(t, svc, testFollowMachine, "worker-defer", "report_to_supervisor", b3); res.IsError {
-		t.Fatalf("blocked #3 failed: %+v", res.Content)
-	}
-	waitUntil(t, "post-admission block recorded chain only", func() bool {
-		r := st.loadItem(t, "item:defer")
-		return len(r.TaskEventMarks) == 1 && r.TaskEventMarks[0].Key != admittedKey
-	})
-	if n := len(hub.sendsFor("sess_defer")); n != 1 {
-		t.Fatalf("post-admission block within cooldown woke twin again: sends=%d, want 1", n)
-	}
-	finalSnap := st.loadItem(t, "item:defer")
-	if finalSnap.Follow == nil || finalSnap.Follow.Checks != 0 || finalSnap.Handling == nil || finalSnap.Handling.State != assistant.HandlingWaiting {
-		t.Fatalf("post-cooldown state unexpected: handling=%+v follow=%+v", finalSnap.Handling, finalSnap.Follow)
+	if sent := hub.allSends(); len(sent) != 0 {
+		t.Fatalf("a conversation was messaged: %+v", sent)
 	}
 }
 

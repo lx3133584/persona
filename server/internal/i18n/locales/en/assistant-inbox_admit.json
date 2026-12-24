@@ -1,5 +1,6 @@
 {
   "behind": "Not triaged in this round",
+  "excluded": "Kept for you: your visibility rule keeps AI off this",
   "read_timeout": "Not read this round: it timed out",
   "read_rate_limited": "Not read this round: rate limited",
   "read_login_refused": "Not read this round: the mail server refused the sign-in",

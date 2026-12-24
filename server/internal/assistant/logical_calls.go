@@ -224,6 +224,9 @@ func (s *Service) logicalPhysical(pc PhysicalCtx, machine, method string, params
 			return nil, err
 		}
 	}
+	if err = sendLeaves(ctx, method); err != nil {
+		return nil, err
+	}
 	if logicalSendMethod(method) || method == "assistant.segment.prepare" {
 		defer func() { err = callerror.WithStartupDelivery(err) }()
 	}
@@ -491,6 +494,9 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 					return e
 				}
 				if seen != "" || needsQueue {
+					if e = sendQueues(ctx, method); e != nil {
+						return e
+					}
 					if seen == "" {
 						if e = s.queueCarriedLater(ctx, *laterCarrierFrom(ctx)); e != nil {
 							return beforeNodeWrite(method, e)

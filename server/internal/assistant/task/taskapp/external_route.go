@@ -37,6 +37,42 @@ func NewExternalCandidate(target w.ExternalInboxTarget, title, scope, status str
 	return ExternalCandidate{target: target, title: title, scope: scope, status: status, policy: policy, owner: owner, delivery: delivery, at: at}
 }
 
+// RouterRuleID names the Inbox triage model's own choice of a direction where a delivery names the owner's hard rule.
+const RouterRuleID w.ExternalBindingID = "inbox_router"
+
+// NewRoutedCandidate is the one recipient of a message the Inbox triage model gave to a direction: its owner, told
+// silently and only what is known to be the message's own, as an owner's silent hard rule tells it.
+func NewRoutedCandidate(target w.ExternalInboxTarget, at time.Time) ExternalCandidate {
+	c := NewExternalCandidate(target, "", "", "", w.ExternalPolicy{}, true, false, at)
+	c.hardRule, c.silentRoute, c.isolateUnattributed, c.ruleID = true, true, true, RouterRuleID
+	return c
+}
+
+// AutomaticRoutingOff: the owner set Off or On request for where a message comes from, on the source itself or for one of
+// the to-dos and directions bound to it, at any level it is read from (path, the message's own object first). Nothing
+// set is not off: a direction the model chose may still have the message.
+func AutomaticRoutingOff(path []w.ExternalRef, config w.ExternalRoutingConfiguration) (bool, error) {
+	if len(path) == 0 {
+		return false, nil
+	}
+	set := []*w.ExternalBinding{nil} // the source's own policy
+	for i, b := range config.Bindings {
+		if b.TargetKind != w.ExternalTargetWatch && slices.Contains(path, b.ExternalRef) {
+			set = append(set, &config.Bindings[i])
+		}
+	}
+	for _, b := range set {
+		effective, err := externalbindingadapt.Resolve(path[0], config.Policies, b)
+		if err != nil {
+			return false, err
+		}
+		if _, on := ExternalPolicyTime(time.Time{}, effective.Policy); !on && effective.Provenance.Mode.Source != w.ExternalPolicyDefault {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (c ExternalCandidate) Target() w.ExternalInboxTarget { return c.target }
 func (c ExternalCandidate) Title() string                 { return c.title }
 func (c ExternalCandidate) Scope() string                 { return c.scope }

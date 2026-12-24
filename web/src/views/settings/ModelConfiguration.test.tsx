@@ -42,7 +42,7 @@ const main: ModelPurpose = {
 };
 // The uses of Agents the hub lets the user set apart; each runs the same editor tests.
 const LARK = { id: "lark.agent", name: "Lark /agent" };
-const TWIN = { id: "inbox.agent", name: "AI twin runs" };
+const OTHER = { id: "agent.example", name: "Example Agent runs" };
 let use = LARK;
 const child = (override: ModelBinding = {}, revision = 7): ModelPurpose => ({
   id: use.id, name: use.name, group: "Agents", kind: "launcher", launch: "headless",
@@ -164,9 +164,9 @@ afterEach(async () => {
 });
 
 describe.each([
-  // An older hub sets only Lark /agent apart: the twin stays read-only there.
-  { use: LARK, other: { id: TWIN.id, name: "Inbox Agent" } },
-  { use: TWIN, other: { id: LARK.id, name: "Slash agent" } },
+  // An older hub sets only Lark /agent apart: the other stays read-only there.
+  { use: LARK, other: { id: OTHER.id, name: "Another Agent use" } },
+  { use: OTHER, other: { id: LARK.id, name: "Slash agent" } },
 ])("$use.name model configuration", ({ use: under, other }) => {
   beforeEach(() => {
     use = under;
@@ -386,7 +386,7 @@ describe("the Main chat editor's agent-kind mismatch", () => {
   beforeEach(() => {
     use = LARK;
     current = child();
-    readonly = { ...child(), ...TWIN, fields: [] };
+    readonly = { ...child(), ...OTHER, fields: [] };
   });
 
   it("explains a default of another agent kind and clears the note for the current kind", async () => {
@@ -415,7 +415,7 @@ describe("the Main chat editor's agent-kind mismatch", () => {
 describe("a provider this use can't pick", () => {
   beforeEach(() => {
     use = LARK;
-    readonly = { ...child(), id: TWIN.id, name: "Inbox Agent", fields: [] };
+    readonly = { ...child(), id: OTHER.id, name: "Another Agent use", fields: [] };
   });
   const picked = () => dialog().querySelector("select")!.selectedOptions[0].textContent;
 
@@ -433,10 +433,8 @@ describe("a provider this use can't pick", () => {
     expect(picked()).toBe(t("settings-modelconfiguration.provider_unavailable", { id: "launcher.gone" }));
   });
 
-  it.each([LARK, TWIN])("surfaces incompatible inherited status and blocks save on $name until a compatible launcher is chosen", async (target) => {
-    use = target;
-    readonly = { ...child(), ...(target === LARK ? TWIN : LARK), fields: [] };
-    const statusText = `${target.name}: Antigravity incompatible — pick another launcher.`;
+  it("surfaces incompatible inherited status and blocks save until a compatible launcher is chosen", async () => {
+    const statusText = `${LARK.name}: Antigravity incompatible — pick another launcher.`;
     current = {
       ...child(),
       effective: { provider: "launcher.agy" },
@@ -468,7 +466,7 @@ describe("a provider this use can't pick", () => {
 
   it("blocks save for an explicit incompatible override on Lark /agent until switched or cleared", async () => {
     use = LARK;
-    readonly = { ...child(), id: TWIN.id, name: "Inbox Agent", fields: [] };
+    readonly = { ...child(), id: OTHER.id, name: "Another Agent use", fields: [] };
     const statusText = "Custom launcher can't run Lark /agent.";
     current = {
       ...child({ provider: "launcher.custom" }),
@@ -491,7 +489,7 @@ describe("a provider this use can't pick", () => {
 
   it("does not misclassify an offline or outdated compatible runtime on Lark /agent as incompatible", async () => {
     use = LARK;
-    readonly = { ...child(), id: TWIN.id, name: "Inbox Agent", fields: [] };
+    readonly = { ...child(), id: OTHER.id, name: "Another Agent use", fields: [] };
     for (const statusText of ["Machine offline", "Persona on that computer needs an update"]) {
       current = {
         ...child(),
@@ -509,44 +507,12 @@ describe("a provider this use can't pick", () => {
     }
   });
 
-  it("allows clearing an override back to Follow Agents with an alert when Agents uses an incompatible provider", async () => {
-    use = TWIN;
-    readonly = { ...child(), ...LARK, fields: [] };
-    const prevAgents = agents.effective;
-    agents.effective = { provider: "launcher.agy" };
-    try {
-      current = {
-        ...child({ provider: "launcher.default", model: "default-model" }, 12),
-        provider_ids: ["launcher.default", "launcher.codex"],
-      };
-      await render();
-      await open();
-      expect(dialog().querySelector("[data-incompatible-provider-status]")).toBeNull();
-
-      await choose("");
-      const banner = dialog().querySelector<HTMLElement>("[data-incompatible-provider-status]");
-      expect(banner?.getAttribute("role")).toBe("alert");
-      expect(banner?.textContent).toBe(t("settings-modelconfiguration.inherited_provider_incompatible", { provider: "Antigravity" }));
-      expect(effort()).toBeUndefined();
-      expect(button(t("common.save"), dialog()).disabled).toBe(false);
-
-      await act(async () => button(t("common.save"), dialog()).click());
-      await flush();
-      expect(writes).toEqual([{
-        path: `/api/v1/model-config/purposes/${TWIN.id}`,
-        method: "PATCH",
-        body: { revision: 12, provider: null, model: null, effort: null },
-      }]);
-    } finally {
-      agents.effective = prevAgents;
-    }
-  });
 });
 
 describe("API-kind purpose CLI backend badges (#12027)", () => {
   beforeEach(() => {
     use = LARK;
-    readonly = { ...child(), id: TWIN.id, name: "Inbox Agent", fields: [] };
+    readonly = { ...child(), id: OTHER.id, name: "Another Agent use", fields: [] };
     current = {
       ...triage(),
       provider_ids: ["launcher.messages", "launcher.default", "launcher.codex", "launcher.codex-responses", "launcher.codex-messages", "launcher.codex-managed-unkeyed", "launcher.agy"],
@@ -614,7 +580,7 @@ describe("Server-resolved defaults, origins, warnings, and jump links (#18754)",
     conflict = false;
     listFails = false;
     use = LARK;
-    readonly = { ...child(), id: TWIN.id, name: "Inbox Agent", fields: [] };
+    readonly = { ...child(), id: OTHER.id, name: "Another Agent use", fields: [] };
     current = {
       ...child({ provider: "launcher.codex" }),
       override: { provider: "launcher.codex" },
@@ -749,7 +715,7 @@ describe("Server-resolved defaults, origins, warnings, and jump links (#18754)",
   it("blocks Save when an Orchestrator role is invalid even with loaded agy catalog (#18756)", async () => {
     await initI18n("en");
     use = LARK;
-    readonly = { ...child(), id: TWIN.id, name: "Inbox Agent", fields: [] };
+    readonly = { ...child(), id: OTHER.id, name: "Another Agent use", fields: [] };
     current = child({
       provider: "launcher.agy",
       model: "gemini-pro-orchestrator-neon",

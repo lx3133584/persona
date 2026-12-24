@@ -263,8 +263,17 @@ func rebaseInboxBookkeeping(live, before, latest *InboxItem) {
 	if !reflect.DeepEqual(latest.externalMoves, before.externalMoves) {
 		live.externalMoves = latest.externalMoves
 	}
+	if latest.route != before.route { // the triage pass gave the row to a direction meanwhile, or the delivery took it
+		live.route = latest.route
+	}
 	if latest.externalChecking != before.externalChecking {
 		live.externalChecking = latest.externalChecking
+	}
+	if latest.inStore != before.inStore { // the post's own row follows (rowStored)
+		live.inStore = latest.inStore
+	}
+	if latest.ownText != before.ownText || latest.ownTextOf != before.ownTextOf {
+		live.ownText, live.ownTextOf = latest.ownText, latest.ownTextOf
 	}
 	// lastText, lastTextOf, lastMentioned, lastReplyPreview, lastThreadRootPreview, lastURLs, and lastRecentContext
 	// need nothing: a fill sets them and noteReceived drops them in one step under b.mu.

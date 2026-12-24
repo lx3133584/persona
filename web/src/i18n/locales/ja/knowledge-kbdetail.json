@@ -22,7 +22,7 @@
   "view_day": "この日を見る",
   "directory": "フォルダー",
   "copy_directory": "フォルダーのパスをコピー",
-  "directory_hint": "Persona、AI 分身、各コンピューターのエージェントはこのフォルダーを直接読めます。",
+  "directory_hint": "Persona と各コンピューターのエージェントはこのフォルダーを直接読めます。",
   "search_title": "「{query}」の検索結果",
   "search_in_name": "「{query}」は名前または詳細に含まれています",
   "chat_history_day": "チャット履歴・{day}",

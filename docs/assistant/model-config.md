@@ -8,20 +8,19 @@
 
 Launcher-backed purposes support the permission modes their launcher accepts (`default`, `acceptEdits`, `plan`, `auto`,
 and `bypassPermissions`). The order is `explicit caller/session override > tier preset > purpose binding > CLI native default`.
-The setting normally applies to new starts, with the Inbox AI twin also applying it on resume. Read-only task constraints,
-AI twin allowlists, and guest tool sandboxes continue to limit what a conversation can do.
+The setting normally applies to new starts. Read-only task constraints and guest tool sandboxes continue to limit what a conversation can do.
 
 Providers, connections, and uses are the core model configuration and work without execution pools.
 Execution pools are a separate opt-in module (`execution-pools`), off by default on new hubs.
 Hubs with saved pools keep the module enabled when they upgrade.
 See [how to enable execution pools](execution-pools.md#off-by-default-the-execution-pools-module).
 
-The home page has six category rows and separate **AI twin runs** and **Lark /agent** rows, each showing whether it is separately configured or follows its parent (Agents for the AI twin, Conversation defaults for Lark /agent), and the **Meeting minutes** and **In-meeting conversation** rows, each showing whether it is separately configured or follows its category. “Applies To” remains read-only and collapsed by default; those rows open their own editors rather than a category. The manager supplies the catalog and descriptions (forwarded by hub; see “Who owns models” below). Model names take priority; provider details live in the editor. “Unverified” is not repeated across the home page, but real errors and rate limits still appear.
+The home page has six category rows and a separate **Lark /agent** row, showing whether it is separately configured or follows Conversation defaults, and the **Meeting minutes** and **In-meeting conversation** rows, each showing whether it is separately configured or follows its category. “Applies To” remains read-only and collapsed by default; those rows open their own editors rather than a category. The manager supplies the catalog and descriptions (forwarded by hub; see “Who owns models” below). Model names take priority; provider details live in the editor. “Unverified” is not repeated across the home page, but real errors and rate limits still appear.
 
 | Category | Configuration ID | Default source | Scope |
 | --- | --- | --- | --- |
 | Conversation defaults | `assistant` | The assistant's conversation launcher | Persona conversations, Main chat, scheduled tasks, background supervision, In-meeting conversation, and Lark /agent. Each separately configurable purpose can choose its own model |
-| Agents | `agent.new` | Claude Code | New Agents and Inbox AI twin execution. The AI twin can choose its own model |
+| Agents | `agent.new` | Claude Code | New Agents |
 | Information processing | `kb` | The configured background connection or automatic selection | Reply drafting, knowledge organization, session compaction, project organization, action-item extraction, titles, meeting minutes and fallback meeting answers, next-message suggestions, and drafting source subscription recipes. See [meeting and note titles](meeting-minutes.md#titles-8873), [next-message suggestions](assistant.md#next-message-suggestions-4644), and [drafting with a model](../extensions/subscriptions.md#drafting-with-a-model) |
 | Information screening | `inbox.triage` | Information processing (`kb`) | Inbox triage and summaries, importance assessment, deciding whether to reply or hand work to an Agent, and automatic Agent session-name refreshes. Screening defaults to `off` when the final binding leaves effort empty. [Automatic session names](agent-work.md#automatic-session-names-4812) |
 | Question delegation | `agent.delegate` | Information screening (`inbox.triage`) | Assesses whether to answer an Agent's question on your behalf. On a connection serving Claude over Messages, it selects Opus 5.5 (`claude-opus-5-5`) and clears inherited effort. Other connections keep the screening model and effort |
@@ -38,7 +37,7 @@ The choice applies when the supervisor's conversation starts and to each new mes
 
 ### The background supervisor in the catalog
 
-Since #5806 the catalog lists `assistant.supervise` once, after the six categories, the AI twin and Lark /agent.
+Since #5806 the catalog lists `assistant.supervise` once, after the six categories and Lark /agent.
 The row matches `GET /api/v1/model-config/purposes/assistant.supervise`. It has `kind: "launcher"`,
 `launch: "headless"`, `parent` and `category_id` of `assistant`, and an independent override and revision.
 Its group is `group_assistant` and `inherited_from` names Conversation defaults when the override is empty.
@@ -75,7 +74,7 @@ It is returned by the model-configuration list and detail endpoints, never store
 
 | Purpose | `kind` | `launch` | Execution |
 | --- | --- | --- | --- |
-| `assistant`, `schedule`, `task.*`, `assistant.supervise`, `meeting.room`, `inbox.agent`, `lark.agent` | `launcher` | `headless` | Background process, without a terminal panel (`meeting.room`: always Claude Code's CLI, #7980) |
+| `assistant`, `schedule`, `task.*`, `assistant.supervise`, `meeting.room`, `lark.agent` | `launcher` | `headless` | Background process, without a terminal panel (`meeting.room`: always Claude Code's CLI, #7980) |
 | `agent.new` | `launcher` | `engine` | Interactive Agent in the target computer's terminal host |
 | `kb`, `inbox.triage`, `agent.delegate`, `meeting.minutes`, other API purposes, `extension.*` | `api` | omitted | HTTP requests sent directly by the assistant; with a Claude Code, Codex, or Antigravity launcher that has no Messages gateway picked, one isolated headless CLI run (`claude -p`, `codex exec`, or `agy -p`) per request on the main chat's computer (#5823, #12027) |
 | `plugin.*` | `plugin` | omitted | The plugin's own model service |
@@ -87,8 +86,7 @@ permission and resume choices are unchanged.
 
 The web page groups purposes by `(kind, launch)`: **Persona chats · Background process**, **Agents · Interactive**,
 **Background processing · Direct API**, then **Extensions** (only when installed; extensions' own API purposes stay here).
-The background-process group includes the AI twin, Lark /agent, and the In-meeting conversation. The AI twin takes
-its model from Agents. Lark /agent and the In-meeting conversation take their models from Conversation defaults.
+The background-process group includes Lark /agent and the In-meeting conversation. Lark /agent and the In-meeting conversation take their models from Conversation defaults.
 Meeting minutes follows Information processing in the direct-API group. Each editable purpose shows its current
 source and can return to following its default. Scheduled tasks use Conversation defaults unless they have their
 own model choices.
@@ -373,7 +371,7 @@ policy runs, such as translation's Haiku and question delegation's Opus on a Cla
 uses the execution computer's saved capability facts. `compatible` is `true`, `false` or `null` when the facts
 cannot confirm it. `reason_code` identifies the reason and `reason` uses the request language (English, Simplified
 Chinese or Japanese). The compatibility check makes no node or model probes. It checks guest isolation for meeting
-rooms, Inbox support for the AI twin, and background execution for Lark /agent. A desktop default can fall back to
+rooms, and background execution for Lark /agent. A desktop default can fall back to
 Claude Code, which is shown as the target provider. The preview also identifies the supervision role's speed and
 fallback choices that a reset would clear when those choices are saved.
 
@@ -756,24 +754,20 @@ GET `/api/v1/model-config/purposes/lark.agent` returns this purpose's own revisi
 
 The web catalog includes the separate row and a reset-to-follow action. Android uses its existing `/agent` model entry and editor. The Apple editor edits a child with writable `fields` in place and redirects a read-only one to its category (#5925, #6029).
 
-## AI twin override (#4232)
+## The AI twin's use (retired, #4232)
 
-`inbox.agent`, the model the Inbox's AI twin starts its handling chats on (`docs/assistant/inbox.md`, "AI twin: handling chats and suggestions"), is set apart exactly like Lark /agent: an editable launcher purpose with `parent` and `category_id` `agent.new`, the same fields, validation (Agents' launchers only, no effort on Codex) and API, its own revision, and **Follow Agents** to reset. The twin is a high-volume, short-lived background job, so people run it on a cheaper or faster model than the Agents they start themselves; before this, that meant changing every new Agent too.
+`inbox.agent` was the model of the Inbox's AI twin, set apart from Agents. The twin is retired (`docs/assistant/inbox.md`, "The retired AI twin"): the catalog no longer lists the use, its single-item GET and PATCH answer as for an unknown one, and model profiles and Switch all models leave it out. What was saved (`model_config.overrides.v1.inbox.agent`, a profile's entry) stays stored and ignored, so an older manager could go on from it. A web or Apple client still drops the row when an older hub lists it.
 
-- **Unset follows Agents for provider, model and effort**: with nothing saved, or after a reset, the next handling chat starts on Agents' binding, including later changes there. Nobody who doesn't open this row sees a change.
-- **Permission is the safety exception**: with no `permission_mode` saved on `inbox.agent` itself, a handling chat uses `default`, never an inherited Agents `bypassPermissions`. Only an explicit AI-twin permission choice replaces that default; clearing it restores `default`. A caller-supplied mode cannot elevate Inbox, and Plan or an unsupported mode on the resolved launcher falls back to `default`; the settings API rejects a new Plan choice. The choice applies to new chats and stopped chats when they resume, without restarting a live process. It travels separately as manager-only `inbox_permission_mode`, so an older manager's caller-controlled mode cannot elevate a new node and an older node retains its default clamp. Manager/node origin policy and tool gates remain independent of the launcher mode.
-- **Its own namespace**: a save goes only to `model_config.overrides.v1.inbox.agent`. The retired `model_config.inbox.agent` record, its revision and the old `inbox.agent.launcher` are neither read nor copied; before the first save the revision is 0 and the override empty.
-- **Its machine**: launcher and model checks run on the computer the twin starts on (`inbox.agent.machine` when the hub has it, else the assistant's). That choice, the twin's switch and its rules are Inbox settings and are not part of this purpose.
-- **Unchanged elsewhere**: saving changes neither Agents nor Lark /agent, and running handling chats keep the launcher they started on. Provider deletion is refused while only this override uses the provider; category-default assignment never writes it; model profiles switch categories only.
+A stored conversation of the twin that is opened again runs on the launcher it started on, always in permission mode `default` ([inbox.md](inbox.md), "The retired AI twin").
 
-Clients find these rows by data, not by ID: a purpose with `parent: "agent.new"` and writable `fields` is an Agents override (web `agentsOverride`, Android `agentsOverride`, Apple `ModelConfigurationModel.followsAgents`), shown with "Separately configured" / "Follow Agents". An older hub that still sends `inbox.agent` with `fields: []` keeps it a read-only use of Agents.
+Clients find a use set apart from Agents by data, not by ID: a purpose with `parent: "agent.new"` and writable `fields` is an Agents override (web `agentsOverride`, Apple `ModelConfigurationModel.followsAgents`), shown with "Separately configured" / "Follow Agents".
 
 ## Claude's desktop app as Agents' launcher (#13117)
 
 Agents (`agent.new`) can run on **Claude's desktop app** (`launcher.claude-desktop`, `models_desktop.go`): a person's New Agent then opens its session in the app by default (`docs/integrations/claude-integration.md`, "New sessions in the desktop app"). Settings › Model providers does not list it, as it has no command, gateway or test of its own; Model configuration adds it as a provider named "Claude desktop app" with the computers whose launcher list offers it.
 
-- **Agents only:** `provider_ids` holds it for `agent.new` alone. The main chat, scheduled tasks, the background supervisor, the in-meeting conversation and API uses run headless or through `model.run`, which an app cannot; the Inbox AI twin's and Lark /agent's own choices don't offer it either. The Codex App's `codex-app` is not offered anywhere (`docs/integrations/launchers.md`).
-- **The AI twin and Lark /agent:** they run headless, so when their inherited provider would open an interactive app they run on Claude Code's default launcher; "Inherited from" says why. The AI twin follows Agents, while Lark /agent's model follows Conversation defaults (its permission mode still follows Agents). Set apart, they keep their own choice.
+- **Agents only:** `provider_ids` holds it for `agent.new` alone. The main chat, scheduled tasks, the background supervisor, the in-meeting conversation and API uses run headless or through `model.run`, which an app cannot; Lark /agent's own choices don't offer it either. The Codex App's `codex-app` is not offered anywhere (`docs/integrations/launchers.md`).
+- **Lark /agent** runs headless, so when its inherited provider would open an interactive app it runs on Claude Code's default launcher; "Inherited from" says why. Its model follows Conversation defaults (its permission mode still follows Agents). Set apart, it keeps its own choice.
 - **Saving:** a model is saved without a node check (the app has no command to probe; its node checks the ID at the start). The permission mode Plan is refused: the app runs no read-only plan start.
 - **Computers without the app:** `GET /api/v1/machines/{mid}/launchers` answers `default` with the launcher a start there gives way to (`LauncherInstead`, "Launcher-picker defaults"), with its own model and effort, so New Agent shows what will run; the start itself falls back the same way, with no error (#2640).
 - **Starts Persona makes itself:** a task, `agent_start` and a message resuming an Agent started outside Persona do not open the app from the default. A start in the app brings the app to the front and runs on the app's own settings, which an unattended start should not do. They run on that same fallback launcher, with a model the caller named kept, and the task's why or the tool's answer says so (`assistant-tasks.launcher_desktop_default`, `launcher_desktop_default_model`). Naming `claude-desktop` explicitly still opens the app.
@@ -784,7 +778,7 @@ A recorded meeting uses two models: one writes its minutes afterwards, the other
 conversation that answers the questions asked there ([meeting-minutes.md](meeting-minutes.md) "The room conversation").
 Before #7980 the minutes ran as `kb.compress`, together with translation, titles and knowledge organization, and the room on
 the main chat's launcher and model, so moving either one meant moving the rest with it. Each is now a purpose set apart
-from its category like Lark /agent and the AI twin: a record and revision of its own, sparse `provider`, `model` and
+from its category like Lark /agent: a record and revision of its own, sparse `provider`, `model` and
 `effort`, empty = follow the category (including later changes there), and one step back to following it. For
 `meeting.room`, when `effort` is left empty, its inherited default effort is `low` (visible in Model settings) whenever
 the inherited model supports `low` effort, so live in-meeting answers stay responsive while explicit overrides still win
@@ -819,7 +813,7 @@ and models that take no effort keep effort empty.
   direct call with no tools cannot run on a purpose that takes only Claude Code launchers. It follows `kb` as before.
 - **What the categories list.** Information processing's `uses` name **Meeting minutes** (`use_meeting_minutes`) and
   **Meeting answers when the room can't answer** (`use_meeting_answer`). Conversation defaults lists
-  **In-meeting conversation** (`use_meeting_room`) and Lark /agent. Agents lists the AI twin.
+  **In-meeting conversation** (`use_meeting_room`) and Lark /agent.
 - **Unchanged elsewhere.** Saving changes neither category, neither the recording summaries and the daily recap (they stay
   `kb.compress`) nor running rooms. Category-default assignment and [model profiles](model-profiles.md) never write the two
   records (profiles switch the six categories only). Deleting a provider either one uses is refused ("Deleting a provider
@@ -889,7 +883,7 @@ binding changes and completion marker in one Postgres transaction. The upgrade u
 choices and keeps connection credentials in their provider's existing storage.
 
 Retired purpose records, the old Inbox AI twin and Lark launcher settings, and assessment-specific APIs remain for
-traceability. The AI twin, Lark /agent, and tasks with their own bindings use their current storage namespaces.
+traceability. Lark /agent and tasks with their own bindings use their current storage namespaces.
 
 Scheduled tasks follow Conversation defaults on the execution computer. They run as Assistant conversations with
 the assistant's working directory, instructions, memory, and tools. A task can choose its own launcher, model or effort
@@ -938,7 +932,7 @@ Agents is the one launcher purpose with no computer, so the result is then held 
 Label names (purpose `agent.title`) and session triage (`agent.triage`) also call models there.
 
 When the manager is disconnected, hub waits only if it has just started and the manager has never connected (at most until 60 seconds after startup). Once it has connected and is now absent, hub does not wait: the manager connects computers (`docs/server/machines.md`, “Who connects to computers”),
-so creating or resuming sessions is impossible without it and returns `503 assistant_offline` (previously hub could apply “Model Settings › Agents” itself and still start them). AI twin execution opens on the assistant side through `assistant.start`, so resolution already happens there; Agents opened from Lark bot cards also live on the assistant side (it owns channels).
+so creating or resuming sessions is impossible without it and returns `503 assistant_offline` (previously hub could apply “Model Settings › Agents” itself and still start them). Agents opened from Lark bot cards also live on the assistant side (it owns channels).
 
 ## How the main chat runs (#9799)
 
@@ -1248,7 +1242,7 @@ Each category has its own `category_id` and a `uses` list. For compatibility, In
 and Translation omit `parent` and use their own IDs as `category_id`. The existing source jump under `effective_resolved`
 points to the model parent when the row inherits its connection. The translation preview shows the Haiku model that will
 run when that policy applies. Separate purposes have their own overrides and revisions. `parent` and `category_id` identify
-Agents for the AI twin, Conversation defaults for Lark /agent, background supervision, Main chat, In-meeting conversation
+Conversation defaults for Lark /agent, background supervision, Main chat, In-meeting conversation
 and scheduled tasks, and Information processing for Meeting minutes. Use `fields` to determine whether a row is editable.
 Read-only uses have empty `fields` and report the owning category's effective model and revision. Task purposes are available
 by ID, and voice plugins have independent `plugin.<plugin id>` model settings.

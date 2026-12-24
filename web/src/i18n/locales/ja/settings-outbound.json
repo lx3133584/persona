@@ -18,7 +18,7 @@
   "target": "特定のグループ / 会話 ID",
   "all_chats": "このチャネルのすべての会話（単一グループに限定しない）",
   "scenario": "場面",
-  "inbox_reply": "受信トレイの返信案",
+  "inbox_reply": "受信トレイの返信案（停止済み、自動送信しません）",
   "assistant_message": "アシスタントが作成するメッセージ",
   "bound_identity": "許可する送信者",
   "request": "一度だけ承認を申請",

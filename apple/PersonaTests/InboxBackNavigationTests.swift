@@ -138,7 +138,7 @@ struct InboxBackNavigationTests {
             var fallback = 0
             let handOff = InboxHandOffModel(itemID: item.id, deps: .init(
                 load: { _ in item },
-                handOff: { _, _, _ in agent },
+                handOff: { _, _, _, _ in (agent, false) },
                 record: { _, _, _, _, _ in },
                 showMain: { _, _, _ in },
                 plainToMain: { _, _ in agent },

@@ -6,7 +6,7 @@ import { t } from "../i18n";
 import { agentChoices, conversationChoices, conversationChoicesInMenu, handOffPresets, HandOffQueue, startTarget, type AgentChoice, type HandOffJob } from "./inbox-handoff";
 import type { InboxHandoffOffers } from "./inbox-offers-wire";
 import { machineID, sessionID } from "./ids-wire";
-import { canDraft } from "./inbox-page";
+import { canDraft, canWriteReply } from "./inbox-page";
 import type { InboxItem } from "./inbox";
 
 const hubPresets: InboxHandoffOffers["presets"] = [
@@ -68,6 +68,16 @@ describe("what an item offers", () => {
     expect(canDraft(item({}))).toBe(true);
     expect(canDraft(item({ can_draft: false }))).toBe(false);
     expect(canDraft(item({ connector: { thread: "t", can_reply: false }, can_draft: true }))).toBe(true);
+  });
+
+  it("offers Reply to write one by hand, where the page has no box of its own", () => {
+    const item = (over: Partial<InboxItem>): InboxItem => ({ id: "x", source: "github", kind: "mention", account: "gh", account_name: "GitHub", title: "PR", preview: "", count: 1, can_reply: true, can_draft: false, connector: { thread: "t", can_reply: true }, ...over });
+    expect(canWriteReply(item({}))).toBe(true);
+    expect(canWriteReply(item({ source: "larkcli", doc: {} as InboxItem["doc"] }))).toBe(true);
+    expect(canWriteReply(item({ source: "larkcli" }))).toBe(false); // a chat: its own box
+    expect(canWriteReply(item({ can_reply: false }))).toBe(false);
+    expect(canWriteReply(item({ can_draft: true }))).toBe(false); // an older hub: Draft reply
+    expect(canWriteReply(item({ can_reply: undefined, can_draft: undefined }))).toBe(false);
   });
 });
 

@@ -47,10 +47,9 @@ func (s *Service) inboxRoutes() {
 	s.inboxTodoRoutes()
 	s.inboxSuggestionRoutes()
 	s.inboxSendersRoutes()
-	s.inboxRetryRoutes()
+	s.inboxRetiredRoutes()
 	s.inboxHandoffRoutes()
 	s.inboxHistoryRoutes()
-	s.inboxTaskLinkRoutes()
 	s.inboxtranslate().Routes()
 	s.inboxScopeRoutes()
 	s.inboxSourceRoutes()
@@ -616,4 +615,34 @@ func (s *Service) inboxReport(ctx context.Context) *assistantwire.InboxReport {
 	}
 	sort.Slice(out.Agents, func(i, j int) bool { return out.Agents[i].SessionID < out.Agents[j].SessionID })
 	return out
+}
+
+// inboxRetiredRoutes are the requests only the retired AI twin answered. An app from before it was retired may still make
+// them: each is refused with the item as it is, and changes nothing.
+func (s *Service) inboxRetiredRoutes() {
+	retired := func(w http.ResponseWriter, r *http.Request) {
+		if !fullRole(r) && r.Header.Get(RoleHeader) != roleExtension {
+			apierr.Write(w, http.StatusForbidden, errAnswerOnly)
+			return
+		}
+		if !inboxItemUp(s, w, r) {
+			return
+		}
+		b := &s.inbox
+		b.mu.Lock()
+		it := b.items[r.PathValue("id")]
+		if it == nil {
+			b.mu.Unlock()
+			apierr.Write(w, http.StatusNotFound, errNoInboxItem)
+			return
+		}
+		out := it.listed()
+		b.mu.Unlock()
+		body := apierr.LocalizedBody(http.StatusConflict, assistantwire.CodeInboxTwinRetired, i18n.ErrEnglish("assistant-inbox_agent.retired"), i18n.OfWriter(w))
+		body["item"] = out
+		apierr.WriteBody(w, http.StatusConflict, body)
+	}
+	s.handle("POST /api/v1/inbox/{id}/retry", retired)
+	s.handle("POST /api/v1/inbox/{id}/draft-agent", retired)
+	s.handle("POST /api/v1/inbox/{id}/task-link/recheck", retired)
 }

@@ -5,7 +5,6 @@ package assistant
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -14,7 +13,17 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
-// An instruction at version 0 reopens the handling chat's work when the item has no suggestion, whatever it was doing.
+// chainFromEnd is the item's chain entry n before its last.
+func chainFromEnd(h *inboxHub, it *InboxItem, n int) InboxChainEntry {
+	h.Service.inbox.mu.Lock()
+	defer h.Service.inbox.mu.Unlock()
+	if len(it.Chain) <= n {
+		return InboxChainEntry{}
+	}
+	return it.Chain[len(it.Chain)-1-n]
+}
+
+// An instruction at version 0 on an item without a suggestion is recorded and the item is back with the owner, whatever it was doing.
 func TestInboxSuggestionInstructWithoutSuggestion(t *testing.T) {
 	for _, state := range []string{HandlingWaiting, HandlingFailed, HandlingAgent} {
 		t.Run(state, func(t *testing.T) {
@@ -29,29 +38,22 @@ func TestInboxSuggestionInstructWithoutSuggestion(t *testing.T) {
 
 			code, out := suggestionCall(t, h, it.ID, `{"version":0,"action":"instruct","text":"Check the current state and try again"}`)
 			handling, _ := out["handling"].(map[string]any)
-			if code != 200 || out["suggestion"] != nil || handling["state"] != HandlingLooking || out["status"] != StatusWorking {
+			if code != 200 || out["suggestion"] != nil || handling["state"] != HandlingDone || out["status"] != StatusAction {
 				t.Fatalf("instruct from %s: %d %v", state, code, out)
 			}
-			if e := lastChain(h, it); e.Kind != ChainInstructed || e.Detail != "Check the current state and try again" {
+			if e := chainFromEnd(h, it, 1); e.Kind != ChainInstructed || e.Detail != "Check the current state and try again" {
 				t.Fatalf("chain from %s: %+v", state, e)
 			}
-			toldConv(t, h, "Check the current state and try again")
-			// The conversation records the send before the inbox acknowledges the delivered note.
-			waitFor(t, "the delivered instruction to leave the inbox queue", func() bool {
-				h.Service.inbox.mu.Lock()
-				defer h.Service.inbox.mu.Unlock()
-				return len(it.Agent.Pending) == 0
-			})
 			h.Service.inbox.mu.Lock()
 			defer h.Service.inbox.mu.Unlock()
-			if it.Agent.SessionID != "s1" || it.Handling.State != HandlingLooking || it.Handling.Error != "" || it.Agent.Wake || len(it.Agent.Pending) != 0 {
-				t.Fatalf("handling after %s: %+v %+v", state, it.Agent, it.Handling)
+			if it.Handling.State != HandlingDone || it.Handling.Error != "" {
+				t.Fatalf("handling after %s: %+v", state, it.Handling)
 			}
 		})
 	}
 }
 
-// With no handling conversation, the same instruction creates the bookkeeping and the usual pass starts one.
+// With no handling conversation, the same instruction starts none.
 func TestInboxSuggestionInstructWithoutConversation(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
@@ -62,7 +64,7 @@ func TestInboxSuggestionInstructWithoutConversation(t *testing.T) {
 		}},
 		{"no session", func(it *InboxItem) {
 			it.Agent.State, it.Agent.MachineID, it.Agent.SessionID = AgentSkipped, "", ""
-			it.Agent.Pending, it.Agent.Wake, it.Handling = nil, false, nil
+			it.Handling = nil
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -75,26 +77,17 @@ func TestInboxSuggestionInstructWithoutConversation(t *testing.T) {
 
 				code, out := suggestionCall(t, h, it.ID, `{"version":0,"action":"instruct","text":"Start fresh and check the request"}`)
 				handling, _ := out["handling"].(map[string]any)
-				if code != 200 || out["suggestion"] != nil || handling["state"] != HandlingLooking {
+				if code != 200 || out["suggestion"] != nil || handling["state"] != HandlingDone {
 					t.Fatalf("instruct without a conversation: %d %v", code, out)
 				}
 				synctest.Wait()
 
-				starts := conversationStarts(h.f)
-				if len(starts) != before+1 {
-					t.Fatalf("starts = %d, want %d", len(starts), before+1)
-				}
-				text, _ := starts[len(starts)-1]["text"].(string)
-				if !strings.Contains(text, "Start fresh and check the request") {
-					t.Fatalf("the first message lost the instruction:\n%s", text)
+				if starts := conversationStarts(h.f); len(starts) != before {
+					t.Fatalf("starts = %d, want %d", len(starts), before)
 				}
 				h.Service.inbox.mu.Lock()
 				defer h.Service.inbox.mu.Unlock()
-				if it.Agent == nil || it.Agent.SessionID == "" || it.Agent.State != AgentRunning || it.Handling == nil ||
-					it.Handling.State != HandlingLooking || len(it.Agent.Pending) != 0 {
-					t.Fatalf("started handling: %+v %+v", it.Agent, it.Handling)
-				}
-				if e := it.Chain[len(it.Chain)-1]; e.Kind != ChainInstructed || e.Detail != "Start fresh and check the request" {
+				if e := it.Chain[len(it.Chain)-2]; e.Kind != ChainInstructed || e.Detail != "Start fresh and check the request" {
 					t.Fatalf("chain: %+v", e)
 				}
 			})
@@ -177,12 +170,12 @@ func TestInboxSuggestionInstructWithoutSuggestionAnswerOnly(t *testing.T) {
 	}
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
-	if len(it.Chain) != chain || len(it.Agent.Pending) != 0 {
+	if len(it.Chain) != chain {
 		t.Fatalf("an answer-only instruction changed the item: %+v", it)
 	}
 }
 
-// With the twin off, the instruction is recorded but the item returns to Needs you without dispatching work.
+// An item nobody ever handled: the instruction is recorded, the item is in Needs you, no work is dispatched.
 func TestInboxSuggestionInstructWithoutSuggestionDisabled(t *testing.T) {
 	h, _, it := handledHub(t)
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = false })

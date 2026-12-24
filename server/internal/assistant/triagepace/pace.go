@@ -59,15 +59,14 @@ func SetClock(now func() time.Time) (restore func()) {
 
 // Book is the Inbox's memory of its asks to the triage model: each item's last sort (when, which of its
 // conversation's lines it covered, which @ of the owner), the backoff of the rule-tiered retries, the failures of
-// held-back new items and of external routing events, and how far a grouping model read each group conversation. Its
+// external routing events, and how far a grouping model read each group conversation. Its
 // zero value is ready, and it is safe for concurrent use; callers holding the Inbox's own lock may call it. Its maps
 // are bounded (bounded): forgetting an id only makes the Inbox ask sooner. What it learns from a change to an item
-// comes in through a commit (Sort, Keep, Admitted) the Inbox runs once the item's row is saved, never before: a change
+// comes in through a commit (Sort, Keep) the Inbox runs once the item's row is saved, never before: a change
 // whose row failed is undone, and the Book must not hold it as seen.
 type Book struct {
 	mu     sync.Mutex
 	sorts  bounded[sorting]
-	held   bounded[hold]
 	routed bounded[hold]
 	groups bounded[readTo]
 	ruled  hold
@@ -83,12 +82,11 @@ type sorting struct {
 	mention string
 }
 
-// hold is a run of failures: how many in a row, until when the next try waits, the stage they happened in, and the
-// last one's state and words.
+// hold is a run of failures: how many in a row, until when the next try waits, and the stage they happened in.
 type hold struct {
-	fails             int
-	until             time.Time
-	stage, state, why string
+	fails int
+	until time.Time
+	stage string
 }
 
 // draw is a jitter in [0, 1). Under b.mu.
@@ -290,12 +288,11 @@ func (b *Book) Keep(id string, m Move) (commit func()) {
 	}
 }
 
-// Forget drops what the Book holds about item id (the Inbox let it go): its sort and its admission backoff.
+// Forget drops what the Book holds about item id (the Inbox let it go): its sort.
 func (b *Book) Forget(id string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.sorts.del(id)
-	b.held.del(id)
 }
 
 var lineSeed = maphash.MakeSeed()

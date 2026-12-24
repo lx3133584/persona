@@ -80,7 +80,6 @@ func newOverrideRig(t *testing.T) *overrideRig {
 	f.hello.ModelSwitchAll = true
 	f.hello.Models.AI = aiwire.Config{API: "messages", BaseURL: "https://models.example.invalid", APIKey: "fixture-api-key", Model: "claude-configured"}
 	f.hello.Assistant.Machines = []string{"server", "inbox"}
-	f.hello.Models.InboxAgentMachine = "inbox"
 	f.sessions["inbox"] = nil
 	f.modelExts = []assistantwire.ModelExtension{{ID: "example", StorageID: "stored-example", Name: "Example"}}
 	f.devices = []assistantwire.Device{
@@ -333,29 +332,6 @@ func TestOverrideResetPostgresCapabilities(t *testing.T) {
 	reset := r.resetResult(r.reset(out.Revision, assistantwire.ModelOverrideScopeKindPurpose, kb.PurposeMeetingRoom, false))
 	if len(reset.Applied) != 1 || reset.Planned[0].EffectiveResolved.Provider != "launcher.agy" {
 		t.Fatalf("isolated Antigravity reset = %+v", reset)
-	}
-
-	// Inbox is hosted on a different computer. The same launcher name there needs InboxPolicy and permitted mode.
-	r.binding("agent.new", assistantwire.ModelBinding{Provider: "launcher.agy"})
-	r.binding(PurposeAgent, assistantwire.ModelBinding{Provider: "launcher.claude", PermissionMode: "auto"})
-	r.launchers("inbox", claude, agy)
-	catalog = r.catalog()
-	preview := r.resetResult(r.reset(catalog.OverridesRevision, assistantwire.ModelOverrideScopeKindPurpose, PurposeAgent, true))
-	if len(preview.Skipped) != 1 || preview.Skipped[0].Code != assistantwire.ModelResetReasonInboxLauncherUnsupported {
-		t.Fatalf("Inbox eligibility = %+v", preview)
-	}
-	inboxAgy := agy
-	inboxAgy.BuiltinCompanion, inboxAgy.InboxPolicy = true, true
-	r.launchers("inbox", claude, inboxAgy)
-	noOp := r.resetResult(r.reset(catalog.OverridesRevision, assistantwire.ModelOverrideScopeKindPurpose, PurposeAgent, false))
-	if len(noOp.Skipped) != 1 || noOp.Skipped[0].Code != assistantwire.ModelResetReasonPermissionModeUnsupported ||
-		noOp.Revision != catalog.OverridesRevision || noOp.UndoReceipt != "" {
-		t.Fatalf("approval mode eligibility = %+v", noOp)
-	}
-	r.binding(PurposeAgent, assistantwire.ModelBinding{Provider: "launcher.claude", PermissionMode: "acceptEdits"})
-	inbox := r.resetResult(r.reset(r.catalog().OverridesRevision, assistantwire.ModelOverrideScopeKindPurpose, PurposeAgent, false))
-	if len(inbox.Applied) != 1 || r.row(PurposeAgent).record.Binding.PermissionMode != "acceptEdits" {
-		t.Fatalf("verified Inbox reset = %+v", inbox)
 	}
 
 	// Name a launcher never reported by the execution computer. A localized reason is included with the stable code.

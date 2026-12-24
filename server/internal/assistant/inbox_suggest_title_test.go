@@ -5,7 +5,6 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -202,7 +201,7 @@ func TestInboxSuggestNamesGroupedChat(t *testing.T) {
 	}
 }
 
-// A filed item refuses a kind and nothing it carried is kept; a recap-only call on it is kept, and names it.
+// A filed item refuses a kind and nothing it carried is kept.
 func TestInboxSuggestFiledItemTitle(t *testing.T) {
 	// A kind is refused on a filed item: no title, no summary, no title_by.
 	h, _, it := handledHub(t)
@@ -212,7 +211,7 @@ func TestInboxSuggestFiledItemTitle(t *testing.T) {
 	it.TitleBy, it.Title, it.Summary = TitleByModel, "张三", "张三问报价"
 	before := string(itemState(it))
 	h.Service.inbox.mu.Unlock()
-	if _, err := suggestTool(t, h, `{"kind":"reply","text":"好的","title":"不该写进去","summary":"也不该"}`); !errors.Is(err, errSuggestFiled) {
+	if _, err := suggestTool(t, h, `{"kind":"reply","text":"好的","title":"不该写进去","summary":"也不该"}`); err == nil || !strings.Contains(err.Error(), "already filed") {
 		t.Fatalf("a filed item accepted a kind: %v", err)
 	}
 	h.Service.inbox.mu.Lock()
@@ -220,15 +219,6 @@ func TestInboxSuggestFiledItemTitle(t *testing.T) {
 	h.Service.inbox.mu.Unlock()
 	if after != before {
 		t.Fatalf("a refused kind changed the filed item:\nbefore: %s\nafter:  %s", before, after)
-	}
-	// Only a recap is kept, and may name it.
-	if _, err := suggestTool(t, h, `{"recap":"对方只说了谢谢","title":"对方道谢","summary":"不用再回"}`); err != nil {
-		t.Fatal(err)
-	}
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
-	if it.Title != "对方道谢" || it.Summary != "不用再回" || it.TitleBy != TitleByAssistant || it.DoneAt == nil {
-		t.Fatalf("title %q, summary %q, title_by %q, done %v", it.Title, it.Summary, it.TitleBy, it.DoneAt)
 	}
 }
 

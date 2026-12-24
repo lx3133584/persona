@@ -40,14 +40,14 @@ func TestInboxGroupDMModelPlanIsNotRewritten(t *testing.T) {
 	}
 }
 
-// An event a processing conversation works on keeps its tier, words and urgency when a rewritten join comes in: the
-// conversation decides what the messages mean (the resolver's ruling on A-8), exactly as an ordinary fallback append does.
+// An event with a suggestion to decide keeps its tier, words and urgency when a rewritten join comes in, exactly as an
+// ordinary fallback append does.
 func TestInboxGroupDMJoinLeavesHandledEventAlone(t *testing.T) {
 	g, h, it, _ := groupDMJoinFixture(t, connector.GroupFallbackResult{
 		New: []connector.GroupNew{{Key: "k1", Messages: []string{"m1060", "m1061"}, RuleTier: connector.TierAction}},
 	})
 	it.Tier, it.Reason, it.Urgent = TierFYI, "示例原理由", false
-	it.Handling = &InboxHandling{Owner: HandlingOwner, State: HandlingWaiting}
+	it.Suggestion = &InboxSuggestion{Version: 1, Kind: SuggestReply, Text: "示例回复"}
 	h.collectInbox(context.Background(), roundPoll)
 	h.waitGrouping()
 
@@ -58,8 +58,8 @@ func TestInboxGroupDMJoinLeavesHandledEventAlone(t *testing.T) {
 		it.TriagedBy != "model" || it.Urgent || it.Count != 3 || it.Last != "1061" {
 		t.Fatalf("handled event %+v", it)
 	}
-	if it.Handling == nil || it.Handling.State != HandlingWaiting {
-		t.Fatalf("the join changed how the event is handled: %+v", it.Handling)
+	if it.Suggestion == nil || it.Suggestion.Version != 1 {
+		t.Fatalf("the join dropped the suggestion: %+v", it.Suggestion)
 	}
 	if slices.Contains(chainKinds(it), ChainTriaged) {
 		t.Fatalf("the join recorded a retriage of a handled event: %v", chainKinds(it))

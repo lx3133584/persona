@@ -223,6 +223,41 @@ describe("Hand off to an existing Persona conversation", () => {
   });
 });
 
+describe("Hand to Main Chat", () => {
+  const handle = { id: "handle" as const, title: "Handle it", ask: "Handle it for me, but ask before replying" };
+  const post = async (ask: Parameters<typeof queueHandOff>[2], reused?: boolean) => {
+    requests.length = 0;
+    handOffs.reset();
+    vi.mocked(noteSent).mockClear();
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const req = { url: new URL(url, "http://hub"), method: init?.method ?? "GET", manager: new Headers(init?.headers).get("X-Persona-Manager"), body: JSON.parse(String(init?.body ?? "{}")) };
+      requests.push(req);
+      return Response.json(req.url.pathname.endsWith("/handoff/queue")
+        ? { operation_id: req.body.client_id, state: "done", session: { machine_id: "studio", session_id: "main-1" }, reused }
+        : item);
+    }));
+    queueHandOff(item, { kind: "main" }, ask, { sendNow: true, page: item });
+    await vi.waitFor(() => expect(handOffs.snapshot()[0]?.phase).toBe("sent"));
+    return requests.find((r) => r.url.pathname.endsWith("/handoff/queue"))!.body;
+  };
+
+  it("names the preset the button is, and none for typed words", async () => {
+    expect((await post({ preset: handle })).preset).toBe("handle");
+    expect(await post({ text: handle.ask })).not.toHaveProperty("preset");
+  });
+
+  it("says a second tap was handed over, with the chat to open, and draws no bubble for what was not sent again", async () => {
+    await post({ preset: handle });
+    expect(noteSent).toHaveBeenCalledOnce();
+    await post({ preset: handle }, true);
+    expect(noteSent).not.toHaveBeenCalled();
+    const job = handOffs.snapshot()[0];
+    expect(job.phase).toBe("sent"); // the toast says "Handed to Main Chat", with View
+    handOffs.view(job.id);
+    expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ sid: "main-1" }));
+  });
+});
+
 describe("Hand off with images", () => {
   const imgA: OutboxImage = { mime: "image/png", data: "QUFB" };
   const imgB: OutboxImage = { mime: "image/jpeg", data: "QkJC" };

@@ -518,7 +518,7 @@ nonisolated struct FeedItem: Codable, Hashable, Identifiable, Sendable {
         guard kind == .notice, let t = text?.trimmingCharacters(in: .whitespacesAndNewlines), !t.isEmpty else { return nil }
         return t
     }
-    /// `message`: a message about a task with the AI twin's draft reply; `ref` is the inbox item.
+    /// `message`: a message about a task with the draft reply of the Inbox's retired AI twin; `ref` is the inbox item.
     var todoID: String? { string("todo_id") }
     var source: String? { string("source") }
     var chat: String? { string("chat") }

@@ -67,14 +67,17 @@ final class InboxHandOffModel {
 
     /// The user default holding the last target chosen in the detail page's bar.
     static let lastTargetKey = "inbox.handOffTarget"
+    /// The item's primary action, wherever it is shown.
+    static var mainTitle: String { String(localized: "Hand to Main Chat") }
     /// How long a queued send waits for Undo: as long as a toast with a button stays (`ToastCapsule.shown`).
     static let undoWindow: Duration = .seconds(5)
 
     struct Deps {
         /// The item with its conversation text (`GET /api/v1/inbox/{id}`).
         var load: (String) async throws -> InboxItem
-        /// The main chat's hand-off (item id, text, client id): the conversation it went to.
-        var handOff: (String, String, UUID) async throws -> SessionKey
+        /// The main chat's hand-off (item id, text, the one-tap ask it is, client id): the conversation it went to, and
+        /// whether it had the same from an earlier tap, on whichever device: nothing was sent again.
+        var handOff: (String, String, InboxAsk?, UUID) async throws -> (chat: SessionKey, reused: Bool)
         /// Records an already-delivered new conversation or Agent hand-off (item id, session, kind, title, client id).
         var record: (String, SessionKey, InboxHandoffRecordKind, String, UUID) async throws -> Void
         /// Shows the message as sent in that conversation under the client id, which its transcript copy carries.
@@ -159,8 +162,11 @@ final class InboxHandOffModel {
     @ObservationIgnored private(set) var opensWhenClosed = false
     /// The ask waiting out the Undo window (`queue`).
     private(set) var queued: String?
+    @ObservationIgnored private var queuedPreset: InboxAsk?
     /// The last ask sent or tried, for Retry.
     private(set) var lastAsk: String?
+    /// The one-tap ask `lastAsk` is; nil: it was typed.
+    @ObservationIgnored private(set) var lastPreset: InboxAsk?
     /// New Agent… is reading the item for New Agent's page (`newAgent`).
     private(set) var preparing = false
 
@@ -182,6 +188,7 @@ final class InboxHandOffModel {
     private struct Attempt {
         var ask: String
         var text: String
+        var preset: InboxAsk?
         var id: UUID
         /// A try under `id` may have gone.
         var inDoubt = false
@@ -227,11 +234,11 @@ final class InboxHandOffModel {
                 #endif
                 return detail
             },
-            handOff: { id, text, clientID in
-                let answer = try await api().inboxHandoff(id, text: text, clientID: clientID)
+            handOff: { id, text, preset, clientID in
+                let answer = try await api().inboxHandoff(id, text: text, preset: preset?.rawValue, clientID: clientID)
                 try checkVisit()
                 if let it = answer.item { store.put(it, manager: item.manager) }
-                return answer.session
+                return (answer.session, answer.reused)
             },
             record: { id, key, kind, title, clientID in
                 // A new conversation uses the item title; an Agent uses its actual session title when it is listed.
@@ -451,21 +458,23 @@ final class InboxHandOffModel {
         open()
     }
 
-    /// Sends `ask` after `window`, unless `undo()` comes first. Leaving the page does not stop it: the task keeps the
-    /// model until it has sent.
-    func queue(ask: String, after window: Duration = undoWindow) {
+    /// Sends `ask` after `window`, unless `undo()` comes first; `finished` runs once it went or failed. Leaving the page
+    /// does not stop it: the task keeps the model until it has sent.
+    /// `preset` is the one-tap ask it is, when it was not typed.
+    func queue(ask: String, preset: InboxAsk? = nil, after window: Duration = undoWindow, finished: (@MainActor () -> Void)? = nil) {
         #if os(iOS)
         guard selectionReady, !sending, !preparing else { return }
         queuedTarget = target
         #endif
         timer?.cancel()
-        queued = ask
+        (queued, queuedPreset) = (ask, preset)
         error = nil
         timer = Task {
             do { try await Task.sleep(for: window) } catch { return }
             // Not `sendQueued()`: that cancels the timer, which is this task, and the send under it.
             self.timer = nil
             _ = await self.fire()
+            finished?()
         }
     }
 
@@ -497,11 +506,11 @@ final class InboxHandOffModel {
             return false
         }
         #endif
-        return await send(ask: ask)
+        return await send(ask: ask, preset: queuedPreset)
     }
 
-    /// Sends `ask` after the item as context; true once it went.
-    func send(ask: String) async -> Bool {
+    /// Sends `ask` after the item as context; true once it went. `preset` as in `queue`.
+    func send(ask: String, preset: InboxAsk? = nil) async -> Bool {
         guard !sending else { return false }
         #if os(iOS)
         guard selectionReady, queued == nil, !preparing else { return false }
@@ -510,7 +519,7 @@ final class InboxHandOffModel {
         sending = true
         error = nil
         sent = nil
-        lastAsk = ask
+        (lastAsk, lastPreset) = (ask, preset)
         defer { sending = false }
         #if os(iOS)
         if case .conversation(let key) = target {
@@ -557,7 +566,7 @@ final class InboxHandOffModel {
         do {
             switch target {
             case .main:
-                try await handOff(ask: ask, text: text)
+                try await handOff(ask: ask, text: text, preset: preset)
                 return true
             #if os(iOS)
             case .conversation: throw InboxHandOffRoute.unavailable
@@ -617,12 +626,12 @@ final class InboxHandOffModel {
         error.isCancellation || (error.isOffline && !mayHaveGone(error)) || (error as? APIError)?.code == "assistant_offline"
     }
 
-    private func handOff(ask: String, text: String) async throws {
-        let tried = attempt.flatMap { $0.ask == ask ? $0 : nil } ?? Attempt(ask: ask, text: text, id: UUID())
+    private func handOff(ask: String, text: String, preset: InboxAsk?) async throws {
+        let tried = attempt.flatMap { $0.ask == ask ? $0 : nil } ?? Attempt(ask: ask, text: text, preset: preset, id: UUID())
         attempt = tried
-        let to: SessionKey
+        let went: (chat: SessionKey, reused: Bool)
         do {
-            to = try await deps.handOff(itemID, text, tried.id)
+            went = try await deps.handOff(itemID, text, tried.preset, tried.id)
         } catch let e as APIError where e.status == 404 || e.status == 405 {
             // After a try that may have gone, the manager may have lost the item since: look first, and keep the hand-off
             // so the same ask never sends it as a plain message as well.
@@ -649,8 +658,8 @@ final class InboxHandOffModel {
             throw answer
         }
         attempt = nil
-        deps.showMain(to, text, tried.id)
-        sent = (.main, to)
+        if !went.reused { deps.showMain(went.chat, text, tried.id) } // else its words are there already
+        sent = (.main, went.chat)
         if markDone { deps.markDone() }
     }
 

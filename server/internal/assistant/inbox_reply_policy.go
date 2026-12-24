@@ -7,14 +7,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
-	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -240,32 +238,6 @@ func replyPolicySnapshotCurrent(it *InboxItem, input any) bool {
 	return route == ReplyRouteOwnerDraft && it.ReplyMode == route
 }
 
-// replyPolicyQueuePending leaves a not-yet-classified item queued without starting work. The next pass classifies it;
-// only a current, definitively non-owner-draft route is released like TwinNever.
-func replyPolicyQueuePending(it *InboxItem, cfg *assistantwire.InboxReplyPolicyConfig) bool {
-	if !legacyReplyPolicyConfig(cfg) {
-		return false
-	}
-	return replyPolicyItemApplies(cfg, it) && validReplyPolicyConfig(cfg) && !replyPolicyClassificationCurrent(it, cfg)
-}
-
-func replyPolicyQueueBlocked(it *InboxItem, cfg *assistantwire.InboxReplyPolicyConfig) bool {
-	if !legacyReplyPolicyConfig(cfg) {
-		return false
-	}
-	if !replyPolicyItemApplies(cfg, it) {
-		return false
-	}
-	if !validReplyPolicyConfig(cfg) {
-		return true
-	}
-	if !replyPolicyClassificationCurrent(it, cfg) {
-		return false
-	}
-	route := replyRoute(it.ReplyCategory, cfg)
-	return route != ReplyRouteOwnerDraft || it.ReplyMode != route
-}
-
 func replyPolicySuggestionGate(it *InboxItem, kind string, cfg *assistantwire.InboxReplyPolicyConfig) error {
 	if cfg != nil && !legacyReplyPolicyConfig(cfg) {
 		policy := compileReplyPolicy(cfg)
@@ -447,8 +419,8 @@ func (s *Service) classifyReplyPolicyText(ctx context.Context, cfg *assistantwir
 	return s.classifyReplyPolicyInput(ctx, cfg, prompts.InboxReplyPolicyInput{Text: text})
 }
 
-// classifyInboxReplyPolicies classifies actionable items before their queue pass under the legacy schema (the compiled
-// schema classifies in gateReplyPolicyQueue). Failures are persisted as unknown / owner_only for this exact content and
+// classifyInboxReplyPolicies classifies actionable items on each pass under the legacy schema (the compiled schema
+// classifies as a draft is asked for). Failures are persisted as unknown / owner_only for this exact content and
 // policy revision, so a model outage cannot turn into a draft on a later gate.
 func (s *Service) classifyInboxReplyPolicies(ctx context.Context, input any) {
 	cfg := replyPolicyConfigOf(input)
@@ -459,12 +431,11 @@ func (s *Service) classifyInboxReplyPolicies(ctx context.Context, input any) {
 	b.mu.Lock()
 	var todo []*InboxItem
 	for _, it := range b.items {
-		if it.VisibilityExcluded || !it.open() || !replyPolicyItemApplies(cfg, it) {
+		if !inPass(ctx, it) || it.VisibilityExcluded || !it.open() || !replyPolicyItemApplies(cfg, it) {
 			continue
 		}
-		// Classification runs before escalation. TwinFirst can enqueue an already-tiered FYI item, and an existing
-		// handling session can receive work outside TierAction; both need a snapshot before the queue pass.
-		if it.Tier != TierAction && b.policyTwin(it) != TwinFirst && !it.handled() {
+		// An item a conversation works on can get a suggestion outside TierAction.
+		if it.Tier != TierAction && !it.handled() {
 			continue
 		}
 		stale := it.ReplyClassifiedOf != replyPolicyContentVersion(it) || it.ReplyPolicyRev != cfg.Revision
@@ -505,7 +476,7 @@ func (s *Service) classifyInboxReplyPolicyItem(ctx context.Context, input any, i
 	}
 	b := &s.inbox
 	b.mu.Lock()
-	if it.VisibilityExcluded || !it.open() || !replyPolicyItemApplies(cfg, it) || replyPolicyClassificationCurrent(it, cfg) {
+	if it.VisibilityExcluded || !it.open() && !it.silentlyRouted() || !replyPolicyItemApplies(cfg, it) || replyPolicyClassificationCurrent(it, cfg) {
 		b.mu.Unlock()
 		return nil
 	}
@@ -531,7 +502,7 @@ func (s *Service) classifyInboxReplyPolicyItem(ctx context.Context, input any, i
 		category = "unknown"
 	}
 	b.mu.Lock()
-	if !it.open() || replyPolicyContentVersion(it) != version || it.replyClassifySerial != serial {
+	if !it.open() && !it.silentlyRouted() || replyPolicyContentVersion(it) != version || it.replyClassifySerial != serial {
 		b.mu.Unlock()
 		return nil
 	}
@@ -933,132 +904,6 @@ func (s *Service) classifyReplyPolicy(ctx context.Context, policy replyPolicySpe
 		snap.Reviewed = true
 	}
 	return snap, nil
-}
-
-// ---- Gate 1: Queue gate (before AI handling) ----
-
-// replyPolicyVisibilityFailSnapshot builds a durable fail-closed snapshot when visibility authorization cannot be read.
-func replyPolicyVisibilityFailSnapshot(policy replyPolicySpec, contentVersion string, err error) *InboxReplyPolicySnapshot {
-	msg := ""
-	if err != nil {
-		msg = err.Error()
-	}
-	if msg == "" {
-		msg = "visibility configuration unavailable"
-	}
-	return &InboxReplyPolicySnapshot{
-		ContentVersion: contentVersion,
-		PolicyRevision: policy.revision,
-		At:             time.Now().UTC(),
-		Category:       "unknown",
-		Route:          assistantwire.ReplyRouteOwnerOnly,
-		Error:          msg,
-	}
-}
-
-// gateReplyPolicyQueue classifies open items eligible for AI handling (and already-queued items without a session)
-// whose reply-policy snapshot is missing, errored, or stale for the current content version or policy revision.
-// Called before escalateWithPolicy and startInboxAgents in handPass.
-func (s *Service) gateReplyPolicyQueue(ctx context.Context, policy replyPolicySpec, since time.Time, only ...inboxMove) {
-	if !policy.enabled {
-		return
-	}
-	type queueItem struct {
-		it   *InboxItem
-		data replyPolicyItemData
-	}
-	b := &s.inbox
-	b.mu.Lock()
-	var todo []queueItem
-	for _, it := range b.items {
-		if len(only) > 0 && !slices.Contains(only, inboxMove{it.ID, it.Last}) {
-			continue
-		}
-		if !b.needsReplyPolicyQueueCheckLocked(it, policy, since) {
-			continue
-		}
-		todo = append(todo, queueItem{it: it, data: snapshotItemForReplyPolicyLocked(it)})
-	}
-	b.mu.Unlock()
-	if len(todo) == 0 {
-		return
-	}
-	var writes []*inboxWrite
-	for _, entry := range todo {
-		allowed, visibilityErr := s.inboxVisibilityModelAllowed(ctx, entry.it)
-		if visibilityErr == nil && !allowed {
-			continue
-		}
-		var snap *InboxReplyPolicySnapshot
-		if visibilityErr != nil {
-			snap = replyPolicyVisibilityFailSnapshot(policy, entry.data.contentVersion, visibilityErr)
-		} else {
-			snap, _ = s.classifyReplyPolicy(ctx, policy, entry.data, "")
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		b.mu.Lock()
-		it := b.items[entry.data.id]
-		if it != nil && !it.VisibilityExcluded && it.open() && replyPolicyContentVersion(it) == entry.data.contentVersion {
-			w := beginWrite(it)
-			it.ReplyPolicy = snap
-			b.settle(w)
-			writes = append(writes, w)
-		}
-		b.mu.Unlock()
-	}
-	s.saveWrites(ctx, writes, "its reply policy classification")
-}
-
-// needsReplyPolicyQueueCheckLocked reports whether it is an escalation or queued-start candidate that needs a fresh
-// reply-policy classification. Caller holds b.mu.
-func (b *inboxBook) needsReplyPolicyQueueCheckLocked(it *InboxItem, policy replyPolicySpec, since time.Time) bool {
-	if it.VisibilityExcluded || !policy.appliesToItem(it) || !it.open() || it.Context == "" {
-		return false
-	}
-	if it.ReplyPolicy != nil && it.ReplyPolicy.Error == "" && !replyPolicyCompiledPendingLocked(it, policy) {
-		return false // already has a non-error classification for this exact content and policy revision
-	}
-	if replyPolicyContextTruncated(it) {
-		// Even an already-handled row must retain a durable fail-closed result for its incomplete merged input.
-		return true
-	}
-	a := it.Agent
-	// Already queued without a session: must be classified before startInboxAgents decides whether to start or release.
-	if a != nil && a.State == AgentQueued && a.SessionID == "" && !a.savingRetry {
-		return true
-	}
-	if a != nil && (a.Of == it.Last && !a.InterruptedByDisable || a.savingRetry) {
-		return false
-	}
-	twin := b.policyTwin(it)
-	if !it.handlesNewMessages() &&
-		(!it.tiered() || twin == TwinNever || !it.handled() && it.Tier != TierAction && twin != TwinFirst) {
-		return false
-	}
-	if (a == nil || a.Of == "" && a.StartedAt == nil && a.SessionID == "") && !it.UpdatedAt.After(since) {
-		return false
-	}
-	return true
-}
-
-func replyPolicyCompiledPendingLocked(it *InboxItem, policy replyPolicySpec) bool {
-	s := it.ReplyPolicy
-	if s == nil {
-		return inboxreconcile.CompiledReplyPolicyPending(policy.appliesToItem(it), false, "", "", "", "", "", false, false)
-	}
-	return inboxreconcile.CompiledReplyPolicyPending(policy.appliesToItem(it), true,
-		s.ContentVersion, replyPolicyContentVersion(it), s.PolicyRevision, policy.revision, s.Error, policy.requireIndependentReview, s.Reviewed)
-}
-
-// replyPolicyAllowsQueueLocked is Gate 1's enforcement check in escalateWithPolicy and startInboxAgents.
-// Caller holds b.mu.
-func replyPolicyAllowsQueueLocked(it *InboxItem, policy replyPolicySpec) bool {
-	if !policy.appliesToItem(it) {
-		return true
-	}
-	return policy.allowsOwnerDraft(it.ReplyPolicy, replyPolicyContentVersion(it)) == nil
 }
 
 // ---- Gate 2: Suggestion gate (when accepting an owner reply suggestion) ----

@@ -80,12 +80,7 @@ func TestItemOffersAreTheSharedCases(t *testing.T) {
 	type itemCase struct {
 		Name  string
 		Input struct {
-			Channel     string
-			Done        bool
-			Suggestion  string
-			Handback    bool
-			Quarantined bool
-			PolicyRoute string `json:"policy_route"`
+			Channel string
 		}
 		Expected struct{ Offers json.RawMessage }
 	}
@@ -104,16 +99,6 @@ func TestItemOffersAreTheSharedCases(t *testing.T) {
 		default:
 			t.Fatalf("%s: channel %q", c.Name, c.Input.Channel)
 		}
-		if c.Input.Done {
-			r.Done()
-		}
-		if c.Input.Suggestion != "" {
-			r.Suggestion(c.Input.Suggestion, c.Input.Handback)
-		}
-		if c.Input.Quarantined {
-			r.Quarantined()
-		}
-		r.Policy(c.Input.PolicyRoute)
 		holds(t, c.Name, "InboxItemOffers", r.Offers(), c.Expected.Offers)
 	}
 }

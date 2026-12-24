@@ -188,12 +188,8 @@ func lockReceiptInboxTx(ctx context.Context, tx pgx.Tx, key string) (id string, 
 	if err != nil || id == "" {
 		return "", nil, err
 	}
-	var raw []byte
-	err = tx.QueryRow(ctx, `SELECT data FROM inbox_items WHERE id = $1 FOR UPDATE`, id).Scan(&raw)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return id, nil, nil
-	}
-	if err != nil {
+	raw, err := lockInboxRowTx(ctx, tx, id)
+	if err != nil || len(raw) == 0 {
 		return id, nil, err
 	}
 	row = &receiptInboxRow{}
@@ -263,63 +259,65 @@ func preRegisteredLayer1RowIDs(rows []db.InboxRow) map[string]bool {
 // by a different Inbox row, cursor, or legacy forward claim, the transaction rolls back
 // with *ExternalReceiptConflictError so the caller strips pre-registration cleanly.
 func (s *Store) SaveExternalInboxItems(ctx context.Context, rows []db.InboxRow, events []assistantwire.ExternalInboxEvent, now time.Time) error {
+	return s.database.Transaction(ctx, func(tx pgx.Tx) error { return saveExternalInboxItemsTx(ctx, tx, rows, events, now) })
+}
+
+func saveExternalInboxItemsTx(ctx context.Context, tx pgx.Tx, rows []db.InboxRow, events []assistantwire.ExternalInboxEvent, now time.Time) error {
 	preReg := preRegisteredLayer1RowIDs(rows)
-	return s.database.Transaction(ctx, func(tx pgx.Tx) error {
-		if err := db.WriteInboxItems(ctx, tx, rows); err != nil {
+	if err := db.WriteInboxItems(ctx, tx, rows); err != nil {
+		return err
+	}
+	if len(preReg) == 0 {
+		return WriteExternalInboxEvents(ctx, tx, events, now)
+	}
+	var conflicted []string
+	var conflicts []ExternalReceiptConflict
+	seenConflict := map[string]bool{}
+	seenConflictKey := map[string]bool{}
+	for _, event := range events {
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO assistant_external_inbox_events (id, external_ref, event_id, input, received_at, ready_at, watch_only)
+			VALUES ($1, $2, $3, $4, $5, $5, $6)
+			ON CONFLICT DO NOTHING`, event.Key, event.Ref, event.EventID, event, now, event.WatchOnly)
+		if err != nil {
 			return err
 		}
-		if len(preReg) == 0 {
-			return WriteExternalInboxEvents(ctx, tx, events, now)
+		inboxID := string(event.InboxID)
+		if tag.RowsAffected() != 0 || event.WatchOnly || !preReg[inboxID] {
+			continue
 		}
-		var conflicted []string
-		var conflicts []ExternalReceiptConflict
-		seenConflict := map[string]bool{}
-		seenConflictKey := map[string]bool{}
-		for _, event := range events {
-			tag, err := tx.Exec(ctx, `
-				INSERT INTO assistant_external_inbox_events (id, external_ref, event_id, input, received_at, ready_at, watch_only)
-				VALUES ($1, $2, $3, $4, $5, $5, $6)
-				ON CONFLICT DO NOTHING`, event.Key, event.Ref, event.EventID, event, now, event.WatchOnly)
-			if err != nil {
-				return err
+		var existingInboxID, existingCursor, legacyClaim string
+		var completed bool
+		if err := tx.QueryRow(ctx, `
+			SELECT COALESCE(input->>'inbox_id', ''), COALESCE(input->>'cursor', ''),
+			       COALESCE(input->>'legacy_forward_claim', ''), completed
+			FROM assistant_external_inbox_events
+			WHERE external_ref = $1 AND event_id = $2
+			FOR SHARE`, event.Ref, event.EventID).Scan(&existingInboxID, &existingCursor, &legacyClaim, &completed); err != nil {
+			return err
+		}
+		// A completed receipt has its input cleared, so completed=true or any
+		// mismatched inbox_id/cursor or legacy claim means no worker will route this row.
+		if legacyClaim != "" || completed || existingInboxID != inboxID || existingCursor != event.Cursor {
+			if !seenConflict[inboxID] {
+				seenConflict[inboxID] = true
+				conflicted = append(conflicted, inboxID)
 			}
-			inboxID := string(event.InboxID)
-			if tag.RowsAffected() != 0 || event.WatchOnly || !preReg[inboxID] {
-				continue
-			}
-			var existingInboxID, existingCursor, legacyClaim string
-			var completed bool
-			if err := tx.QueryRow(ctx, `
-				SELECT COALESCE(input->>'inbox_id', ''), COALESCE(input->>'cursor', ''),
-				       COALESCE(input->>'legacy_forward_claim', ''), completed
-				FROM assistant_external_inbox_events
-				WHERE external_ref = $1 AND event_id = $2
-				FOR SHARE`, event.Ref, event.EventID).Scan(&existingInboxID, &existingCursor, &legacyClaim, &completed); err != nil {
-				return err
-			}
-			// A completed receipt has its input cleared, so completed=true or any
-			// mismatched inbox_id/cursor or legacy claim means no worker will route this row.
-			if legacyClaim != "" || completed || existingInboxID != inboxID || existingCursor != event.Cursor {
-				if !seenConflict[inboxID] {
-					seenConflict[inboxID] = true
-					conflicted = append(conflicted, inboxID)
-				}
-				ck := inboxID + "\x00" + event.Key
-				if !seenConflictKey[ck] {
-					seenConflictKey[ck] = true
-					conflicts = append(conflicts, ExternalReceiptConflict{
-						InboxID:  inboxID,
-						EventKey: event.Key,
-						EventID:  event.EventID,
-					})
-				}
+			ck := inboxID + "\x00" + event.Key
+			if !seenConflictKey[ck] {
+				seenConflictKey[ck] = true
+				conflicts = append(conflicts, ExternalReceiptConflict{
+					InboxID:  inboxID,
+					EventKey: event.Key,
+					EventID:  event.EventID,
+				})
 			}
 		}
-		if len(conflicted) > 0 {
-			return &ExternalReceiptConflictError{InboxIDs: conflicted, Conflicts: conflicts}
-		}
-		return nil
-	})
+	}
+	if len(conflicted) > 0 {
+		return &ExternalReceiptConflictError{InboxIDs: conflicted, Conflicts: conflicts}
+	}
+	return nil
 }
 
 // WriteExternalInboxEvents admits receipts in the caller's transaction.
@@ -335,57 +333,86 @@ func WriteExternalInboxEvents(ctx context.Context, tx pgx.Tx, events []assistant
 	return tx.SendBatch(ctx, &batch).Close()
 }
 
-var errReceiptTaken = errors.New("another route owns the Inbox event")
+// ErrExternalReceiptTaken: another route has a source event that was to be claimed.
+var ErrExternalReceiptTaken = errors.New("another route owns the Inbox event")
 
 // ClaimLegacyExternalInbox uses the same receipt key as scoped routing. A legacy
 // receipt is complete from the scoped worker's point of view. Only the original
 // Inbox version and recipient can retry it, through the legacy delivery path.
 func (s *Store) ClaimLegacyExternalInbox(ctx context.Context, events []assistantwire.ExternalInboxEvent, owner string, now time.Time) (bool, error) {
-	ordered := slices.Clone(events)
-	slices.SortFunc(ordered, func(a, b assistantwire.ExternalInboxEvent) int { return cmp.Compare(a.Key, b.Key) })
-	err := s.database.Transaction(ctx, func(tx pgx.Tx) error {
-		for _, event := range ordered {
-			tag, err := tx.Exec(ctx, `
-				INSERT INTO assistant_external_inbox_events (id, external_ref, event_id, input, received_at, ready_at, completed)
-				VALUES ($1, $2, $3, jsonb_build_object('legacy_forward_claim', $4::text), $5, $5, TRUE)
-				ON CONFLICT DO NOTHING`, event.Key, event.Ref, event.EventID, owner, now)
-			if err != nil {
-				return err
-			}
-			if tag.RowsAffected() != 0 {
-				continue
-			}
-			var watchOnly bool
-			var existingClaim string
-			err = tx.QueryRow(ctx, `
-				SELECT watch_only, COALESCE(input->>'legacy_forward_claim', '')
-				FROM assistant_external_inbox_events WHERE external_ref = $1 AND event_id = $2
-				FOR UPDATE`,
-				event.Ref, event.EventID).Scan(&watchOnly, &existingClaim)
-			if err != nil {
-				return err
-			}
-			if existingClaim == owner {
-				continue
-			}
-			if watchOnly && existingClaim == "" {
-				if _, err := tx.Exec(ctx, `
-					UPDATE assistant_external_inbox_events
-					SET input = input || jsonb_build_object('legacy_forward_claim', $3::text)
-					WHERE external_ref = $1 AND event_id = $2`,
-					event.Ref, event.EventID, owner); err != nil {
-					return err
-				}
-				continue
-			}
-			return errReceiptTaken
-		}
-		return nil
-	})
-	if errors.Is(err, errReceiptTaken) {
+	err := s.database.Transaction(ctx, func(tx pgx.Tx) error { return claimLegacyExternalInboxTx(ctx, tx, events, owner, now) })
+	if errors.Is(err, ErrExternalReceiptTaken) {
 		return false, nil
 	}
 	return err == nil, err
+}
+
+func claimLegacyExternalInboxTx(ctx context.Context, tx pgx.Tx, events []assistantwire.ExternalInboxEvent, owner string, now time.Time) error {
+	ordered := slices.Clone(events)
+	slices.SortFunc(ordered, func(a, b assistantwire.ExternalInboxEvent) int { return cmp.Compare(a.Key, b.Key) })
+	for _, event := range ordered {
+		tag, err := tx.Exec(ctx, `
+			INSERT INTO assistant_external_inbox_events (id, external_ref, event_id, input, received_at, ready_at, completed)
+			VALUES ($1, $2, $3, jsonb_build_object('legacy_forward_claim', $4::text), $5, $5, TRUE)
+			ON CONFLICT DO NOTHING`, event.Key, event.Ref, event.EventID, owner, now)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() != 0 {
+			continue
+		}
+		var watchOnly bool
+		var existingClaim string
+		err = tx.QueryRow(ctx, `
+			SELECT watch_only, COALESCE(input->>'legacy_forward_claim', '')
+			FROM assistant_external_inbox_events WHERE external_ref = $1 AND event_id = $2
+			FOR UPDATE`,
+			event.Ref, event.EventID).Scan(&watchOnly, &existingClaim)
+		if err != nil {
+			return err
+		}
+		if existingClaim == owner {
+			continue
+		}
+		if watchOnly && existingClaim == "" {
+			if _, err := tx.Exec(ctx, `
+				UPDATE assistant_external_inbox_events
+				SET input = input || jsonb_build_object('legacy_forward_claim', $3::text)
+				WHERE external_ref = $1 AND event_id = $2`,
+				event.Ref, event.EventID, owner); err != nil {
+				return err
+			}
+			continue
+		}
+		return ErrExternalReceiptTaken
+	}
+	return nil
+}
+
+// SaveRoutedInboxItem commits all of what sends an Inbox item to the direction the triage model chose, or nothing: the
+// item's row filed with it, the receipt of its delivery (routed), and owner's claim on the source events it stands for.
+// holds judges the row as stored, locked until the commit (nil: there is none): its error refuses the route, since
+// another manager may have changed the item after the caller read it. The owner's hand-off keeps a message it has
+// (ErrOwnerHasInboxItem), and another route one of the events (ErrExternalReceiptTaken); without a commit every one of
+// them is still there for a task or a hard rule to take.
+func (s *Store) SaveRoutedInboxItem(ctx context.Context, row db.InboxRow, holds func(stored []byte) error, routed assistantwire.ExternalInboxEvent, source []assistantwire.ExternalInboxEvent, owner string, now time.Time) error {
+	return s.database.Transaction(ctx, func(tx pgx.Tx) error {
+		// The row first, as every save of a row with its receipts locks them.
+		stored, err := lockInboxRowTx(ctx, tx, row.ID)
+		if err != nil {
+			return err
+		}
+		if err := holds(stored); err != nil {
+			return err
+		}
+		if err := db.WriteInboxItems(ctx, tx, []db.InboxRow{row}); err != nil {
+			return err
+		}
+		if err := saveRoutedReceiptTx(ctx, tx, routed, now); err != nil {
+			return err
+		}
+		return claimLegacyExternalInboxTx(ctx, tx, source, owner, now)
+	})
 }
 
 const externalInboxSweepLeaseName = "persona.external_inbox_sweep"
@@ -406,12 +433,25 @@ func (s *Store) ReleaseExternalInboxSweepLease(ctx context.Context, lease *db.Ma
 	return s.database.ReleaseManagerBackgroundLease(ctx, lease)
 }
 
+// ReadyExternalInboxEvents are the receipts whose delivery is due. One the triage model gave to a direction
+// (routed_direction) has its due time in its input, and ready_at at infinity: a manager from before the field asks for
+// ready_at alone and would deliver it as an ordinary event, to whoever the source is bound to. One the owner's hand-off
+// took waits for what comes of it, whatever its due time (SettleInboxTakes): once that is sent, the direction's part is
+// to be ended.
 func (s *Store) ReadyExternalInboxEvents(ctx context.Context, now time.Time, limit int) ([]assistantwire.ExternalInboxWork, error) {
 	var work []assistantwire.ExternalInboxWork
 	err := db.ReadSnapshot(ctx, s.database, func(tx pgx.Tx) error {
 		rows, err := tx.Query(ctx, `
-			SELECT input, received_at, plan, watch_only FROM assistant_external_inbox_events
-			WHERE NOT completed AND ready_at <= $1 ORDER BY ready_at, id LIMIT $2`, now, limit)
+			SELECT input, received_at, plan, watch_only FROM (
+				SELECT id, input, received_at, plan, watch_only,
+				       CASE WHEN ready_at < 'infinity' THEN ready_at ELSE (input->>'routed_due')::timestamptz END AS due
+				FROM assistant_external_inbox_events
+				WHERE NOT completed AND (ready_at <= $1 OR ready_at = 'infinity')
+			) AS owed
+			WHERE CASE WHEN input ? 'owner_took'
+			           THEN EXISTS (SELECT 1 FROM jsonb_each(input->'owner_took') WHERE value ? 'sent')
+			           ELSE due <= $1 END
+			ORDER BY due, id LIMIT $2`, now, limit)
 		if err != nil {
 			return err
 		}
@@ -483,13 +523,19 @@ func (s *Store) DropExternalInboxEvent(ctx context.Context, key string, now time
 	})
 }
 
+// saveExternalInboxProgressTx leaves alone who has the message of a routed receipt (inbox_holder.go), also once it is
+// complete, and keeps its due time where ReadyExternalInboxEvents reads it. One whose direction was told stays open
+// while the owner's hand-off has the message: it is complete when the plan is given up.
 func saveExternalInboxProgressTx(ctx context.Context, tx pgx.Tx, key string, when time.Time, plan *assistantwire.ExternalInboxPlan, complete bool) (bool, error) {
+	const over = `($4 AND ($3::jsonb IS NULL OR NOT held.input ? 'owner_took'))`
 	tag, err := tx.Exec(ctx, `
-		UPDATE assistant_external_inbox_events
-		SET ready_at = $2, completed = $4,
-		    plan = CASE WHEN $4 THEN jsonb_strip_nulls(jsonb_build_object('owner', $3::jsonb->'owner')) ELSE $3::jsonb END,
+		UPDATE assistant_external_inbox_events AS held
+		SET ready_at = CASE WHEN NOT `+over+` AND input ? 'routed_direction' THEN 'infinity'::timestamptz ELSE $2 END, completed = `+over+`,
+		    plan = CASE WHEN `+over+` THEN jsonb_strip_nulls(jsonb_build_object('owner', $3::jsonb->'owner')) ELSE $3::jsonb END,
 		    input = CASE
-		        WHEN NOT $4 THEN input
+		        WHEN NOT `+over+` AND input ? 'routed_direction' THEN jsonb_set(input, '{routed_due}', to_jsonb($2::timestamptz))
+		        WHEN NOT `+over+` THEN input
+		        WHEN input ? 'routed_direction' THEN `+closedRoutedInputSQL+`
 		        WHEN input ? 'legacy_forward_claim' THEN jsonb_build_object('legacy_forward_claim', input->'legacy_forward_claim')
 		        ELSE '{}'::jsonb
 		    END

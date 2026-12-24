@@ -30,7 +30,7 @@ struct InboxHandOffDoneDefaultTests {
     private func model(_ calls: Calls) -> InboxHandOffModel {
         InboxHandOffModel(itemID: "lark:f1:11", deps: .init(
             load: { _ in try JSON.decoder.decode(InboxItem.self, from: Data(Self.item.utf8)) },
-            handOff: { _, _, _ in calls.handOffs += 1; return SessionKey(machineID: "server", sessionID: "main-1") },
+            handOff: { _, _, _, _ in calls.handOffs += 1; return (SessionKey(machineID: "server", sessionID: "main-1"), false) },
             record: { id, key, kind, title, clientID in
                 calls.records.append((id, key, kind, title, clientID))
                 if !calls.recordFailures.isEmpty { throw calls.recordFailures.removeFirst() }

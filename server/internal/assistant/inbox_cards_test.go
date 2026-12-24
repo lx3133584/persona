@@ -63,14 +63,6 @@ func TestMessageCardStaysSent(t *testing.T) {
 		t.Fatalf("sent again with other text: %d %+v", code, rc.got)
 	}
 
-	// A draft that arrives after the reply went out puts no new card in.
-	if _, err := h.Service.runTool(context.Background(), "mac", "s1", "inbox_draft", json.RawMessage(`{"text":"晚到的草稿"}`)); !errors.Is(err, errSuggestFiled) {
-		t.Fatalf("late inbox_draft: %v", err)
-	}
-	if got := cards(t, h, time.Time{}); len(got) != 1 {
-		t.Fatalf("a card for a reply already out: %+v", got)
-	}
-
 	// A new message opens the item again and the AI twin drafts again: a new card to send; the old one stays sent.
 	h.Service.inbox.mu.Lock()
 	it.DoneAt, it.DoneBy, it.Last = nil, "", "m2"
@@ -229,39 +221,6 @@ func TestMessageCardsKeepDoneStateAfterInboxEviction(t *testing.T) {
 			default:
 				t.Fatalf("unexpected card: %s", card.Ref)
 			}
-		}
-	}
-}
-
-// The AI twin's draft goes out with one tap: one that leaves a blank to fill in is sent back to it (the assistant's
-// rule, assistant.TestInboxDraftRules), and nothing changes on the item.
-func TestInboxDraftRefusesPlaceholders(t *testing.T) {
-	h, _, it := cardHub(t)
-	if _, err := runTool(h.Service, "s1", "inbox_draft", map[string]any{"text": "修好了，【预计今晚 / 几点前】合进去"}); err == nil || !strings.Contains(err.Error(), "fill in") {
-		t.Fatalf("a draft with a blank: %v", err)
-	}
-	if it.Agent.State != AgentRunning || it.Agent.Draft != "" || len(cards(t, h, time.Time{})) != 0 {
-		t.Fatalf("a draft with a blank was taken: %+v", it.Agent)
-	}
-	draft(t, h, "修好了，合进去了")
-}
-
-// An item the user filed while its AI twin worked ("Done", "Ignore", read and filed elsewhere) needs nothing more: the
-// draft that comes in after puts no card with "Send" in the task's conversation.
-func TestMessageCardNotForAFiledItem(t *testing.T) {
-	for _, by := range []string{"user", "dismissed", "read"} {
-		h, rc, it := cardHub(t)
-		h.Service.inbox.mu.Lock()
-		it.done(time.Now(), by)
-		h.Service.inbox.mu.Unlock()
-		if _, err := h.Service.runTool(context.Background(), "mac", "s1", "inbox_draft", json.RawMessage(`{"text":"在修了"}`)); !errors.Is(err, errSuggestFiled) {
-			t.Fatalf("filed by %s: inbox_draft: %v", by, err)
-		}
-		if got := cards(t, h, time.Time{}); len(got) != 0 {
-			t.Fatalf("filed by %s: a card to send: %+v", by, got)
-		}
-		if len(rc.got) != 0 {
-			t.Fatalf("filed by %s: sent %+v", by, rc.got)
 		}
 	}
 }

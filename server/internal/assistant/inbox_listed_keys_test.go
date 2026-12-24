@@ -10,7 +10,7 @@ import (
 )
 
 // listedDrops are what listed() leaves out of an item with every exported field set (TestListedKeys), as JSON key
-// paths ("agent.pending", "chain[].turn_at"; a map's one key is "x"), each with why; a path covers paths under it.
+// paths ("agent.sent_of", "chain[].turn_at"; a map's one key is "x"), each with why; a path covers paths under it.
 // Together with TestWireSamples this locks the listed() shape (docs/plans/plan-inbox-vertical-slice.md, section 3.2).
 var listedDrops = map[string]string{
 	// The item's bookkeeping, persisted, not listed (inbox.go: InboxItem).
@@ -53,10 +53,10 @@ var listedDrops = map[string]string{
 	"pre_merge_title_by":      "kept for Undo of a merge",
 	"merge_title":             "kept for Undo of a merge",
 	// The current suggestion's own bookkeeping (inbox_handling.go: InboxSuggestion).
-	"suggestion.cwd":         "where an agent suggestion's Agent starts",
-	"suggestion.mail_target": "the reply's internal conflict check, not a client's target to choose",
-	"suggestion.owner":       "binds an unsent reply to its author",
-	"suggestion.source_of":   "binds an unsent reply to its source snapshot", "suggestion.drafted": "what it answers, for its message card (inbox_drafts.go)",
+	"suggestion.cwd":                       "where an agent suggestion's Agent starts",
+	"suggestion.mail_target":               "the reply's internal conflict check, not a client's target to choose",
+	"suggestion.owner":                     "binds an unsent reply to its author",
+	"suggestion.source_of":                 "binds an unsent reply to its source snapshot",
 	"suggestion.reply_policy":              "binds an accepted reply suggestion to its server-side reply-policy snapshot (inbox_reply_policy.go)",
 	"suggestion.on_demand":                 "#11901: distinguishes an on-demand generated draft from owner-authored text",
 	"suggestion.reply_publication_pending": "#11901: internal two-phase durable-publication marker",
@@ -76,23 +76,11 @@ var listedDrops = map[string]string{
 	"suggestion_attempts[].reviewed":        "the attempt's independent-review authorization snapshot",
 	"suggestion_attempts[].mentions_set":    "the attempt's send binding: its mentions were fixed at the send, not recomputed",
 	// The processing conversation's bookkeeping (inbox_agent.go: InboxAgent).
-	"agent.pending":         "notes waiting to be told to the processing conversation",
-	"agent.wake":            "whether those notes start a turn",
-	"agent.sent_of":         "Last when Persona sent a confirmed reply",
-	"agent.lost":            "conversations found gone",
-	"agent.processing_turn": "the latest prompt issued to the processing conversation", "agent.turn_source": "what that prompt told, for the card of its reply",
-	"agent.tone_card":              "#28985: the tone card its first message carried, which a reply it suggests is written with",
-	"agent.interrupted_by_disable": "whether the off transition interrupted unfinished work, for one recovery pass",
-	"agent.deferred_at":            "when a held wake joined the eligibility queue",
-	"agent.wake_slot":              "the processing conversation's reserved slot",
-	"agent.task_match_of":          "#18841: the item's Last the task judge's match answers, so an older match never routes a newer event",
-	"agent.task_match_high":        "#18841: whether that match was an evidenced high-confidence one that may forward",
-	"agent.recovery_attempts":      "#27422: server-side backoff counter for recovering a dead processing conversation; listed() strips it and no client reads it",
-	"agent.turn_retries":           "#29731: server-side count of automatic retries of an interrupted Looking turn (inboxreconcile.TurnRetryDecision); listed() strips it and no client reads it",
-	"agent.auto_start_of":          "#29074: server-side item Last watermark preventing repeat auto-starts; listed() strips it",
-	"agent.auto_agent_notify":      "#29074: server-side pending auto-start Agent completion notification state; listed() strips it",
-	"agent.spawned_todo_ids":       "server-side tracked prep to-dos spawned by this item's processing conversation; listed() strips it",
-	"agent.debounce_until":         "server-side group chat debounce deadline; listed() strips it",
+	"agent.sent_of":          "Last when Persona sent a confirmed reply",
+	"agent.tone_card":        "#28985: the tone card its first message carried, which a reply it suggests is written with",
+	"agent.task_match_of":    "#18841: the item's Last the task judge's match answers, so an older match never routes a newer event",
+	"agent.task_match_high":  "#18841: whether that match was an evidenced high-confidence one that may forward",
+	"agent.spawned_todo_ids": "server-side tracked prep to-dos spawned by this item's processing conversation; listed() strips it",
 	// Deterministic PR/Issue to-do auto-forward bookkeeping (inbox_forward.go: InboxTodoForward).
 	"todo_forward.last": "bookkeeping: the item's Last when deterministic auto-forward last acted",
 	// Each handoff's request bookkeeping (inbox_handling.go: InboxHandoff).

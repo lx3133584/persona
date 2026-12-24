@@ -22,7 +22,7 @@
   "view_day": "查看当日",
   "directory": "目录",
   "copy_directory": "复制目录路径",
-  "directory_hint": "Persona、AI 分身以及各台电脑上的 Agent 均可直接读取此目录。",
+  "directory_hint": "Persona 以及各台电脑上的 Agent 均可直接读取此目录。",
   "search_title": "搜索「{query}」",
   "search_in_name": "名称或资料中包含「{query}」",
   "chat_history_day": "聊天记录 · {day}",

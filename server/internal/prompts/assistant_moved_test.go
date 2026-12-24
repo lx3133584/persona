@@ -475,17 +475,6 @@ func TestExternalContentMarkedAsDataNotInstructions(t *testing.T) {
 	}
 }
 
-func TestInboxHandoffGoldenTargetsLanguages(t *testing.T) {
-	targets := []prompts.InboxHandoffTarget{{Machine: "server", Session: "m1", Role: "main", Title: "Main"}, {Machine: "server", Session: "lead-1", Role: "leader", Title: "Release Ops"}}
-	for _, locale := range []string{"", "zh-Hans", "en", "ja"} {
-		lang := answerlang.Of(locale)
-		out := prompts.RenderInboxAgent(prompts.InboxAgent{Language: lang, Owner: "Example owner", EventID: "lark:f1:1", Title: "Release question", Item: prompts.InboxItem{Language: lang, Kind: "dm", Context: "Is it ready?"}, HandoffTargets: targets})
-		if !strings.Contains(out, "machine: server, session: m1") || !strings.Contains(out, "machine: server, session: lead-1") {
-			t.Fatalf("locale %q missing target coordinates:\n%s", locale, out)
-		}
-	}
-}
-
 // A todo agent's link title from the prompt it was started with (assistant.todo_link without a title).
 func TestCleanPromptTitle(t *testing.T) {
 	cases := []struct {

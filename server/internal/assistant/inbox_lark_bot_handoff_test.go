@@ -42,9 +42,6 @@ func TestLarkBotMentionHandoffReusesMainAndDoesNotNeedUser(t *testing.T) {
 	if !h.st.saved(it.ID) {
 		t.Fatal("main handoff was not persisted")
 	}
-	if writes := h.Service.inbox.escalate(time.Now().Add(-time.Hour), time.Now()); len(writes) != 0 {
-		t.Fatal("main-chat handoff was also offered to the processing agent")
-	}
 }
 
 func TestLarkBotMentionFailedHandoffRetriesTheSameOperation(t *testing.T) {
@@ -85,12 +82,9 @@ func TestLarkBotHandoffIgnoresOrdinaryAndAlreadyFiledItems(t *testing.T) {
 func TestLarkBotHandoffDoesNotBecomeActionableThroughChatPolicy(t *testing.T) {
 	h, it := larkBotHandoffHub(t)
 	it.Connector = &InboxConnector{Tags: []connector.Tag{{Key: connector.TagChat, Value: "example-chat"}}}
-	h.Service.inbox.policies = []InboxPolicy{{Source: "larkcli", Tag: connector.TagChat, Value: "example-chat", Tier: TierAction, Twin: TwinFirst}}
+	h.Service.inbox.policies = []InboxPolicy{{Source: "larkcli", Tag: connector.TagChat, Value: "example-chat", Tier: TierAction}}
 	if h.Service.inbox.applyPolicyTier(it) || it.Tier != TierFYI {
 		t.Fatal("an actionable chat policy turned an owner handoff into Needs You")
-	}
-	if writes := h.Service.inbox.escalate(time.Now().Add(-time.Hour), time.Now()); len(writes) != 0 {
-		t.Fatal("a Twin First policy created a second processing agent")
 	}
 }
 

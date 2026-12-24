@@ -134,7 +134,7 @@ describe("mutes, rules and the Trail are each manager's", () => {
   it("sets, lists and removes a rule of the item's manager, which reaches only its items", async () => {
     const b = getInbox().items[1];
     fetcher.mockResolvedValueOnce(ok({ policy: { id: "p1", source: "lark", tag: "chat", value: "oc_1", name: "Example group", tier: "noise" } }));
-    const saved = await saveInboxPolicy({ item: b, option: chat, source: "lark" }, "noise", "");
+    const saved = await saveInboxPolicy({ item: b, option: chat, source: "lark" }, "noise");
     expect(header(1)).toBe("m-1");
     expect(saved?.manager).toBe("m-1");
     expect(getInbox().items.map((x) => x.tier)).toEqual(["action", "noise", "action"]);
@@ -143,7 +143,7 @@ describe("mutes, rules and the Trail are each manager's", () => {
     expect(header(2)).toBe("m-1");
     expect(rules[0].manager).toBe("m-1");
     fetcher.mockResolvedValueOnce(ok({ policy: { ...rules[0], tier: "fyi" } }));
-    await saveInboxPolicy({ option: rules[0], source: "lark", id: "p1", manager: rules[0].manager }, "fyi", "");
+    await saveInboxPolicy({ option: rules[0], source: "lark", id: "p1", manager: rules[0].manager }, "fyi");
     expect(fetcher.mock.calls[3][1].method).toBe("PATCH");
     expect(header(3)).toBe("m-1");
     fetcher.mockResolvedValueOnce(ok({}));

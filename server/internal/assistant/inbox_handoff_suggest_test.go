@@ -52,9 +52,20 @@ func handoffSuggestHub(t *testing.T) (*inboxHub, *extensionLark, *InboxItem) {
 	h, lark, it := handledHub(t)
 	seedHandoffTargets(t, h.Service, h.f, true)
 	h.Service.inbox.mu.Lock()
-	it.Agent.TodoID = "todo_1"
+	it.Agent.TodoID, it.Handoffs = "todo_1", nil
 	h.Service.inbox.mu.Unlock()
 	return h, lark, it
+}
+
+// leftHandoff puts a hand-off suggestion the retired AI twin left on the item: no conversation can suggest one any more,
+// the owner can still decide it.
+func leftHandoff(h *inboxHub, it *InboxItem, session, text string) {
+	h.Service.inbox.mu.Lock()
+	defer h.Service.inbox.mu.Unlock()
+	it.SuggestSeq++
+	it.Suggestion = &InboxSuggestion{Version: it.SuggestSeq, Kind: SuggestHandoff, Text: text, At: time.Now().UTC(),
+		MachineID: "server", SessionID: session}
+	h.Service.inbox.setHandling(it, HandlingDone, "", time.Now())
 }
 
 func chainKindCount(it *InboxItem, kind string) int {
@@ -67,94 +78,6 @@ func chainKindCount(it *InboxItem, kind string) int {
 	return n
 }
 
-func TestInboxSuggestHandoffEligibleTargetsWaitForConfirmation(t *testing.T) {
-	for _, tc := range []struct{ name, session, wantTitle, wantChain string }{
-		{"main", "m1", "Main", "助手建议交给 Persona 主对话"},
-		{"leader", "lead-1", "Release Ops", "助手建议交给「Release Ops」"},
-		{"linked_task", "task-chat-1", "Login fix chat", "助手建议交给「Login fix chat」"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			h, _, it := handoffSuggestHub(t)
-			out, err := suggestTool(t, h, `{"kind":"handoff","machine":"server","session":"`+tc.session+`","text":"Follow up with the customer","note":"Belongs to existing work","recap":"Customer asked for status"}`)
-			if err != nil || !strings.Contains(out, "nothing goes out until they confirm") || len(sendOnces(h.f)) != 0 {
-				t.Fatalf("suggest %s: out=%q err=%v sent=%d", tc.session, out, err, len(sendOnces(h.f)))
-			}
-			h.Service.inbox.mu.Lock()
-			l, handoffs, last := it.listed(), len(it.Handoffs), it.Chain[len(it.Chain)-1]
-			h.Service.inbox.mu.Unlock()
-			if handoffs != 0 || l.Suggestion == nil || l.Suggestion.Kind != SuggestHandoff || l.Suggestion.MachineID != "server" ||
-				l.Suggestion.SessionID != tc.session || l.Suggestion.TargetTitle != tc.wantTitle || l.Suggestion.Text != "Follow up with the customer" ||
-				l.Suggestion.Conversation != nil || l.Status != StatusAction || l.Now != NowConfirmHandoff ||
-				last.Kind != ChainHandling || last.Text != tc.wantChain || last.Link == nil || last.Link.SessionID != "s1" {
-				t.Fatalf("listed=%+v handoffs=%d last=%+v", l, handoffs, last)
-			}
-		})
-	}
-}
-
-func TestInboxSuggestHandoffRefusesIneligibleTargets(t *testing.T) {
-	h, _, it := handoffSuggestHub(t)
-	setSettings(t, h.Service, func(v *Settings) { v.Leaders = append(v.Leaders, "lead-node-arch", "lead-deleted", "dir_outside") })
-	h.Service.directions.mu.Lock()
-	h.Service.directions.m["lead-node-arch"] = &direction{MachineID: "server", Name: "Node Archived", By: directionByUser}
-	h.Service.directions.m["lead-deleted"] = &direction{MachineID: "server", Name: "Deleted Leader", By: directionByUser}
-	h.Service.directions.m["dir_outside"] = &direction{Name: "Outside", By: directionByUser, Outside: &directionOutside{MachineID: "server", SessionID: "agent-1"}}
-	h.Service.directions.mu.Unlock()
-	deletedRow := proto.Session{SessionID: "lead-deleted", Assistant: true, Title: "Deleted"}
-	deletedRow.SetDeleted(true)
-	h.f.mu.Lock()
-	h.f.sessions["server"] = append(h.f.sessions["server"], proto.Session{SessionID: "lead-node-arch", Assistant: true, Archived: true, Title: "Node Archived"}, deletedRow)
-	h.f.mu.Unlock()
-
-	for _, tc := range []struct{ name, args, wantErr string }{
-		{"missing session", `{"kind":"handoff","machine":"server","text":"Note"}`, "requires both machine and session"},
-		{"missing machine", `{"kind":"handoff","session":"m1","text":"Note"}`, "requires both machine and session"},
-		{"session on reply", `{"kind":"reply","session":"m1","text":"Hi"}`, "kind handoff or agent only"},
-		{"session on recap", `{"recap":"Updated","session":"m1"}`, "kind handoff or agent only"},
-		{"archived in settings", `{"kind":"handoff","machine":"server","session":"lead-arch","text":"Note"}`, "archived"},
-		{"archived on node", `{"kind":"handoff","machine":"server","session":"lead-node-arch","text":"Note"}`, "archived"},
-		{"deleted", `{"kind":"handoff","machine":"server","session":"lead-deleted","text":"Note"}`, "deleted"},
-		{"unknown conversation", `{"kind":"handoff","machine":"server","session":"does-not-exist","text":"Note"}`, "was not found"},
-		{"other manager machine", `{"kind":"handoff","machine":"other-manager-box","session":"m1","text":"Note"}`, "not on this manager"},
-		{"non-assistant session", `{"kind":"handoff","machine":"server","session":"agent-1","text":"Note"}`, "not an eligible assistant conversation"},
-		{"unrelated side chat", `{"kind":"handoff","machine":"server","session":"side-1","text":"Note"}`, "not an eligible handoff target"},
-		{"self processing chat", `{"kind":"handoff","machine":"server","session":"s1","text":"Note"}`, "own Inbox processing conversation"},
-		{"outside direction", `{"kind":"handoff","machine":"server","session":"dir_outside","text":"Note"}`, "was not found"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if _, err := suggestTool(t, h, tc.args); err == nil || !strings.Contains(err.Error(), tc.wantErr) {
-				t.Fatalf("err = %v, want substring %q", err, tc.wantErr)
-			}
-			h.Service.inbox.mu.Lock()
-			g, hs := it.Suggestion, len(it.Handoffs)
-			h.Service.inbox.mu.Unlock()
-			if g != nil || hs != 0 {
-				t.Fatalf("refused call mutated item: suggestion=%+v handoffs=%d", g, hs)
-			}
-		})
-	}
-	h.Service.inbox.mu.Lock()
-	it.Handoffs = []InboxHandoff{{MachineID: "server", SessionID: "m1", At: time.Now().UTC()}}
-	h.Service.inbox.mu.Unlock()
-	if _, err := mainSuggest(h, "m1", `{"item":"lark:f1:100","kind":"handoff","machine":"server","session":"lead-1","text":"Pass on"}`); err == nil || !strings.Contains(err.Error(), "processes the item") {
-		t.Fatalf("handed-off conversation proposing handoff: %v", err)
-	}
-	h.Service.inbox.mu.Lock()
-	it.Handoffs = nil
-	h.Service.inbox.mu.Unlock()
-	doneAt := time.Now().UTC()
-	putTodo(h.Service, Todo{ID: "todo_1", Title: "Fix login crash", Origin: "task-chat-1", DoneAt: &doneAt})
-	if _, err := suggestTool(t, h, `{"kind":"handoff","machine":"server","session":"task-chat-1","text":"Still about login"}`); err == nil || !strings.Contains(err.Error(), "not an eligible handoff target") {
-		t.Fatalf("closed task conversation: %v", err)
-	}
-	if _, err := suggestTool(t, h, `{"kind":"handoff","machine":"server","session":"lead-1","text":"Take this over"}`); err != nil {
-		t.Fatalf("recovery to leader failed: %v", err)
-	}
-	if _, err := suggestTool(t, h, `{"kind":"reply","text":"On it, will follow up shortly."}`); err != nil {
-		t.Fatalf("fallback to reply failed: %v", err)
-	}
-}
-
 func TestInboxSuggestHandoffConfirmDeliversAndAllowsWriteBack(t *testing.T) {
 	for _, tc := range []struct{ name, session, wantChainText, wantState string }{
 		{"main", "m1", "交给了 Persona 主对话", HandlingDone},
@@ -163,9 +86,7 @@ func TestInboxSuggestHandoffConfirmDeliversAndAllowsWriteBack(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, lark, it := handoffSuggestHub(t)
-			if _, err := suggestTool(t, h, `{"kind":"handoff","machine":"server","session":"`+tc.session+`","text":"Original handoff note","recap":"Needs owner team"}`); err != nil {
-				t.Fatalf("propose: %v", err)
-			}
+			leftHandoff(h, it, tc.session, "Original handoff note")
 			if code, out := suggestionCall(t, h, it.ID, `{"version":1,"action":"confirm"}`, roleAnswer); code != 403 || len(sendOnces(h.f)) != 0 {
 				t.Fatalf("answer-only confirm: %d %v sent=%d", code, out, len(sendOnces(h.f)))
 			}
@@ -242,9 +163,7 @@ func TestInboxSuggestHandoffConfirmDeliversAndAllowsWriteBack(t *testing.T) {
 func TestInboxSuggestHandoffConfirmFailsIfTargetArchivedOrSendFails(t *testing.T) {
 	t.Run("archived before confirmation", func(t *testing.T) {
 		h, _, it := handoffSuggestHub(t)
-		if _, err := suggestTool(t, h, `{"kind":"handoff","machine":"server","session":"lead-1","text":"Please take this"}`); err != nil {
-			t.Fatal(err)
-		}
+		leftHandoff(h, it, "lead-1", "Please take this")
 		if _, err := h.Service.setArchived(context.Background(), "server", "lead-1", true, titleByUser); err != nil {
 			t.Fatal(err)
 		}
@@ -259,9 +178,7 @@ func TestInboxSuggestHandoffConfirmFailsIfTargetArchivedOrSendFails(t *testing.T
 	})
 	t.Run("send failure records no handoff", func(t *testing.T) {
 		h, _, it := handoffSuggestHub(t)
-		if _, err := suggestTool(t, h, `{"kind":"handoff","machine":"server","session":"lead-1","text":"Please take this"}`); err != nil {
-			t.Fatal(err)
-		}
+		leftHandoff(h, it, "lead-1", "Please take this")
 		h.f.mu.Lock()
 		h.f.failSendOnce = map[string]error{"server/lead-1": errors.New("node offline")}
 		h.f.mu.Unlock()
@@ -296,9 +213,7 @@ func TestInboxSuggestHandoffRecoverableFailurePreservesCardAndRetries(t *testing
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _, it := handoffSuggestHub(t)
-			if _, err := suggestTool(t, h, `{"kind":"handoff","machine":"server","session":"lead-1","text":"Please take this"}`); err != nil {
-				t.Fatal(err)
-			}
+			leftHandoff(h, it, "lead-1", "Please take this")
 			h.f.mu.Lock()
 			h.f.failSendOnce = map[string]error{"server/lead-1": tc.err}
 			h.f.mu.Unlock()
@@ -336,9 +251,7 @@ func TestInboxSuggestHandoffRecoverableFailurePreservesCardAndRetries(t *testing
 	}
 	t.Run("concurrent_instruct_prevents_card_resurrection", func(t *testing.T) {
 		h, _, it := handoffSuggestHub(t)
-		if _, err := suggestTool(t, h, `{"kind":"handoff","machine":"server","session":"lead-1","text":"Please take this"}`); err != nil {
-			t.Fatal(err)
-		}
+		leftHandoff(h, it, "lead-1", "Please take this")
 		h.f.answerNode(DeviceSessionSendOnce, func(string, json.RawMessage) (any, error) {
 			h.f.mu.Unlock()
 			defer h.f.mu.Lock()
@@ -352,7 +265,7 @@ func TestInboxSuggestHandoffRecoverableFailurePreservesCardAndRetries(t *testing
 		}
 		h.Service.inbox.mu.Lock()
 		defer h.Service.inbox.mu.Unlock()
-		if it.Suggestion != nil || it.ReplyInstruction == nil || it.Handling.State != HandlingLooking {
+		if it.Suggestion != nil || it.Handling.State != HandlingDone {
 			t.Fatalf("resurrected card across instruct: sug=%+v instr=%+v state=%q", it.Suggestion, it.ReplyInstruction, it.Handling.State)
 		}
 	})
@@ -375,9 +288,7 @@ func TestInboxSuggestHandoffPermanentOrInDoubtFailures(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, _, it := handoffSuggestHub(t)
-			if _, err := suggestTool(t, h, `{"kind":"handoff","machine":"server","session":"lead-1","text":"Please take this"}`); err != nil {
-				t.Fatal(err)
-			}
+			leftHandoff(h, it, "lead-1", "Please take this")
 			h.f.mu.Lock()
 			h.f.failSendOnce = map[string]error{"server/lead-1": tc.err}
 			h.f.mu.Unlock()
@@ -397,85 +308,13 @@ func TestInboxSuggestHandoffPermanentOrInDoubtFailures(t *testing.T) {
 	}
 }
 
-func TestInboxProcessingConversationCannotDelegateDirectly(t *testing.T) {
-	h, _, it := handoffSuggestHub(t)
-	ctx := context.Background()
-	h.Service.origins.mu.Lock()
-	h.Service.origins.loaded = true
-	h.Service.origins.m = map[string]*convOrigin{"s1": {MachineID: "server", Origin: OriginInbox, Ref: it.ID, At: time.Now().UTC()}}
-	h.Service.origins.mu.Unlock()
-	for _, denied := range []string{"conversation_send", "agent_start", "schedule_followup", "schedule_routine"} {
-		res := h.Service.tool(ctx, ToolCall{MachineID: "server", SessionID: "s1", Name: denied, Arguments: json.RawMessage(`{}`)})
-		if !res.IsError || !strings.Contains(res.Content[0].Text, "inbox_suggest") {
-			t.Fatalf("%s not refused with inbox_suggest: %+v", denied, res)
-		}
-	}
-	args := `{"kind":"handoff","machine":"server","session":"lead-1","text":"Hand off via suggestion"}`
-	h.Service.inbox.mu.Lock()
-	turn := it.Agent.ProcessingTurn
-	h.Service.inbox.mu.Unlock()
-	if turn != "" {
-		args = `{"processing_turn":"` + turn + `","kind":"handoff","machine":"server","session":"lead-1","text":"Hand off via suggestion"}`
-	}
-	if res := h.Service.tool(ctx, ToolCall{MachineID: "server", SessionID: "s1", Name: "inbox_suggest", Arguments: json.RawMessage(args)}); res.IsError || len(sendOnces(h.f)) != 0 {
-		t.Fatalf("inbox_suggest handoff: res=%+v sent=%d", res, len(sendOnces(h.f)))
-	}
-}
-
-func TestInboxProcessingPromptListsEligibleHandoffTargets(t *testing.T) {
-	h := agentHub(t)
-	h.enableTwin()
-	h.f.hello.Locale, h.f.hello.Owner = "en", "Example owner"
-	seedHandoffTargets(t, h.Service, h.f, false, "dir_outside")
-	h.Service.directions.mu.Lock()
-	h.Service.directions.m["dir_outside"] = &direction{Name: "Outside", By: directionByUser, Outside: &directionOutside{MachineID: "server", SessionID: "agent-1"}}
-	h.Service.directions.mu.Unlock()
-	it := actionItem("lark:f1:55", time.Now())
-	it.Agent = &InboxAgent{State: AgentQueued, Task: "Check release question", TodoID: "todo_1"}
-	h.Service.inbox.items[it.ID] = it
-	h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
-	promptText, _ := h.f.lastSend(t)["text"].(string)
-	for _, want := range []string{"Eligible existing conversations for kind handoff", "[main] Main (machine: server, session: m1)", "[leader] Release Ops (machine: server, session: lead-1)", "[task] Login fix chat (machine: server, session: task-chat-1)", "kind handoff:"} {
-		if !strings.Contains(promptText, want) {
-			t.Errorf("processing prompt missing %q:\n%s", want, promptText)
-		}
-	}
-	for _, unwanted := range []string{"lead-arch", "dir_outside", "side-1", "agent-1"} {
-		if strings.Contains(promptText, unwanted) {
-			t.Errorf("processing prompt leaked ineligible target %q:\n%s", unwanted, promptText)
-		}
-	}
-}
-
-func TestInboxHandoffTargetUsesTransferredTaskSupervisor(t *testing.T) {
-	h, _, it := handoffSuggestHub(t)
-	h.f.mu.Lock()
-	h.f.sessions["server"] = append(h.f.sessions["server"], proto.Session{SessionID: "sup-chat-2", Assistant: true, Title: "Transferred owner", Status: proto.StatusIdle})
-	h.f.mu.Unlock()
-	putTodo(h.Service, Todo{ID: "todo_1", Title: "Fix login crash", Origin: "task-chat-1", Supervision: &Supervision{Supervisor: "sup-chat-2", SupervisorSource: "transfer"}})
-	var sessions []string
-	for _, tgt := range h.Service.inboxPromptHandoffTargets(context.Background(), "todo_1") {
-		sessions = append(sessions, tgt.Role+":"+tgt.Session)
-	}
-	if got := strings.Join(sessions, ","); !strings.Contains(got, "task:sup-chat-2") || !strings.Contains(got, "task:task-chat-1") {
-		t.Fatalf("targets = %q", got)
-	}
-	if _, err := suggestTool(t, h, `{"kind":"handoff","machine":"server","session":"sup-chat-2","text":"Transfer update"}`); err != nil {
-		t.Fatalf("suggest transferred supervisor: %v", err)
-	}
-	h.Service.inbox.mu.Lock()
-	g := it.Suggestion
-	h.Service.inbox.mu.Unlock()
-	if g == nil || g.SessionID != "sup-chat-2" || g.TargetTitle != "Transferred owner" {
-		t.Fatalf("suggestion = %+v", g)
-	}
-}
-
 func TestInboxSuggestHandoffSurvivesReload(t *testing.T) {
 	h, _, it := handoffSuggestHub(t)
-	if _, err := suggestTool(t, h, `{"kind":"handoff","machine":"server","session":"lead-1","text":"Keep across restart","recap":"Persisted recap"}`); err != nil {
-		t.Fatal(err)
-	}
+	leftHandoff(h, it, "lead-1", "Keep across restart")
+	h.Service.inbox.mu.Lock()
+	it.Suggestion.TargetTitle = "Release Ops"
+	h.Service.inbox.mu.Unlock()
+	h.Service.saveInbox(t.Context(), []*InboxItem{it})
 	h.Service.inbox.mu.Lock()
 	h.Service.inbox.items = map[string]*InboxItem{}
 	h.Service.inbox.loaded.Store(false)

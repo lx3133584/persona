@@ -155,7 +155,7 @@ func TestInboxRuleTierIsRetriedAfterAModelError(t *testing.T) {
 		defer h.Service.inbox.mu.Unlock()
 		return it.Tier, it.Reason, it.TriagedAt == it.Last, it.RuleOf
 	}
-	if tier, reason, triaged, ruleOf := state(); tier != TierNoise || reason != "按规则" || triaged || ruleOf != "1" || len(model.asked()) != 1 {
+	if tier, reason, triaged, ruleOf := state(); tier != TierFYI || reason != "按规则" || triaged || ruleOf != "1" || len(model.asked()) != 1 {
 		t.Fatalf("after the 500: tier %q reason %q triaged %v rule_of %q, %d call(s)", tier, reason, triaged, ruleOf, len(model.asked()))
 	}
 
@@ -177,7 +177,7 @@ func TestInboxRuleTierIsRetriedAfterAModelError(t *testing.T) {
 	if n := len(model.asked()); n != 2 || wait < 9*time.Minute || fails != 1 {
 		t.Fatalf("after the backoff: %d call(s), next retry in %v, %d failed pass(es)", n, wait, fails)
 	}
-	if tier, _, triaged, ruleOf := state(); tier != TierNoise || triaged || ruleOf != "1" {
+	if tier, _, triaged, ruleOf := state(); tier != TierFYI || triaged || ruleOf != "1" {
 		t.Fatalf("after a failed retry: tier %q triaged %v rule_of %q", tier, triaged, ruleOf)
 	}
 

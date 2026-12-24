@@ -1,12 +1,10 @@
-Submit recap & 1 suggestion (replaces prior; sent verbatim). `kind`: `reply` user draft (no 【…】; unknowns in `note`; Feishu `mentions` `{id,name}`+`@name`; `changes`); `agent` prompt `text` (new: `machine`,`cwd`,`tier`,`model`,`readonly`; reuse: `machine`,`session`); `handoff` (`machine`,`session`,`text`; main/leader/task); `todo` verb `text`, `due` (`2006-01-02`/RFC3339+tz); `conclusion` (`text`,`outcome` `fyi`|`done`). `handback` returns here. `recap` ≤600c, `title` (no chats/people; skip mail/docs/PRs/issues), `summary` (1-line ask), `note` (1-2 lines), `links` ≤5 `{title,url}` http(s), `related`. No `kind`: `follow` (`target_kind`: `counterparty`|`task`|`external_entity`; `task_id` def 72h; `external_ref`,`who`,`next`,`check_at`/`check_in` 30m-14d, def 24h). `reported` `{text,by}`: done (`agent`|`assistant`, ≤120c, open). `task_link`: `confirm`/`reject` (`task_id`), `rebind` (`to_task_id`, `task_id`). Handed-off: `item` (+`event_id` if routed). {{template "shared/visible_write_entities" .}} {{template "shared/visible_write_im" .}}{{template "shared/mcp_language" .}}
+For an Inbox `item` handed to this conversation (+`event_id` if routed): submit recap & 1 suggestion (replaces prior; sent verbatim). `kind`: `reply` user draft (no 【…】; unknowns in `note`; Feishu `mentions` `{id,name}`+`@name`; `changes`); `agent` prompt `text` (new: `machine`,`cwd`,`tier`,`model`,`readonly`; reuse: `machine`,`session`); `conclusion` (`text`,`outcome` `fyi`|`done`). `handback` returns here. `recap` ≤600c, `title` (no chats/people; skip mail/docs/PRs/issues), `summary` (1-line ask), `note` (1-2 lines), `links` ≤5 `{title,url}` http(s), `related`. No `kind`: `follow` (`target_kind`: `counterparty`|`task`|`external_entity`; `task_id` def 72h; `external_ref`,`who`,`next`,`check_at`/`check_in` 30m-14d, def 24h). `reported` `{text,by}`: done (`agent`|`assistant`, ≤120c, open). {{template "shared/visible_write_entities" .}} {{template "shared/visible_write_im" .}}{{template "shared/mcp_language" .}}
 
 ```json
 {
   "type": "object",
+  "required": ["item"],
   "properties": {
-    "processing_turn": {
-      "type": "string"
-    },
     "item": {
       "type": "string"
     },
@@ -15,7 +13,7 @@ Submit recap & 1 suggestion (replaces prior; sent verbatim). `kind`: `reply` use
     },
     "kind": {
       "type": "string",
-      "enum": ["reply", "agent", "handoff", "conclusion", "todo"]
+      "enum": ["reply", "agent", "conclusion"]
     },
     "text": {
       "type": "string"
@@ -115,9 +113,6 @@ Submit recap & 1 suggestion (replaces prior; sent verbatim). `kind`: `reply` use
     "readonly": {
       "type": "boolean"
     },
-    "due": {
-      "type": "string"
-    },
     "related": {
       "type": "array",
       "items": {
@@ -138,22 +133,6 @@ Submit recap & 1 suggestion (replaces prior; sent verbatim). `kind`: `reply` use
           "name": {
             "type": "string"
           }
-        }
-      }
-    },
-    "task_link": {
-      "type": "object",
-      "required": ["action"],
-      "properties": {
-        "action": {
-          "type": "string",
-          "enum": ["confirm", "reject", "rebind"]
-        },
-        "task_id": {
-          "type": "string"
-        },
-        "to_task_id": {
-          "type": "string"
         }
       }
     },

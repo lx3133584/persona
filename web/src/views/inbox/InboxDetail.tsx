@@ -17,7 +17,7 @@ import { agentDraft, isDone, itemKey, itemRoute, muteItem, sameItem, setAllDone,
 import { kindLabel } from "../../lib/inbox-list";
 import type { InboxChatStack } from "../../lib/inbox-groups";
 import { lineSummary } from "../../lib/inbox-markdown";
-import { agentWorking, canDraft, labelIsUrgent, muteShortName, muteTitle, openTitle, openURL, policyMenuTitle, sourceLine } from "../../lib/inbox-page";
+import { agentWorking, canDraft, canWriteReply, labelIsUrgent, muteShortName, muteTitle, openTitle, openURL, policyMenuTitle, sourceLine } from "../../lib/inbox-page";
 import { rowMeta } from "../../lib/inbox-now";
 import { dueMenu, openTodoDialog } from "./InboxTodoDialog";
 import { openLinkTaskDialog, preloadInboxTaskDialogs, taskActionMenu } from "./InboxTaskDialogsHost";
@@ -291,9 +291,10 @@ function ItemDetail({ item, loaded, keys }: { item?: InboxItem; loaded: boolean;
     void markFromRow(item, true, true);
     backToInboxList();
   };
-  // Draft reply: as the item's manager offers it (can_draft), else this client's rule (canDraft); a page that can't
-  // write still shows a draft already there
-  const draftChip = canDraft(item) && (!readOnly || hasDraft) ? { label: draft && !done ? t("inbox-inboxdetail.view_draft") : t("inbox-quick.draft_reply"), open: () => setDialog("draft") } : undefined;
+  // A draft already there stays reachable. Draft reply is only an older hub's (can_draft); Reply opens the same editor to
+  // write one by hand.
+  const draftLabel = draft && !done ? t("inbox-inboxdetail.view_draft") : canWriteReply(item) ? t("inbox-inboxbodies.reply") : t("inbox-quick.draft_reply");
+  const draftChip = hasDraft || ((canDraft(item) || canWriteReply(item)) && !readOnly) ? { label: draftLabel, open: () => setDialog("draft") } : undefined;
   const openTarget = safeSystemURL(openURL(item));
   const larkOpen = item.source === "larkcli" && openTarget ? openTarget : undefined;
   const openSourceLabel = larkOpen

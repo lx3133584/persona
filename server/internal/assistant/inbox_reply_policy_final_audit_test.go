@@ -369,57 +369,6 @@ func TestInboxReplyPolicyWorkbenchRenderedCardSendLegacySchema(t *testing.T) {
 	}
 }
 
-func TestInboxReplyPolicyOmittedSourcesCoverAllStagesLegacySchema(t *testing.T) {
-	policy := func() *assistantwire.InboxReplyPolicyConfig {
-		cfg := legacyReplyPolicyTestConfig()
-		cfg.Sources = nil
-		return cfg
-	}
-	t.Run("queue", func(t *testing.T) {
-		h := agentHub(t)
-		h.enableTwin()
-		cfg := policy()
-		h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = cfg })
-		it := actionItem("lark:omitted-sources-queue", time.Now())
-		it.Source = "lark"
-		it.ReplyCategory, it.ReplyMode = "approval_permission", "owner_only"
-		it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
-		it.Agent = &InboxAgent{State: AgentQueued}
-		h.Service.inbox.items[it.ID] = it
-		before := len(conversationStarts(h.f))
-		h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
-		if got := len(conversationStarts(h.f)); got != before {
-			t.Errorf("omitted sources disabled queue authorization: %d conversations started", got-before)
-		}
-		checkPolicyReleased(t, it, h.Service.inbox.userLang())
-	})
-	t.Run("suggestion", func(t *testing.T) {
-		h, _, it := handledHub(t)
-		h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = policy() })
-		it.ReplyCategory, it.ReplyMode = "approval_permission", "owner_only"
-		it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
-		if _, err := suggestTool(t, h, `{"kind":"reply","text":"Restricted draft with omitted policy sources"}`); !errors.Is(err, errReplyPolicyDenied) {
-			t.Errorf("omitted sources disabled suggestion authorization: %v", err)
-		}
-		if currentSuggestion(it) != nil {
-			t.Fatalf("restricted suggestion was published with omitted sources: %+v", currentSuggestion(it))
-		}
-	})
-	t.Run("send", func(t *testing.T) {
-		h, lark, it := handledHub(t)
-		h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = policy() })
-		it.ReplyCategory, it.ReplyMode = "approval_permission", "owner_only"
-		it.ReplyClassifiedOf, it.ReplyPolicyRev = replyPolicyContentVersion(it), "test-v1"
-		g := finalReviewInstallMirror(h, it, "Restricted mirror with omitted policy sources")
-		if _, err := h.Service.replyInboxChecked(t.Context(), it.ID, g.Text, recoveryFreshID, false, nil, nil); !errors.Is(err, errReplyPolicyDenied) {
-			t.Errorf("omitted sources disabled final-send authorization: %v", err)
-		}
-		if len(lark.got) != 0 {
-			t.Fatalf("omitted sources allowed a restricted physical send: %+v", lark.got)
-		}
-	})
-}
-
 func TestInboxReplyPolicyReplacementReclassifiesChangedText(t *testing.T) {
 	h, lark, it := handledHub(t)
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
@@ -637,23 +586,6 @@ func TestInboxReplyPolicyOmittedSourcesCoverAllStages(t *testing.T) {
 		cfg.Sources = nil
 		return cfg
 	}
-	t.Run("queue", func(t *testing.T) {
-		h := agentHub(t)
-		h.enableTwin()
-		cfg := policy()
-		h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = cfg })
-		it := actionItem("lark:omitted-sources-queue", time.Now())
-		it.Source = "lark"
-		replyPolicyTestClassify(it, "approval_permission", "owner_only", "test-v1")
-		it.Agent = &InboxAgent{State: AgentQueued}
-		h.Service.inbox.items[it.ID] = it
-		before := len(conversationStarts(h.f))
-		h.Service.startInboxAgents(context.Background(), InboxAgentConfig{Enabled: true})
-		if got := len(conversationStarts(h.f)); got != before {
-			t.Errorf("omitted sources disabled queue authorization: %d conversations started", got-before)
-		}
-		checkReplyPolicyReleased(t, it, h.Service.inbox.userLang())
-	})
 	t.Run("suggestion", func(t *testing.T) {
 		h, _, it := handledHub(t)
 		h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = policy() })

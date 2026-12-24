@@ -31,7 +31,7 @@ struct InboxHandOffNewAgentTests {
                 if !calls.loadFailures.isEmpty { throw calls.loadFailures.removeFirst() }
                 return try Self.decoded()
             },
-            handOff: { _, _, _ in calls.sent += 1; return SessionKey(machineID: "server", sessionID: "main") },
+            handOff: { _, _, _, _ in calls.sent += 1; return (SessionKey(machineID: "server", sessionID: "main"), false) },
             record: { _, _, _, _, _ in },
             showMain: { _, _, _ in },
             plainToMain: { _, _ in calls.sent += 1; return SessionKey(machineID: "server", sessionID: "main") },

@@ -1,5 +1,6 @@
 {
   "behind": "这一轮没分完",
+  "excluded": "留给你处理：按你的可见范围规则，AI 不读取这条",
   "read_timeout": "这一轮没读到：超时了",
   "read_rate_limited": "这一轮没读到：被限流了",
   "read_login_refused": "这一轮没读到：邮箱服务器拒绝了登录",

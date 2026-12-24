@@ -205,34 +205,6 @@ func TestInboxVisibilityFolderToolFiltersPrivateMetadata(t *testing.T) {
 	}
 }
 
-func TestInboxVisibilityTaskRecheckVetoBeforeJudge(t *testing.T) {
-	for _, persistent := range []bool{false, true} {
-		t.Run(map[bool]string{false: "current configuration", true: "persistent marker"}[persistent], func(t *testing.T) {
-			h, todo, it := taskRecheckHub(t)
-			it.Source = "lark"
-			it.Lark = &InboxLark{FeedID: "synthetic-private"}
-			it.Context = "SECRET-TASK-RECHECK-PRIVATE-CONTEXT"
-			it.VisibilityExcluded = persistent
-			if !persistent {
-				h.setConfig(func(c *assistantwire.InboxConfig) { c.Visibility = visibilityTestConfig() })
-			}
-			model, calls := captureModel(t, `{"task_id":"`+todo.ID+`","evidence":"synthetic"}`)
-			h.in.setModel(model)
-
-			out, code, err := h.Service.recheckInboxTask(t.Context(), it.ID)
-			if err != nil || code != 200 || out.Status != "excluded" || out.Method != "visibility" {
-				t.Fatalf("excluded task recheck: code=%d out=%+v err=%v", code, out, err)
-			}
-			if got := len(calls()); got != 0 {
-				t.Fatalf("excluded task content reached the judge %d times", got)
-			}
-			if it.Agent.TodoID != "" {
-				t.Fatalf("excluded recheck linked task %q", it.Agent.TodoID)
-			}
-		})
-	}
-}
-
 func TestInboxVisibilityMergeAndTitleExcludePrivateMembers(t *testing.T) {
 	t.Run("private target cannot contaminate a new merge", func(t *testing.T) {
 		h := newInboxHub(t)

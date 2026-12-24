@@ -69,8 +69,8 @@ func TestLarkAgentModelOverrideAndReset(t *testing.T) {
 		if _, err := st.Setting(ctx, models.ModelKey(models.PurposeLarkAgent), &untouched); err != nil || !reflect.DeepEqual(untouched, legacy) {
 			t.Fatalf("dormant record changed: %+v %v", untouched, err)
 		}
-		if b, err := s.models().ResolveModel(ctx, "inbox.agent"); err != nil || b != agentsBinding {
-			t.Fatalf("the Agents twin no longer follows Agents: %+v %v", b, err)
+		if b, err := s.models().ResolveModel(ctx, "agent.new"); err != nil || b != agentsBinding {
+			t.Fatalf("the Agents default changed: %+v %v", b, err)
 		}
 	}
 

@@ -4,7 +4,6 @@ package assistant
 
 import (
 	"context"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -42,10 +41,10 @@ func TestInboxReplayProcessesNewPluginItems(t *testing.T) {
 	if last, ok := replayWriteFailureStoredLast(h.st, dmID); !ok || last != dm.Last {
 		t.Fatal("the selected plugin request without a fallback was not saved")
 	}
-	waitFor(t, "selected plugin triage, escalation and handoff", func() bool {
+	waitFor(t, "selected plugin triage and handoff", func() bool {
 		h.Service.inbox.mu.Lock()
 		it, forwarded := h.Service.inbox.items[dmID], h.Service.inbox.items[handoffID]
-		ready := it != nil && it.TriagedAt == dm.Last && it.Agent != nil && it.Agent.State == AgentQueued &&
+		ready := it != nil && it.TriagedAt == dm.Last && it.Agent == nil &&
 			forwarded != nil && len(forwarded.Handoffs) == 1
 		h.Service.inbox.mu.Unlock()
 		return ready && len(toMain(h.f)) > 0
@@ -63,20 +62,17 @@ func TestInboxReplayProcessesNewPluginItems(t *testing.T) {
 	}
 }
 
-func TestRecoveredReplayTriagesOnlySelectedOldDMBeforeQueuing(t *testing.T) {
+func TestRecoveredReplayTriagesOnlySelectedOldDM(t *testing.T) {
 	for _, tc := range []struct {
 		name, tier string
-		enabled    bool
-		queue      bool
 	}{
-		{"twin enabled", TierAction, true, true},
-		{"twin disabled", TierAction, false, false},
-		{"model decides FYI", TierFYI, true, false},
+		{"model decides action", TierAction},
+		{"model decides FYI", TierFYI},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			model, client := newTriageModel(t, "ok", `{"tier":"`+tc.tier+`","summary":"Review the request","reason":"Synthetic triage verdict"}`)
 			h, _ := admitHub(t, client)
-			h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = tc.enabled })
+			h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
 			ctx := context.Background()
 			if err := h.Service.inboxReady(ctx); err != nil {
 				t.Fatal(err)
@@ -100,8 +96,7 @@ func TestRecoveredReplayTriagesOnlySelectedOldDMBeforeQueuing(t *testing.T) {
 				h.Service.inbox.mu.Lock()
 				defer h.Service.inbox.mu.Unlock()
 				it := h.Service.inbox.items[id]
-				return it != nil && it.TriagedAt == it.Last &&
-					(!tc.queue || it.Agent != nil && it.Agent.State == AgentQueued)
+				return it != nil && it.TriagedAt == it.Last
 			})
 			h.Service.inbox.mu.Lock()
 			defer h.Service.inbox.mu.Unlock()
@@ -109,8 +104,8 @@ func TestRecoveredReplayTriagesOnlySelectedOldDMBeforeQueuing(t *testing.T) {
 			if selected.Tier != tc.tier || selected.Summary != "Review the request" || !selected.UpdatedAt.Equal(at) {
 				t.Fatalf("selected triage lost its verdict or source date: %+v", selected)
 			}
-			if !tc.queue && selected.Agent != nil {
-				t.Fatalf("recovery ignored twin enablement or the model's tier: %+v", selected.Agent)
+			if selected.Agent != nil {
+				t.Fatalf("recovery gave the item a conversation of its own: %+v", selected.Agent)
 			}
 			if unrelated.TriagedAt != "" || unrelated.Agent != nil {
 				t.Fatalf("recovery processed an unrelated request: %+v", unrelated)
@@ -123,7 +118,7 @@ func TestRecoveredReplayTriagesOnlySelectedOldDMBeforeQueuing(t *testing.T) {
 	}
 }
 
-func TestRecoveredReplayQueuesCurrentRuleFallback(t *testing.T) {
+func TestRecoveredReplayKeepsRuleFallbackInTheInbox(t *testing.T) {
 	_, client := newTriageModel(t, "fail", `{}`)
 	h, _ := admitHub(t, client)
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
@@ -132,7 +127,7 @@ func TestRecoveredReplayQueuesCurrentRuleFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	h.Service.inbox.mu.Lock()
-	h.Service.inbox.policies = []InboxPolicy{{Source: "larkcli", Tag: connector.TagChat, Value: "oc_example", Twin: TwinFirst}}
+	h.Service.inbox.policies = []InboxPolicy{{Source: "larkcli", Tag: connector.TagChat, Value: "oc_example"}}
 	h.Service.inbox.mu.Unlock()
 	h.Service.inbox.srcMu.Lock()
 	h.Service.inbox.builtin["larkcli"] = true
@@ -148,21 +143,21 @@ func TestRecoveredReplayQueuesCurrentRuleFallback(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := replayWriteFailureItemID(thing)
-	waitFor(t, "selected replay rule fallback reached escalation", func() bool {
+	waitFor(t, "selected replay rule fallback", func() bool {
 		h.Service.inbox.mu.Lock()
 		defer h.Service.inbox.mu.Unlock()
 		it := h.Service.inbox.items[id]
-		return it != nil && it.RuleOf == it.Last && it.Agent != nil && it.Agent.State == AgentQueued
+		return it != nil && it.RuleOf == it.Last && it.tiered()
 	})
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
 	it := h.Service.inbox.items[id]
-	if it.TriagedAt == it.Last || it.Tier != TierNoise || !it.UpdatedAt.Equal(at) {
+	if it.TriagedAt == it.Last || it.Tier != TierFYI || it.Agent != nil || !it.UpdatedAt.Equal(at) {
 		t.Fatalf("recovery lost the retryable rule tier or source time: %+v", it)
 	}
 }
 
-func TestRecoveredReplayIncompleteTriageBlocksPreexistingAction(t *testing.T) {
+func TestRecoveredReplayIncompleteTriageIsRetried(t *testing.T) {
 	ai.SetBusyPauseForTest(t, 50*time.Millisecond)
 	for _, tc := range []struct {
 		name, mode, reply, source string
@@ -174,7 +169,7 @@ func TestRecoveredReplayIncompleteTriageBlocksPreexistingAction(t *testing.T) {
 		{"unruled empty verdict", "ok", `{}`, "example", false},
 		{"orphaned suggestion", "ok", `{}`, "example", true},
 	} {
-		for _, twin := range []string{TwinFirst, TwinNever} {
+		for _, twin := range []string{"first", "never"} {
 			t.Run(tc.name+"/"+twin, func(t *testing.T) {
 				model, client := newTriageModel(t, tc.mode, tc.reply)
 				h, _ := admitHub(t, client)
@@ -189,30 +184,22 @@ func TestRecoveredReplayIncompleteTriageBlocksPreexistingAction(t *testing.T) {
 				if tc.orphan {
 					target.Suggestion = &InboxSuggestion{Version: 1, Kind: SuggestReply, Text: "An earlier draft"}
 				}
-				sentinel := replayScopeItem("triaged-sentinel", "example", "thread:sentinel", "om_sentinel", "Example", at)
-				sentinel.Context, sentinel.TriagedAt = "Already triaged selected request", sentinel.Last
 				h.Service.inbox.mu.Lock()
-				h.Service.inbox.items[target.ID], h.Service.inbox.items[sentinel.ID] = target, sentinel
+				h.Service.inbox.items[target.ID] = target
 				h.Service.inbox.policies = []InboxPolicy{{Source: tc.source, Tag: connector.TagRepo, Value: "org/private", Twin: twin}}
-				// The sentinel is progress evidence for this pass, never blocked by the target's policy.
-				sentinel.Connector.Tags = nil
 				h.Service.inbox.mu.Unlock()
 				h.Service.inbox.srcMu.Lock()
 				h.Service.inbox.builtin["larkcli"] = true
 				h.Service.inbox.srcMu.Unlock()
-				h.Service.inbox.handing.Lock()
-				t.Cleanup(func() { h.Service.inbox.handing.Unlock() })
-				h.Service.handleRecoveredInbox(ctx, []inboxMove{{target.ID, target.Last}, {sentinel.ID, sentinel.Last}})
-				waitFor(t, "recovery reached escalation after incomplete triage", func() bool {
-					h.Service.inbox.mu.Lock()
-					defer h.Service.inbox.mu.Unlock()
-					return sentinel.Agent != nil && sentinel.Agent.State == AgentQueued
-				})
+				h.Service.handleRecoveredInbox(ctx, []inboxMove{{target.ID, target.Last}})
+				waitFor(t, "the recovery asked the model", func() bool { return len(model.asked()) > 0 })
+				h.Service.inbox.triaging.Lock() // the recovery holds it until the answer is on the item
+				h.Service.inbox.triaging.Unlock()
 				h.Service.inbox.mu.Lock()
-				blocked := target.TriagedAt != target.Last && target.Agent == nil && target.Tier == TierAction
+				kept := target.open() && target.TriagedAt != target.Last && target.Tier == TierAction
 				h.Service.inbox.mu.Unlock()
-				if !blocked || len(model.asked()) == 0 {
-					t.Fatal("incomplete triage escalated the old action tier or bypassed the triage call")
+				if !kept {
+					t.Fatalf("incomplete triage moved the item: %+v", target)
 				}
 
 				model.reply.Store(`{"tier":"action","summary":"Ready after recovery","reason":"Synthetic verdict"}`)
@@ -221,29 +208,26 @@ func TestRecoveredReplayIncompleteTriageBlocksPreexistingAction(t *testing.T) {
 					pauseOver(t, client)
 				}
 				h.Service.handleRecoveredInbox(ctx, []inboxMove{{target.ID, target.Last}})
-				waitFor(t, "a later explicit recovery retried triage and honored policy", func() bool {
+				waitFor(t, "a later explicit recovery retried triage", func() bool {
 					h.Service.inbox.mu.Lock()
 					defer h.Service.inbox.mu.Unlock()
-					return target.TriagedAt == target.Last &&
-						(twin == TwinNever || target.Agent != nil && target.Agent.State == AgentQueued)
+					return target.TriagedAt == target.Last
 				})
 				h.Service.inbox.mu.Lock()
-				defer h.Service.inbox.mu.Unlock()
-				if twin == TwinNever && target.Agent != nil || !target.UpdatedAt.Equal(at) || target.Summary != "Ready after recovery" {
-					t.Fatalf("successful retry ignored policy or changed source time: %+v", target)
+				if target.Agent != nil || !target.UpdatedAt.Equal(at) || target.Summary != "Ready after recovery" {
+					t.Errorf("successful retry started work or changed source time: %+v", target)
 				}
+				h.Service.inbox.mu.Unlock()
+				checkNoTwinWork(t, h)
 			})
 		}
 	}
 }
 
-func TestRecoveredReplayIncompleteTriageDoesNotStartLegacyQueuedItem(t *testing.T) {
+func TestRecoveredReplayIncompleteTriageKeepsTheItem(t *testing.T) {
 	_, client := newTriageModel(t, "busy", `{}`)
 	h, _ := admitHub(t, client)
-	h.setConfig(func(c *assistantwire.InboxConfig) {
-		c.Agent.Enabled, c.Agent.Concurrency = true, 2
-	})
-	h.f.failStart = errors.New("synthetic start stopped")
+	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
 	ctx := context.Background()
 	if err := h.Service.inboxReady(ctx); err != nil {
 		t.Fatal(err)
@@ -252,25 +236,25 @@ func TestRecoveredReplayIncompleteTriageDoesNotStartLegacyQueuedItem(t *testing.
 	target := replayScopeItem("legacy-queued", "larkcli", "thread:legacy", "om_new_activity", "Example", at)
 	target.Kind, target.Context = KindDM, "New activity on a legacy queued request awaiting triage"
 	target.Agent = &InboxAgent{State: AgentQueued, Of: "om_previous_activity"}
-	sentinel := replayScopeItem("ready-sentinel", "example", "thread:sentinel", "om_ready", "Example", at)
-	sentinel.Context, sentinel.TriagedAt = "Selected request already triaged", sentinel.Last
 	h.Service.inbox.mu.Lock()
-	h.Service.inbox.items[target.ID], h.Service.inbox.items[sentinel.ID] = target, sentinel
+	h.Service.inbox.items[target.ID] = target
 	h.Service.inbox.mu.Unlock()
 	h.Service.inbox.srcMu.Lock()
 	h.Service.inbox.builtin["larkcli"] = true
 	h.Service.inbox.srcMu.Unlock()
-	h.Service.handleRecoveredInbox(ctx, []inboxMove{{target.ID, target.Last}, {sentinel.ID, sentinel.Last}})
-	waitFor(t, "the ready selected item reached the start pass", func() bool {
+	h.Service.handleRecoveredInbox(ctx, []inboxMove{{target.ID, target.Last}})
+	waitFor(t, "the queued work is released", func() bool {
 		h.Service.inbox.mu.Lock()
 		defer h.Service.inbox.mu.Unlock()
-		return sentinel.Agent != nil && sentinel.Agent.Attempts > 0
+		return target.Agent.State == AgentSkipped
 	})
-	h.Service.inbox.handing.Lock() // The start pass entered above; wait for its complete result, not a sleep.
+	h.Service.inbox.handing.Lock() // the pass entered above: wait for its complete result
 	h.Service.inbox.handing.Unlock()
 	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
-	if target.TriagedAt == target.Last || target.Agent.Attempts != 0 || target.Agent.StartedAt != nil {
-		t.Fatalf("incomplete triage allowed an old queued record to start: %+v", target)
+	open, triaged, tier := target.open(), target.TriagedAt == target.Last, target.Tier
+	h.Service.inbox.mu.Unlock()
+	if !open || triaged || tier == TierNoise {
+		t.Fatalf("incomplete triage lost the item: open %v, triaged %v, tier %q", open, triaged, tier)
 	}
+	checkNoTwinWork(t, h)
 }

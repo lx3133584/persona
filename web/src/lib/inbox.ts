@@ -586,34 +586,6 @@ export function handOffToMain(item: InboxItem, text: string, clientID: string, r
   return request;
 }
 
-export interface DraftAgentOptions {
-  instruction?: string;
-  tier?: string;
-  launcher?: string;
-  model?: string;
-  effort?: string;
-  machine_id?: string;
-}
-
-/** On-demand Agent drafting (POST /api/v1/inbox/{id}/draft-agent): starts a read-only OriginInbox Agent with the
- *  chosen launcher/model/tier (or Settings › Models › AI twin default) to research and write a reply suggestion back. */
-export function draftWithAgent(item: InboxItem, opts: DraftAgentOptions): Promise<{ session: InboxHandoff; item?: InboxItem }> {
-  const snapshot = suggestionSnapshot(item);
-  const observed = state.uncertainReplies;
-  const body: Record<string, string> = { instruction: (opts.instruction ?? "").trim() };
-  if (opts.tier) body.tier = opts.tier;
-  if (opts.launcher) body.launcher = opts.launcher;
-  if (opts.model) body.model = opts.model;
-  if (opts.effort) body.effort = opts.effort;
-  if (opts.machine_id) body.machine_id = opts.machine_id;
-  return api<{ session: InboxHandoff; item?: InboxItem }>(`${itemPath(item.id)}/draft-agent`, {
-    method: "POST", json: body, headers: itemRequest(item),
-  }).then((r) => {
-    if (r.item?.id === item.id) reconcileSuggestionItem(snapshot, r.item, observed);
-    return r;
-  });
-}
-
 // ── Moments ──────────────────────────────────────────────
 
 export interface MomentContent {
@@ -1309,19 +1281,14 @@ export async function muteItem(item: InboxItem, o: InboxMuteOption): Promise<voi
 
 /** A policy's tier (docs/assistant/inbox.md "Policies"): "" leaves the tier to triage. */
 export type PolicyTier = "" | "action" | "fyi" | "noise";
-/** What a policy does with the AI twin: "first" hands it over first (even when not Needs you), "never" keeps it away; "" as configured. */
-export type PolicyTwin = "" | "first" | "never";
-/** What a policy does with auto-starting suggested Agents: "auto" always auto-starts, "manual" keeps proposals manual; "" follows global. */
-export type PolicyAutoAgent = "" | "auto" | "manual";
 
-/** A policy the user set (GET /api/v1/inbox/policies): items of `source` with `value` under `tag` get its tier, twin, and auto-agent rule. */
+/** A policy the user set (GET /api/v1/inbox/policies): items of `source` with `value` under `tag` get its tier.
+ *  An older rule may still carry the retired AI twin's choices, which do nothing: a rule with no tier is only removed. */
 export interface InboxPolicy extends InboxMuteOption {
   id: string;
   source: string;
   source_name?: string;
   tier?: PolicyTier;
-  twin?: PolicyTwin;
-  auto_agent?: PolicyAutoAgent;
   created_at?: string;
   updated_at?: string;
   /** Whose rule it is (several managers: each one keeps its own; listInboxPolicies stamps it); none: the default's. */
@@ -1337,14 +1304,12 @@ function policyReaches(source: string, o: InboxMuteOption, it: InboxItem, manage
 /**
  * Set the policy of what an item has under an option's tag (POST /api/v1/inbox/policies), or change it (PATCH, with
  * `id`): the open items it covers take its tier at once ("Your rule: <name>"); the hub does the same and the next
- * push confirms it; a failure puts them back. Setting none of tier/twin/auto_agent removes the policy. Resolves to the
+ * push confirms it; a failure puts them back. No tier removes the policy. Resolves to the
  * policy, or null when the hub refused. `stamped`: name `manager` even when it is the default (a rule a list read from each manager).
  */
 export async function saveInboxPolicy(
   target: { item?: InboxItem; option: InboxMuteOption; source: string; id?: string; manager?: string; stamped?: boolean },
   tier: PolicyTier,
-  twin: PolicyTwin,
-  autoAgent: PolicyAutoAgent = "",
 ): Promise<InboxPolicy | null> {
   const { option: o, source } = target;
   // the rule is the manager's whose item (or rule) it is: it reaches that manager's items only
@@ -1354,11 +1319,13 @@ export async function saveInboxPolicy(
   const statusFor = (it: InboxItem) => (it.status && it.status !== "working" ? tier || it.status : it.status);
   set({ items: state.items.map((it) => (before.has(itemKey(it)) && it.tier !== tier ? { ...it, tier, status: statusFor(it), reason, urgent: tier === "action" ? it.urgent : false } : it)) });
   const headers = target.stamped ? stampedHeaders(owner.manager) : itemHeaders(owner.manager);
+  // the hub removes a rule only when the retired AI twin's choices an older one may hold are cleared with the tier
+  const change = tier ? { tier } : { tier, twin: "", auto_agent: "" };
   try {
     const r = target.id
-      ? await api<{ policy: InboxPolicy }>(`/inbox/policies/${enc(target.id)}`, { method: "PATCH", json: { tier, twin, auto_agent: autoAgent }, headers })
-      : await api<{ policy: InboxPolicy }>("/inbox/policies", { method: "POST", json: { item_id: target.item?.id, tag: o.tag, tier, twin, auto_agent: autoAgent }, headers });
-    toast(tier || twin || autoAgent ? t("lib-inbox.policy_saved", { name: o.name }) : t("lib-inbox.policy_removed", { name: o.name }), "ok");
+      ? await api<{ policy: InboxPolicy }>(`/inbox/policies/${enc(target.id)}`, { method: "PATCH", json: change, headers })
+      : await api<{ policy: InboxPolicy }>("/inbox/policies", { method: "POST", json: { item_id: target.item?.id, tag: o.tag, ...change }, headers });
+    toast(tier ? t("lib-inbox.policy_saved", { name: o.name }) : t("lib-inbox.policy_removed", { name: o.name }), "ok");
     return r.policy && owner.manager ? { ...r.policy, manager: owner.manager } : r.policy;
   } catch (e) {
     set({ items: state.items.map((it) => before.get(itemKey(it)) ?? it) });

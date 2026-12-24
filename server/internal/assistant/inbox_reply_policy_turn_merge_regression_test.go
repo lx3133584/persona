@@ -14,44 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
-func TestInboxReplyPolicyOldTurnCannotPublishAfterNewContentClassificationLegacySchema(t *testing.T) {
-	h, _, it := handledHub(t)
-	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = legacyReplyPolicyTestConfig() })
-	h.in.model = fakeModel(t, `{"category":"ordinary_coordination"}`)
-	h.Service.inbox.mu.Lock()
-	oldTurn := it.Agent.ProcessingTurn
-	if oldTurn == "" {
-		oldTurn = "synthetic-old-processing-turn"
-		it.Agent.ProcessingTurn = oldTurn
-	}
-	// This is the collection state at handPass: new content and target are present, the note still awaits delivery,
-	// and the processing token has not rotated yet. classifyInboxReplyPolicies runs before passHook.
-	it.Last = "new-classified-content"
-	it.Context = "Synthetic newer coordination content"
-	it.Lark.ReplyTo = "synthetic-new-target"
-	it.ReplyCategory, it.ReplyMode, it.ReplyClassifiedOf, it.ReplyPolicyRev = "", "", "", ""
-	it.Agent.Pending = []inboxNote{{Name: prompts.NoteNewMessages, Text: it.Context}}
-	it.Agent.Wake = true
-	h.Service.inbox.mu.Unlock()
-	var suggestErr error
-	h.Service.inbox.passHook = func() {
-		h.Service.inbox.passHook = nil
-		if !replyPolicyClassificationCurrent(it, legacyReplyPolicyTestConfig()) {
-			t.Errorf("test did not reach the post-classification / pre-delivery window: %+v", it)
-			return
-		}
-		_, _, suggestErr = h.Service.suggest(context.Background(), "s1", suggestIn{Kind: SuggestReply,
-			Text: "Old turn text that predates the classified content", ProcessingTurn: oldTurn})
-	}
-	h.Service.handPass(context.Background())
-	if !errors.Is(suggestErr, errStaleInboxTurn) {
-		t.Fatalf("old processing turn error = %v, want stale after new content was classified", suggestErr)
-	}
-	if g := currentSuggestion(it); g != nil {
-		t.Fatalf("old processing turn published against the new target/classification: %+v", g)
-	}
-}
-
 func TestInboxReplyPolicyInstructedReplacementClassifiesGeneratedTextLegacySchema(t *testing.T) {
 	h, _, it := handledHub(t)
 	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = legacyReplyPolicyTestConfig() })
@@ -151,51 +113,6 @@ func TestInboxReplyPolicyCollectionFollowMergedAppliesBothMembersNewestFirst(t *
 	}
 	if !strings.HasPrefix(survivor.Context, "Restricted newest member update") {
 		t.Fatalf("older member was applied last, leaving the wrong survivor context order: %q", survivor.Context)
-	}
-}
-
-func TestInboxReplyPolicyOldTurnCannotPublishAfterNewContentClassification(t *testing.T) {
-	h, _, it := handledHub(t)
-	h.setConfig(func(c *assistantwire.InboxConfig) { c.ReplyPolicy = replyPolicyTestConfig() })
-	h.in.model = fakeModel(t, `{"category":"ordinary_coordination"}`)
-	h.Service.inbox.mu.Lock()
-	oldTurn := it.Agent.ProcessingTurn
-	if oldTurn == "" {
-		oldTurn = "synthetic-old-processing-turn"
-		it.Agent.ProcessingTurn = oldTurn
-	}
-	// This is the collection state at handPass: new content and target are present, the note still awaits delivery,
-	// and the processing token has not rotated yet. passHook runs before the queue gate upstream, so this fixture
-	// explicitly performs that classification before entering the post-classification / pre-delivery window.
-	it.Last = "new-classified-content"
-	it.Context = "Synthetic newer coordination content"
-	it.Lark.ReplyTo = "synthetic-new-target"
-	{
-		replyPolicyTestSetCategory(it, "")
-		replyPolicyTestSetRoute(it, "")
-		replyPolicyTestSetContentVersion(it, "")
-		replyPolicyTestSetPolicyRevision(it, "")
-	}
-	it.Agent.Pending = []inboxNote{{Name: prompts.NoteNewMessages, Text: it.Context}}
-	it.Agent.Wake = true
-	h.Service.inbox.mu.Unlock()
-	var suggestErr error
-	h.Service.inbox.passHook = func() {
-		h.Service.inbox.passHook = nil
-		h.Service.gateReplyPolicyQueue(context.Background(), compileReplyPolicy(replyPolicyTestConfig()), time.Time{})
-		if replyPolicyTestContentVersion(it) != replyPolicyContentVersion(it) {
-			t.Errorf("test did not reach the post-classification / pre-delivery window: %+v", it)
-			return
-		}
-		_, _, suggestErr = h.Service.suggest(context.Background(), "s1", suggestIn{Kind: SuggestReply,
-			Text: "Old turn text that predates the classified content", ProcessingTurn: oldTurn})
-	}
-	h.Service.handPass(context.Background())
-	if !errors.Is(suggestErr, errStaleInboxTurn) {
-		t.Fatalf("old processing turn error = %v, want stale after new content was classified", suggestErr)
-	}
-	if g := currentSuggestion(it); g != nil {
-		t.Fatalf("old processing turn published against the new target/classification: %+v", g)
 	}
 }
 

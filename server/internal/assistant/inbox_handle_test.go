@@ -7,92 +7,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
-	"github.com/nwverse/persona/server/internal/kb"
-	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-func inboxTestNotificationText(prompt string) string {
-	sourcePrefix := prompts.MessageSourceText("", inboxProcessingSource())
-	if i := strings.Index(prompt, ": "+sourcePrefix); i >= 0 {
-		prompt = prompt[:i+2] + prompt[i+2+len(sourcePrefix):]
-	} else {
-		prompt = strings.TrimPrefix(prompt, sourcePrefix)
-	}
-	text, _, _ := strings.Cut(prompt, "\n\n[Persona Inbox processing turn:")
-	return text
-}
 
 func lastChain(h *inboxHub, it *InboxItem) InboxChainEntry {
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
 	return it.Chain[len(it.Chain)-1]
-}
-
-func TestInboxSuggestionRejectsSupersededProcessingTurn(t *testing.T) {
-	h, _, it := handledHub(t)
-	deliver := func() string {
-		t.Helper()
-		h.Service.inbox.mu.Lock()
-		h.Service.inbox.tell(it, inboxNote{Name: prompts.NoteNewMessages, Text: "A new message"}, true, time.Now())
-		h.Service.inbox.mu.Unlock()
-		h.Service.deliverNotes(t.Context(), it)
-		h.Service.inbox.mu.Lock()
-		turn := it.Agent.ProcessingTurn
-		h.Service.inbox.mu.Unlock()
-		if turn == "" || !strings.Contains(strings.Join(h.f.sentToAgents(), "\n"), fmt.Sprintf("processing_turn: %q", turn)) {
-			t.Fatal("processing prompt did not carry its write precondition")
-		}
-		return turn
-	}
-
-	first, latest := deliver(), deliver()
-	if first == latest {
-		t.Fatal("second delivery reused the first processing turn")
-	}
-	h.Service.inbox.mu.Lock()
-	listed := it.listed()
-	h.Service.inbox.mu.Unlock()
-	if listed.Agent.ProcessingTurn != "" {
-		t.Fatal("listed Inbox item exposed the internal processing turn")
-	}
-
-	for _, args := range []string{
-		fmt.Sprintf(`{"processing_turn":%q,"recap":"Current recap","follow":{"who":"Current contact","next":"Check response","check_in":"1h"}}`, latest),
-		fmt.Sprintf(`{"processing_turn":%q,"kind":"reply","text":"Current reply"}`, latest),
-	} {
-		if _, err := h.Service.runTool(t.Context(), "server", "s1", "inbox_suggest", json.RawMessage(args)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	h.Service.inbox.mu.Lock()
-	before := string(itemState(it))
-	h.Service.inbox.mu.Unlock()
-	for _, args := range []string{
-		fmt.Sprintf(`{"processing_turn":%q,"kind":"reply","text":"Old reply","recap":"Old recap"}`, first),
-		fmt.Sprintf(`{"processing_turn":%q,"recap":"Old recap","follow":{"who":"Old contact","next":"Check again","check_in":"2h"}}`, first),
-		`{"recap":"Unidentified recap"}`,
-	} {
-		if _, err := h.Service.runTool(t.Context(), "server", "s1", "inbox_suggest", json.RawMessage(args)); !errors.Is(err, errStaleInboxTurn) {
-			t.Fatalf("expected stale turn refusal for %s, got %v", args, err)
-		}
-	}
-	_, err := h.Service.runTool(t.Context(), "server", "s1", "inbox_draft", json.RawMessage(fmt.Sprintf(`{"processing_turn":%q,"text":"Old legacy draft"}`, first)))
-	if !errors.Is(err, errStaleInboxTurn) {
-		t.Fatalf("expected legacy draft tool to refuse a stale turn, got %v", err)
-	}
-	h.Service.inbox.mu.Lock()
-	after := string(itemState(it))
-	h.Service.inbox.mu.Unlock()
-	if after != before {
-		t.Fatal("a refused call changed the current Inbox item")
-	}
 }
 
 // From a suggestion to a confirmed reply: the suggestion has a version, the old apps see it as the draft, a stale
@@ -107,8 +35,7 @@ func TestInboxSuggestionConfirmReply(t *testing.T) {
 	l := it.listed()
 	h.Service.inbox.mu.Unlock()
 	if l.Suggestion == nil || l.Suggestion.Version != 1 || l.Suggestion.Kind != SuggestReply || l.Status != StatusAction ||
-		l.Handling.State != HandlingDone || l.Recap != "张三要报价，等你定" || l.Agent.State != AgentDrafted || l.Agent.Draft != "可以，周四给你" ||
-		l.Agent.Note != "上次报价 10 月" {
+		l.Handling.State != HandlingDone || l.Recap != "张三要报价，等你定" || l.Suggestion.Note != "上次报价 10 月" || l.Agent.Draft != "" {
 		t.Fatalf("listed: %+v / %+v / %+v", l.Suggestion, l.Handling, l.Agent)
 	}
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"可以，周四下班前给你"}`); err != nil {
@@ -122,8 +49,7 @@ func TestInboxSuggestionConfirmReply(t *testing.T) {
 		t.Fatal("a stale suggestion went out")
 	}
 	code, out = suggestionCall(t, h, it.ID, `{"version":2,"action":"confirm","text":"可以，周五上午给你"}`)
-	if code != 200 || out["status"] != StatusWorking || out["handling"].(map[string]any)["state"] != HandlingWaiting || out["done_at"] != nil ||
-		out["suggestion"] != nil {
+	if code != 200 || out["done_at"] == nil || out["done_by"] != "replied" || out["suggestion"] != nil {
 		t.Fatalf("confirm: %d %v", code, out)
 	}
 	if len(lark.got) != 1 || lark.got[0].Text != "可以，周五上午给你" {
@@ -131,69 +57,30 @@ func TestInboxSuggestionConfirmReply(t *testing.T) {
 	}
 	h.Service.inbox.mu.Lock()
 	kinds := chainKinds(it)
-	confirmed := it.Chain[len(it.Chain)-3]
+	k := slices.Index(kinds, ChainConfirmed)
+	var confirmed InboxChainEntry
+	if k >= 0 {
+		confirmed = it.Chain[k]
+	}
 	h.Service.inbox.mu.Unlock()
-	if kinds[len(kinds)-3] != ChainConfirmed || kinds[len(kinds)-2] != ChainSent || kinds[len(kinds)-1] != ChainWaiting || !confirmed.Edited || confirmed.Detail != "可以，周五上午给你" ||
-		confirmed.Text != "你确认了（改过文字）" {
+	if !confirmed.Edited || confirmed.Detail != "可以，周五上午给你" || confirmed.Text != "你确认了（改过文字）" || !slices.Contains(kinds[k:], ChainSent) {
 		t.Fatalf("chain: %v %+v", kinds, confirmed)
 	}
 	toldConv(t, h, "已经发出")
-	// The same confirmation again (another device): stale, nothing more goes out.
+	// The same confirmation again (another device): nothing more goes out.
 	if code, _ := suggestionCall(t, h, it.ID, `{"version":2,"action":"confirm"}`); code != 409 || len(lark.got) != 1 {
 		t.Fatalf("again: %d, sent %d", code, len(lark.got))
 	}
-
-	// The plugin says the chat's newest message is mine: Persona's own, the event waits on.
-	done := larkDM("f1", "100", "100", 1, time.Now(), "周五前能给报价吗？")
-	done.Done = connector.DoneReplied
-	lark.things = []connector.InboxThing{done}
-	collectAndAdmit(h)
-	h.Service.inbox.mu.Lock()
-	open, state := it.open(), it.Handling.State
-	h.Service.inbox.mu.Unlock()
-	if !open || state != HandlingWaiting {
-		t.Fatalf("Persona's own reply filed it: open %v, %s", open, state)
-	}
-
-	// The other side answers: one received entry, sent into the same conversation.
-	h.Service.inbox.mu.Lock()
-	sentBefore := len(h.f.agentSent)
-	h.Service.inbox.mu.Unlock()
-	lark.things = []connector.InboxThing{larkDM("f1", "100", "102", 2, time.Now(), "周五前能给报价吗？", "好的，等你")}
-	collectAndAdmit(h)
-	h.Service.handInbox(context.Background())
-	all := toldConv(t, h, "好的，等你")
-	h.Service.inbox.mu.Lock()
-	if it.Handling.State != HandlingLooking || it.Agent.SessionID != "s1" || it.Chain[len(it.Chain)-1].Kind != ChainReceived {
-		t.Fatalf("after the other side's answer: %+v %v", it.Handling, chainKinds(it))
-	}
-	h.Service.inbox.mu.Unlock()
-	if strings.Count(all, "有了新消息") != 1 || sentBefore == 0 {
-		t.Fatalf("told: %s", all)
-	}
-
-	// Now the user replies in Feishu themselves: filed (replied), the conversation told to stop.
-	self := larkDM("f1", "100", "102", 2, time.Now(), "好的，等你")
-	self.Done = connector.DoneReplied
-	lark.things = []connector.InboxThing{self}
-	collectAndAdmit(h)
-	h.Service.handInbox(context.Background())
-	toldConv(t, h, "自己回复了")
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
-	if it.open() || it.DoneBy != "replied" || it.Chain[len(it.Chain)-1].Kind != ChainSelfReplied {
-		t.Fatalf("self reply: %v %q %v", it.open(), it.DoneBy, chainKinds(it))
-	}
 }
 
-// Reject and Say something hand it back to the conversation (a turn); instruct needs words.
+// Reject and Say something tell the conversation the item was handed to; the item stays with the owner. instruct needs words.
 func TestInboxSuggestionRejectInstruct(t *testing.T) {
 	h, _, it := handledHub(t)
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"好的"}`); err != nil {
 		t.Fatal(err)
 	}
 	code, out := suggestionCall(t, h, it.ID, `{"version":1,"action":"reject"}`)
-	if code != 200 || out["suggestion"] != nil || out["handling"].(map[string]any)["state"] != HandlingLooking || out["status"] != StatusWorking {
+	if code != 200 || out["suggestion"] != nil || out["handling"].(map[string]any)["state"] != HandlingDone || out["status"] != StatusAction {
 		t.Fatalf("reject: %d %v", code, out)
 	}
 	if e := lastChain(h, it); e.Kind != ChainRejected {
@@ -219,8 +106,8 @@ func TestInboxSuggestionRejectInstruct(t *testing.T) {
 	toldConv(t, h, "别这么回，先问时间")
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
-	if it.Agent.State != AgentRunning || it.Agent.Wake { // delivered: a turn is on
-		t.Fatalf("agent: %+v", it.Agent)
+	if !it.open() || it.status() != StatusAction || it.Handling.State != HandlingDone { // the conversation answers with a new suggestion
+		t.Fatalf("handling: %+v", it.Handling)
 	}
 }
 
@@ -240,8 +127,8 @@ func TestInboxSuggestionSendFails(t *testing.T) {
 	}
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
-	if it.Suggestion == nil || it.Suggestion.Version != 1 || it.Suggestion.Text != "好的" || it.Handling.State != HandlingFailed || it.status() != StatusAction || !it.open() ||
-		it.Chain[len(it.Chain)-1].Kind != ChainFailed || it.Handling.Error != "发送没有成功" {
+	if it.Suggestion == nil || it.Suggestion.Version != 1 || it.Suggestion.Text != "好的" || it.Handling.State != HandlingDone || it.status() != StatusAction || !it.open() ||
+		it.Chain[len(it.Chain)-1].Kind != ChainFailed || it.Chain[len(it.Chain)-1].Detail != "发送没有成功" {
 		t.Fatalf("after the failure: %+v %+v %v", it.Suggestion, it.Handling, chainKinds(it))
 	}
 	if a := suggestionAttempt(it, 1); a == nil || a.Status != suggestionUnknown || a.Retryable {
@@ -450,7 +337,7 @@ func TestInboxSuggestionConclusion(t *testing.T) {
 	}
 
 	h2, _, it2 := handledHub(t)
-	if _, err := h2.Service.runTool(context.Background(), "server", "s1", "inbox_suggest", json.RawMessage(`{"kind":"conclusion","text":"只是通知","outcome":"done"}`)); err != nil {
+	if _, err := suggestTool(t, h2, `{"kind":"conclusion","text":"只是通知","outcome":"done"}`); err != nil {
 		t.Fatal(err)
 	}
 	h2.Service.inbox.mu.Lock()
@@ -495,7 +382,7 @@ func TestInboxSuggestionToolRules(t *testing.T) {
 	}
 }
 
-// A late suggestion on a filed item is refused without changing anything; a recap alone is still kept.
+// A late suggestion or recap on a filed item is refused without changing anything.
 func TestInboxSuggestionOnFiledItem(t *testing.T) {
 	h, _, it := handledHub(t)
 	done := time.Now().Add(-time.Minute).UTC()
@@ -517,25 +404,16 @@ func TestInboxSuggestionOnFiledItem(t *testing.T) {
 	for _, kind := range []string{SuggestReply, SuggestAgent, SuggestConclusion} {
 		t.Run(kind, func(t *testing.T) {
 			args := fmt.Sprintf(`{"kind":%q,"text":"A late suggestion","recap":"Must not replace the recap"}`, kind)
-			if _, err := suggestTool(t, h, args); !errors.Is(err, errSuggestFiled) {
+			if _, err := suggestTool(t, h, args); err == nil || !strings.Contains(err.Error(), "already filed") {
 				t.Fatalf("filed item accepted %s: %v", kind, err)
 			}
 			assertUnchanged(t)
 		})
 	}
-	if _, err := h.Service.runTool(context.Background(), "server", "s1", "inbox_draft", json.RawMessage(`{"text":"A late draft"}`)); !errors.Is(err, errSuggestFiled) {
-		t.Fatalf("inbox_draft on a filed item: %v", err)
+	if _, err := suggestTool(t, h, `{"recap":"After filing"}`); err == nil || !strings.Contains(err.Error(), "already filed") {
+		t.Fatalf("recap only on a filed item: %v", err)
 	}
 	assertUnchanged(t)
-
-	if out, err := suggestTool(t, h, `{"recap":"After filing"}`); err != nil || out != "The recap is updated." {
-		t.Fatalf("recap only on a filed item: %q %v", out, err)
-	}
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
-	if it.Recap != "After filing" || it.DoneAt == nil || !it.DoneAt.Equal(done) {
-		t.Fatalf("recap only: recap %q, done at %v", it.Recap, it.DoneAt)
-	}
 }
 
 // An old draft (stored before suggestions) is listed as a reply suggestion, version 1, and can be confirmed.
@@ -560,60 +438,6 @@ func TestInboxLegacyDraftIsASuggestion(t *testing.T) {
 	}
 }
 
-// The manager restarted while a conversation was being started: the event's id finds it, nothing starts again.
-// One whose conversation is gone gets a new one that carries the recap and the chain.
-func TestInboxConversationResumes(t *testing.T) {
-	h := agentHub(t)
-	h.setConfig(func(c *assistantwire.InboxConfig) { c.Agent.Enabled = true })
-	// Drive recovery passes explicitly below, including after delivery discovers the missing conversation.
-	h.Service.inbox.handing.Lock()
-	defer h.Service.inbox.handing.Unlock()
-	cfg := InboxAgentConfig{Enabled: true}
-	old := time.Now().Add(-10 * time.Minute)
-	it := actionItem("lark:f1:11", time.Now())
-	it.Agent = &InboxAgent{State: AgentRunning, StartedAt: &old, Task: "看看"}
-	h.Service.inbox.items[it.ID] = it
-	h.Service.originSet(context.Background(), "server", "s-found", OriginInbox, it.ID, "")
-	h.f.setSessions("server", proto.Session{SessionID: "s-found", Status: proto.StatusIdle})
-	h.Service.sweepInboxAgents(context.Background(), cfg, time.Now())
-	if it.Agent.State != AgentQueued {
-		t.Fatalf("an orphaned start: %+v", it.Agent)
-	}
-	starts := h.f.startCount()
-	h.Service.startInboxAgents(context.Background(), cfg)
-	if it.Agent.SessionID != "s-found" || h.f.startCount() != starts {
-		t.Fatalf("not taken back: %+v (starts %d → %d)", it.Agent, starts, h.f.startCount())
-	}
-
-	// Its conversation is gone (the machine answers without it): a waking note starts a new one, with where it got to.
-	it.Recap = "已经查到合入了"
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.tell(it, inboxNote{Name: prompts.NoteInstructed, Text: "再看看分支"}, true, time.Now())
-	h.Service.inbox.mu.Unlock()
-	h.f.setSessions("server")
-	h.f.mu.Lock()
-	h.f.failSend = fmt.Errorf("no such session")
-	h.f.mu.Unlock()
-	h.Service.deliverNotes(context.Background(), it)
-	if it.Agent.SessionID != "" || !it.Agent.lost("s-found") || it.Agent.State != AgentQueued {
-		t.Fatalf("gone: %+v", it.Agent)
-	}
-	h.f.mu.Lock()
-	h.f.failSend = nil
-	h.f.mu.Unlock()
-	h.originsForget(t, "s-found")
-	h.Service.startInboxAgents(context.Background(), cfg)
-	if it.Agent.SessionID == "" || it.Agent.SessionID == "s-found" {
-		t.Fatalf("no new conversation: %+v", it.Agent)
-	}
-	first := h.f.lastSend(t)["text"].(string)
-	for _, want := range []string{"原来处理它的那段对话不在了", "已经查到合入了", "再看看分支"} {
-		if !strings.Contains(first, want) {
-			t.Errorf("the new conversation's first message lacks %q:\n%s", want, first)
-		}
-	}
-}
-
 // originsForget drops a conversation's origin (it is gone from the machine).
 func (h *inboxHub) originsForget(t *testing.T, sid string) {
 	t.Helper()
@@ -622,26 +446,31 @@ func (h *inboxHub) originsForget(t *testing.T, sid string) {
 	h.Service.origins.mu.Unlock()
 }
 
-// An Agent the event's conversation starts: the chain links it, the event is In progress (Agent is working).
+// An Agent the owner confirmed for a suggestion the retired AI twin left: the chain links it, and nothing waits for it.
 func TestInboxConversationStartsAnAgent(t *testing.T) {
 	h, _, it := handledHub(t)
+	h.Service.inbox.mu.Lock()
+	it.Agent.MachineID, it.Agent.SessionID = "server", "s1"
+	h.Service.inbox.mu.Unlock()
 	h.Service.inboxAgentStarted(context.Background(), "s1", "box", "s-sub", "查构建失败的原因")
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
 	e := it.Chain[len(it.Chain)-1]
 	if e.Kind != ChainAgent || e.Link == nil || e.Link.SessionID != "s-sub" || e.Link.MachineID != "box" || e.Text != "开了子会话：查构建失败的原因" ||
-		it.Handling.State != HandlingAgent || it.status() != StatusWorking {
+		it.Handling.State != HandlingDone || it.status() != StatusAction {
 		t.Fatalf("%+v %+v", e, it.Handling)
 	}
 }
 
-// Filing an event being handled tells its conversation to stop.
-func TestInboxFilingStopsTheConversation(t *testing.T) {
+// Filing an item closes its suggestion and tells no conversation.
+func TestInboxFilingTellsNobody(t *testing.T) {
 	h, _, it := handledHub(t)
 	if code, _ := inboxCall(t, h.routes(), "POST", "/api/v1/inbox/"+it.ID+"/done", `{"done":true}`); code != 200 {
 		t.Fatal(code)
 	}
-	toldConv(t, h, "标了已处理")
+	if sent := h.f.sentToAgents(); len(sent) != 0 {
+		t.Fatalf("filing told a conversation: %q", sent)
+	}
 	h.Service.inbox.mu.Lock()
 	defer h.Service.inbox.mu.Unlock()
 	if it.Handling.State != HandlingDone || it.Suggestion != nil {
@@ -669,46 +498,6 @@ func TestInboxUrgentStaysNeedsYou(t *testing.T) {
 	}
 }
 
-// New messages into an event waiting for the other side: a turn that only updates the recap goes back to waiting; a
-// turn that ends with nothing while a suggestion stands keeps the suggestion.
-func TestInboxRecapOnlyTurnGoesBack(t *testing.T) {
-	h, _, it := handledHub(t)
-	now := time.Now()
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.setHandling(it, HandlingWaiting, "", now)
-	it.Last, it.TriagedAt = "101", "101"
-	h.Service.inbox.mu.Unlock()
-	h.Service.inbox.escalate(now.Add(-time.Hour), now)
-	if _, err := suggestTool(t, h, `{"recap":"对方只说了谢谢"}`); err != nil {
-		t.Fatal(err)
-	}
-	h.Service.inbox.mu.Lock()
-	state, recap := it.Handling.State, it.Recap
-	h.Service.inbox.mu.Unlock()
-	if state != HandlingWaiting || recap != "对方只说了谢谢" {
-		t.Fatalf("after a recap-only turn: %s %q", state, recap)
-	}
-
-	if _, err := suggestTool(t, h, `{"kind":"reply","text":"好的"}`); err != nil {
-		t.Fatal(err)
-	}
-	h.Service.inbox.mu.Lock()
-	it.Last, it.TriagedAt = "102", "102"
-	h.Service.inbox.mu.Unlock()
-	h.Service.inbox.escalate(now.Add(-time.Hour), now)
-	started := time.Now().Add(-2 * time.Minute)
-	h.Service.inbox.mu.Lock()
-	it.Agent.StartedAt, it.Agent.Wake, it.Agent.Pending = &started, false, nil
-	h.Service.inbox.mu.Unlock()
-	h.f.setSessions("server", proto.Session{SessionID: "s1", Status: proto.StatusIdle})
-	h.Service.sweepInboxAgents(context.Background(), InboxAgentConfig{}, time.Now())
-	h.Service.inbox.mu.Lock()
-	defer h.Service.inbox.mu.Unlock()
-	if it.Suggestion == nil || it.Handling.State != HandlingDone || it.status() != StatusAction {
-		t.Fatalf("the standing suggestion was dropped: %+v %+v", it.Suggestion, it.Handling)
-	}
-}
-
 // tellingLocks counts the per-item delivery locks kept.
 func tellingLocks(h *inboxHub) int {
 	n := 0
@@ -716,69 +505,10 @@ func tellingLocks(h *inboxHub) int {
 	return n
 }
 
-// An item delivered to, then forgotten (its source's data deleted, or done past inboxForget), takes its delivery lock
-// with it: the locks do not pile up for the life of the hub, and a late delivery to a forgotten item leaves none.
-func TestInboxForgottenItemsDropTheirDeliveryLocks(t *testing.T) {
-	h := agentHub(t)
-	ctx := context.Background()
-	const n = 6
-	old := time.Now().Add(-inboxForget - time.Hour)
-	var items []*InboxItem
-	for i := range n {
-		it := actionItem(fmt.Sprintf("x%d", i), time.Now())
-		it.Source = "gone"
-		it.Agent = &InboxAgent{State: AgentRunning, MachineID: "server", SessionID: fmt.Sprintf("s%d", i), Task: "查 1013 是否合入"}
-		h.Service.inbox.mu.Lock()
-		h.Service.inbox.items[it.ID] = it
-		h.Service.inbox.tell(it, inboxNote{Name: prompts.NoteInstructed, Text: "再看看分支"}, false, time.Now())
-		h.Service.inbox.mu.Unlock()
-		h.Service.deliverNotes(ctx, it)
-		items = append(items, it)
-	}
-	if got := tellingLocks(h); got != n {
-		t.Fatalf("%d delivery locks after %d deliveries", got, n)
-	}
-	// Half are settled long ago (and stored so: their rows stay as history): the next round forgets them.
-	h.Service.inbox.mu.Lock()
-	for _, it := range items[:n/2] {
-		it.Source, it.DoneAt = "kept", &old
-	}
-	h.Service.inbox.mu.Unlock()
-	h.Service.saveInbox(ctx, items[:n/2])
-	h.collectInbox(ctx, roundPoll)
-	h.Service.inbox.mu.Lock()
-	for _, it := range items[:n/2] {
-		if h.Service.inbox.items[it.ID] != nil {
-			h.Service.inbox.mu.Unlock()
-			t.Fatalf("%s not forgotten", it.ID)
-		}
-	}
-	h.Service.inbox.mu.Unlock()
-	if got := tellingLocks(h); got != n-n/2 {
-		t.Fatalf("%d delivery locks after the round forgot %d of %d", got, n/2, n)
-	}
-	// The rest go with their source's data.
-	if got, err := h.Service.InboxForget(ctx, "gone"); err != nil || got != n-n/2 {
-		t.Fatalf("forget: %d %v", got, err)
-	}
-	if got := tellingLocks(h); got != 0 {
-		t.Fatalf("%d delivery locks after every item was forgotten", got)
-	}
-	// A delivery still on its way to a forgotten item sends nothing and keeps no lock.
-	sentCount := func() int { h.f.mu.Lock(); defer h.f.mu.Unlock(); return len(h.f.agentSent) }
-	sent := sentCount()
-	h.Service.inbox.mu.Lock()
-	h.Service.inbox.tell(items[0], inboxNote{Name: prompts.NoteInstructed, Text: "迟到的一条"}, false, time.Now())
-	h.Service.inbox.mu.Unlock()
-	h.Service.deliverNotes(ctx, items[0])
-	if got, now := tellingLocks(h), sentCount(); got != 0 || now != sent {
-		t.Fatalf("a late delivery to a forgotten item: %d locks, %d sent (was %d)", got, now, sent)
-	}
-}
-
 func TestInboxSpawnedTodoAutoSettlesOnReplyArchiveAndGuards(t *testing.T) {
 	ctx := context.Background()
 	h, _, it := handledHub(t)
+	it.Agent.MachineID, it.Agent.SessionID = "server", "s1" // the retired AI twin's conversation
 	h.Service.originSet(ctx, "server", "s1", OriginInbox, it.ID, "")
 	mkTodo := func(title, origin, sid string) Todo {
 		td, err := h.Service.createTodo(ctx, title, "prep", origin, "")
@@ -808,6 +538,7 @@ func TestInboxSpawnedTodoAutoSettlesOnReplyArchiveAndGuards(t *testing.T) {
 	if _, err := suggestTool(t, h, `{"kind":"reply","text":"Shared the rollout metrics."}`); err != nil {
 		t.Fatal(err)
 	}
+	twinDraft(h, it)
 	if code, out := suggestionCall(t, h, it.ID, `{"version":1,"action":"confirm"}`); code != 200 {
 		t.Fatalf("confirm reply = %d %v", code, out)
 	}
@@ -827,62 +558,5 @@ func TestInboxSpawnedTodoAutoSettlesOnReplyArchiveAndGuards(t *testing.T) {
 	}
 	if gotShared, _ := h.Service.todoNow(shared.ID); gotShared.DoneAt == nil || gotShared.DoneReason == "" {
 		t.Fatalf("archive did not settle exclusive prep todo: %+v", gotShared)
-	}
-}
-
-func TestInboxSuggestLinksAndAutoAgentRichContext(t *testing.T) {
-	ctx := context.Background()
-	h, _, it := handledHub(t)
-	longNote := strings.Repeat("Detailed findings. ", 40) + "[Rollout Sheet](https://docs.example.com/sheet/1) and https://github.com/org/repo/pull/42"
-	raw, _ := json.Marshal(map[string]any{"kind": "reply", "text": "Ready.", "note": longNote})
-	if _, err := suggestTool(t, h, string(raw)); err != nil {
-		t.Fatal(err)
-	}
-	h.Service.inbox.mu.Lock()
-	listed := it.listed()
-	h.Service.inbox.mu.Unlock()
-	if listed.Suggestion == nil || len(listed.Suggestion.Links) != 2 || listed.Suggestion.Links[0].Title != "Rollout Sheet" {
-		t.Fatalf("fallback links = %+v", listed.Suggestion)
-	}
-	if _, err := suggestTool(t, h, `{"kind":"reply","text":"Updated.","artifacts":[{"title":"Board","url":"https://board.example.com/1"},{"title":"Bad","url":"javascript:alert(1)"}]}`); err != nil {
-		t.Fatal(err)
-	}
-	h.Service.inbox.mu.Lock()
-	listed = it.listed()
-	h.Service.inbox.mu.Unlock()
-	if len(listed.Suggestion.Links) != 1 || listed.Suggestion.Links[0].URL != "https://board.example.com/1" {
-		t.Fatalf("explicit alias links = %+v", listed.Suggestion.Links)
-	}
-	kh, eng := newInboxHubKB(t)
-	kh.enableTwin()
-	_ = kh.Service.inboxReady(ctx)
-	waitNeedsYouIdle(t, kh.Service)
-	goldenKB(t, eng)
-	_ = eng.Store.PutPerson(&kb.Person{ID: kb.PersonID("lark", "u_sam"), Source: "lark", SourceID: "u_sam", Name: "Sam", Note: "Release PM", Status: "active"})
-	_ = eng.Store.PutSummary(kb.KindPerson, kb.PersonID("lark", "u_sam"), "PRIVATE_DM_SECRET")
-	_ = eng.Store.AppendLog("demo-release", time.Now().UTC().Add(-time.Hour), "chat", "Canary rollout passed")
-	if td, err := kh.Service.createTaskTodo(ctx, "Publish demo-release rollout metrics", "ready todo_secret7", "main", "", "demo-release"); err != nil || td.ID == "" {
-		t.Fatalf("createTaskTodo: %v", err)
-	}
-	item := *goldenItems(t)["mention"]
-	item.Lark.SenderID, item.Agent = "u_sam", &InboxAgent{State: AgentQueued}
-	kh.Service.inbox.mu.Lock()
-	kh.Service.inbox.items[item.ID] = &item
-	kh.Service.inbox.mu.Unlock()
-	kh.Service.startInboxAgents(ctx, InboxAgentConfig{Enabled: true})
-	if first := kh.f.lastSend(t)["text"].(string); !strings.Contains(first, "Release PM") || !strings.Contains(first, "Canary rollout passed") || !strings.Contains(first, "Publish demo-release rollout metrics") || strings.Contains(first, "PRIVATE_DM_SECRET") || strings.Contains(first, "todo_secret7") {
-		t.Fatalf("unexpected first-turn rich context:\n%s", first)
-	}
-	item2 := *goldenItems(t)["mention"]
-	item2.ID, item2.Lark.SenderID, item2.Agent = "lark:f1:2", "u_sam", &InboxAgent{State: AgentQueued}
-	kh.Service.inbox.mu.Lock()
-	kh.Service.inbox.items[item2.ID] = &item2
-	kh.Service.inbox.mu.Unlock()
-	kh.setConfig(func(c *assistantwire.InboxConfig) {
-		c.Agent.Enabled, c.Agent.Concurrency, c.Agent.ReadProfile = true, 2, "source_only"
-	})
-	kh.Service.startInboxAgents(ctx, InboxAgentConfig{Enabled: true, Concurrency: 2, ReadProfile: "source_only"})
-	if restricted := kh.f.lastSend(t)["text"].(string); !strings.Contains(restricted, "lark:f1:2") || strings.Contains(restricted, "Release PM") || strings.Contains(restricted, "本地补充上下文") {
-		t.Fatalf("source_only profile leaked rich context:\n%s", restricted)
 	}
 }

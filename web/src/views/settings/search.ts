@@ -115,24 +115,6 @@ const SHARED_INDEX: SearchGroup[] = [
   // Advanced
   { tab: "general", group: t("approval-impact.setting"), hint: t("approval-impact.hint"), anchor: "outward-confirmation" },
   // the assistant's profile
-  {
-    tab: "persona",
-    group: t("settings-inbox-twin.title"),
-    hint: words(
-      t("settings-inbox-twin.search"),
-      t("settings-inbox-twin.auto_start_agent_title"),
-      t("settings-inbox-twin.auto_start_delay_title"),
-      t("settings-inbox-twin.off_hours_only_title"),
-      t("settings-inbox-twin.off_hours_delay_title"),
-      t("settings-inbox-twin.concurrency_title"),
-      t("settings-inbox-twin.group_debounce_title"),
-      t("settings-inbox-twin.dm_debounce_title"),
-      t("settings-inbox-twin.active_chat_cooldown_title"),
-      t("settings-inbox-twin.session_reuse_title"),
-      t("settings-inbox-twin.advanced_title"),
-    ),
-    anchor: "inbox-twin",
-  },
   { tab: "persona", group: t("settings-assistantsettings.routines"), hint: t("settings-assistantsettings.proactive_title"), anchor: "routines" },
   { tab: "persona", group: t("assistant-watches.title"), hint: t("settings-assistantsettings.proactive_title"), anchor: "watches" },
   { tab: "persona", group: t("settings-assistantsettings.quiet_tasks"), anchor: "quiet-tasks" },

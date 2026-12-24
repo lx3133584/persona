@@ -76,7 +76,7 @@ import (
 // archguard freezes toolNames. New tools belong in a module's mcp_tools
 // or an extension's contributes.mcp_tools (docs/architecture/core-and-modules.md "Slots").
 var toolNames = []string{"resource_status", "ask_user", "notify_user", "supervision_finish", "schedule_followup", "schedule_routine", "schedule_state_set", "schedule_run_quiet", "delete_routine", "list_followups",
-	"cancel_followup", "list_places", "save_place", "machines_list", "machine_redeploy", "agents_list", "agent_read", "agent_send", "agent_modes", "agent_switch", "agents_switch", "agent_interrupt", "agent_start", "agent_supervise", "agent_transfer", "agent_archive", "agent_unarchive", "agent_autoname", "agent_autoname_receipt", "interaction_answer", "ask_escalate", "inbox_suggest", "inbox_draft",
+	"cancel_followup", "list_places", "save_place", "machines_list", "machine_redeploy", "agents_list", "agent_read", "agent_send", "agent_modes", "agent_switch", "agents_switch", "agent_interrupt", "agent_start", "agent_supervise", "agent_transfer", "agent_archive", "agent_unarchive", "agent_autoname", "agent_autoname_receipt", "interaction_answer", "ask_escalate", "inbox_suggest",
 	"inbox_folders", "inbox_move", "inbox_post", "inbox_replay", "message_send", "kb_search", "kb_list", "kb_get", "kb_update", "persona_settings", "secret_run", "skill_import",
 	"model_profiles_list", "model_profile_get", "model_profile_switch", "model_profile_rollback", "model_profile_capture",
 	"model_profile_deactivate", "model_profile_clear", "model_probe", "launcher_import",
@@ -378,8 +378,6 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		return s.toolSkillImport(ctx, machine, self, args)
 	case "save_place":
 		return s.toolSavePlace(ctx, args)
-	case "inbox_draft":
-		return s.toolInboxDraft(ctx, self, args)
 	case "inbox_suggest":
 		return s.toolInboxSuggestFrom(ctx, machine, self, args)
 	case "inbox_folders":
@@ -1828,6 +1826,56 @@ func (e *completedNodeWriteError) Unwrap() error { return e.error }
 func tracksNodeWrite(method string) bool {
 	return method == DeviceSessionSend || method == DeviceSessionStart || method == devicewire.MethodCloseTaskTerminal ||
 		method == "session.a2a.send" || method == "session.a2a.wake"
+}
+
+// sendGate, in the context of the calls that bring a text to a conversation, is asked whether it may still go there:
+// queues before the conversation's own queue takes it, to send it later, and leaves at the last step before one goes to a
+// computer (callDevice, logicalPhysical). An error of either keeps the text here (heldSend). refused says that the
+// computer certainly did not take it.
+type sendGate interface {
+	queues(ctx context.Context, method string) error
+	leaves(ctx context.Context, method string) error
+	refused(ctx context.Context)
+}
+
+// heldSend is why its sendGate kept a text here.
+type heldSend struct{ error }
+
+func (e heldSend) Unwrap() error { return e.error }
+
+func sendHeld(err error) bool {
+	var held heldSend
+	return errors.As(err, &held)
+}
+
+type sendGateKey struct{}
+
+func withSendGate(ctx context.Context, gate sendGate) context.Context {
+	return context.WithValue(ctx, sendGateKey{}, gate)
+}
+
+func sendQueues(ctx context.Context, method string) error {
+	if gate, ok := ctx.Value(sendGateKey{}).(sendGate); ok {
+		if err := gate.queues(ctx, method); err != nil {
+			return beforeNodeWrite(method, heldSend{err})
+		}
+	}
+	return nil
+}
+
+func sendLeaves(ctx context.Context, method string) error {
+	if gate, ok := ctx.Value(sendGateKey{}).(sendGate); ok {
+		if err := gate.leaves(ctx, method); err != nil {
+			return beforeNodeWrite(method, heldSend{err})
+		}
+	}
+	return nil
+}
+
+func sendRefused(ctx context.Context) {
+	if gate, ok := ctx.Value(sendGateKey{}).(sendGate); ok {
+		gate.refused(ctx)
+	}
 }
 
 func beforeNodeWrite(method string, err error) error {

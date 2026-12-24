@@ -26,7 +26,7 @@
   "view_day": "View day",
   "directory": "Folder",
   "copy_directory": "Copy folder path",
-  "directory_hint": "Persona, the AI twin and the agents on your computers can all read this folder directly.",
+  "directory_hint": "Persona and the agents on your computers can all read this folder directly.",
   "search_title": "Search \"{query}\"",
   "search_in_name": "\"{query}\" is in the name or details",
   "chat_history_day": "Chat history · {day}",

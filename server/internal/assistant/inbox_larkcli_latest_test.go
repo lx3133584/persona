@@ -163,23 +163,6 @@ func TestLarkDMLatestPreviewDoesNotChangeNonTriageInputs(t *testing.T) {
 				t.Errorf("the draft input gained triage-only content:\n%s", got)
 			}
 
-			model, calls = captureModel(t, `{"task_id":"","evidence":""}`)
-			h.in.setModel(model)
-			tasks := []prompts.InboxTask{{ID: "todo_example", Title: "Investigate the screenshot"}}
-			if _, err := h.Service.judgeInboxTask(ctx, it, tasks); err != nil {
-				t.Fatal(err)
-			}
-			want = prompts.RenderInboxJudgeInput(prompts.InboxJudgeInput{Language: plain.Language, Summary: it.Summary, Item: plain, Tasks: tasks})
-			if got := onlyCall(t, calls()).User; got != want {
-				t.Errorf("the judge input gained triage-only content:\n%s", got)
-			}
-
-			agent := h.Service.inbox.inboxAgentFor(it, "Example owner", nil, 1, time.UTC)
-			agent.Item = plain
-			want = prompts.RenderInboxAgent(agent)
-			if got := h.Service.inbox.inboxAgentPrompt(it, "Example owner", nil); got != want {
-				t.Errorf("the handling-agent input gained triage-only content:\n%s", got)
-			}
 		})
 	}
 }

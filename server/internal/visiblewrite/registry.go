@@ -54,8 +54,6 @@ func buildBuiltinPolicies() map[string]ToolPolicy {
 		WithFormat(FormatMarkdown), WithVisibleTextFields([]string{"body"}), WithDefaultAutolinks([]string{"#"})))
 	add(NewToolPolicy("github_review", AudienceHumanExternal,
 		WithFormat(FormatMarkdown), WithVisibleTextFields([]string{"body"}), WithDefaultAutolinks([]string{"#"})))
-	add(NewToolPolicy("inbox_draft", AudienceHumanExternal,
-		WithFormat(FormatPlain), WithVisibleTextFields([]string{"text", "changes[].value"})))
 	add(NewToolPolicy("inbox_suggest", AudienceHumanExternal,
 		WithFormat(FormatPlain), WithVisibleTextFields([]string{"text", "changes[].value"})))
 	add(NewToolPolicy("mail_send", AudienceHumanExternal,

@@ -97,6 +97,44 @@ func TestRecoverTaskStartsAfterRestart(t *testing.T) {
 	}
 }
 
+// A start an earlier version held behind a card of its own stays with that card: a restart neither starts it nor ends it.
+func TestRecoveryLeavesAStartHeldBehindItsCard(t *testing.T) {
+	ctx := context.Background()
+	database := taskRecoveryDatabase(t)
+	old, _ := newTaskServiceOn(t, database)
+	at := time.Now().Add(-24 * time.Hour)
+	held := pendingRecoveryTask(t, old, "plan_held")
+	held.StandingHoldPlanID = "plan_hold_00000000000a"
+	card := held
+	card.StandingHoldPlanID, card.ReuseTodo = "", held.TodoID
+	for _, p := range []*TaskPlan{
+		{ID: "plan_held", Conversation: "conv1", State: planStarted, Tasks: []PlanTask{held}, CreatedAt: at, UpdatedAt: at},
+		{ID: held.StandingHoldPlanID, Conversation: "conv1", State: planOpen, Tasks: []PlanTask{card}, CreatedAt: at, UpdatedAt: at},
+	} {
+		if err := old.savePlan(ctx, p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restarted, hub := newTaskServiceOn(t, database)
+	hub.setSessions("box")
+	if err := restarted.recoverTaskStarts(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(taskStartMachines(hub)); n != 0 {
+		t.Fatalf("the restart started %d Agents", n)
+	}
+	if todo := todoNow(restarted, held.TodoID); todo.DoneAt != nil || todo.StartError != "" {
+		t.Fatalf("the held start was ended: %+v", todo)
+	}
+	if p, err := restarted.loadPlan(ctx, held.StandingHoldPlanID); err != nil || p.State != planOpen {
+		t.Fatalf("its card no longer waits: %+v %v", p, err)
+	}
+	if _, err := restarted.startPlan(ctx, held.StandingHoldPlanID, nil); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the tapped card to start its Agent", func() bool { return len(taskStartMachines(hub)) == 1 })
+}
+
 // stopOnRecoveryPush ends Run after the durable failure and receipt have reached the ordinary notification path,
 // before the other service loops have work to do.
 func stopOnRecoveryPush(hub Hub, cancel context.CancelFunc) *hubOver {

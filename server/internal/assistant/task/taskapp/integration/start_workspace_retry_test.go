@@ -179,6 +179,12 @@ func (h *workspaceStartHub) DeviceCall(ctx context.Context, p assistant.DeviceCa
 		h.resumeFakeHub.mu.Unlock()
 		return json.RawMessage(`{"ok":true}`), nil
 	case w.DeviceSessionStart, devicewire.MethodStartBackendSession:
+		h.resumeFakeHub.mu.Lock()
+		failure := h.startErr
+		h.resumeFakeHub.mu.Unlock()
+		if failure != nil {
+			return nil, failure
+		}
 		var m map[string]any
 		b, _ := json.Marshal(p.Params)
 		_ = json.Unmarshal(b, &m)

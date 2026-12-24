@@ -7,15 +7,15 @@ import (
 	"testing"
 )
 
-func TestInventoryCleanupPromptUsesStartForApproval(t *testing.T) {
+func TestInventoryCleanupPromptAsksAtTheStep(t *testing.T) {
 	for _, tc := range []struct {
 		locale string
 		lang   string
 		want   []string
 	}{
-		{"zh-Hans", "", []string{"只读盘点", "清单、范围和后果", "一张「开始」卡", "澄清", "重新确认"}},
-		{"en", "English", []string{"read-only inventory", "targets, scope, and effects", "one Start card", "clarify unknowns", "fresh Start"}},
-		{"ja", "日本語", []string{"読み取り専用の調査", "対象・範囲・影響", "「開始」カードで一度", "不明点の確認", "再確認"}},
+		{"zh-Hans", "", []string{"只读盘点", "清单、范围和后果", "动手前拿具体清单问用户一次", "澄清"}},
+		{"en", "English", []string{"read-only inventory", "targets, scope, and effects", "asks the user once, with the exact targets", "clarify unknowns"}},
+		{"ja", "日本語", []string{"読み取り専用の調査", "対象・範囲・影響", "実行直前に対象を示し", "不明点の確認"}},
 	} {
 		for _, profile := range []AssistantClaudeMD{
 			{VisualAnswersDensity: "auto"},
@@ -40,7 +40,7 @@ func TestInventoryCleanupPromptUsesStartForApproval(t *testing.T) {
 			}
 			assertInventoryCleanupGolden(t, "planner."+tc.locale, lines[i])
 		}
-		assertInventoryCleanupGolden(t, "worker."+tc.locale, RenderIrreversibleTaskConstraint(tc.lang))
+		assertInventoryCleanupGolden(t, "worker."+tc.locale, RenderOwnerStepTaskConstraint("irreversible", tc.lang))
 	}
 }
 

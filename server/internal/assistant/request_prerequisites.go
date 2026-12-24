@@ -160,7 +160,7 @@ func (s *Service) checkRequestStart(ctx context.Context, task PlanTask) error {
 }
 
 func (s *Service) claimRequestStart(ctx context.Context, task *PlanTask) bool {
-	if !task.OwnerStarted || task.Queue == nil || task.Queue.Claimed {
+	if task.Queue == nil || task.Queue.Claimed {
 		return false
 	}
 	if err := s.checkRequestStart(ctx, *task); err != nil {
@@ -187,14 +187,13 @@ func (s *Service) requeueRequestStart(ctx context.Context, task PlanTask, blocke
 // replaceRequestQueue compares the exact queue entry, not only the plan state. The launch claim is committed
 // before any remote mutations. An unanswered launch or a crash after the claim is never replayed automatically.
 func (s *Service) replaceRequestQueue(ctx context.Context, task PlanTask, next *TaskQueue) bool {
-	return s.replaceTaskQueue(ctx, task, next, queueOwnerStart)
+	return s.replaceTaskQueue(ctx, task, next, queueCAS)
 }
 
 type queueCASPolicy int
 
 const (
 	queueCAS queueCASPolicy = iota
-	queueOwnerStart
 	queueQuotaStart
 	queueDispatch
 	queueReconnectWait
@@ -214,7 +213,7 @@ func (s *Service) replaceTaskQueue(ctx context.Context, task PlanTask, next *Tas
 	current := &plan.Tasks[index]
 	expected, _ := json.Marshal(task.Queue)
 	actual, _ := json.Marshal(current.Queue)
-	if current.TodoID != task.TodoID || current.RequestGate != task.RequestGate || policy == queueOwnerStart && !current.OwnerStarted || string(expected) != string(actual) {
+	if current.TodoID != task.TodoID || current.RequestGate != task.RequestGate || string(expected) != string(actual) {
 		return false
 	}
 	current.Queue = next

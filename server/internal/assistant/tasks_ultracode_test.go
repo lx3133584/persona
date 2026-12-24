@@ -44,7 +44,7 @@ func planStart(t *testing.T, ultracode any, body string) map[string]any {
 		if got, want := shown != nil && *shown, ultracode == true; got != want {
 			t.Fatalf("the card shows ultracode %v, the assistant gave %v", got, ultracode)
 		}
-		if _, err := s.startPlan(ctx, it.Ref, in.Tasks, false); err != nil {
+		if _, err := s.startPlan(ctx, it.Ref, in.Tasks); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -123,7 +123,7 @@ func TestTaskStartsWithoutUltracodeWhenRefused(t *testing.T) {
 					planID = it.Ref
 				}
 			}
-			if _, err := s.startPlan(ctx, planID, nil, false); err != nil {
+			if _, err := s.startPlan(ctx, planID, nil); err != nil {
 				t.Fatal(err)
 			}
 			waitFor(t, "the start without ultracode", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.agents == 1 })

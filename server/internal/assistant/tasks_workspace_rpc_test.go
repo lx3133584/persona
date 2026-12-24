@@ -562,7 +562,7 @@ func TestResolveTaskWorkspaceAndRepoDeduplication(t *testing.T) {
 				t.Fatal(err)
 			}
 			p := readonlyFeedPlan(t, s, "workspace-chat")
-			if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
+			if _, err := s.startPlan(context.Background(), p.ID, nil); err != nil {
 				t.Fatal(err)
 			}
 			synctest.Wait()

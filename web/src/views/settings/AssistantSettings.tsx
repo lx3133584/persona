@@ -90,7 +90,7 @@ interface AssistantState extends AgentAutoNamingState, AutoCompactProfile, Todos
   main_tasks_quiet?: boolean;
   /** Show non-private approvals from other Assistant chats in the main chat too; on by default for new cards. */
   approval_mirror_main?: boolean;
-  /** "Start what I asked for in the chat right away" (#2559): on by default; tasks the user asked for start without the plan card's "Start". */
+  /** "Start what I asked for in the chat right away" (#2559), from a hub that still has it; a newer one starts every task and does not send it. */
   start_requested_tasks?: boolean;
   workspace_naming_version?: string;
   task_workspace_preference?: "prefer-existing" | "prefer-new";
@@ -1184,10 +1184,12 @@ function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { m
       <SettingsChapter id="tasks-agents" title={t("settings-toc.assistant_tasks_agents")}>
       <ParkWatchAutoApprove manager={manager} profile={info} onSaved={(saved) => setInfo((current) => current ? { ...current, ...saved } : current)} />
       <WatchStallSettings manager={manager} profile={info} onSaved={(saved) => setInfo((current) => current ? { ...current, ...saved } : current)} />
-      <Group anchor="dispatch-tasks" title={t("settings-assistantsettings.start_title")} footer={t("settings-assistantsettings.start_footer")}>
-        <Row label={t("settings-assistantsettings.start_requested")} anchor="start-requested">
-          <Switch on={info?.start_requested_tasks ?? true} onChange={(on) => void setStartRequested(on)} disabled={!info || startBusy} label={t("settings-assistantsettings.start_requested")} />
-        </Row>
+      <Group anchor="dispatch-tasks" title={t("settings-assistantsettings.start_title")} footer={info?.start_requested_tasks !== undefined ? t("settings-assistantsettings.start_footer") : undefined}>
+        {info?.start_requested_tasks !== undefined && ( // an older hub: a newer one starts every task and does not send it
+          <Row label={t("settings-assistantsettings.start_requested")} anchor="start-requested">
+            <Switch on={info.start_requested_tasks} onChange={(on) => void setStartRequested(on)} disabled={startBusy} label={t("settings-assistantsettings.start_requested")} />
+          </Row>
+        )}
         <Row label={t("settings-assistantsettings.workspace_preference")} hint={t("settings-assistantsettings.workspace_hint")} wrapHint stackOnNarrow anchor="workspace-preference">
           <select aria-label={t("settings-assistantsettings.workspace_preference")} value={info?.task_workspace_preference ?? "prefer-existing"}
             disabled={!info || info.manager !== manager || workspaceBusy}

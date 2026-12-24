@@ -196,7 +196,7 @@ func (s *Service) checkMatchedDispatchReuseAt(ctx context.Context, caller string
 	reasons := distinctReasonMap(task)
 	readonlyMismatch := s.todoStages(ctx)[todo.ID].Readonly && !task.Readonly
 	// At execution/Start time the read-only scope gate is stronger than a bare distinct_from declaration (#29999).
-	// An owner Start passes via override wording, or for a closed read-only task covered by distinct_from (#32128).
+	// Separate work passes when the read-only task is closed and covered by distinct_from (#32128).
 	// Planning keeps the #18725 contract and re-runs this gate when the plan starts.
 	if strictReadonly && readonlyMismatch {
 		if dispatchmatch.ReadonlyGateSatisfied(todo.ID, todo.DoneAt != nil, reasons, ownerStarts(ctx), ownerOverlapOverrideReason) {

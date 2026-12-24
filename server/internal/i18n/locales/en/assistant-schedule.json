@@ -138,7 +138,6 @@
   "consent_machine": "Computer: {machine}",
   "consent_cwd": "Folder: {cwd}",
   "consent_permission": "Permission: {from} → {to}. Its runs will do more without asking you.",
-  "consent_permission_held": "Permission: {mode}. It does more without asking you than a new task would.",
   "consent_run_now": "Runs once as soon as you allow it",
   "mode_default": "Ask every time",
   "mode_acceptEdits": "Auto accept edits",

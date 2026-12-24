@@ -24,21 +24,17 @@ import (
 // A rule after the same answer three times (#4929, docs/assistant/unified-entry.md "A rule after the same answer
 // three times"). When the owner gave the same answer to the same kind of card for the same scope ruleSuggestAfter
 // times within ruleSuggestWindow, the next card of that kind and scope carries a proto.RuleSuggestion: Always makes
-// the rule, Not now silences the line for ruleQuietFor. Three kinds:
+// the rule, Not now silences the line for ruleQuietFor. Two kinds:
 //
-//   - plan_start: Start on plan cards for tasks that change files in one directory of one computer. Always adds the
-//     tasks.trust entry "Start these directly" adds.
 //   - standing_authorization: the go-ahead for merge, push or deploy-test in one directory of one computer (a decision's
 //     option, or Yes to a plain confirmation). Always grants a standing authorization for it, with the owner's answer
 //     as the quote, through the checks and the store every grant goes through.
 //   - delegate: a question a supervisor passed up, answered with what it recommended. Always stores no rule: the
 //     suggestion names the agents.delegate setting.
 //
-// Nothing is counted in a table of its own: the plans the owner started (task_plans, PlanTask.OwnerStarted), the
-// decisions kept on to-dos (todo_decisions) and the ask_escalated and owner_decided work events are read when a card
-// is made. The tap
-// on Always is the owner's own approval, as Start is: only the two routes below make a rule, they take a full
-// device's request only, and no tool of a model or an agent reaches them.
+// Nothing is counted in a table of its own: the decisions kept on to-dos (todo_decisions) and the ask_escalated and
+// owner_decided work events are read when a card is made. The tap on Always is the owner's own approval: only the two
+// routes below make a rule, they take a full device's request only, and no tool of a model or an agent reaches them.
 const (
 	// ruleSuggestAfter is how many identical answers in a row earn the suggestion.
 	ruleSuggestAfter = 3
@@ -52,9 +48,8 @@ const (
 
 	ruleSuggestKey = "assistant.rule_suggestions"
 
-	ruleKindPlanStart = "plan_start"
-	ruleKindStanding  = "standing_authorization"
-	ruleKindDelegate  = "delegate"
+	ruleKindStanding = "standing_authorization"
+	ruleKindDelegate = "delegate"
 
 	ruleDelegateSetting = "agents.delegate"
 
@@ -95,8 +90,6 @@ type ruleCandidate struct {
 	id, kind string
 	count    int
 	quiet    bool // answered Not now (or Always) within ruleQuietFor
-	// plan_start: the kind tasks.trust would remember (trustKey of task).
-	task PlanTask
 	// standing_authorization: the grant's scope, and the owner's latest answer as its quote (ruleQuote).
 	machineID, directory, action, quote string
 	// standing_authorization (message): verified larkcli bot exact group scope (never identity=="user").
@@ -187,10 +180,9 @@ func ruleAction(question, choice string) (action string, yes, ok bool) {
 
 // ---- counting ----
 
-// ruleEvidenceStore is what the count reads besides the settings; the database has all three.
+// ruleEvidenceStore is what the count reads besides the settings; the database has both.
 type ruleEvidenceStore interface {
 	TodoDecisionsSince(ctx context.Context, since time.Time) ([]db.TodoDecisionRow, error)
-	TaskPlansMadeSince(ctx context.Context, since time.Time) ([]db.TaskPlanRow, error)
 	WorkEventsBetween(ctx context.Context, since, until time.Time, kinds []string) ([]db.WorkEvent, error)
 }
 
@@ -203,37 +195,6 @@ func (s *Service) ruleEvidence() ruleEvidenceStore {
 	}
 	st, _ := s.store().(ruleEvidenceStore)
 	return st
-}
-
-// ruleStartable identifies file-changing work that can contribute to a reusable start rule.
-func ruleStartable(t PlanTask) bool {
-	return !t.Readonly && !t.Skipped && t.Parent == "" && t.Machine != "" && t.Cwd != "" && t.OwnerStep != ownerStepIrreversible
-}
-
-// rulePlanRuns counts, per kind (trustKey), the plans (oldest first) the owner started in a row up to the latest; a
-// dismissed plan starts its kinds' count again, and a plan the hub started without asking counts neither way. task is
-// what tasks.trust would remember for the kind.
-func rulePlanRuns(plans []*TaskPlan) (runs map[string]int, task map[string]PlanTask) {
-	runs, task = map[string]int{}, map[string]PlanTask{}
-	for _, p := range plans {
-		seen := map[string]bool{} // a plan counts once for a kind, however many of its tasks are of it
-		for _, t := range p.Tasks {
-			k := trustKey(t)
-			if !ruleStartable(t) || seen[k] {
-				continue
-			}
-			seen[k] = true
-			switch {
-			case p.State == planDismissed:
-				runs[k] = 0
-			case p.State == planStarted && t.OwnerStarted:
-				runs[k]++
-				// The repository's folder when it is the kind (#8259): what the suggestion names and tasks.trust keeps.
-				task[k] = PlanTask{Machine: t.Machine, Cwd: firstNonEmpty(t.Repo, t.Cwd), Repo: t.Repo}
-			}
-		}
-	}
-	return runs, task
 }
 
 // ruleEscalation is a card a supervisor passed up to the owner, as its ask_escalated work event keeps it.
@@ -474,31 +435,6 @@ func (s *Service) ruleCount(ctx context.Context, now time.Time) (map[string]*rul
 	}
 	since := now.Add(-ruleSuggestWindow)
 
-	rows, err := ev.TaskPlansMadeSince(ctx, since)
-	if err != nil {
-		return nil, err
-	}
-	plans := make([]*TaskPlan, 0, len(rows))
-	for _, row := range rows {
-		plans = append(plans, planFromRow(row))
-	}
-	withdrawn, err := ev.WorkEventsBetween(ctx, since, now, []string{taskPlanWithdrawnEvent})
-	if err != nil {
-		return nil, err
-	}
-	starts, task := rulePlanRuns(withoutWithdrawn(plans, withdrawn)) // not the owner's answers (#6739)
-	trusted, err := s.trustedKindsErr(ctx)
-	if err != nil {
-		return nil, err
-	}
-	homes := s.trustHomes(ctx)
-	for k, n := range starts {
-		if n >= ruleSuggestAfter && !trustCovers(trusted, homes, k) { // a kind a remembered directory holds starts already
-			out[ruleSuggestionID(ruleKindPlanStart, k)] = &ruleCandidate{id: ruleSuggestionID(ruleKindPlanStart, k),
-				kind: ruleKindPlanStart, count: n, task: task[k]}
-		}
-	}
-
 	decisions, err := ev.TodoDecisionsSince(ctx, since)
 	if err != nil {
 		return nil, err
@@ -666,13 +602,6 @@ func (s *Service) ruleTodoScope(ctx context.Context, t Todo, plans map[string]*T
 func (s *Service) ruleSuggestion(ctx context.Context, c *ruleCandidate, l i18n.Lang) *proto.RuleSuggestion {
 	out := &proto.RuleSuggestion{ID: c.id, Kind: c.kind, Count: c.count}
 	switch c.kind {
-	case ruleKindPlanStart:
-		out.Creates = trustSetting
-		out.Scope = proto.RuleScope{Machine: c.task.Machine, Directory: c.task.Cwd}
-		if m, ok := s.machineByName(ctx, c.task.Machine); ok {
-			out.Scope.MachineID, out.Scope.Machine = m.ID, m.Name
-		}
-		out.Text = i18n.T(l, "assistant-rule_suggest.plan_start", i18n.Args{"n": c.count, "directory": out.Scope.Directory, "machine": out.Scope.Machine})
 	case ruleKindStanding:
 		out.Creates = ruleKindStanding
 		if c.messages != nil {
@@ -710,29 +639,6 @@ func (s *Service) ruleFor(ctx context.Context, id string, l i18n.Lang) *proto.Ru
 		return s.ruleSuggestion(ctx, c, l)
 	}
 	return nil
-}
-
-// planWithSuggestion is plan p as the apps get it: with the suggestion to start its kind directly while it waits for
-// Start and the owner started that kind ruleSuggestAfter times. p itself is not changed (the suggestion is never kept
-// with the plan). A plan of a space that confirms what leaves it gets none: it waits for Start whatever is trusted.
-func (s *Service) planWithSuggestion(ctx context.Context, p *TaskPlan, l i18n.Lang) *TaskPlan {
-	if p == nil || p.State != planOpen || p.directWorkerPlan() {
-		return p
-	}
-	for _, t := range p.Tasks {
-		if !ruleStartable(t) {
-			continue
-		}
-		if sg := s.ruleFor(ctx, ruleSuggestionID(ruleKindPlanStart, trustKey(t)), l); sg != nil {
-			if s.selfPolicy(ctx, p.Conversation).ConfirmOutbound {
-				return p
-			}
-			cp := *p
-			cp.Suggestion = sg
-			return &cp
-		}
-	}
-	return p
 }
 
 // askSuggestion is the suggestion on task id's decision a: one of its options is the go-ahead the owner gave
@@ -896,13 +802,6 @@ func (s *Service) ruleAlways(ctx context.Context, id string, l i18n.Lang) (map[s
 	}
 	out := map[string]any{"ok": true, "kind": c.kind, "creates": ""}
 	switch c.kind {
-	case ruleKindPlanStart:
-		key := trustKey(c.task)
-		s.trustKinds(ctx, []PlanTask{c.task})
-		if have, err := s.trustedKindsErr(ctx); err != nil || !have[key] {
-			return nil, errors.Join(errors.New("the kind was not remembered"), err)
-		}
-		out["creates"], out["key"] = trustSetting, key
 	case ruleKindStanding:
 		after, err := s.ruleGrant(ctx, c, l)
 		if err != nil {

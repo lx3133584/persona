@@ -29,11 +29,8 @@ func Effective(own string, limit bool, picked string, inherited ...string) strin
 }
 
 // Raise is a change after which a task's runs may do more without asking: from one mode to another, "" where that could
-// not be told. held: they may already, and it is a run that is asked about, not the change.
-type Raise struct {
-	from, to string
-	held     bool
-}
+// not be told.
+type Raise struct{ from, to string }
 
 // RaiseOf is the change from one mode to another when it needs the owner; nil when the runs ask at least as much.
 func RaiseOf(from, to string) *Raise {
@@ -43,21 +40,9 @@ func RaiseOf(from, to string) *Raise {
 	return &Raise{from: from, to: to}
 }
 
-// Held is r as what a task's runs may do already, for a card about one more of them.
-func (r *Raise) Held() *Raise {
-	if r != nil {
-		r.held = true
-	}
-	return r
-}
-
-// Lasts says whether the owner, allowing r, allows the task's runs to go so from now on: not when only one is asked about.
-func (r *Raise) Lasts() bool { return r != nil && !r.held }
-
-// Beyond says whether r reaches past what the owner allowed, in what the runs may do or in which runs: allowing one run
-// allows no lasting change, while allowing the change allows its runs. nil is no raise at all, on either side.
+// Beyond says whether r reaches past what the owner allowed. nil is no raise at all, on either side.
 func (r *Raise) Beyond(allowed *Raise) bool {
-	return r != nil && (allowed == nil || r.Lasts() && !allowed.Lasts() || r.to != allowed.to && Wider(r.to, allowed.to))
+	return r != nil && (allowed == nil || r.to != allowed.to && Wider(r.to, allowed.to))
 }
 
 // String is the change by the modes' own names.
@@ -65,9 +50,6 @@ func (r Raise) String() string { return r.from + " to " + r.to }
 
 // Line says the change on the owner's card.
 func (r Raise) Line(l i18n.Lang) string {
-	if r.held {
-		return i18n.T(l, "assistant-schedule.consent_permission_held", i18n.Args{"mode": ModeName(l, r.to)})
-	}
 	return i18n.T(l, "assistant-schedule.consent_permission", i18n.Args{"from": ModeName(l, r.from), "to": ModeName(l, r.to)})
 }
 

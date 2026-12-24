@@ -100,6 +100,7 @@ func (s *Service) noteConversationSpaces(ctx context.Context, rows []db.Conversa
 		s.adoptSpaceConversations(ctx, st, fresh)
 	}
 	s.spaceBackfillNoted(ids) // noted: no computer need list them for it any more
+	s.plansTold(ctx, fresh)
 }
 
 type spaceCatalogStore interface {

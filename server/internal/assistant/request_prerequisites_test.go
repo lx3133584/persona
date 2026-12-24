@@ -4,7 +4,6 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"net/http"
 	"slices"
 	"strings"
@@ -15,16 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-func requestTestApprove(t *testing.T, env *todoEnv, plan *TaskPlan) *TaskPlan {
-	t.Helper()
-	response := env.must(http.MethodPost, "/api/v1/task-plans/"+plan.ID+"/start", `{}`)
-	var result struct{ Plan *TaskPlan }
-	if err := json.Unmarshal(response.Body.Bytes(), &result); err != nil {
-		t.Fatal(err)
-	}
-	return result.Plan
-}
 
 func requestTestIdle(t *testing.T, service *Service) {
 	t.Helper()
@@ -52,22 +41,15 @@ func TestRequestPrerequisitesDispatch(t *testing.T) {
 		second := requestTestPiece(t, env.s, root, "UI")
 		dependent := requestTestPiece(t, env.s, root, "Integration tests", first.ID, second.ID)
 		plan := requestTestPlan(t, env.s, first, second, dependent)
-		if plan.State != planOpen || len(taskStartMachines(env.f)) != 0 {
-			t.Fatal("the dependent task must keep the plan open for owner approval")
-		}
-		if _, err := env.s.startPlan(ctx, plan.ID, nil, false); err == nil {
-			t.Fatal("manager must not accept an automatic start of the gated plan")
-		}
-		started := requestTestApprove(t, env, plan)
-		if queue := started.Tasks[2].Queue; queue == nil || !slices.Equal(queue.Blockers, []string{first.ID, second.ID}) {
-			t.Fatalf("the approval response did not name both blockers: %+v", queue)
+		if queue := plan.Tasks[2].Queue; plan.State != planStarted || queue == nil || !slices.Equal(queue.Blockers, []string{first.ID, second.ID}) {
+			t.Fatalf("the plan did not start with its dependent task queued behind both blockers: %s %+v", plan.State, queue)
 		}
 		requestTestIdle(t, env.s)
 		if len(taskStartMachines(env.f)) != 2 || len(todoNow(env.s, first.ID).Agents) != 1 || len(todoNow(env.s, second.ID).Agents) != 1 {
 			t.Fatal("both independent pieces should start without waiting for acceptance")
 		}
 		if _, err := env.s.reusableTodo(ctx, "conv1", dependent.ID, false); err == nil {
-			t.Fatal("a second plan must not take over an approved waiting start")
+			t.Fatal("a second plan must not take over a waiting start")
 		}
 		if closed, err := env.s.autoDoneTodo(ctx, second.ID, "Agent turn completed", time.Now()); err != nil || !closed {
 			t.Fatalf("judge completion: %t, %v", closed, err)
@@ -133,10 +115,7 @@ func TestRequestPrerequisitesMissingAndCancelled(t *testing.T) {
 			if closed, err := env.s.reviewDoneTodo(ctx, second.ID, "Cancelled", false); err != nil || !closed {
 				t.Fatalf("cancel: %t, %v", closed, err)
 			}
-			plan := requestTestPlan(t, env.s, dependent)
-			if plan.State == planOpen {
-				requestTestApprove(t, env, plan)
-			}
+			requestTestPlan(t, env.s, dependent)
 			requestTestIdle(t, env.s)
 
 		})
@@ -160,7 +139,6 @@ func TestRequestPrerequisitesUnconfirmedStartNeverReplays(t *testing.T) {
 	first := requestTestPiece(t, env.s, root, "API")
 	dependent := requestTestPiece(t, env.s, root, "Integration tests", first.ID)
 	plan := requestTestPlan(t, env.s, dependent)
-	requestTestApprove(t, env, plan)
 	requestTestIdle(t, env.s)
 	env.f.mu.Lock()
 	env.f.failStart = rpc.ErrClosed
@@ -191,7 +169,6 @@ func TestRequestPrerequisitesCancelledTargetDoesNotStart(t *testing.T) {
 	first := requestTestPiece(t, env.s, root, "API")
 	dependent := requestTestPiece(t, env.s, root, "Integration tests", first.ID)
 	plan := requestTestPlan(t, env.s, dependent)
-	requestTestApprove(t, env, plan)
 	requestTestIdle(t, env.s)
 	if closed, err := env.s.reviewDoneTodo(ctx, dependent.ID, "Cancelled", false); err != nil || !closed {
 		t.Fatalf("cancel: %t, %v", closed, err)
@@ -211,11 +188,11 @@ func TestRequestPrerequisitesStalePlanLinksRefused(t *testing.T) {
 	env.must(http.MethodPatch, "/api/v1/todos/"+root.ID, `{"require_accepted_after":true}`)
 	first := requestTestPiece(t, env.s, root, "API")
 	task := readonlyTestTask("")
-	task.Machine, task.PartOf, task.After = "server", root.ID, []string{first.ID}
-	if _, err := env.s.toolTaskPlan(context.Background(), "conv1", readonlyTaskArgs(t, task)); err != nil {
+	task.Machine, task.PartOf, task.After, task.OwnerStep = "server", root.ID, []string{first.ID}, ownerStepMoney
+	if _, err := env.s.toolTaskPlan(withOutwardReader(context.Background()), "side1", readonlyTaskArgs(t, task)); err != nil {
 		t.Fatal(err)
 	}
-	plan := readonlyFeedPlan(t, env.s, "conv1")
+	plan := readonlyFeedPlan(t, env.s, "side1")
 	env.must(http.MethodDelete, "/api/v1/todos/"+first.ID, "")
 	response := env.do(http.MethodPost, "/api/v1/task-plans/"+plan.ID+"/start", `{}`)
 	if response.Code != http.StatusBadRequest || !strings.Contains(response.Body.String(), first.ID) || len(taskStartMachines(env.f)) != 0 {

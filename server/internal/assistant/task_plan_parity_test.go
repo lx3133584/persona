@@ -26,7 +26,7 @@ func TestTaskPlanSchemaStructAndDocParity(t *testing.T) {
 		confirm_outbound covered_by dispatch due_source error error_args error_code estimate_calibration estimate_evidence
 		estimate_source handoff_id handoff_operation_id inbox_candidates inbox_handoff inbox_match inbox_match_text
 		inbox_notice inbox_opt_out launch_claim_id launcher_default_model memory_topic mentioned owner_delivery owner_requested_verified owner_started parent placement
-		prerequisites queue readonly_scope_change repo request_gate reserved_todo_id resolved retry_from_agent
+		prerequisites queue repo request_gate reserved_todo_id resolved retry_from_agent
 		retry_from_allow_all retry_with reroute reuse_todo schedule schedule_basis schedule_title skipped standing_confirmed_scopes standing_hold_plan_id start start_op_id
 		start_permission supervisor terminal_authorized terminal_cleanup terminal_target todo_write_seq wait_input_id workspace_error
 		workspace_inferred workspace_resolved write_scope origin proposal_digest`, "blocked_by_pr changed_files force_machine force_parallel force_reason pool role_pipeline unlock_contracts unlock_stage write_prefixes")

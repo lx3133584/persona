@@ -20,7 +20,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
-	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/stallpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
@@ -39,6 +38,19 @@ import (
 // ---- starting and dismissing a plan ----
 
 var errPlanNotOpen = errors.New("this plan was already started or dismissed")
+
+// planTakenBack is errPlanNotOpen for a plan that was withdrawn, also by one that took its place (replacePlans): it says why.
+type planTakenBack struct{ *i18n.Message }
+
+func (planTakenBack) Is(target error) bool { return target == errPlanNotOpen }
+
+// notOpen is why p, which is not open, cannot be started.
+func (p *TaskPlan) notOpen() error {
+	if p.WithdrawnReason == "" {
+		return errPlanNotOpen
+	}
+	return planTakenBack{&i18n.Message{Key: "assistant-tasks.plan_taken_back", Args: i18n.Args{"why": i18n.Verbatim(p.WithdrawnReason)}}}
+}
 
 // errDuplicateQueuedStart suppresses a launch when the same to-do already has a live Agent. It is not a start failure:
 // the to-do stays open and the existing Agent keeps running.
@@ -97,21 +109,20 @@ func (e planInvalid) Unwrap() error { return e.error }
 // On the owner's own Start (ownerStart) that also lets the scheduled task whose round planned it start these kinds by
 // itself from now on (scheduleGranting, #8045), each task's kind is added to that schedule's grant; never in the
 // health space.
-func (s *Service) startPlan(ctx context.Context, id string, edits []PlanTask, remember bool) (*TaskPlan, error) {
-	return s.startPlanWithReleaseOptions(ctx, id, edits, remember, nil, planStartOptions{})
+func (s *Service) startPlan(ctx context.Context, id string, edits []PlanTask) (*TaskPlan, error) {
+	return s.startPlanWithReleaseOptions(ctx, id, edits, nil, planStartOptions{})
 }
 
-func (s *Service) startPlanWithOptions(ctx context.Context, id string, edits []PlanTask, remember bool, opts planStartOptions) (*TaskPlan, error) {
-	return s.startPlanWithReleaseOptions(ctx, id, edits, remember, nil, opts)
+func (s *Service) startPlanWithOptions(ctx context.Context, id string, edits []PlanTask, opts planStartOptions) (*TaskPlan, error) {
+	return s.startPlanWithReleaseOptions(ctx, id, edits, nil, opts)
 }
 
 type automaticPlanRelease struct {
-	replacement   *TaskPlan
-	checkStanding bool
-	worker        bool
+	replacement *TaskPlan
+	worker      bool
 }
 
-func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, edits []PlanTask, remember bool, automatic *automaticPlanRelease, opts planStartOptions) (_ *TaskPlan, err error) {
+func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, edits []PlanTask, automatic *automaticPlanRelease, opts planStartOptions) (_ *TaskPlan, err error) {
 	// An automatic start and a delayed tap must share one admission and its saved result.
 	s.tasks.planStarts.acquire(id)
 	defer s.tasks.planStarts.release(id)
@@ -124,7 +135,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 	}
 	from := p.State
 	if from != planOpen && (automatic == nil || automatic.replacement == nil || !failedAutomaticRelease(p)) {
-		return nil, errPlanNotOpen
+		return nil, p.notOpen()
 	}
 	// Decide from the original assignment, before edits or overlap overrides.
 	if p.directWorkerPlan() && (automatic == nil || !automatic.worker) {
@@ -149,30 +160,15 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 		attempt := *p
 		attempt.Tasks = slices.Clone(p.Tasks)
 		defer func() {
-			if err != nil && !admitted && !errors.Is(err, errStandingRequiresCard) {
+			if err != nil && !admitted {
 				s.recordAutomaticStartFailure(ctx, &attempt, retryVersion, err)
 			}
 		}()
 	}
-	irreversible := planOwnerStep(p.Tasks) == ownerStepIrreversible
-	if irreversible {
-		if !ownerStarts(ctx) {
-			return nil, planInvalid{i18n.Err("assistant-tasks.irreversible_plan_owner_start")}
-		}
-		if len(edits) > len(p.Tasks) {
-			return nil, planInvalid{i18n.Err("assistant-tasks.irreversible_plan_scope_changed")}
-		}
-	}
 	supervisors := make([]string, len(p.Tasks))
 	for i := range min(len(edits), len(p.Tasks)) {
-		edit := edits[i]
-		task := &p.Tasks[i]
-		before := *task
-		if err := applyPlanEdit(task, edit); err != nil {
+		if err := applyPlanEdit(&p.Tasks[i], edits[i]); err != nil {
 			return nil, planInvalid{err}
-		}
-		if before.OwnerStep == ownerStepIrreversible && irreversibleScopeChanged(before, *task, edit) {
-			return nil, planInvalid{i18n.Err("assistant-tasks.irreversible_plan_scope_changed")}
 		}
 	}
 	if settled, settledPlan, ovErr := s.resolvePlanStartOverlaps(ctx, p, from, retryVersion, opts); ovErr != nil {
@@ -276,7 +272,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 				if providerSwitch && dispatchcap.ReadonlyIntent(task.Readonly, task.Permission, task.Capability) {
 					task.Readonly = true
 				}
-				if err := s.checkContinuationBlockers(ctx, prevTodo, task.Machine, task.Permission, task.Readonly, providerSwitch, task.ReadonlyOwnerApproved); err != nil {
+				if err := s.checkContinuationBlockers(ctx, prevTodo, task.Machine, task.Permission, task.Readonly, providerSwitch, task.WritesAfterReadonly); err != nil {
 					return nil, planInvalid{fmt.Errorf("task %d: %w", i+1, err)}
 				}
 				if providerSwitch && task.HandoffOperationID == "" {
@@ -286,9 +282,6 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 		}
 		task.RequestGate = s.planRequestGate(*task)
 		if task.RequestGate != "" {
-			if !ownerStarts(ctx) {
-				return nil, planInvalid{i18n.Err("assistant-tasks.request_owner_start")}
-			}
 			if task.Continues != "" {
 				return nil, planInvalid{i18n.Err("assistant-tasks.request_new_plan")}
 			}
@@ -349,39 +342,9 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 			continue
 		}
 		p.Tasks[i].OwnerStarted = ownerStarts(ctx)
-		if irreversible {
-			continue
-		}
-		p.Tasks[i].rememberKind = remember
-		if schedule.ScheduleGrants(ctx) && ownerStarts(ctx) && p.Tasks[i].Schedule != "" && !p.Tasks[i].Readonly && !s.selfPolicy(ctx, p.Conversation).ConfirmOutbound {
-			p.Tasks[i].grantSchedule = p.Tasks[i].Schedule
-		}
 	}
-	var ok bool
-	if automatic != nil && automatic.checkStanding {
-		for attempt := 0; attempt < 2; attempt++ {
-			blocked, curRev := standingRevocationBlocksAutoStart(ctx, s, p.Tasks)
-			if blocked {
-				if from == planOpen && !automatic.worker {
-					persistOpenPlanStandingConfirmedScopes(ctx, s, id, p.Tasks)
-				}
-				return nil, planInvalid{errStandingRequiresCard}
-			}
-			p.State = planStarted
-			ok, err = s.movePlanWithStandingRevision(ctx, p, from, retryVersion, curRev)
-			if errors.Is(err, db.ErrSettingRevisionConflict) {
-				p.State = from
-				if attempt == 0 {
-					continue
-				}
-				return nil, planInvalid{errStandingRequiresCard}
-			}
-			break
-		}
-	} else {
-		p.State = planStarted
-		ok, err = s.movePlanVersion(ctx, p, from, retryVersion)
-	}
+	p.State = planStarted
+	ok, err := s.movePlanVersion(ctx, p, from, retryVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -394,6 +357,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 			if current.State == planStarted {
 				return current, nil
 			}
+			return nil, current.notOpen()
 		}
 		return nil, errPlanNotOpen
 	}
@@ -455,7 +419,10 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 			if t.DirectionID != "" && todo.DirectionID != t.DirectionID {
 				edit.DirectionID = &t.DirectionID
 			}
-			if edit.Origin != nil || edit.Project != nil || edit.Audience != nil || edit.DirectionID != nil {
+			if notes := s.ownerStepNotes(ctx, *t, todo.Notes); notes != todo.Notes {
+				edit.Notes = &notes
+			}
+			if edit.Origin != nil || edit.Project != nil || edit.Audience != nil || edit.DirectionID != nil || edit.Notes != nil {
 				if updated, err := s.editTodo(ctx, todo.ID, edit); err != nil {
 					s.logf("task %s: dispatch metadata: %v", todo.ID, err)
 				} else {
@@ -470,7 +437,7 @@ func (s *Service) startPlanWithReleaseOptions(ctx context.Context, id string, ed
 				s.tasks.reusing[t.ReservedTodoID] = true
 				s.tasks.mu.Unlock()
 			}
-			row := s.newTaskTodoRow(ctx, t.ReservedTodoID, title, t.Prompt, p.Conversation, p.ID, t.Project, t.InboxItem, t.Audience, t.DirectionID)
+			row := s.newTaskTodoRow(ctx, t.ReservedTodoID, title, s.ownerStepNotes(ctx, *t, t.Prompt), p.Conversation, p.ID, t.Project, t.InboxItem, t.Audience, t.DirectionID)
 			row.OwnerRequested = t.OwnerRequestedVerified
 			blockers := s.approvedTaskBlockerBindings(ctx, *t)
 			createdWithBlockers = blockers.needed(t.After)
@@ -1550,10 +1517,7 @@ func (s *Service) deferBlockedTaskStart(ctx context.Context, t PlanTask, blocked
 	q := s.blockerWaitQueue(ctx, blocked.refs)
 	q.Retry = retry
 	policy := queueCAS
-	switch {
-	case t.RequestGate != "" && t.Queue != nil:
-		policy = queueOwnerStart
-	case t.claimedGatewayStart():
+	if (t.RequestGate == "" || t.Queue == nil) && t.claimedGatewayStart() {
 		policy = queueQuotaStart
 	}
 	if t.Queue != nil && (blocked.err != nil || blocked.after && t.Queue.Workspace != nil) {
@@ -1718,11 +1682,6 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		s.handleDuplicateQueuedStart(ctx, &t, duplicate)
 		return
 	}
-	var holdErr *standingLaunchHoldError
-	if errors.As(err, &holdErr) {
-		s.createStandingHoldPlan(ctx, planID, conversation, i, t, holdErr, release)
-		return
-	}
 	var blocked *todoStartBlocked
 	var lost startLinkLost
 	var quota *gatewayQuotaWaitError
@@ -1776,10 +1735,6 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 			}
 		}
 	}
-	if errors.As(err, &holdErr) {
-		s.createStandingHoldPlan(ctx, planID, conversation, i, t, holdErr, release)
-		return
-	}
 	if !t.reconnectReplay && err != nil && autoRetryableStart(err) {
 		// Still failing for a passing reason: the hub retries it by itself, with a growing wait, before anyone is told
 		// (start_auto_retry.go).
@@ -1790,10 +1745,6 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 				c()
 			}
 		}()
-	}
-	if errors.As(err, &holdErr) {
-		s.createStandingHoldPlan(ctx, planID, conversation, i, t, holdErr, release)
-		return
 	}
 	if waitForReconnect(err) {
 		return
@@ -2819,25 +2770,6 @@ var (
 // conversation, reason, tasks (their titles).
 const taskPlanWithdrawnEvent = "task_plan_withdrawn"
 
-// withoutWithdrawn is plans less those their own conversation withdrew (task_plan_withdrawn in events): dismissed as
-// the owner's Dismiss leaves them, but the owner did not answer them, so they say nothing about which kinds of task the
-// owner starts or turns down (rulePlanRuns, the setup suggestions).
-func withoutWithdrawn(plans []*TaskPlan, events []db.WorkEvent) []*TaskPlan {
-	withdrawn := map[string]bool{}
-	for _, e := range events {
-		if id, _ := e.Detail["plan"].(string); e.Kind == taskPlanWithdrawnEvent && id != "" {
-			withdrawn[id] = true
-		}
-	}
-	out := make([]*TaskPlan, 0, len(plans))
-	for _, p := range plans {
-		if !withdrawn[p.ID] && p.Resolution != planResolutionCovered {
-			out = append(out, p)
-		}
-	}
-	return out
-}
-
 // toolTaskPlanWithdraw is task_plan_withdraw: the conversation that put up plan card plan_id takes it down while nothing
 // of it has started, as the owner's Dismiss does (dismissPlan), its reason kept as a task_plan_withdrawn work event
 // (#6739). A card whose work was done elsewhere, or that the owner dropped, otherwise waited for "Start" in every list
@@ -2882,6 +2814,13 @@ func (s *Service) toolTaskPlanWithdraw(ctx context.Context, self string, args js
 		strings.Join(titles, "; "), reason), nil
 }
 
+func (p *TaskPlan) dismiss(withdrawn string) {
+	p.State, p.WithdrawnReason = planDismissed, withdrawn
+	for i := range p.Tasks {
+		p.Tasks[i].withdrawn = withdrawn
+	}
+}
+
 // dismissPlan closes open plan id: the owner did, or its conversation took it back for withdrawn.
 func (s *Service) dismissPlan(ctx context.Context, id, withdrawn string) (*TaskPlan, error) {
 	p, err := s.loadPlan(ctx, id)
@@ -2891,10 +2830,7 @@ func (s *Service) dismissPlan(ctx context.Context, id, withdrawn string) (*TaskP
 	if p.State != planOpen {
 		return nil, errPlanNotOpen
 	}
-	p.State, p.WithdrawnReason = planDismissed, withdrawn
-	for i := range p.Tasks {
-		p.Tasks[i].withdrawn = withdrawn
-	}
+	p.dismiss(withdrawn)
 	ok, err := s.movePlan(ctx, p, planOpen)
 	if err != nil {
 		return nil, err

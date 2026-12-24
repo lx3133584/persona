@@ -117,7 +117,7 @@ func TestInboxSoftMatchPlanAndStart(t *testing.T) {
 			if p.Tasks[0].InboxItem != want {
 				t.Fatalf("planned=%+v", p.Tasks[0])
 			}
-			started, err := s.startPlan(ctx, p.ID, nil, false)
+			started, err := s.startPlan(ctx, p.ID, nil)
 			if err != nil || started.Tasks[0].Error != "" {
 				t.Fatalf("start=%+v err=%v", started, err)
 			}
@@ -164,7 +164,7 @@ func TestInboxSoftMatchDelayedStart(t *testing.T) {
 				it.Agent = &InboxAgent{TodoID: "winner"}
 			}
 			s.inbox.mu.Unlock()
-			started, err := s.startPlan(ctx, p.ID, nil, false)
+			started, err := s.startPlan(ctx, p.ID, nil)
 			if err != nil || started.Tasks[0].Error != "" {
 				t.Fatalf("start=%+v err=%v", started, err)
 			}
@@ -266,7 +266,7 @@ func TestInboxSoftMatchDualSourcePreservesRoutes(t *testing.T) {
 	if _, err := s.toolTaskPlanFrom(ctx, "box", "chat", softTestArgs("Example Review", "Alice Example", "")); err != nil {
 		t.Fatal(err)
 	}
-	p, err := s.startPlan(ctx, planOf(t, s, "chat").ID, nil, false)
+	p, err := s.startPlan(ctx, planOf(t, s, "chat").ID, nil)
 	if err != nil || p.Tasks[0].Error != "" {
 		t.Fatalf("start=%+v %v", p, err)
 	}
@@ -304,7 +304,7 @@ func TestInboxSoftMatchFailedSaveRollsBack(t *testing.T) {
 		t.Fatal("regression: missing link")
 	}
 	st.failInbox.Store(true)
-	started, err := s.startPlan(ctx, p.ID, nil, false)
+	started, err := s.startPlan(ctx, p.ID, nil)
 	if err != nil || started.Tasks[0].Error == "" || started.Tasks[0].TodoID != "" || todoCount(s) != 0 {
 		t.Fatalf("failed save leaked admission: %+v %v", started, err)
 	}
@@ -413,7 +413,7 @@ func TestInboxSoftMatchSurvivesRestart(t *testing.T) {
 	if err := reloaded.inboxReady(ctx); err != nil {
 		t.Fatal(err)
 	}
-	p, err := reloaded.startPlan(ctx, original.ID, nil, false)
+	p, err := reloaded.startPlan(ctx, original.ID, nil)
 	if err != nil || p.Tasks[0].Error != "" || p.Tasks[0].InboxItem != it.ID {
 		t.Fatalf("restart lost match: %+v %v", p, err)
 	}

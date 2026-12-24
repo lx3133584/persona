@@ -3,6 +3,7 @@ package sessionauth_test
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -77,7 +78,8 @@ func TestStartsAwaitSpace(t *testing.T) {
 		later    [][2]string // the starts that begin while the call waits
 		space    string
 		known    bool
-		recorded int // how often the record is looked up
+		may      []string // the spaces it may be of when it cannot be told
+		recorded int      // how often the record is looked up
 		waits    time.Duration
 	}{
 		{name: "no start in flight", recorded: 1},
@@ -87,9 +89,9 @@ func TestStartsAwaitSpace(t *testing.T) {
 		{name: "its start returns", begin: [][2]string{{health, ""}, {"", ""}}, started: "s1", space: health, known: true, recorded: 2, waits: time.Second},
 		{name: "the start was another's", begin: [][2]string{{"", ""}}, started: "s2", recorded: 2, waits: time.Second},
 		{name: "its start waits for this call", begin: [][2]string{{health, ""}}, space: health, known: true, recorded: 2, waits: 2 * time.Second},
-		{name: "starts for two spaces go on", begin: [][2]string{{health, ""}, {"", ""}}, recorded: 2, waits: 2 * time.Second},
-		{name: "a health start begins meanwhile", begin: [][2]string{{"", ""}}, later: [][2]string{{health, ""}}, recorded: 2, waits: 2 * time.Second},
-		{name: "a main start begins meanwhile", begin: [][2]string{{health, ""}}, later: [][2]string{{"", ""}}, recorded: 2, waits: 2 * time.Second},
+		{name: "starts for two spaces go on", begin: [][2]string{{health, ""}, {"", ""}}, may: []string{"", health}, recorded: 2, waits: 2 * time.Second},
+		{name: "a health start begins meanwhile", begin: [][2]string{{"", ""}}, later: [][2]string{{health, ""}}, may: []string{"", health}, recorded: 2, waits: 2 * time.Second},
+		{name: "a main start begins meanwhile", begin: [][2]string{{health, ""}}, later: [][2]string{{"", ""}}, may: []string{"", health}, recorded: 2, waits: 2 * time.Second},
 		{name: "one of the same space begins meanwhile", begin: [][2]string{{health, ""}}, later: [][2]string{{health, ""}}, space: health, known: true, recorded: 2, waits: 2 * time.Second},
 		{name: "one that named another begins meanwhile", begin: [][2]string{{health, ""}}, later: [][2]string{{"", "s2"}}, space: health, known: true, recorded: 2, waits: 2 * time.Second},
 		{name: "one that named it begins meanwhile", begin: [][2]string{{"", ""}}, later: [][2]string{{health, "s1"}}, space: health, known: true, recorded: 2, waits: 2 * time.Second},
@@ -115,12 +117,15 @@ func TestStartsAwaitSpace(t *testing.T) {
 					}
 				})
 				looked, asked := 0, time.Now()
-				space, known := s.AwaitSpace(t.Context(), "mac", "s1", 2*time.Second, func() (string, bool) {
+				space, known, may := s.AwaitSpace(t.Context(), "mac", "s1", 2*time.Second, func() (string, bool) {
 					if looked++; ended.Load() && tc.started == "s1" {
 						return tc.begin[0][0], true
 					}
 					return "", false
 				})
+				if slices.Sort(may); !slices.Equal(may, tc.may) {
+					t.Fatalf("it may be of %q, want %q", may, tc.may)
+				}
 				if waited := time.Since(asked); space != tc.space || known != tc.known || looked != tc.recorded || waited != tc.waits {
 					t.Fatalf("AwaitSpace = %q, %v after %d lookups in %s; want %q, %v after %d in %s", space, known, looked, waited, tc.space, tc.known, tc.recorded, tc.waits)
 				}

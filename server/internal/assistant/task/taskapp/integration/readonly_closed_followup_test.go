@@ -52,14 +52,33 @@ func (h *readonlyFollowupHub) DeviceCall(ctx context.Context, p assistant.Device
 		h.itemsMu.Unlock()
 		return json.Marshal(map[string]any{"items": items})
 	}
+	if p.Method == assistantwire.DeviceSessionGet {
+		var in struct {
+			SessionID string `json:"session_id"`
+		}
+		_ = json.Unmarshal(p.Params, &in)
+		h.resumeFakeHub.mu.Lock()
+		sessions := append([]proto.Session(nil), h.resumeFakeHub.sessions[p.Device]...)
+		h.resumeFakeHub.mu.Unlock()
+		for _, sess := range sessions {
+			if sess.SessionID == in.SessionID {
+				return json.Marshal(map[string]any{"session": sess, "ok": true})
+			}
+		}
+	}
 	return h.cleanupTestHub.DeviceCall(ctx, p)
 }
 
 // startReadonlyAudit dispatches a read-only audit to-do, marks its Agent done/reusable, and optionally closes the to-do.
 func startReadonlyAudit(t *testing.T, s *assistant.Service, h *readonlyFollowupHub, title string, closeTodo bool) (todoID string, sessionID string) {
 	t.Helper()
+	return startReadonlyAuditFrom(t, s, h, "conv1", title, closeTodo)
+}
+
+func startReadonlyAuditFrom(t *testing.T, s *assistant.Service, h *readonlyFollowupHub, conversation, title string, closeTodo bool) (todoID string, sessionID string) {
+	t.Helper()
 	startsBefore := h.cleanupStarts()
-	out, err := runToolJSON(t, s, "conv1", "task_plan", map[string]any{"tasks": []map[string]any{{
+	out, err := runToolJSON(t, s, conversation, "task_plan", map[string]any{"tasks": []map[string]any{{
 		"title":      title,
 		"goal":       "Audit the target without modifying files",
 		"role":       "worker",
@@ -124,10 +143,19 @@ func startReadonlyAudit(t *testing.T, s *assistant.Service, h *readonlyFollowupH
 	return todoID, sessionID
 }
 
+// planFrom adds plan1, a conversation in permission mode mode: writable work it plans in plan mode waits for the owner.
+func (h *readonlyFollowupHub) planFrom(mode string) {
+	h.setSessions("server",
+		proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Cwd: "/home/server/.persona/assistant"},
+		proto.Session{SessionID: "plan1", MachineID: "server", Assistant: true, Status: proto.StatusIdle, PermissionMode: mode,
+			Cwd: "/home/server/.persona/conversations/plan1"})
+	h.setConvItems("plan1", proto.Item{Role: "user", Kind: proto.KindText, Text: "Proceed"})
+}
+
 func TestClosedReadonlyAuditFollowupStartAndRefusals(t *testing.T) {
 	const auditTitle = "Audit sample cache"
 
-	t.Run("owner Start succeeds directly for closed read-only audit with distinct_from (same title)", func(t *testing.T) {
+	t.Run("closed read-only audit with distinct_from starts (same title)", func(t *testing.T) {
 		s, h := newReadonlyFollowupService(t)
 		auditID, _ := startReadonlyAudit(t, s, h, auditTitle, true)
 
@@ -152,23 +180,9 @@ func TestClosedReadonlyAuditFollowupStartAndRefusals(t *testing.T) {
 		}}})
 		planID := cleanupPlanID.FindString(out)
 		if err != nil || planID == "" {
-			t.Fatalf("Start-gated follow-up task_plan failed: err=%v out=%s", err, out)
+			t.Fatalf("follow-up task_plan failed: err=%v out=%s", err, out)
 		}
 
-		// Owner taps Start on iOS/Web/Desktop with an empty body (no allow_overlap_indices).
-		code, body := resumeHTTPJSON(t, s, http.MethodPost, taskPlansPath+planID+"/start", map[string]any{})
-		if code != http.StatusOK {
-			t.Fatalf("owner Start on closed read-only follow-up returned %d, want 200; body=%s", code, body)
-		}
-		var resp struct {
-			Plan assistant.TaskPlan `json:"plan"`
-		}
-		if err := json.Unmarshal(body, &resp); err != nil {
-			t.Fatalf("decode start response: %v", err)
-		}
-		if resp.Plan.State != "started" || len(resp.Plan.Tasks) != 1 || resp.Plan.Tasks[0].TodoID == "" || resp.Plan.Tasks[0].TodoID == auditID {
-			t.Fatalf("expected new started writable to-do, got %+v", resp.Plan)
-		}
 		waitWorkspaceCond(t, "writable follow-up Agent to start", func() bool { return h.cleanupStarts() == 2 })
 		h.wsMu.Lock()
 		perm, _ := h.backendStarts[1]["permission_mode"].(string)
@@ -178,7 +192,7 @@ func TestClosedReadonlyAuditFollowupStartAndRefusals(t *testing.T) {
 		}
 	})
 
-	t.Run("owner Start succeeds directly for closed read-only audit matched by explicit todo token", func(t *testing.T) {
+	t.Run("closed read-only audit matched by explicit todo token starts", func(t *testing.T) {
 		s, h := newReadonlyFollowupService(t)
 		auditID, _ := startReadonlyAudit(t, s, h, "Audit auth middleware", true)
 		h.setConvItems("conv1", proto.Item{
@@ -207,79 +221,30 @@ func TestClosedReadonlyAuditFollowupStartAndRefusals(t *testing.T) {
 		}}})
 		planID := cleanupPlanID.FindString(out)
 		if err != nil || planID == "" {
-			t.Fatalf("Start-gated follow-up task_plan failed: err=%v out=%s", err, out)
+			t.Fatalf("follow-up task_plan failed: err=%v out=%s", err, out)
 		}
 
-		code, body := resumeHTTPJSON(t, s, http.MethodPost, taskPlansPath+planID+"/start", map[string]any{})
-		if code != http.StatusOK {
-			t.Fatalf("owner Start on token-matched closed read-only follow-up returned %d, want 200; body=%s", code, body)
-		}
 		waitWorkspaceCond(t, "writable follow-up Agent to start", func() bool { return h.cleanupStarts() == 2 })
 	})
 
-	t.Run("non-owner auto-start and agent_start still refuse closed read-only audit with closed guidance", func(t *testing.T) {
+	t.Run("agent_start needs distinct_from for a closed read-only audit", func(t *testing.T) {
 		s, h := newReadonlyFollowupService(t)
 		auditID, _ := startReadonlyAudit(t, s, h, auditTitle, true)
-
-		// Main conversation without owner_step tries to auto-start -> must refuse without telling caller to task_scope+continues.
-		out, err := runToolJSON(t, s, "conv1", "task_plan", map[string]any{"tasks": []map[string]any{{
-			"title":      auditTitle,
-			"goal":       "Implement the cleanup automatically",
-			"role":       "worker",
-			"machine":    "box",
-			"cwd":        "/code/app",
-			"workspace":  "none",
-			"permission": "bypassPermissions",
-			"readonly":   false,
-			"why":        "box has the repository",
-			"prompt":     inventoryCleanupPrompt,
-			"done_when":  []string{"Cleanup done"},
-			"distinct_from": []map[string]string{{
-				"todo_id": auditID,
-				"reason":  "Try auto-starting after closed audit",
-			}},
-		}}})
-		if err == nil {
-			t.Fatalf("non-owner auto-start bypassed read-only gate for closed audit: out=%s", out)
-		}
-		msg := err.Error()
-		for _, want := range []string{auditID, "task_scope", "distinct_from", `owner_step="irreversible"`} {
-			if !strings.Contains(msg, want) {
-				t.Fatalf("closed readonly refusal missing %q: %s", want, msg)
-			}
-		}
-		if !strings.Contains(msg, "closed") && !strings.Contains(msg, "已关闭") {
-			t.Fatalf("closed readonly refusal did not indicate to-do is closed: %s", msg)
-		}
-		if strings.Contains(msg, "continues=") {
-			t.Fatalf("closed readonly refusal must not tell caller to continue closed to-do: %s", msg)
-		}
-		if got := h.cleanupStarts(); got != 1 {
-			t.Fatalf("refused auto-start still launched an Agent: starts=%d", got)
-		}
-
-		// Direct agent_start mentioning auditID with distinct_from must also stay refused with closed guidance.
 		h.setConvItems("conv1", proto.Item{
 			ID: "msg_direct", TS: time.Now().UTC(), Role: "user", Kind: proto.KindText,
 			Text: "Implement fixes from " + auditID,
 		})
-		agentOut, agentErr := runToolJSON(t, s, "conv1", "agent_start", map[string]any{
-			"machine": "box",
-			"cwd":     "/code/app",
-			"prompt":  "Apply the fix directly",
-			"distinct_from": []map[string]string{{
-				"todo_id": auditID,
-				"reason":  "Try direct agent_start",
-			}},
-		})
-		if agentErr == nil {
-			t.Fatalf("agent_start bypassed read-only gate for closed audit: out=%s", agentOut)
-		}
-		if !strings.Contains(agentErr.Error(), auditID) || !strings.Contains(agentErr.Error(), "irreversible") || strings.Contains(agentErr.Error(), "continues=") {
-			t.Fatalf("unexpected agent_start closed readonly refusal: %v", agentErr)
+		start := map[string]any{"machine": "box", "cwd": "/code/app", "prompt": "Apply the fix directly"}
+		_, err := runToolJSON(t, s, "conv1", "agent_start", start)
+		if err == nil || !strings.Contains(err.Error(), auditID) || !strings.Contains(err.Error(), "distinct_from") || strings.Contains(err.Error(), "continues=") {
+			t.Fatalf("unexpected agent_start refusal for a closed read-only audit: %v", err)
 		}
 		if got := h.cleanupStarts(); got != 1 {
 			t.Fatalf("refused agent_start launched an Agent: starts=%d", got)
+		}
+		start["distinct_from"] = []map[string]string{{"todo_id": auditID, "reason": "The audit is closed; this applies its fix"}}
+		if out, err := runToolJSON(t, s, "conv1", "agent_start", start); err != nil {
+			t.Fatalf("agent_start with distinct_from: %s (%v)", out, err)
 		}
 	})
 }
@@ -287,10 +252,11 @@ func TestClosedReadonlyAuditFollowupStartAndRefusals(t *testing.T) {
 func TestOpenReadonlyAuditPreservesStartGateAndUpgradesDistinctFromOverride(t *testing.T) {
 	const auditTitle = "Audit live auth"
 	s, h := newReadonlyFollowupService(t)
-	openID, _ := startReadonlyAudit(t, s, h, auditTitle, false)
+	h.planFrom(proto.ModeBypass)
+	openID, _ := startReadonlyAuditFrom(t, s, h, "plan1", auditTitle, false)
 
 	// Non-owner auto-start against an OPEN read-only to-do still emits the open readonly_overlap guidance.
-	_, autoErr := runToolJSON(t, s, "conv1", "task_plan", map[string]any{"tasks": []map[string]any{{
+	_, autoErr := runToolJSON(t, s, "plan1", "task_plan", map[string]any{"tasks": []map[string]any{{
 		"title":         auditTitle,
 		"goal":          "Implement auth fix automatically",
 		"role":          "worker",
@@ -304,12 +270,13 @@ func TestOpenReadonlyAuditPreservesStartGateAndUpgradesDistinctFromOverride(t *t
 		"done_when":     []string{"Fix implemented"},
 		"distinct_from": []map[string]string{{"todo_id": openID, "reason": "separate scope"}},
 	}}})
-	if autoErr == nil || !strings.Contains(autoErr.Error(), "needs_user") || !strings.Contains(autoErr.Error(), "continues="+openID) {
-		t.Fatalf("open read-only auto-start error = %v, want needs_user + continues=%s", autoErr, openID)
+	if autoErr == nil || !strings.Contains(autoErr.Error(), "continues="+openID) {
+		t.Fatalf("open read-only auto-start error = %v, want continues=%s", autoErr, openID)
 	}
 
-	// Start-gated writable plan with distinct_from against an OPEN read-only to-do still needs explicit override on Start.
-	out, err := runToolJSON(t, s, "conv1", "task_plan", map[string]any{"tasks": []map[string]any{{
+	h.planFrom(proto.ModePlan)
+	// A waiting writable plan with distinct_from against an OPEN read-only to-do still needs explicit override on Start.
+	out, err := runToolJSON(t, s, "plan1", "task_plan", map[string]any{"tasks": []map[string]any{{
 		"title":         auditTitle,
 		"goal":          "Implement auth fix",
 		"role":          "worker",
@@ -362,8 +329,9 @@ func TestClosedReadonlyWithoutDistinctFromStillBlocksPlainOwnerStart(t *testing.
 	const title = "Audit sample cache"
 	s, h := newReadonlyFollowupService(t)
 
-	// Draw the writable Start-gated plan BEFORE the read-only audit exists, so it has no distinct_from declaration.
-	out, err := runToolJSON(t, s, "conv1", "task_plan", map[string]any{"tasks": []map[string]any{{
+	h.planFrom(proto.ModePlan)
+	// Draw the waiting writable plan BEFORE the read-only audit exists, so it has no distinct_from declaration.
+	out, err := runToolJSON(t, s, "plan1", "task_plan", map[string]any{"tasks": []map[string]any{{
 		"title":      title,
 		"goal":       "Clean sample cache",
 		"role":       "worker",

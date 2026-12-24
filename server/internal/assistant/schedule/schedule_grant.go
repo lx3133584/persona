@@ -8,7 +8,6 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -28,27 +27,14 @@ import (
 
 // A scheduled task's own start grant (#8045, docs/assistant/unified-entry.md "A scheduled task's own start grant").
 //
-// A round the hub starts for a scheduled task has no message from the owner, so a writable task it hands out with
-// task_plan used to wait on its card however much the owner wanted the schedule to do that work. The owner can now say,
-// on the card of one of that schedule's own rounds, "let this scheduled task start these by itself": the kind of each
-// writable task (trustKey: machine + repository or folder + edit, as the trust list's) is added to the schedule's
-// StartGrant. Everything else keeps the card:
-//
-//   - the grant is the schedule's only, and only the owner adds to it (Start on the card with schedule_grant, which
-//     no tool call and no app body can stand in for); the schedule's page shows it and removes it;
-//   - it holds while the schedule is what it was given under (grantBasis: its prompt, where its runs go, its space
-//     and whether it is given the briefing's facts or the north star's report); any change drops it;
-//   - a schedule that may read untrusted outside content never offers or uses it (grantEligible): no facts, report or
-//     saved state note, runs in a conversation of its own, not the health space;
-//   - it is used only in a clean round (cleanRound): one the hub started in a new conversation of its own, under an id
-//     it chose, whose context leaves out the live snapshot (Lark messages, Inbox items, agent lines: context.go), and
-//     whose whole conversation is that one prompt and the agent's own work with Persona's own tools that read nothing
-//     from outside (toolfold.GrantSafeTools). What the hub cannot read or tell keeps the card.
+// Tasks a scheduled round plans start without a card, as the owner's other conversations' do ("Starting work" there), so
+// a grant no longer decides anything and none is given any more. One an earlier version saved is still shown on the
+// schedule's page, where the owner can remove it, and still goes when the schedule it was given under changes
+// (GrantBasis). The rest of this file tells which turns are a schedule's own.
 
-// StartGrant is what the owner let one scheduled task's rounds start without the card.
+// StartGrant is what the owner once let one scheduled task's rounds start without the card.
 type StartGrant struct {
-	// Kinds are trust keys (trustKey): machine|repository or folder|edit. One covers its folder tree as a remembered
-	// kind does (trustCovers).
+	// Kinds are machine|repository or folder|edit.
 	Kinds []string `json:"kinds"`
 	// Basis is the schedule's grantBasis when the owner gave it: another one drops it.
 	Basis     string    `json:"basis"`
@@ -173,61 +159,6 @@ func (c *Component) TaskGrantBasis(ctx context.Context, t Task) (string, error) 
 		return "", err
 	}
 	return t.GrantBasis(models.MergeModel(base, record.Binding)), nil
-}
-
-type scheduleGrantKey struct{}
-
-// ScheduleGranting marks the owner's Start (ownerStart) as also letting the plan's scheduled task start these kinds by
-// itself: the card's option (POST …/start schedule_grant). scheduleGrants reads the mark in startPlan.
-func ScheduleGranting(ctx context.Context) context.Context {
-	return context.WithValue(ctx, scheduleGrantKey{}, true)
-}
-
-func ScheduleGrants(ctx context.Context) bool {
-	on, _ := ctx.Value(scheduleGrantKey{}).(bool)
-	return on
-}
-
-// GrantScheduleBasisKind adds kind to schedule id's grant when its basis is still basis.
-func (c *Component) GrantScheduleBasisKind(ctx context.Context, id, scheduleBasis, kind string) {
-	c.host.Models().LockModels()
-	defer c.host.Models().UnlockModels()
-	sc, err := c.LockedSchedule(ctx)
-	if err != nil {
-		c.host.Logf("schedule grant: task %s: %v", id, err)
-		return
-	}
-	i := sc.IndexLocked(id)
-	if i < 0 || !sc.Tasks[i].GrantEligible() {
-		sc.Mu.Unlock() // gone, or no longer the schedule whose round the owner saw: nothing granted
-		return
-	}
-	basis, err := c.TaskGrantBasis(ctx, sc.Tasks[i])
-	if err != nil || basis != scheduleBasis {
-		sc.Mu.Unlock()
-		return
-	}
-	tasks := slices.Clone(sc.Tasks)
-	g := tasks[i].LiveGrant(basis)
-	if g == nil {
-		g = &StartGrant{Basis: basis, GrantedAt: time.Now().UTC()}
-	} else {
-		cp := *g
-		cp.Kinds = slices.Clone(g.Kinds)
-		g = &cp
-	}
-	if !slices.Contains(g.Kinds, kind) {
-		g.Kinds = append(g.Kinds, kind)
-		sort.Strings(g.Kinds)
-	}
-	tasks[i].StartGrant = g
-	err = c.SaveLocked(sc, tasks)
-	sc.Mu.Unlock()
-	if err != nil {
-		c.host.Logf("schedule grant: task %s: %v", id, err)
-		return
-	}
-	c.BroadcastSchedule()
 }
 
 // revokeScheduleGrant removes kind from schedule id's grant, or the whole grant when kind is "". False when the task
@@ -620,28 +551,6 @@ func isScheduledTurnFirstItem(first proto.Item) bool {
 	return first.Injected != nil && prompts.ItemSource(first) == nil
 }
 
-// ScheduleGrantKinds are the kinds the live grant of t, whose round task_plan is called in, lets start without the
-// card; false when t has no live grant or the round is not clean.
-func (c *Component) ScheduleGrantKinds(ctx context.Context, t Task, machine, session string) (map[string]bool, bool) {
-	current, ok := c.ScheduledTask(ctx, t.ID)
-	if !ok {
-		return nil, false
-	}
-	basis, err := c.TaskGrantBasis(ctx, current)
-	if err != nil || basis != t.RunGrantBasis {
-		return nil, false
-	}
-	g := current.LiveGrant(basis)
-	if g == nil || !c.cleanRound(ctx, t, machine, session) {
-		return nil, false
-	}
-	have := map[string]bool{}
-	for _, k := range g.Kinds {
-		have[k] = true
-	}
-	return have, true
-}
-
 // ScheduledTask is task id as the schedule holds it now.
 func (c *Component) ScheduledTask(ctx context.Context, id string) (Task, bool) {
 	sc, err := c.LockedSchedule(ctx)
@@ -670,11 +579,12 @@ type cachedTurnProvenance struct {
 	machine string
 	session string
 	prov    TurnProvenance
+	turn    []proto.Item
 }
 
-// WithTurnProvenance caches one turn-provenance lookup on ctx for downstream checks within the same request.
-func WithTurnProvenance(ctx context.Context, machine, session string, prov TurnProvenance) context.Context {
-	return context.WithValue(ctx, turnProvenanceCtxKey{}, cachedTurnProvenance{machine: machine, session: session, prov: prov})
+// WithTurnProvenance caches one LatestTurn on ctx for downstream checks within the same request.
+func WithTurnProvenance(ctx context.Context, machine, session string, prov TurnProvenance, turn ...proto.Item) context.Context {
+	return context.WithValue(ctx, turnProvenanceCtxKey{}, cachedTurnProvenance{machine: machine, session: session, prov: prov, turn: turn})
 }
 
 // TurnProvenance classifies the latest turn of session on machine as TurnScheduled (active round or
@@ -682,14 +592,21 @@ func WithTurnProvenance(ctx context.Context, machine, session string, prov TurnP
 // complete, non-truncated ordinary user prompt), or TurnUnknown (unreadable, empty, partial/fallback,
 // truncated, or unrecognized source).
 func (c *Component) TurnProvenance(ctx context.Context, machine, session string) TurnProvenance {
+	prov, _ := c.LatestTurn(ctx, machine, session)
+	return prov
+}
+
+// LatestTurn is TurnProvenance with the turn itself, from the message that opened it: nil for a round of a schedule and
+// for a turn whose opening cannot be told.
+func (c *Component) LatestTurn(ctx context.Context, machine, session string) (TurnProvenance, []proto.Item) {
 	if session == "" {
-		return TurnUnknown
+		return TurnUnknown, nil
 	}
 	if cached, ok := ctx.Value(turnProvenanceCtxKey{}).(cachedTurnProvenance); ok && cached.machine == machine && cached.session == session {
-		return cached.prov
+		return cached.prov, cached.turn
 	}
 	if c.roundUnderWay(machine, session) || c.CleanRoundSession(session) {
-		return TurnScheduled
+		return TurnScheduled, nil
 	}
 	var res struct {
 		Items    []proto.Item `json:"items"`
@@ -701,48 +618,40 @@ func (c *Component) TurnProvenance(ctx context.Context, machine, session string)
 	if err := c.host.Call(cctx, machine, assistantwire.DeviceSessionItems, map[string]any{
 		"session_id": session, "turns": 1, "lazy_images": true,
 	}, &res); err != nil {
-		return TurnUnknown
+		return TurnUnknown, nil
 	}
 	if len(res.Items) == 0 {
-		return TurnUnknown
+		return TurnUnknown, nil
 	}
 	_, turn := splitLastTurn(res.Items)
 	if len(turn) == 0 {
-		return TurnUnknown
+		return TurnUnknown, nil
 	}
 	first := turn[0]
 	// Preserve definite unattended / scheduled provenance BEFORE treating a 2,000-item page cap as unknown.
 	if !res.Partial && !res.Fallback && isScheduledTurnFirstItem(first) {
-		return TurnScheduled
+		return TurnScheduled, turn
 	}
-	if res.Partial || res.Fallback || len(res.Items) >= sharedelegation.HandoffTurnMost {
-		return TurnUnknown
+	if res.Partial || res.Fallback || len(res.Items) >= sharedelegation.HandoffTurnMost || first.Role != "user" {
+		return TurnUnknown, nil
 	}
-	if first.Role != "user" || first.Queued || (first.Kind != proto.KindText && first.Kind != proto.KindImage) {
-		return TurnUnknown
+	if first.Queued || (first.Kind != proto.KindText && first.Kind != proto.KindImage) {
+		return TurnUnknown, turn
 	}
 	if first.Kind == proto.KindText && strings.TrimSpace(first.Text) == "" {
-		return TurnUnknown
+		return TurnUnknown, turn
 	}
 	if isScheduledTurnFirstItem(first) {
-		return TurnScheduled
+		return TurnScheduled, turn
 	}
 	if first.Source != nil || first.Injected != nil || first.From != "" || first.Task != nil || prompts.ItemSource(first) != nil {
-		return TurnUnknown
+		return TurnUnknown, turn
 	}
-	return TurnInteractive
+	return TurnInteractive, turn
 }
 
 // InScheduledTurn reports whether session on machine is definitely in a scheduled turn (active round or
 // transcript-confirmed patrol/follow-up prompt).
 func (c *Component) InScheduledTurn(ctx context.Context, machine, session string) bool {
 	return c.TurnProvenance(ctx, machine, session) == TurnScheduled
-}
-
-// ClaudeConversation: session on machine is not known to run another agent than Claude Code, the only one whose
-// rounds can be clean (it starts under the id the hub picks): another's card does not offer a grant it could never
-// use. Only the offer: a round that is not clean never uses a grant (cleanRound).
-func (s *Component) ClaudeConversation(ctx context.Context, machine, session string) bool {
-	c, ok := s.host.Session(ctx, machine, session)
-	return !ok || c.Agent == "" || c.Agent == "claude"
 }

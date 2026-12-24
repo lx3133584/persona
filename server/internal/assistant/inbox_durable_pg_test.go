@@ -316,7 +316,7 @@ func TestInboxFailedLinkKeepsEditedTaskPG(t *testing.T) {
 		}
 		return errUndecided
 	}
-	p, err := s.startPlan(ctx, planOf(t, s, conversation).ID, nil, false)
+	p, err := s.startPlan(ctx, planOf(t, s, conversation).ID, nil)
 	if err != nil || p.Tasks[0].Error == "" || linked == "" {
 		t.Fatalf("expected failed link: %+v %v", p, err)
 	}
@@ -356,7 +356,7 @@ func TestInboxPlanRefusalKeepsUserConfirmationPG(t *testing.T) {
 		}
 		return errUndecided
 	}
-	p, err := s.startPlan(ctx, planOf(t, s, conversation).ID, nil, false)
+	p, err := s.startPlan(ctx, planOf(t, s, conversation).ID, nil)
 	if err != nil || p.Tasks[0].Error == "" || !confirmed {
 		t.Fatalf("expected refusal after confirmation: %+v %v", p, err)
 	}
@@ -401,7 +401,7 @@ func TestInboxPlanTitleAfterAdmissionPG(t *testing.T) {
 					return errUndecided
 				}
 			}
-			p, err := s.startPlan(ctx, planOf(t, s, conversation).ID, nil, false)
+			p, err := s.startPlan(ctx, planOf(t, s, conversation).ID, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -701,7 +701,7 @@ func TestInboxPlanTitleAfterUserEditPG(t *testing.T) {
 				}
 				return errUndecided
 			}
-			p, err := s.startPlan(ctx, planOf(t, s, conversation).ID, nil, false)
+			p, err := s.startPlan(ctx, planOf(t, s, conversation).ID, nil)
 			if err != nil || p.Tasks[0].Error == "" || id == "" || p.Tasks[0].TodoID != id {
 				t.Fatalf("expected the refused plan to keep the edited task: %+v %v", p, err)
 			}

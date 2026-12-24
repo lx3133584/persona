@@ -27,7 +27,7 @@ func TestTodoReadinessPostgresProtectsApprovedPRWaitWithSavedOptOut(t *testing.T
 	})
 	if plan.State == planOpen {
 		var err error
-		plan, err = s.startPlan(ctx, plan.ID, nil, false)
+		plan, err = s.startPlan(ctx, plan.ID, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

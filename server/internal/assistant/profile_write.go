@@ -691,9 +691,6 @@ func (s *Service) putSettings(w http.ResponseWriter, r *http.Request) {
 		if in.IdleReleaseMinutes != nil {
 			v.IdleReleaseMinutes = in.IdleReleaseMinutes
 		}
-		if in.StartRequestedTasks != nil {
-			v.StartRequestedTasks = in.StartRequestedTasks
-		}
 		if in.HerdrTerminalReclaim != nil {
 			v.HerdrTerminalReclaim = in.HerdrTerminalReclaim
 		}

@@ -35,7 +35,7 @@ func TestTodoLegacyPrerequisiteSurvivesRestartPostgres(t *testing.T) {
 	}
 	plan := plans[0]
 	if plan.State != planStarted {
-		plan, err = s.startPlan(ownerStart(ctx), plan.ID, nil, false)
+		plan, err = s.startPlan(ownerStart(ctx), plan.ID, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

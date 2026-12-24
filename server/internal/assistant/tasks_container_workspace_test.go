@@ -124,7 +124,7 @@ func TestTaskPlanContainerMultiRepoPrepareLaunchAndRetry(t *testing.T) {
 	}
 
 	// Start the plan: binds repos atomically, saves container naming plan, prepares and launches.
-	started, err := h.s.startPlan(ctx, p.ID, nil, false)
+	started, err := h.s.startPlan(ctx, p.ID, nil)
 	if err != nil {
 		t.Fatalf("startPlan: %v", err)
 	}
@@ -181,7 +181,7 @@ func TestTaskPlanContainerMultiRepoPrepareLaunchAndRetry(t *testing.T) {
 		t.Fatalf("task_plan retry: %v", err)
 	}
 	p2 := readonlyFeedPlan(t, h.s, "retry-chat")
-	if _, err := h.s.startPlan(ctx, p2.ID, nil, false); err != nil {
+	if _, err := h.s.startPlan(ctx, p2.ID, nil); err != nil {
 		t.Fatalf("startPlan retry: %v", err)
 	}
 	waitFor(t, "container start failure recorded", func() bool {
@@ -243,7 +243,7 @@ func TestTaskPlanContainerExistingPreparedAndExistingTodoMerge(t *testing.T) {
 			t.Fatalf("task_plan: %v", err)
 		}
 		p := readonlyFeedPlan(t, h.s, "chat-a")
-		if _, err := h.s.startPlan(ctx, p.ID, nil, false); err != nil {
+		if _, err := h.s.startPlan(ctx, p.ID, nil); err != nil {
 			t.Fatalf("startPlan: %v", err)
 		}
 		waitFor(t, "prepared container agent link", func() bool {
@@ -302,7 +302,7 @@ func TestTaskPlanContainerExistingPreparedAndExistingTodoMerge(t *testing.T) {
 			t.Fatalf("preview relative paths = %v, want [api frontend]", relPaths)
 		}
 
-		if _, err := h.s.startPlan(ctx, p.ID, nil, false); err != nil {
+		if _, err := h.s.startPlan(ctx, p.ID, nil); err != nil {
 			t.Fatalf("startPlan: %v", err)
 		}
 		waitFor(t, "merged container agent link", func() bool {
@@ -455,7 +455,7 @@ func TestTaskPlanContainerValidationAndErrors(t *testing.T) {
 			t.Fatalf("task_plan: %v", err)
 		}
 		p := readonlyFeedPlan(t, h.s, "chat-old")
-		if _, err := h.s.startPlan(ctx, p.ID, nil, false); err != nil {
+		if _, err := h.s.startPlan(ctx, p.ID, nil); err != nil {
 			t.Fatalf("startPlan: %v", err)
 		}
 		waitFor(t, "unsupported workspace error", func() bool {
@@ -505,7 +505,7 @@ func TestTaskPlanContainerLegacyModesUnchanged(t *testing.T) {
 				if p.Tasks[0].Workspace.Mode != tc.wantMode {
 					t.Fatalf("mode = %q, want %q", p.Tasks[0].Workspace.Mode, tc.wantMode)
 				}
-				if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
+				if _, err := s.startPlan(context.Background(), p.ID, nil); err != nil {
 					t.Fatal(err)
 				}
 				synctest.Wait()
@@ -585,14 +585,12 @@ func TestTaskPlanContainerWorkspaceRealPostgres(t *testing.T) {
 		}
 	}
 
+	s.mainPlansWait = false
 	args := fmt.Sprintf(`{"tasks":[{"title":"PG container","prompt":"Work across web and api","role":"worker","machine":"box","permission":"bypassPermissions","readonly":false,"user_requested":false,"why":"Integration","done_when":["Tests pass"],"workspace":{"container":{"selected_repo_ids":[%q,%q]}}}]}`, webRepo.Repository.ID, apiRepo.Repository.ID)
 	if _, err := s.toolTaskPlan(t.Context(), "pg-chat", json.RawMessage(args)); err != nil {
 		t.Fatalf("task_plan: %v", err)
 	}
 	p := readonlyFeedPlan(t, s, "pg-chat")
-	if _, err := s.startPlan(t.Context(), p.ID, nil, false); err != nil {
-		t.Fatalf("startPlan: %v", err)
-	}
 	waitFor(t, "pg container agent link", func() bool {
 		saved, err := s.loadPlan(t.Context(), p.ID)
 		if err != nil || len(saved.Tasks) != 1 || saved.Tasks[0].TodoID == "" {

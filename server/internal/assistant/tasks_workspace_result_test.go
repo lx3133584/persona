@@ -84,7 +84,7 @@ func TestTaskWorkspaceStartResultWindowsPaths(t *testing.T) {
 			}
 			plan := readonlyFeedPlan(t, h.s, "workspace-chat")
 			id := plan.Tasks[0].ReservedTodoID
-			if _, err := h.s.startPlan(ctx, plan.ID, nil, false); err != nil {
+			if _, err := h.s.startPlan(ctx, plan.ID, nil); err != nil {
 				t.Fatal(err)
 			}
 			waitFor(t, "workspace start result", func() bool {

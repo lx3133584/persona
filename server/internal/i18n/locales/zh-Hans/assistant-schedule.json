@@ -135,7 +135,6 @@
   "consent_machine": "执行电脑：{machine}",
   "consent_cwd": "工作目录：{cwd}",
   "consent_permission": "权限：{from} → {to}。它运行时会有更多操作不再问你。",
-  "consent_permission_held": "权限：{mode}。它运行时，不问你就做的操作比新建的任务多。",
   "consent_run_now": "同意后立即运行一次",
   "mode_default": "每次询问",
   "mode_acceptEdits": "允许编辑",

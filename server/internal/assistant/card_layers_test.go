@@ -97,7 +97,7 @@ func TestCardCategoriesOfTheSixKinds(t *testing.T) {
 		cardTodoRemind: cardCatSubscribed, cardHealthWater: cardCatSubscribed, cardPageAlert: cardCatSubscribed, cardExternalWatch: cardCatSubscribed, cardExternalReceipt: cardCatSubscribed, cardMinutesReady: cardCatSubscribed,
 		cardDayRecap: cardCatSubscribed, cardBriefFallback: cardCatSubscribed, cardAgentDone: cardCatSubscribed, cardAgentCardsToOwner: cardCatSubscribed,
 		cardConfirmOutbound: cardCatNone, cardSettingsChange: cardCatNone, cardAgentPermission: cardCatNone,
-		cardAgentPlan: cardCatNone, cardAgentQuestion: cardCatNone, cardPlanWaiting: cardCatNone, cardAskUser: cardCatNone,
+		cardAgentPlan: cardCatNone, cardAgentQuestion: cardCatNone, cardPlanWaiting: cardCatDirection, cardAskUser: cardCatNone,
 		cardToolPermission: cardCatNone, cardManagerQuestion: cardCatNone, cardTaskFailed: cardCatNone,
 		cardUntagged: cardCatNone, "a source nobody named": cardCatNone,
 	} {
@@ -129,8 +129,8 @@ func TestCardLedgerCountsPushesBySourceAndKind(t *testing.T) {
 	if c := got[cardLeaderNeedsUser]; c.Category != cardCatDirection || c.N != 1 {
 		t.Errorf("leader_needs_user = %+v, want kind 1 once", c)
 	}
-	if c := got[cardPlanWaiting]; c.Category != cardCatNone || c.N != 2 {
-		t.Errorf("plan_waiting = %+v, want kind 0 twice", c)
+	if c := got[cardPlanWaiting]; c.Category != cardCatDirection || c.N != 2 {
+		t.Errorf("plan_waiting = %+v, want kind 1 twice", c)
 	}
 	if c := got[cardUntagged]; c.Category != cardCatNone || c.N != 1 {
 		t.Errorf("untagged = %+v, want kind 0 once", c)

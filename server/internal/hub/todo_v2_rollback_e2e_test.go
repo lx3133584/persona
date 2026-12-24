@@ -71,7 +71,7 @@ func TestTasksGAUpgradeOverHTTP(t *testing.T) {
 		node := connectTaskNode(t, h, "box")
 		h.byID["box"].setSessions(append([]proto.Session{
 			{SessionID: owner, Title: "Owner", Cwd: "/work/app"},
-			{SessionID: planner, Title: "Release planning", Cwd: "/work/app"},
+			{SessionID: planner, Title: "Release planning", Cwd: "/work/app", PermissionMode: proto.ModePlan}, // its plans wait for Start
 		}, workers...))
 		manager := dialAssistantWithStore(t, h, srv.URL, schedule, repositorystore.New(managerStore))
 		stop := sync.OnceFunc(func() {

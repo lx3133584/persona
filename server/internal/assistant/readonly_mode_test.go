@@ -265,7 +265,7 @@ func TestReadonlyModeStartAndRetryRecheckSetting(t *testing.T) {
 						if _, err := s.retryTask(ctx, p.Tasks[0].TodoID); err != nil {
 							t.Fatal(err)
 						}
-					} else if _, err := s.startPlan(ctx, p.ID, nil, false); err != nil {
+					} else if _, err := s.startPlan(ctx, p.ID, nil); err != nil {
 						t.Fatal(err)
 					}
 					synctest.Wait()

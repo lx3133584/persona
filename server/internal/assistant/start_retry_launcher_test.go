@@ -296,7 +296,7 @@ func TestTaskRetrySwitchStartOmitsStaleEffortAndHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.startPlan(ownerStart(context.Background()), planID(t, res), nil, false); err != nil {
+	if _, err := s.startPlan(ownerStart(context.Background()), planID(t, res), nil); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the agy start to fail", func() bool { return onlyTodo(s).StartError != "" && s.taskStarting.Load() == 0 })

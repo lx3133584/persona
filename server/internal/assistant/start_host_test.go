@@ -87,7 +87,7 @@ func TestTaskPlanStartHost(t *testing.T) {
 				if p.Tasks[0].Host != tc.host {
 					t.Fatalf("planned host = %q, want %q", p.Tasks[0].Host, tc.host)
 				}
-				if _, err := s.startPlan(ctx, p.ID, nil, false); err != nil {
+				if _, err := s.startPlan(ctx, p.ID, nil); err != nil {
 					t.Fatal(err)
 				}
 				synctest.Wait()

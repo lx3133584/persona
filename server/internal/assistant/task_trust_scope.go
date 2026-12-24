@@ -37,17 +37,3 @@ func toSettingsTrustHomes(homes map[string]trustHome) map[string]settings.TrustH
 
 func trustDir(dir string, h trustHome) string   { return settings.TrustDir(dir, h.asSettings()) }
 func trustTreeDir(dir string, h trustHome) bool { return settings.TrustTreeDir(dir, h.asSettings()) }
-func trustCovers(have map[string]bool, homes map[string]trustHome, key string) bool {
-	return settings.TrustCovers(have, toSettingsTrustHomes(homes), key)
-}
-
-// trustCover is trustCovers for one decision over the kinds and homes read now: covered(key) says whether key starts
-// without asking. A failed read covers nothing but the keys read (none), so a plan asks.
-func (s *Service) trustCover(ctx context.Context) func(key string) bool {
-	have := s.trustedKinds(ctx)
-	if len(have) == 0 {
-		return func(string) bool { return false }
-	}
-	homes := s.trustHomes(ctx)
-	return func(key string) bool { return trustCovers(have, homes, key) }
-}

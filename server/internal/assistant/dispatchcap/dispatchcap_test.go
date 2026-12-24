@@ -17,6 +17,26 @@ func TestWorkspaceReceipt(t *testing.T) {
 	}
 }
 
+// The receipt names the mode the node is given: a read-only task's is its launcher's own for such tasks, capability=plan
+// starts in plan whatever the task still says, and a launcher that takes no mode is given none.
+func TestReceiptNamesTheModeOfTheStart(t *testing.T) {
+	for name, tc := range map[string]struct {
+		resolved   assistantwire.ResolvedLaunchWire
+		permission string
+		want       string
+	}{
+		"read-only, full access":          {assistantwire.ResolvedLaunchWire{Agent: "claude", Capability: "readonly", LegacyMode: "plan"}, "bypassPermissions", Echo("readonly", "bypassPermissions")},
+		"read-only in plan":               {assistantwire.ResolvedLaunchWire{Agent: "codex", Capability: "readonly", LegacyMode: "plan"}, "plan", Echo("readonly", "plan")},
+		"read-only, not settled":          {assistantwire.ResolvedLaunchWire{Agent: "claude", Capability: "readonly", LegacyMode: "plan"}, "", Echo("readonly", "plan")},
+		"capability plan":                 {assistantwire.ResolvedLaunchWire{Agent: "claude", Capability: "workspace", LegacyMode: "plan"}, "bypassPermissions", Echo("workspace", "plan")},
+		"read-only, launcher without any": {assistantwire.ResolvedLaunchWire{Agent: "omp", Capability: "readonly", LegacyMode: "plan"}, "plan", Echo("readonly", "")},
+	} {
+		if got := EchoTask(&tc.resolved, tc.permission); got != tc.want {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
 func TestEcho(t *testing.T) {
 	cases := []struct {
 		name             string

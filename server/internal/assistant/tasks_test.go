@@ -261,7 +261,7 @@ func TestTodayCardListsWhatFailed(t *testing.T) {
 	}
 }
 
-// Kinds remembered with "Start these right away from now on" are listed and can be forgotten (Postgres: on the hub machine).
+// Kinds an earlier version remembered with "Start these right away from now on" are listed and can be forgotten (Postgres: on the hub machine).
 func TestTaskTrust(t *testing.T) {
 	url := os.Getenv("PERSONA_TEST_DATABASE_URL")
 	if url == "" {
@@ -276,7 +276,7 @@ func TestTaskTrust(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := newServiceOn(t, newFakeHub(), database)
-	h.trustKinds(context.Background(), []PlanTask{{Machine: "box", Cwd: "/code/app"}, {Machine: "box", Cwd: "/code/docs", Readonly: true}})
+	mustDo(t, rememberKinds(h, PlanTask{Machine: "box", Cwd: "/code/app"}, PlanTask{Machine: "box", Cwd: "/code/docs", Readonly: true}))
 	list, err := h.trustList(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -284,14 +284,11 @@ func TestTaskTrust(t *testing.T) {
 	if len(list) != 2 || list[0].Key != "box|/code/app|edit" || list[1].Readonly != true {
 		t.Fatalf("list = %+v", list)
 	}
-	if !h.planStartsAtOnce(context.Background(), []PlanTask{{Machine: "box", Cwd: "/code/app"}}) {
-		t.Fatal("a trusted kind should start at once")
-	}
 	if ok, err := h.forgetTrust(context.Background(), "box|/code/app|edit"); !ok || err != nil {
 		t.Fatalf("forget: %v %v", ok, err)
 	}
-	if h.planStartsAtOnce(context.Background(), []PlanTask{{Machine: "box", Cwd: "/code/app"}}) {
-		t.Fatal("a forgotten kind still starts at once")
+	if list, err := h.trustList(context.Background()); err != nil || len(list) != 1 {
+		t.Fatalf("after forgetting one: %+v %v", list, err)
 	}
 	if ok, _ := h.forgetTrust(context.Background(), "nope"); ok {
 		t.Fatal("forgot a kind that was never remembered")
@@ -301,15 +298,13 @@ func TestTaskTrust(t *testing.T) {
 // Remembering a kind while tasks.trust cannot be read remembers nothing rather than replacing the kinds remembered
 // before with the new plan's; once the read works again the kind is added to them.
 func TestTrustFailedReadKeepsRememberedKinds(t *testing.T) {
-	ctx := context.Background()
 	st := &memStore{}
 	s := newServiceOn(t, newFakeHub(), st)
-	s.trustKinds(ctx, []PlanTask{{Machine: "m1", Cwd: "/a"}, {Machine: "m1", Cwd: "/b", Readonly: true}})
+	mustDo(t, rememberKinds(s, PlanTask{Machine: "m1", Cwd: "/a"}, PlanTask{Machine: "m1", Cwd: "/b", Readonly: true}))
 
 	st.FailKey(trustSetting, errors.New("db blip"))
-	s.trustKinds(ctx, []PlanTask{{Machine: "m2", Cwd: "/c"}})
-	if s.planStartsAtOnce(ctx, []PlanTask{{Machine: "m1", Cwd: "/a"}}) {
-		t.Fatal("a plan started at once on a trust list that could not be read")
+	if err := rememberKinds(s, PlanTask{Machine: "m2", Cwd: "/c"}); err == nil {
+		t.Fatal("a kind was added to a list that could not be read")
 	}
 	st.FailKey(trustSetting, nil)
 
@@ -317,7 +312,7 @@ func TestTrustFailedReadKeepsRememberedKinds(t *testing.T) {
 	if got := storedTrust(t, st); !reflect.DeepEqual(got, want) {
 		t.Fatalf("after a failed read: %q, want %q", got, want)
 	}
-	s.trustKinds(ctx, []PlanTask{{Machine: "m2", Cwd: "/c"}})
+	mustDo(t, rememberKinds(s, PlanTask{Machine: "m2", Cwd: "/c"}))
 	want = append(want, "m2|/c|edit")
 	if got := storedTrust(t, st); !reflect.DeepEqual(got, want) {
 		t.Fatalf("after the read works again: %q, want %q", got, want)
@@ -329,14 +324,13 @@ func TestTrustConcurrentChangesKeepEveryKind(t *testing.T) {
 	ctx := context.Background()
 	st := &memStore{}
 	s := newServiceOn(t, newFakeHub(), st)
-	s.trustKinds(ctx, []PlanTask{{Machine: "box", Cwd: "/gone"}})
+	mustDo(t, rememberKinds(s, PlanTask{Machine: "box", Cwd: "/gone"}))
 
 	const n = 16
 	done := make(chan error, n+1)
 	for i := range n {
 		go func() {
-			s.trustKinds(ctx, []PlanTask{{Machine: "box", Cwd: fmt.Sprintf("/p%02d", i)}})
-			done <- nil
+			done <- rememberKinds(s, PlanTask{Machine: "box", Cwd: fmt.Sprintf("/p%02d", i)})
 		}()
 	}
 	go func() {
@@ -366,7 +360,7 @@ func TestTrustForgetWithFailedReadKeepsTheList(t *testing.T) {
 	ctx := context.Background()
 	st := &memStore{}
 	s := newServiceOn(t, newFakeHub(), st)
-	s.trustKinds(ctx, []PlanTask{{Machine: "box", Cwd: "/a"}, {Machine: "box", Cwd: "/b"}})
+	mustDo(t, rememberKinds(s, PlanTask{Machine: "box", Cwd: "/a"}, PlanTask{Machine: "box", Cwd: "/b"}))
 
 	st.FailKey(trustSetting, errors.New("db blip"))
 	if ok, err := s.forgetTrust(ctx, "box|/a|edit"); err == nil || ok {
@@ -771,61 +765,34 @@ func TestSnapshotLinks(t *testing.T) {
 	}
 }
 
-// A task the user asked for themselves starts without the card's "Start" while start_requested_tasks is on (the
-// default, #2559); one the assistant came up with still waits, and with the setting off the asked-for one waits too.
-func TestTaskPlanStartsWhatTheUserAskedFor(t *testing.T) {
-	plan := func(requested bool) json.RawMessage {
-		raw, _ := json.Marshal(map[string]any{"tasks": []map[string]any{{
-			"title": "修登录崩溃", "prompt": "iPad 横屏时登录页崩溃，修好并补测试", "machine": "box", "cwd": "/code/app",
+// A task starts whether the user asked for it or the assistant came up with it, alone or with others in one plan.
+func TestTaskPlanStartsWithoutACard(t *testing.T) {
+	task := func(title string, requested bool) map[string]any {
+		return map[string]any{"title": title, "prompt": "iPad 横屏时登录页崩溃，修好并补测试", "machine": "box", "cwd": "/code/app",
 			"readonly": false, "permission": "bypassPermissions", "user_requested": requested, "why": "这个仓库最近在 box 上",
-			"model_aliases": map[string]string{"haiku_model": "vendor/fast"},
-		}}})
-		return raw
+			"model_aliases": map[string]string{"haiku_model": "vendor/fast"}}
 	}
-
-	s, f := newTaskService(t)
-	seedVerifiedOwnerTurn(t, s, f, s.mainMachine(context.Background()), "conv1", "修登录崩溃")
-	if !s.startRequestedTasks(context.Background()) {
-		t.Fatal("start_requested_tasks should be on by default")
-	}
-	res, err := s.toolTaskPlan(context.Background(), "conv1", plan(true))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(res, "Queued 1 task(s) for dispatch without asking") {
-		t.Fatalf("result = %q", res)
-	}
-	waitFor(t, "the agent to start", func() bool { f.mu.Lock(); defer f.mu.Unlock(); return len(f.starts) == 1 })
-
-	s2, f2 := newTaskService(t)
-	seedVerifiedOwnerTurn(t, s2, f2, s2.mainMachine(context.Background()), "conv1", "修登录崩溃")
-	f.mu.Lock()
-	aliases, _ := json.Marshal(f.starts[0]["model_aliases"])
-	f.mu.Unlock()
-	if string(aliases) != `{"haiku_model":"vendor/fast"}` {
-		t.Fatalf("node aliases: %s", aliases)
-	}
-	if res, err := s2.toolTaskPlan(context.Background(), "conv1", plan(false)); err != nil || !strings.Contains(res, "nothing has started") {
-		t.Fatalf("an inferred task: %q %v", res, err)
-	}
-	// One inferred task keeps the whole plan waiting.
-	mixed, _ := json.Marshal(map[string]any{"tasks": []map[string]any{
-		{"title": "修登录崩溃", "prompt": "修", "machine": "box", "cwd": "/code/app", "permission": "bypassPermissions", "user_requested": true, "why": "-"},
-		{"title": "顺便升级依赖", "prompt": "升级", "machine": "box", "cwd": "/code/app", "permission": "bypassPermissions", "user_requested": false, "why": "-"},
-	}})
-	if res, err := s2.toolTaskPlan(context.Background(), "conv1", mixed); err != nil || !strings.Contains(res, "nothing has started") {
-		t.Fatalf("a mixed plan: %q %v", res, err)
-	}
-
-	setSettings(t, s2, func(v *Settings) { off := false; v.StartRequestedTasks = &off })
-	if res, err := s2.toolTaskPlan(context.Background(), "conv1", plan(true)); err != nil || !strings.Contains(res, "nothing has started") {
-		t.Fatalf("with the setting off: %q %v", res, err)
-	}
-	waitFor(t, "the start reservation to settle", func() bool { return s2.taskStarting.Load() == 0 })
-	f2.mu.Lock()
-	defer f2.mu.Unlock()
-	if len(f2.starts) != 0 {
-		t.Fatalf("%d agents started without the user", len(f2.starts))
+	for name, tasks := range map[string][]map[string]any{
+		"asked for": {task("修登录崩溃", true)},
+		"inferred":  {task("修登录崩溃", false)},
+		"mixed":     {task("修登录崩溃", true), task("顺便升级依赖", false)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, f := newTaskService(t)
+			s.mainPlansWait = false
+			seedVerifiedOwnerTurn(t, s, f, s.mainMachine(t.Context()), "conv1", "修登录崩溃")
+			raw, _ := json.Marshal(map[string]any{"tasks": tasks})
+			res, err := s.toolTaskPlan(t.Context(), "conv1", raw)
+			if err != nil || !strings.Contains(res, fmt.Sprintf("Queued %d task(s) for dispatch without asking", len(tasks))) {
+				t.Fatalf("result = %q %v", res, err)
+			}
+			waitFor(t, "the agents to start", func() bool { return fakeStarts(f) == len(tasks) && s.taskStarting.Load() == 0 })
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			if aliases, _ := json.Marshal(f.starts[0]["model_aliases"]); string(aliases) != `{"haiku_model":"vendor/fast"}` {
+				t.Fatalf("node aliases: %s", aliases)
+			}
+		})
 	}
 }
 
@@ -1326,7 +1293,7 @@ func TestSnapshotListsPlansWaitingToStart(t *testing.T) {
 	items, ps, _ := s.feed(ctx, "main1", time.Time{})
 	for _, it := range items {
 		if it.Kind == feedPlan {
-			if _, err := s.startPlan(ctx, ps[it.Ref].ID, nil, false); err != nil {
+			if _, err := s.startPlan(ctx, ps[it.Ref].ID, nil); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -1401,7 +1368,7 @@ func TestTaskPlanWithdraw(t *testing.T) {
 		t.Fatal("a withdrawn plan withdrawn again")
 	}
 	started := plan()
-	if _, err := s.startPlan(ctx, started, nil, false); err != nil {
+	if _, err := s.startPlan(ctx, started, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := withdraw("main1", started, "不做了"); err == nil || state(started) != planStarted {
@@ -1409,23 +1376,6 @@ func TestTaskPlanWithdraw(t *testing.T) {
 	}
 	if len(testEvents(s)) != 1 {
 		t.Fatalf("records: %+v", testEvents(s))
-	}
-}
-
-// A plan its own conversation withdrew is no answer of the owner's (#6739): the owner's starts before and after it count
-// as a run, as if it had never been put up; one the owner dismissed starts the count again.
-func TestWithdrawnPlanIsNoOwnerAnswer(t *testing.T) {
-	task := PlanTask{Title: "改代码", Machine: "box", Cwd: "/code/app", OwnerStarted: true}
-	plan := func(id, state string) *TaskPlan { return &TaskPlan{ID: id, State: state, Tasks: []PlanTask{task}} }
-	plans := []*TaskPlan{plan("plan_a", planStarted), plan("plan_w", planDismissed), plan("plan_b", planStarted)}
-	k := trustKey(task)
-	if runs, _ := rulePlanRuns(plans); runs[k] != 1 {
-		t.Fatalf("dismissed by the owner: run %d, want 1", runs[k])
-	}
-	withdrawn := []db.WorkEvent{{Kind: taskPlanWithdrawnEvent, Detail: map[string]any{"plan": "plan_w"}},
-		{Kind: taskReviewedEvent, Detail: map[string]any{"plan": "plan_a"}}}
-	if runs, _ := rulePlanRuns(withoutWithdrawn(plans, withdrawn)); runs[k] != 2 {
-		t.Fatalf("withdrawn by its conversation: run %d, want 2", runs[k])
 	}
 }
 
@@ -1516,7 +1466,7 @@ func TestSideConversationTaskFailedToStartPushes(t *testing.T) {
 	items, ps, _ := s3.feed(ctx, "health1", time.Time{})
 	for _, it := range items {
 		if it.Kind == feedPlan {
-			if _, err := s3.startPlan(ctx, ps[it.Ref].ID, nil, false); err != nil {
+			if _, err := s3.startPlan(ctx, ps[it.Ref].ID, nil); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -1609,7 +1559,7 @@ func TestTaskPlanDismissOfAPlanNoLongerOpen(t *testing.T) {
 	}
 
 	started := plan()
-	if _, err := s.startPlan(ctx, started, nil, false); err != nil {
+	if _, err := s.startPlan(ctx, started, nil); err != nil {
 		t.Fatal(err)
 	}
 	if code, p := dismiss(started); code != http.StatusOK || p.State != planStarted {

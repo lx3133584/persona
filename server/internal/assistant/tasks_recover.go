@@ -64,9 +64,10 @@ func (s *Service) recoverTaskStarts(ctx context.Context, before time.Time) error
 			continue
 		}
 		for i, pt := range p.Tasks {
-			if pt.StandingHoldPlanID != "" {
-				s.ensureStandingHoldPlan(ctx, p, i, pt)
-				continue
+			if pt.StandingHoldPlanID != "" { // held behind a card by an earlier version: the owner's, while it is there
+				if held, err := s.loadPlan(ctx, pt.StandingHoldPlanID); err == nil && held != nil {
+					continue
+				}
 			}
 			// A queued task is deliberately waiting for the admission queue loop: leave it for that loop, do not fail
 			// it as an interrupted start (#6909).

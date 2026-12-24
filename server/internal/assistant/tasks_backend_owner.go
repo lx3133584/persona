@@ -77,7 +77,7 @@ func (s *Service) ownerBackendPlan(ctx context.Context, id string, in backendSta
 	if p.State != planOpen {
 		return p, nil
 	}
-	started, err := s.startPlan(ctx, planID, nil, false)
+	started, err := s.startPlan(ctx, planID, nil)
 	if errors.Is(err, errPlanNotOpen) {
 		return s.loadPlan(ctx, planID)
 	}
@@ -104,7 +104,7 @@ func (h planProposalHost) LoadPlanForProposal(ctx context.Context, id string, la
 	if err != nil {
 		return assistantwire.ProposedPlanView{}, false, err
 	}
-	raw, err := json.Marshal(h.s.planWithSpace(ctx, h.s.planWithSuggestion(ctx, p, lang)))
+	raw, err := json.Marshal(h.s.planWithSpace(ctx, p))
 	v := assistantwire.ProposedPlanView{Plan: assistantwire.SerializedTaskPlan(raw), Origin: p.Origin, Conversation: p.Conversation}
 	if len(p.Tasks) == 1 {
 		v.TodoID, v.Digest = wireids.TodoID(p.Tasks[0].ReuseTodo), p.Tasks[0].ProposalDigest
@@ -165,7 +165,7 @@ func (s *Service) proposeTodoPlan(ctx context.Context, req assistantwire.TaskPla
 		return assistantwire.TaskPlanProposalResult{}, err
 	}
 	tasks := []PlanTask{task}
-	s.applyPlanPrivacy(ctx, convMachine, conv, tasks)
+	_, space := s.applyPlanPrivacy(ctx, convMachine, conv, tasks)
 	now := time.Now().UTC()
 	p := &TaskPlan{ID: planID, Conversation: conv, Origin: req.Origin, Tasks: tasks, State: planOpen, CreatedAt: now, UpdatedAt: now}
 	if err := s.savePlan(ctx, p); err != nil {
@@ -176,13 +176,16 @@ func (s *Service) proposeTodoPlan(ctx context.Context, req assistantwire.TaskPla
 		if len(prior.Tasks) != 1 || prior.Tasks[0].ReuseTodo != todoID || prior.Tasks[0].ProposalDigest != req.Digest || prior.Origin != req.Origin {
 			return assistantwire.TaskPlanProposalResult{}, planproposal.NewFailure(http.StatusConflict, "idempotency_conflict", "idempotency_key was already used with a different task plan proposal")
 		}
-		raw, mErr := json.Marshal(s.planWithSpace(ctx, s.planWithSuggestion(ctx, prior, s.lang(ctx))))
+		raw, mErr := json.Marshal(s.planWithSpace(ctx, prior))
 		return assistantwire.TaskPlanProposalResult{Plan: assistantwire.SerializedTaskPlan(raw), Replayed: true}, mErr
 	}
 	s.appendPlanFeed(ctx, conv, p, now)
-	presented := s.planWithSpace(ctx, s.planWithSuggestion(ctx, p, s.lang(ctx)))
+	presented := s.planWithSpace(ctx, p)
 	s.broadcastEvent(ctx, assistantwire.TaskPlanEvent[*TaskPlan]{Type: assistantwire.TaskPlanChanged, Plan: presented})
 	s.scheduleOpenPlanSuspectedRefresh(p.Conversation)
+	if req.FromExtension || req.Origin != "" { // not something the owner is looking at
+		s.pushWaitingPlan(ctx, p, planAskOthers, space)
+	}
 	s.logf("task plan %s: proposed by %s for todo %s (conversation %s, open for owner start)", p.ID, cmp.Or(req.Origin, "owner"), todoID, conv)
 	raw, err := json.Marshal(presented)
 	return assistantwire.TaskPlanProposalResult{Plan: assistantwire.SerializedTaskPlan(raw)}, err

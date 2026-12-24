@@ -120,6 +120,7 @@ type fakeHub struct {
 	refuseNotify         error            // notify.request is the hub's refusal (answered) while set
 	notifyResult         NotifyResult     // the held/reason answer notify.request returns once it succeeds
 	events               []string         // the type of each event the apps were sent
+	planEvents           []TaskPlan       // the plans the apps were shown
 	onBroadcast          func()           // runs once an event is recorded, while Broadcast has not returned yet
 	liveEvents           []map[string]any // the meeting_live events as sent
 	snaps                []Snapshot
@@ -1000,6 +1001,11 @@ func (f *fakeHub) Broadcast(_ context.Context, b Broadcast) {
 	_ = json.Unmarshal(b.Message, &ev)
 	f.mu.Lock()
 	f.events = append(f.events, ev.Type)
+	if ev.Type == string(assistantwire.TaskPlanChanged) {
+		var shown assistantwire.TaskPlanEvent[TaskPlan]
+		_ = json.Unmarshal(b.Message, &shown)
+		f.planEvents = append(f.planEvents, shown.Plan)
+	}
 	if ev.Type == "meeting_live" {
 		var live map[string]any
 		_ = json.Unmarshal(b.Message, &live)
@@ -1132,6 +1138,12 @@ func (f *fakeHub) lastSnapshot() Snapshot {
 		return Snapshot{}
 	}
 	return f.snaps[len(f.snaps)-1]
+}
+
+func (f *fakeHub) plansTold() []TaskPlan {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.planEvents)
 }
 
 func (f *fakeHub) pushed() []Notification {

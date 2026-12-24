@@ -77,7 +77,7 @@ func TestTaskPlanAccountQuotaReachesNodeAndCard(t *testing.T) {
 				t.Fatalf("unexpected route receipt: %s", receipt)
 			}
 			ctx := context.Background()
-			if _, err := s.startPlan(ctx, id, nil, false); err != nil {
+			if _, err := s.startPlan(ctx, id, nil); err != nil {
 				t.Fatal(err)
 			}
 			var plan *TaskPlan

@@ -9,8 +9,6 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
-	"github.com/nwverse/persona/server/internal/db"
-	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 // ---- the brief of a task_plan task (#3822) ----
@@ -26,42 +24,6 @@ func briefRequired(t *PlanTask) error {
 
 func briefRequiredForPolicy(t *PlanTask, modelLed bool) (string, error) {
 	return taskapp.CheckPlanBrief(t.Title, &t.Goal, &t.ContinuesWhy, t.Continues != "", t.DoneWhen, t.Readonly, modelLed)
-}
-
-func (s *Service) readonlyWriteApproval(ctx context.Context, id string) (time.Time, bool) {
-	st, ok := s.store().(interface {
-		ListTodoDecisions(context.Context, string, bool) ([]db.TodoDecisionRow, error)
-	})
-	if !ok {
-		return time.Time{}, false
-	}
-	rows, err := st.ListTodoDecisions(ctx, id, false)
-	if err != nil {
-		s.logf("task %s: read-only writable-scope approval: %v", id, err)
-		return time.Time{}, false
-	}
-	readonlyAt := s.todoStages(ctx)[id].ReadonlyAt
-	if readonlyAt.IsZero() {
-		if plans, err := s.planAssignmentCandidates(ctx, id); err == nil {
-			for _, plan := range plans {
-				for _, task := range plan.Tasks {
-					if task.TodoID == id && task.Readonly && plan.UpdatedAt.After(readonlyAt) {
-						readonlyAt = plan.UpdatedAt
-					}
-				}
-			}
-		}
-	}
-	if readonlyAt.IsZero() {
-		if todo, ok := s.todoNow(id); ok {
-			for _, agent := range todo.Agents {
-				if agent.LinkedAt.After(readonlyAt) {
-					readonlyAt = agent.LinkedAt
-				}
-			}
-		}
-	}
-	return taskapp.OwnerReadonlyApproval(rows, readonlyAt)
 }
 
 // openSuccessor is an open to-do that already carries on to-do id (continues, directly or down a chain of to-dos that
@@ -103,7 +65,7 @@ func errContinued(prev string, succ Todo) error {
 // takeOver binds a continuation to its original to-do, without stopping Agents or reopening it before Start.
 // An unsafe or unauthorized handoff is refused, never replaced with a second to-do.
 func (s *Service) takeOver(ctx context.Context, conversation string, t *PlanTask, planning bool) error {
-	t.ReadonlyScopeChange, t.ReadonlyOwnerApproved = false, false
+	t.WritesAfterReadonly = false
 	id := cmp.Or(t.Continues, t.ReuseTodo)
 	if id == "" {
 		return nil
@@ -124,6 +86,11 @@ func (s *Service) takeOver(ctx context.Context, conversation string, t *PlanTask
 		return err
 	}
 	t.ReuseTodo = id
+	if t.OwnerStep == "" && (todo.DoneAt == nil || todo.failedStart()) {
+		if t.OwnerStep, err = s.assignedOwnerStep(ctx, id); err != nil {
+			return err
+		}
+	}
 	if t.Readonly = taskapp.IsReadonlyTask(t.Readonly, t.Permission, t.Capability); t.Readonly {
 		t.Capability = "readonly"
 		return nil
@@ -159,35 +126,15 @@ func (s *Service) takeOver(ctx context.Context, conversation string, t *PlanTask
 	}
 	if why != "" && why != "continuation" && cmp.Or(t.Permission, "default") == "default" {
 		if pred, ok := s.todoPredecessor(ctx, todo); ok && s.continuationExecuteApproved(ctx, todo, pred) {
-			t.ReadonlyOwnerApproved = true
+			t.WritesAfterReadonly = true
 			return nil
 		}
 	}
-	if t.ReadonlyScopeChange, err = taskapp.CheckReadonlyReuse(id, why, t.CallerPermission, t.Capability); err == nil && t.ReadonlyScopeChange {
-		t.ReadonlyOwnerApproved = ownerStarts(ctx)
-		if !t.ReadonlyOwnerApproved {
-			_, t.ReadonlyOwnerApproved = s.readonlyWriteApproval(ctx, id)
-		}
-		if t.ReadonlyOwnerApproved {
-			t.ReadonlyScopeChange = false
-		} else if !planning {
-			t.ReadonlyOwnerApproved = s.freshReadonlyContinuation(ctx, taskapp.AuditedStartMachine(ctx), conversation, todo, t)
-			if !t.ReadonlyOwnerApproved {
-				return i18n.Err("assistant-tasks.readonly_scope_owner", i18n.Args{"todo": id})
-			}
-		}
+	if err = taskapp.CheckReadonlyReuse(id, why, t.CallerPermission, t.Capability); err != nil {
+		return err
 	}
-	return err
-}
-
-func (s *Service) freshReadonlyContinuation(ctx context.Context, machine, conversation string, todo Todo, t *PlanTask) bool {
-	pred, ok := s.todoPredecessor(ctx, todo)
-	if !ok || machine == "" || t.Continues != todo.ID || t.Reroute != nil || t.Readonly {
-		return false
-	}
-	_, stopped, listed, err := s.todoAgentStopPresenceRow(ctx, pred.agent)
-	return taskapp.ReadonlyContinuationMode(listed && stopped && err == nil && !todoHasActiveAgent(todo),
-		pred.agent.MachineID == t.Machine, s.planSupervisorOrchestrates(ctx, machine, conversation, []PlanTask{*t}), s.trustedInternalCaller(ctx, machine, conversation))
+	t.WritesAfterReadonly = true
+	return nil
 }
 
 // planBriefs gives each task of a plan from conversation (on machine) its brief as it will be kept, for the card to

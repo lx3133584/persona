@@ -55,7 +55,6 @@ const (
 	setupAutoContinue = "triage_auto_continue"
 	setupWake         = "triage_wake"
 	setupStanding     = "standing_authorizations"
-	setupTrust        = "task_trust"
 	setupSample       = "review_sample"
 	setupReview       = "independent_review"
 	// setupSupervisorTier: a lower tier for the background supervisor's model (setup_suggest_tier.go).
@@ -64,7 +63,7 @@ const (
 
 // setupOrder is the order the block names them in: what removes asks first, then what removes background rounds, then
 // what makes the rounds that are left cheaper.
-var setupOrder = []string{setupDelegate, setupStanding, setupTrust, setupDecide, setupAutoContinue, setupWake,
+var setupOrder = []string{setupDelegate, setupStanding, setupDecide, setupAutoContinue, setupWake,
 	setupReview, setupSupervisorTier}
 
 // setupSettings is the setting each mechanism is turned on with; for the supervisor's tier, the model purpose whose
@@ -72,8 +71,8 @@ var setupOrder = []string{setupDelegate, setupStanding, setupTrust, setupDecide,
 var setupSettings = map[string]string{
 	setupLeaders: "assistant.leaders", setupDelegate: ruleDelegateSetting,
 	setupDecide: triageSettingKey + ".decide", setupAutoContinue: triageSettingKey + ".auto_continue", setupWake: triageSettingKey + ".wake",
-	setupStanding: standingAuthorizationsKey, setupTrust: trustSetting,
-	setupSample: "assistant.review_sample_percent", setupReview: "agents.review.launcher",
+	setupStanding: standingAuthorizationsKey,
+	setupSample:   "assistant.review_sample_percent", setupReview: "agents.review.launcher",
 	setupSupervisorTier: models.PurposeSupervise,
 }
 
@@ -84,7 +83,7 @@ var setupSettings = map[string]string{
 var setupPages = map[string]string{
 	setupDecide: deeplink.Settings("persona", ""), setupAutoContinue: deeplink.Settings("persona", ""),
 	setupWake: deeplink.Settings("persona", ""), setupStanding: deeplink.Settings("persona", ""),
-	setupTrust: deeplink.Settings("persona", ""), setupSupervisorTier: deeplink.Settings("models", models.PurposeSupervise),
+	setupSupervisorTier: deeplink.Settings("models", models.PurposeSupervise),
 }
 
 // setupBook is the setting setupKey: the week whose first briefing reached the owner, and when each mechanism was
@@ -144,22 +143,17 @@ type setupNumber struct {
 }
 
 // setupEvidence is what the counts are read from: the work events and decisions since the lookback (oldest first),
-// the plans made since (oldest first) and the to-dos as they are. reviews: the task_reviewed and todo_reopened rows
+// and the to-dos as they are. reviews: the task_reviewed and todo_reopened rows
 // since the lookback (oldest first), which only the supervisor's tier reads.
 type setupEvidence struct {
 	events    []db.WorkEvent
 	reviews   []db.WorkEvent
 	decisions []db.TodoDecisionRow
-	plans     []*TaskPlan
 	todos     []Todo
-	// scopeOf says where a to-do works, as a standing authorization names it (ruleTodoScope); health: the plan's
-	// conversation is in a space that confirms what leaves it, whose plans wait for Start whatever is trusted.
+	// scopeOf says where a to-do works, as a standing authorization names it (ruleTodoScope).
 	scopeOf func(todo string) (machineID, directory string, ok bool)
-	health  func(conversation string) bool
-	// What is already granted: a kind tasks.trust holds or a scope a standing authorization covers is not counted.
-	trusted map[string]bool
-	homes   map[string]trustHome // the machines' homes, for a kind a remembered directory holds (trustCovers)
-	grants  StandingAuthorizations
+	// What is already granted: a scope a standing authorization covers is not counted.
+	grants StandingAuthorizations
 }
 
 // setupCount counts, per mechanism, what it would have removed in [since, now). Each definition takes only what the
@@ -176,8 +170,6 @@ type setupEvidence struct {
 //     before the turn, and not by the agent itself (a resumed event's hand, workStartedObserved).
 //   - standing_authorizations: the owner's go-aheads for merge, push or deploy-test (ruleAction) in a directory no
 //     grant covers, where they had given the same go-ahead there before within setupLookback and never said no to it.
-//   - task_trust: plans made in the window that the owner started, every startable kind of which (trustKey) they had
-//     started before within setupLookback, never dismissed, and tasks.trust does not hold.
 //   - independent_review: reworks a supervisor sent after the judge had called the work done (review_rework,
 //     judged_done).
 func setupCount(ev setupEvidence, since, now time.Time) map[string]setupNumber {
@@ -263,47 +255,6 @@ func setupCount(ev setupEvidence, since, now time.Time) map[string]setupNumber {
 		}
 	}
 
-	// A kind the owner dismissed a plan of is not one they always start.
-	dismissed := map[string]bool{}
-	for _, p := range ev.plans {
-		if p.State != planDismissed {
-			continue
-		}
-		for _, t := range p.Tasks {
-			if ruleStartable(t) {
-				dismissed[trustKey(t)] = true
-			}
-		}
-	}
-	started := map[string]bool{} // the kinds the owner started before
-	for _, p := range ev.plans {
-		if p.State != planStarted || ev.health != nil && ev.health(p.Conversation) {
-			continue
-		}
-		kinds := map[string]bool{}
-		owner := true
-		for _, t := range p.Tasks {
-			if !ruleStartable(t) {
-				continue
-			}
-			kinds[trustKey(t)] = true
-			owner = owner && t.OwnerStarted
-		}
-		if len(kinds) == 0 || !owner {
-			continue // nothing in it waited for Start, or the hub started it without asking
-		}
-		repeat := true
-		for k := range kinds {
-			repeat = repeat && started[k] && !dismissed[k] && !trustCovers(ev.trusted, ev.homes, k)
-		}
-		if repeat && in(p.CreatedAt) {
-			add(setupTrust, 0)
-		}
-		for k := range kinds {
-			started[k] = true
-		}
-	}
-
 	return out
 }
 
@@ -315,7 +266,7 @@ type setupState struct {
 	triageKnown      bool // the triage's switches could be read
 }
 
-// suggests: mechanism id is off and c reaches its threshold. tasks.trust and the standing authorizations are never
+// suggests: mechanism id is off and c reaches its threshold. the standing authorizations are never
 // "on" as a whole: what is already granted is left out of their counts (setupCount). The triage's three actions are
 // counted only while the triage itself is on: without it nothing about a stopped turn is recorded, and they do
 // nothing. The supervisor's tier has no switch: it is named when a lower tier is known (c.lower, availability's
@@ -334,7 +285,7 @@ func (st setupState) suggests(id string, c setupNumber) bool {
 		return st.triageKnown && st.triage.Enabled && !st.triage.Wake && c.n >= setupMin
 	case setupReview:
 		return st.helloKnown && !st.review && c.n >= setupMin
-	case setupStanding, setupTrust:
+	case setupStanding:
 		return c.n >= setupMin
 	case setupSupervisorTier:
 		return c.lower != "" && c.n >= setupTierMin && c.reopened*setupTierReopenedIn <= c.n
@@ -377,26 +328,10 @@ func (s *Service) setupRead(ctx context.Context, now time.Time) (setupEvidence, 
 	if ev.decisions, err = st.TodoDecisionsSince(ctx, back); err != nil {
 		return ev, err
 	}
-	rows, err := st.TaskPlansMadeSince(ctx, back)
-	if err != nil {
-		return ev, err
-	}
-	for _, row := range rows {
-		ev.plans = append(ev.plans, planFromRow(row))
-	}
-	withdrawn, err := st.WorkEventsBetween(ctx, back, now, []string{taskPlanWithdrawnEvent})
-	if err != nil {
-		return ev, err
-	}
-	ev.plans = withoutWithdrawn(ev.plans, withdrawn) // its own conversation's withdrawal is no answer of the owner's (#6739)
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return ev, err
 	}
 	ev.todos = s.todosOf(ctx, "*")
-	if ev.trusted, err = s.trustedKindsErr(ctx); err != nil {
-		return ev, err
-	}
-	ev.homes = s.trustHomes(ctx)
 	if ev.grants, err = s.standingAuthorizations(ctx); err != nil {
 		return ev, err
 	}
@@ -408,7 +343,6 @@ func (s *Service) setupRead(ctx context.Context, now time.Time) (setupEvidence, 
 		}
 		return s.ruleTodoScope(ctx, t, seen)
 	}
-	ev.health = func(conversation string) bool { return s.selfPolicy(ctx, conversation).ConfirmOutbound }
 	return ev, nil
 }
 

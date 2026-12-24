@@ -21,9 +21,13 @@ func EchoTask(resolved *assistantwire.ResolvedLaunchWire, permission string) str
 	if resolved != nil {
 		capability = resolved.Capability
 		// The resolved snapshot is what the launch will apply. In particular, capability=plan forces plan even when
-		// the task's pre-settlement permission field still holds the configured writable default.
-		if resolved.LegacyMode == "plan" || mode == "" && resolved.LegacyMode == "acceptEdits" {
+		// the task's pre-settlement permission field still holds the configured writable default. A read-only task runs
+		// in the mode its launcher's read-only tasks get, which permission holds.
+		if resolved.LegacyMode == "plan" && capability != "readonly" || mode == "" && (resolved.LegacyMode == "plan" || resolved.LegacyMode == "acceptEdits") {
 			mode = resolved.LegacyMode
+		}
+		if resolved.Agent != "" && !StartTakesModes(resolved.Agent) {
+			mode = "" // none is sent
 		}
 	}
 	return Echo(capability, mode)

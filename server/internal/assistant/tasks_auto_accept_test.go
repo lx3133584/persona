@@ -80,7 +80,7 @@ func TestPlannedTaskOnAnAutoAcceptProviderAllowsAll(t *testing.T) {
 				if p.State != planOpen || p.Tasks[0].Permission != want[launcher] || len(f.starts) != 0 {
 					t.Fatalf("waiting card = %+v, starts = %v; want permission %s", p, f.starts, want[launcher])
 				}
-				if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
+				if _, err := s.startPlan(context.Background(), p.ID, nil); err != nil {
 					t.Fatal(err)
 				}
 				synctest.Wait()

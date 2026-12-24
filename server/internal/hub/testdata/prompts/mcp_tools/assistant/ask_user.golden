@@ -126,7 +126,7 @@
                   },
                   "grants_execute": {
                     "type": "boolean",
-                    "description": "true only on explicit owner choice for read-only task writable continuation (records strict continuation-gate execute grant; spending/personal unlock/outward/irreversible still need Start/approval)"
+                    "description": "true only on explicit owner choice for read-only task writable continuation (records strict continuation-gate execute grant; spending/personal unlock/outward/irreversible still need approval)"
                   }
                 }
               }

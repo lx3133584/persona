@@ -6,7 +6,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"reflect"
 	"testing"
 	"time"
 
@@ -16,8 +15,8 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// An open plan's Start presentation is computed where it is read (#17853): current tasks.trust coverage and the recorded
-// wait decide whether Start These Directly is useful. Start itself is not stored, so a read after persistence agrees.
+// An open plan's Start presentation is computed where it is read (#17853): it says why the card waits and offers
+// nothing to remember. It is not stored, so a read after persistence agrees.
 func TestPlanStartPresentation(t *testing.T) {
 	ctx := context.Background()
 	current := false
@@ -25,9 +24,8 @@ func TestPlanStartPresentation(t *testing.T) {
 	uncovered := PlanTask{Machine: "box", Cwd: "/home/me/src/other", ConfirmOutbound: &current}
 	readonly := PlanTask{Machine: "box", Cwd: "/home/me/src/readonly", Readonly: true, ConfirmOutbound: &current}
 
-	t.Run("mixed plan offers only the uncovered task after persistence", func(t *testing.T) {
+	t.Run("a mixed plan offers nothing after persistence", func(t *testing.T) {
 		s, _ := trustFixture(t)
-		s.trustKinds(ctx, []PlanTask{trusted})
 		p := &TaskPlan{ID: "plan_mixed", Conversation: "side", State: planOpen, Tasks: []PlanTask{trusted, uncovered, readonly}}
 		raw, err := json.Marshal(p.Tasks)
 		if err != nil {
@@ -38,8 +36,8 @@ func TestPlanStartPresentation(t *testing.T) {
 		if got.Start == nil {
 			t.Fatal("current hub omitted the open plan's start presentation")
 		}
-		if got.Start.Reason != assistantwire.PlanStartReasonStartAuthorization || !reflect.DeepEqual(got.Start.Remember, []int{1}) {
-			t.Fatalf("start = %+v, want start_authorization with only task 1", got.Start)
+		if got.Start.Reason != assistantwire.PlanStartReasonStartAuthorization || len(got.Start.Remember) != 0 {
+			t.Fatalf("start = %+v, want start_authorization with nothing to remember", got.Start)
 		}
 		if p.Start != nil {
 			t.Fatal("presentation mutated or was stored on the source plan")
@@ -66,17 +64,8 @@ func TestPlanStartPresentation(t *testing.T) {
 		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
 			t.Fatal(err)
 		}
-		if body.Plan == nil || body.Plan.Start == nil || body.Plan.Start.Reason != assistantwire.PlanStartReasonStartAuthorization || !reflect.DeepEqual(body.Plan.Start.Remember, []int{0}) {
-			t.Fatalf("GET plan start = %+v, want ordinary authorization for task 0", body.Plan)
-		}
-	})
-
-	t.Run("covered and read-only tasks offer nothing", func(t *testing.T) {
-		s, _ := trustFixture(t)
-		s.trustKinds(ctx, []PlanTask{trusted})
-		got := s.planWithSpace(ctx, &TaskPlan{ID: "plan_covered", Conversation: "side", State: planOpen, Tasks: []PlanTask{trusted, readonly}})
-		if got.Start == nil || got.Start.Reason != assistantwire.PlanStartReasonStartAuthorization || len(got.Start.Remember) != 0 {
-			t.Fatalf("covered plan start = %+v, want start_authorization with no remember indexes", got.Start)
+		if body.Plan == nil || body.Plan.Start == nil || body.Plan.Start.Reason != assistantwire.PlanStartReasonStartAuthorization || len(body.Plan.Start.Remember) != 0 {
+			t.Fatalf("GET plan start = %+v, want ordinary authorization with nothing to remember", body.Plan)
 		}
 	})
 
@@ -99,17 +88,6 @@ func TestPlanStartPresentation(t *testing.T) {
 		})
 	}
 
-	t.Run("authorized direction continuation keeps the ordinary trust offer", func(t *testing.T) {
-		s, _ := trustFixture(t)
-		setSettings(t, s, func(v *Settings) { v.Leaders = []string{"lead"} })
-		task := uncovered
-		task.Continues, task.HandoffOperationID = "todo_previous", "op_previous"
-		got := s.planWithSpace(ctx, &TaskPlan{ID: "plan_lead", Conversation: "lead", State: planOpen, Tasks: []PlanTask{task}})
-		if got.Start == nil || got.Start.Reason != assistantwire.PlanStartReasonStartAuthorization || !reflect.DeepEqual(got.Start.Remember, []int{0}) {
-			t.Fatalf("authorized continuation start = %+v", got.Start)
-		}
-	})
-
 	t.Run("feed presentation is recomputed without changing stored bytes", func(t *testing.T) {
 		s, _ := trustFixture(t)
 		raw, err := json.Marshal(map[string]any{"plan": &TaskPlan{ID: "plan_feed", Conversation: "side", State: planOpen, Tasks: []PlanTask{uncovered}}})
@@ -127,8 +105,8 @@ func TestPlanStartPresentation(t *testing.T) {
 		if err := json.Unmarshal(presented.Body, &body); err != nil {
 			t.Fatal(err)
 		}
-		if body.Plan == nil || body.Plan.Start == nil || body.Plan.Start.Reason != assistantwire.PlanStartReasonStartAuthorization || !reflect.DeepEqual(body.Plan.Start.Remember, []int{0}) {
-			t.Fatalf("feed plan start = %+v, want ordinary authorization for task 0", body.Plan)
+		if body.Plan == nil || body.Plan.Start == nil || body.Plan.Start.Reason != assistantwire.PlanStartReasonStartAuthorization || len(body.Plan.Start.Remember) != 0 {
+			t.Fatalf("feed plan start = %+v, want ordinary authorization with nothing to remember", body.Plan)
 		}
 	})
 
@@ -169,8 +147,8 @@ func TestPlanStartPresentation(t *testing.T) {
 				if err := json.Unmarshal(response.Items[0].Body, &body); err != nil {
 					t.Fatal(err)
 				}
-				if body.Plan == nil || body.Plan.Start == nil || body.Plan.Start.Reason != assistantwire.PlanStartReasonStartAuthorization || !reflect.DeepEqual(body.Plan.Start.Remember, []int{0}) {
-					t.Fatalf("paginated feed plan start = %+v, want ordinary authorization for task 0", body.Plan)
+				if body.Plan == nil || body.Plan.Start == nil || body.Plan.Start.Reason != assistantwire.PlanStartReasonStartAuthorization || len(body.Plan.Start.Remember) != 0 {
+					t.Fatalf("paginated feed plan start = %+v, want ordinary authorization with nothing to remember", body.Plan)
 				}
 			})
 		}
@@ -215,13 +193,13 @@ func TestPlanStartPresentation(t *testing.T) {
 		}
 	})
 
-	t.Run("a legacy plan without an outbound decision keeps legacy presentation", func(t *testing.T) {
+	t.Run("a plan saved before the outbound decision", func(t *testing.T) {
 		s, _ := trustFixture(t)
 		legacy := uncovered
 		legacy.ConfirmOutbound = nil
 		got := s.planWithSpace(ctx, &TaskPlan{ID: "plan_legacy", Conversation: "side", State: planOpen, Tasks: []PlanTask{legacy}})
-		if got.Start != nil {
-			t.Fatalf("legacy plan start = %+v, want no fabricated current-hub projection", got.Start)
+		if got.Start == nil || got.Start.Reason != assistantwire.PlanStartReasonStartAuthorization || len(got.Start.Remember) != 0 {
+			t.Fatalf("legacy plan start = %+v, want nothing to remember", got.Start)
 		}
 	})
 

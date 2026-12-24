@@ -34,9 +34,10 @@ type FeedRow struct {
 	Body         json.RawMessage `json:"body"`
 }
 
+const insertTaskPlan = `INSERT INTO task_plans (id, conversation, tasks, state, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6)`
+
 func (d *DB) CreateTaskPlan(ctx context.Context, p TaskPlanRow) error {
-	_, err := d.pool.Exec(ctx, `INSERT INTO task_plans (id, conversation, tasks, state, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6)`,
-		p.ID, p.Conversation, []byte(p.Tasks), p.State, p.CreatedAt, p.UpdatedAt)
+	_, err := d.pool.Exec(ctx, insertTaskPlan, p.ID, p.Conversation, []byte(p.Tasks), p.State, p.CreatedAt, p.UpdatedAt)
 	return err
 }
 
@@ -99,8 +100,8 @@ func (d *DB) TaskPlansForAutomaticRelease(ctx context.Context, conversation stri
 	return scanTaskPlans(rows)
 }
 
-// TaskPlansMadeSince lists the plans made at or after since that were started or dismissed, oldest first: what the
-// owner did with the plan cards lately, counted when a standing rule is suggested (assistant/rule_suggest.go, #4929).
+// TaskPlansMadeSince lists the plans made at or after since that were started or dismissed, oldest first: how lately
+// started work went, for the next launch's defaults (assistant/tasks_start.go planExecutionHistory).
 func (d *DB) TaskPlansMadeSince(ctx context.Context, since time.Time) ([]TaskPlanRow, error) {
 	rows, err := d.pool.Query(ctx, `SELECT id, conversation, tasks, state, created_at, updated_at FROM task_plans
 		WHERE created_at >= $1 AND state IN ('started', 'dismissed') ORDER BY created_at, id`, since)
@@ -122,7 +123,7 @@ func (d *DB) StartedTaskPlansForTodo(ctx context.Context, todoID string) ([]Task
 
 // TaskPlansQueued lists recently updated started or dismissed plans, plus every plan with a serialized queue, oldest
 // update first. Queueing or retrying refreshes updated_at, but the durable record must also survive a longer hub outage.
-// Rule suggestions keep TaskPlansMadeSince's creation-time semantics instead.
+// The execution history keeps TaskPlansMadeSince's creation-time semantics instead.
 func (d *DB) TaskPlansQueued(ctx context.Context, since time.Time) ([]TaskPlanRow, error) {
 	rows, err := d.pool.Query(ctx, taskPlansQueuedSQL, since)
 	if err != nil {
@@ -235,47 +236,38 @@ func (d *DB) UpdateTaskPlanIfUnchanged(ctx context.Context, id, from, to string,
 	return tag.RowsAffected() == 1, err
 }
 
-// UpdateTaskPlanWithSettingRevision moves a plan atomically only while the named JSONB setting's
-// revision equals expectedRev (0 matches an absent row or unset revision). Taking the shared
-// setting-key advisory lock and FOR SHARE serializes admission with concurrent CompareSetting writers
-// even when the setting row does not exist yet; rechecking after the UPDATE also guards against
-// uncoordinated inserts while waiting on the task_plans row lock.
-func (d *DB) UpdateTaskPlanWithSettingRevision(ctx context.Context, id, from, to string, tasks json.RawMessage, at time.Time, previous *time.Time, settingKey string, expectedRev int64) (bool, error) {
-	var moved bool
+// TaskPlanChange is a plan as it becomes, and the version (updated_at) it was read at.
+type TaskPlanChange struct {
+	TaskPlanRow
+	Read time.Time
+}
+
+// ReplaceOpenTaskPlans adds plans add in place of the open plans old, all or nothing: false, with nothing changed, when
+// one of them was answered or edited since it was read.
+func (d *DB) ReplaceOpenTaskPlans(ctx context.Context, old []TaskPlanChange, add ...TaskPlanRow) (bool, error) {
+	changed := errors.New("a plan changed since it was read")
 	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
-		if err := checkSettingRevisionTx(ctx, tx, d.settingsTable(), settingKey, expectedRev); err != nil {
-			return err
-		}
-		var rows int64
-		if previous == nil {
-			tag, err := tx.Exec(ctx, `UPDATE task_plans SET state = $3, tasks = $4, updated_at = $5
-				WHERE id = $1 AND state = $2
-				AND COALESCE((SELECT (value->>'revision')::bigint FROM `+d.settingsTable()+` WHERE key = $6), 0) = $7`,
-				id, from, to, []byte(tasks), at, settingKey, expectedRev)
+		for _, o := range old {
+			tag, err := tx.Exec(ctx, `UPDATE task_plans SET state = $2, tasks = $3, updated_at = $4 WHERE id = $1 AND state = 'open' AND updated_at = $5`,
+				o.ID, o.State, []byte(o.Tasks), o.UpdatedAt, o.Read)
 			if err != nil {
 				return err
 			}
-			rows = tag.RowsAffected()
-		} else {
-			tag, err := tx.Exec(ctx, `UPDATE task_plans SET state = $3, tasks = $4, updated_at = $5
-				WHERE id = $1 AND state = $2 AND updated_at = $6
-				AND COALESCE((SELECT (value->>'revision')::bigint FROM `+d.settingsTable()+` WHERE key = $7), 0) = $8`,
-				id, from, to, []byte(tasks), at, *previous, settingKey, expectedRev)
-			if err != nil {
+			if tag.RowsAffected() != 1 {
+				return changed
+			}
+		}
+		for _, p := range add {
+			if _, err := tx.Exec(ctx, insertTaskPlan, p.ID, p.Conversation, []byte(p.Tasks), p.State, p.CreatedAt, p.UpdatedAt); err != nil {
 				return err
 			}
-			rows = tag.RowsAffected()
 		}
-		if err := checkSettingRevisionTx(ctx, tx, d.settingsTable(), settingKey, expectedRev); err != nil {
-			return err
-		}
-		if rows == 0 {
-			return nil
-		}
-		moved = true
 		return nil
 	})
-	return moved, err
+	if errors.Is(err, changed) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 func checkSettingRevisionTx(ctx context.Context, tx pgx.Tx, table, key string, expectedRev int64) error {

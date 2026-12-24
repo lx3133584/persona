@@ -834,10 +834,12 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			return "", err
 		}
 		if needsReopen {
-			if said, err := s.confirmReopenForResume(ctx, machine, self, pendingReopenTodo, am, c, resume, a.Text, approvalInput); err != nil || said != "" {
-				return said, err
+			if s.setOffByOthers(ctx, machine, self) {
+				if said, err := s.confirmReopenForResume(ctx, machine, self, pendingReopenTodo, am, c, resume, a.Text, approvalInput); err != nil || said != "" {
+					return said, err
+				}
+				ctx = ownerConfirmed(ctx)
 			}
-			ctx = ownerConfirmed(ctx)
 			am, c, err = s.findAgentFor(ctx, machine, self, am.ID, c.SessionID, custody.ActionSend())
 			if err != nil {
 				return "", err

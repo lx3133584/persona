@@ -190,7 +190,7 @@ func TestTodosV2RuntimeLoopsPRStatusEventAndBlockedByPREndToEnd(t *testing.T) {
 	}
 	var planTodoID string
 	if plans[0].State == planOpen {
-		startedPlan, err := s.startPlan(ctx, plans[0].ID, nil, false)
+		startedPlan, err := s.startPlan(ctx, plans[0].ID, nil)
 		if err != nil {
 			t.Fatalf("startPlan: %v", err)
 		}

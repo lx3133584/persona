@@ -348,7 +348,6 @@ var promptLocales = []string{"en", "ja"}
 // only what is inside the window.
 type fakeRuleEvidence struct {
 	decisions []db.TodoDecisionRow
-	plans     []*TaskPlan
 	events    []db.WorkEvent
 }
 
@@ -358,18 +357,6 @@ func (f *fakeRuleEvidence) TodoDecisionsSince(_ context.Context, since time.Time
 		if !r.CreatedAt.Before(since) {
 			out = append(out, r)
 		}
-	}
-	return out, nil
-}
-
-func (f *fakeRuleEvidence) TaskPlansMadeSince(_ context.Context, since time.Time) ([]db.TaskPlanRow, error) {
-	var out []db.TaskPlanRow
-	for _, p := range f.plans {
-		if p.CreatedAt.Before(since) || p.State == planOpen {
-			continue
-		}
-		raw, _ := json.Marshal(p.Tasks)
-		out = append(out, db.TaskPlanRow{ID: p.ID, Conversation: p.Conversation, Tasks: raw, State: p.State, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt})
 	}
 	return out, nil
 }

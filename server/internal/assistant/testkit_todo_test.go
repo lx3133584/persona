@@ -2117,6 +2117,7 @@ func setupHandoffFixture(t *testing.T, store Store, srcLauncher, srcAgent, srcPe
 
 type failingHandoffStore struct {
 	Store
+	noPlanHistory
 	todoStore
 	mu                 sync.Mutex
 	rows               map[string]db.TodoContextHandoffRow
@@ -4201,6 +4202,17 @@ type planStartInfoStore struct {
 }
 
 func (st *planStartInfoStore) Tracks(context.Context) ([]db.Track, error) { return st.tracks, nil }
+
+func (st *planStartInfoStore) OpenTaskPlans(context.Context) (open []db.TaskPlanRow, _ error) {
+	st.planMu.Lock()
+	defer st.planMu.Unlock()
+	for _, row := range st.plans {
+		if row.State == planOpen {
+			open = append(open, row)
+		}
+	}
+	return open, nil
+}
 
 func (st *planStartInfoStore) AddInfoCategories(ctx context.Context, kind, ref string, cats []string, by, model string) error {
 	return st.info.AddInfoCategories(ctx, kind, ref, cats, by, model)

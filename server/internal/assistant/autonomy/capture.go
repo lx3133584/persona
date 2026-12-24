@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strings"
 	"time"
 
@@ -518,15 +517,4 @@ func (e *Engine) RecordPhone(ctx context.Context, st SettingStore, in *AuditInpu
 		audit.afterSummary = "phone_error (payload redacted)"
 	}
 	_, _ = e.Record(ctx, st, audit)
-}
-func (e *Engine) RecordPlan(ctx context.Context, st SettingStore, caller TrustDecision, outbound bool, step string, eligible bool, id string, count int, requested bool) bool {
-	if !eligible && !caller.Allowed() {
-		return false
-	}
-	gate := EvaluateTaskPlan(caller, outbound, step, requested)
-	if !gate.Allowed() {
-		return false
-	}
-	_, err := e.Record(ctx, st, NewAuditInput(caller, gate.ActionKind(), "task_plan", id, fmt.Sprintf("Authorize %d tasks", count)))
-	return err == nil
 }

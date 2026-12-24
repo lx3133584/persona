@@ -316,7 +316,7 @@ func TestTaskPlanRoleFromAnyConversation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("a side conversation's leader: %v", err)
 	}
-	if _, err := s.startPlan(ctx, planIDRe.FindString(res), nil, false); err != nil {
+	if _, err := s.startPlan(ctx, planIDRe.FindString(res), nil); err != nil {
 		t.Fatalf("%s: %v", res, err)
 	}
 	waitFor(t, "the leader's link", func() bool { return len(onlyTodo(s).Agents) == 1 })
@@ -973,7 +973,7 @@ func TestTaskLeaderUnderALeaderConversation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.startPlan(ctx, planIDRe.FindString(res), nil, false); err != nil {
+	if _, err := s.startPlan(ctx, planIDRe.FindString(res), nil); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the leader's link", func() bool { return len(onlyTodo(s).Agents) == 1 })
@@ -1586,7 +1586,7 @@ func TestTaskLeaderAllowsLegacyWorkTrustMachine(t *testing.T) {
 		t.Fatalf("planning a leader on a legacy work-trust computer: %v", err)
 	}
 	id := planIDRe.FindString(res)
-	started, err := s.startPlan(ctx, id, nil, false)
+	started, err := s.startPlan(ctx, id, nil)
 	if err != nil {
 		t.Fatalf("starting a leader plan on a legacy work-trust computer: %v", err)
 	}
@@ -1627,7 +1627,7 @@ func TestRetryNeedsNoPermission(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := planIDRe.FindString(res)
-	started, err := s.startPlan(ctx, id, nil, false)
+	started, err := s.startPlan(ctx, id, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1671,7 +1671,7 @@ func TestNeedsUserFromTaskLeaderIsReviewedByMain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.startPlan(ctx, planIDRe.FindString(res), nil, false); err != nil {
+	if _, err := s.startPlan(ctx, planIDRe.FindString(res), nil); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the leader's link", func() bool { return len(onlyTodo(s).Agents) == 1 })
@@ -1735,7 +1735,7 @@ func TestPlanTaskStartNeedsNoPermission(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := planIDRe.FindString(res)
-	started, err := s.startPlan(ctx, id, nil, false)
+	started, err := s.startPlan(ctx, id, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

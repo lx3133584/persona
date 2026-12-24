@@ -765,6 +765,9 @@ func TestTimelineHighlightsStrictDecisionAndNeedsYouRules(t *testing.T) {
 		},
 	}
 
+	s.tasks.planStarts.acquire("plan_autostart_mid_16") // its start is under way
+	defer s.tasks.planStarts.release("plan_autostart_mid_16")
+
 	// Supervisor pending_review to-do on turn 23: must NOT mark needs_you.
 	s.todos.mu.Lock()
 	s.todos.todos = map[string]*Todo{

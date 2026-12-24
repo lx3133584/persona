@@ -146,7 +146,7 @@ func (s *Service) hydrateTodoReadRows(ctx context.Context, list []listedTodo, br
 					// Every plan id below was read in the batch; no entry is the not-found case the per-row load had.
 					if plan != nil && plan.State == planStarted {
 						for _, pt := range plan.Tasks {
-							if pt.TodoID == piece.ID && pt.RequestGate == root.ID && pt.OwnerStarted {
+							if pt.TodoID == piece.ID && pt.RequestGate == root.ID {
 								task.After = pt.After
 								break
 							}

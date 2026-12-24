@@ -24,6 +24,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/task/planproposal"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
@@ -742,21 +743,12 @@ func workerArgs(extra map[string]any) json.RawMessage {
 	return raw
 }
 
-func assertTaskPlanAudited(t testing.TB, s *Service, planID string) {
+func startWaitingPlan(t testing.TB, s *Service, res string) {
 	t.Helper()
-	list, err := s.autonomyEngine().List(t.Context(), s.store(), autonomy.NewListFilter(20))
-	if err != nil || !slices.ContainsFunc(list.Entries, func(e assistantwire.AutonomousAuditEntry) bool {
-		return e.ActionKind == assistantwire.AutonomousActionTaskPlan && e.Target == planID
-	}) {
-		t.Fatalf("missing task_plan audit entry for %s: %+v (err=%v)", planID, list.Entries, err)
+	if strings.Contains(res, "without asking") {
+		return
 	}
-}
-
-func startOrAssertAuditedPlan(t testing.TB, s *Service, res string) {
-	t.Helper()
-	if id := planIDRe.FindString(res); strings.Contains(res, "without asking") {
-		assertTaskPlanAudited(t, s, id)
-	} else if _, err := s.startPlan(context.Background(), id, nil, false); err != nil {
+	if _, err := s.startPlan(context.Background(), planIDRe.FindString(res), nil); err != nil {
 		t.Fatalf("%s: %v", res, err)
 	}
 }
@@ -782,7 +774,7 @@ func startTaskLeader(t *testing.T, s *Service, f *fakeHub) Todo {
 	if err != nil {
 		t.Fatal(err)
 	}
-	startOrAssertAuditedPlan(t, s, res)
+	startWaitingPlan(t, s, res)
 	waitFor(t, "the leader's link", func() bool { return len(onlyTodo(s).Agents) == 1 })
 	f.setSessions("box", proto.Session{SessionID: "s1", MachineID: "box", Cwd: "/code/app", Agent: "claude", Title: "leader",
 		Status: proto.StatusIdle, UpdatedAt: time.Now()})
@@ -919,6 +911,7 @@ func repositoryDuplicateService(t *testing.T, links ...string) (*Service, *fakeH
 	t.Helper()
 	database := taskRecoveryDatabase(t) // a copy of the migrated template: these tests are about the plan, not the schema
 	s, f := newQuietServiceOn(t, database)
+	s.mainPlansWait = false
 	f.setItems(proto.Item{Role: "user", Kind: proto.KindText, Text: "Proceed"})
 	s.briefsOptional = false
 	todo, err := s.createTodo(t.Context(), "Repair the parser", "Existing work", "conv1", "")
@@ -1114,7 +1107,7 @@ func startRestartPlan(t *testing.T, s *Service, f *fakeHub, id string, failure e
 	t.Helper()
 	f.setFailStart(failure)
 	before := len(startsOf(f))
-	if _, err := s.startPlan(context.Background(), id, nil, false); err != nil {
+	if _, err := s.startPlan(context.Background(), id, nil); err != nil {
 		t.Fatal(err)
 	}
 	todo := todoIDOfPlan(t, s, id)
@@ -1267,7 +1260,7 @@ func startPlanTask(t *testing.T, s *Service, args json.RawMessage) Todo {
 		t.Fatal(err)
 	}
 	if onlyTodo(s).ID == "" {
-		if _, err := s.startPlan(ctx, planID(t, res), nil, false); err != nil {
+		if _, err := s.startPlan(ctx, planID(t, res), nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -2966,4 +2959,9 @@ func countDeviceCalls(f *fakeHub, device, method string) int {
 		}
 	}
 	return n
+}
+
+// trustKey is the key an older hub remembered task under.
+func trustKey(t PlanTask) string {
+	return planproposal.TrustKey(t.Machine, t.Repo, taskRunDir(t), t.Readonly)
 }

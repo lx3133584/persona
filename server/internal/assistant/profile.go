@@ -178,13 +178,10 @@ type Settings struct {
 	CacheKeepaliveCloudCode   assistantwire.CloudCodeKeepalive `json:"cache_keepalive_cloud_code,omitempty"`
 	IdleReleaseMinutes        *int                             `json:"idle_release_minutes,omitempty"` // #12008, idle_compact_settings.go
 	// AutoFreshSegment overrides only the fields the owner saves in Settings.
-	AutoFreshSegment *assistantwire.AutoFreshSegmentPatch `json:"auto_fresh_segment,omitempty"`
-	// StartRequestedTasks: a task_plan task the user asked for in so many words starts without the card's "Start"
-	// (#2559). nil is on (the default).
-	StartRequestedTasks       *bool  `json:"start_requested_tasks,omitempty"`
-	HerdrTerminalReclaim      *bool  `json:"herdr_terminal_reclaim,omitempty"`
-	HerdrTerminalGraceMinutes *int   `json:"herdr_terminal_grace_minutes,omitempty"`
-	TaskWorkspacePreference   string `json:"task_workspace_preference,omitempty"`
+	AutoFreshSegment          *assistantwire.AutoFreshSegmentPatch `json:"auto_fresh_segment,omitempty"`
+	HerdrTerminalReclaim      *bool                                `json:"herdr_terminal_reclaim,omitempty"`
+	HerdrTerminalGraceMinutes *int                                 `json:"herdr_terminal_grace_minutes,omitempty"`
+	TaskWorkspacePreference   string                               `json:"task_workspace_preference,omitempty"`
 	// ReadonlyMode leaves runtime protection unchanged unless the owner opts into prompt-only task constraints.
 	ReadonlyMode string `json:"readonly_mode,omitempty"`
 	// ExtensionInstructionsMode controls how extension instructions are injected ("inline" default, "indexed" opt-in).
@@ -1027,12 +1024,6 @@ func (s *Service) interjectBackground(ctx context.Context) bool {
 	return v != nil && *v
 }
 
-// startRequestedTasks: task_plan starts the tasks the user asked for without waiting for "Start" (start_requested_tasks,
-// on by default).
-func (s *Service) startRequestedTasks(ctx context.Context) bool {
-	return quietOn(s.settings(ctx).StartRequestedTasks)
-}
-
 // Bounds of recording_audio_days and recording_text_days (0: forever) and of the old recording_days (no forever).
 const (
 	minRecordingDays = 0
@@ -1384,22 +1375,20 @@ type assistantView struct {
 	CacheKeepaliveCloudCode       assistantwire.CloudCodeKeepalive `json:"cache_keepalive_cloud_code"`
 	IdleReleaseMinutes            int                              `json:"idle_release_minutes"`
 
-	AutoFreshSegment *assistantwire.AutoFreshSegmentSettings `json:"auto_fresh_segment,omitempty"`
-	// StartRequestedTasks is in effect, like MainTasksQuiet.
-	StartRequestedTasks             bool   `json:"start_requested_tasks"`
-	HerdrTerminalReclaim            bool   `json:"herdr_terminal_reclaim"`
-	HerdrTerminalGraceMinutes       int    `json:"herdr_terminal_grace_minutes"`
-	TaskWorkspacePreference         string `json:"task_workspace_preference"`
-	ReadonlyMode                    string `json:"readonly_mode"`
-	ExtensionInstructionsMode       string `json:"extension_instructions_mode"`
-	OrchestrationPolicy             string `json:"orchestration_policy"`
-	OrchestrationPolicyNotice       string `json:"orchestration_policy_notice,omitempty"` // model_led_retired: model_led was moved to guided
-	AutoReviewEnabled               bool   `json:"auto_review_enabled"`                   // in effect: true when never saved
-	MaxReworkRounds                 int    `json:"max_rework_rounds"`
-	AutopullIdleDirections          bool   `json:"autopull_idle_directions"`
-	AutopullReplenishIdleDirections bool   `json:"autopull_replenish_idle_directions"`
-	PrioritizeOwnerRequests         bool   `json:"prioritize_owner_requests"`
-	CoveredByTask                   bool   `json:"covered_by_task"`
+	AutoFreshSegment                *assistantwire.AutoFreshSegmentSettings `json:"auto_fresh_segment,omitempty"`
+	HerdrTerminalReclaim            bool                                    `json:"herdr_terminal_reclaim"`
+	HerdrTerminalGraceMinutes       int                                     `json:"herdr_terminal_grace_minutes"`
+	TaskWorkspacePreference         string                                  `json:"task_workspace_preference"`
+	ReadonlyMode                    string                                  `json:"readonly_mode"`
+	ExtensionInstructionsMode       string                                  `json:"extension_instructions_mode"`
+	OrchestrationPolicy             string                                  `json:"orchestration_policy"`
+	OrchestrationPolicyNotice       string                                  `json:"orchestration_policy_notice,omitempty"` // model_led_retired: model_led was moved to guided
+	AutoReviewEnabled               bool                                    `json:"auto_review_enabled"`                   // in effect: true when never saved
+	MaxReworkRounds                 int                                     `json:"max_rework_rounds"`
+	AutopullIdleDirections          bool                                    `json:"autopull_idle_directions"`
+	AutopullReplenishIdleDirections bool                                    `json:"autopull_replenish_idle_directions"`
+	PrioritizeOwnerRequests         bool                                    `json:"prioritize_owner_requests"`
+	CoveredByTask                   bool                                    `json:"covered_by_task"`
 	// RecordingDays, DeliveryGate and DoneNeedsDelivery are in effect, like MainTasksQuiet. RecordingDays is the old
 	// name of RecordingAudioDays, for clients from before #16412 (0: forever).
 	RecordingDays      int    `json:"recording_days"`
@@ -1609,7 +1598,7 @@ func (s *Service) viewWithSettingsAndTopics(ctx context.Context, v Settings, wit
 		ApprovalInlinePreview:         quietOn(v.ApprovalInlinePreview),
 		ApprovalInlinePreviewMaxChars: proto.ApprovalInlinePreviewMaxChars(v.ApprovalInlinePreviewMaxChars),
 		ApprovalMirrorTools:           approvalMirrorToolNames(v),
-		StartRequestedTasks:           quietOn(v.StartRequestedTasks), RecordingDays: recordingAudioDaysOf(v), RecordingAudioDays: recordingAudioDaysOf(v),
+		RecordingDays:                 recordingAudioDaysOf(v), RecordingAudioDays: recordingAudioDaysOf(v),
 		HerdrTerminalReclaim:      quietOn(v.HerdrTerminalReclaim),
 		HerdrTerminalGraceMinutes: herdrTerminalGraceMinutes(v),
 		RecordingTextDays:         recordingTextDaysOf(v), MinutesDays: kb.MinutesDaysFor(minutesDaysSetting(v), recordingTextDaysOf(v)),

@@ -517,14 +517,6 @@ func UnverifiedWorktreeKey(machine, sourceDir, branch string) string {
 	return "utw_" + base64.RawURLEncoding.EncodeToString(sum[:12])
 }
 
-// WorktreeUnverifiedAliases maps an engine-created new-worktree checkout path to its UnverifiedWorktreeKey.
-func WorktreeUnverifiedAliases(machine, sourceDir, checkout, branch string) map[string]string {
-	if machine == "" || sourceDir == "" || checkout == "" || checkout == sourceDir || branch == "" {
-		return nil
-	}
-	return map[string]string{checkout: UnverifiedWorktreeKey(machine, sourceDir, branch)}
-}
-
 // CaptureVerifiedIdentity reads and validates a target directory's repository identity when online.
 func CaptureVerifiedIdentity(read func(machine, dir string) (proto.RepositoryIdentity, bool), machine, dir string) *proto.RepositoryIdentity {
 	if read == nil {
@@ -584,25 +576,6 @@ func StandingGrantDiff[T any](before, after []T, idOf, machineOf func(T) string)
 	return removed, added, machines
 }
 
-// RetryOpenPlanStandingKeyWrite retries version-checked persistence of late-admission confirmed scope
-// keys onto an open plan up to 3 attempts, logging read, write, and conflict failures.
-func RetryOpenPlanStandingKeyWrite(planID string, attemptWrite func() (done, conflict bool, err error), logf func(string, ...any)) {
-	const maxAttempts = 3
-	for attempt := range maxAttempts {
-		done, conflict, err := attemptWrite()
-		if err != nil {
-			logf("plan %s: persist standing confirmation keys: %v", planID, err)
-			return
-		}
-		if done || !conflict {
-			return
-		}
-		if attempt == maxAttempts-1 {
-			logf("plan %s: persist standing confirmation keys: version conflict after %d attempts", planID, maxAttempts)
-		}
-	}
-}
-
 // FilterRevokedScopes returns scopes excluding any entry whose Key appears in confirmedKeys.
 func FilterRevokedScopes(scopes []RevokedScope, confirmedKeys []string) []RevokedScope {
 	if len(scopes) == 0 || len(confirmedKeys) == 0 {
@@ -616,24 +589,6 @@ func FilterRevokedScopes(scopes []RevokedScope, confirmedKeys []string) []Revoke
 	for _, sc := range scopes {
 		if !confirmed[sc.Key()] {
 			out = append(out, sc)
-		}
-	}
-	return out
-}
-
-// MergeScopeKeys returns a deduplicated union of scope keys preserving order.
-func MergeScopeKeys(base, extra []string) []string {
-	if len(base) == 0 && len(extra) == 0 {
-		return nil
-	}
-	seen := make(map[string]bool, len(base)+len(extra))
-	out := make([]string, 0, len(base)+len(extra))
-	for _, list := range [][]string{base, extra} {
-		for _, k := range list {
-			if k != "" && !seen[k] {
-				seen[k] = true
-				out = append(out, k)
-			}
 		}
 	}
 	return out

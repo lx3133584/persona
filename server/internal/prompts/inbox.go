@@ -2,6 +2,9 @@ package prompts
 
 import (
 	"encoding/json"
+
+	"github.com/nwverse/persona/server/internal/compat"
+	"github.com/nwverse/persona/server/internal/lazyre"
 )
 
 // InboxItem is an inbox item as the models read it (inbox/item): what kind of thing it is, then the conversation.
@@ -433,4 +436,13 @@ type ExternalWatchWake struct {
 
 func RenderExternalWatchWake(in ExternalWatchWake) string {
 	return render("inbox/external_watch_wake", in)
+}
+
+var externalWatchWakeRe = lazyre.New(`^\s*<persona_inbox_event>[^<\n]*</persona_inbox_event>[ \t]*(?:\n|$)`)
+
+// IsExternalWatchWake says whether text is laid out as RenderExternalWatchWake's, behind its source block or not: words
+// that only quote its event line are not.
+func IsExternalWatchWake(text string) bool {
+	_, end := compat.FindLeadingContextBlocks(text)
+	return externalWatchWakeRe.MatchString(text[end:])
 }

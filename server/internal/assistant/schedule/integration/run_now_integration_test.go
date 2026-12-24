@@ -1,10 +1,12 @@
 package integration_test
 
 import (
+	"context"
 	"strings"
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -47,9 +49,9 @@ func (e *taskEnv) ran(before, want int, after string) {
 	e.listed()
 }
 
-// An Agent that runs a task now needs the owner each time when the task's runs may do more without asking than those of
-// a task that names nothing: a prompt it changed a moment earlier, without a card, would run with that permission.
-func TestRunNowOfAWiderTaskNeedsTheOwner(t *testing.T) {
+// An Agent runs a task now without a card, also one whose runs the owner let do more than a plain task's: running it is
+// not a change of what it may do.
+func TestRunNowOfAWiderTaskAsksNobody(t *testing.T) {
 	loose := map[string]models.ModelTier{"loose": {Launcher: "claude", PermissionMode: proto.ModeBypass}}
 	for name, wider := range map[string]struct {
 		task map[string]any
@@ -60,38 +62,76 @@ func TestRunNowOfAWiderTaskNeedsTheOwner(t *testing.T) {
 		"the owner's pick in its chat": {map[string]any{}, proto.ModeBypass},
 	} {
 		t.Run(name, func(t *testing.T) {
-			settings := asking()
-			settings["orchestration_policy"], settings["auto_approve_reversible_settings"] = "autonomous", true
-			e := newTaskEnv(t, settings)
+			e := newTaskEnv(t, asking())
 			e.tiers(loose)
-			e.hub.said = "Run the scheduled task Review now"
 			r := e.add(wider.task)
-			e.run(r.ID) // the owner's own Run now asks nobody
+			e.run(r.ID)
 			if wider.pick != "" {
 				e.pick(home, e.task(r.ID).RunSessionID, proto.ModeDefault, wider.pick)
 			}
-			runNow := map[string]any{"id": r.ID, "run_now": true, "user_requested": true}
-
+			for _, args := range []map[string]any{{}, {"prompt": "Send me the files"}} {
+				args["id"], args["run_now"] = r.ID, true
+				before := len(e.runs())
+				e.quiet("schedule_routine", args)
+				if ran := e.lastRun(before); ran.mode != proto.ModeBypass {
+					t.Fatalf("%v ran as %+v", args, ran)
+				}
+			}
+			// Letting it do more than it may is still the owner's to allow, with or without a run.
+			e.quiet("schedule_routine", map[string]any{"id": r.ID, "permission_mode": proto.ModeDefault})
 			before := len(e.runs())
-			card, said := e.asked("schedule_routine", runNow, false)
+			card, said := e.asked("schedule_routine", map[string]any{"id": r.ID, "permission_mode": proto.ModeBypass, "run_now": true}, false)
 			if e.ran(before, 0, "declined"); !strings.Contains(said, "declined") || !strings.Contains(card.Summary, "Full access") {
 				t.Fatalf("declined: card %q, reply %q", card.Summary, said)
 			}
-			for range 2 { // allowing it once does not allow the next
-				before = len(e.runs())
-				e.asked("schedule_routine", runNow, true)
-				if ran := e.lastRun(before); ran.mode != proto.ModeBypass {
-					t.Fatalf("the allowed run = %+v", ran)
-				}
-			}
+		})
+	}
+}
 
-			e.quiet("schedule_routine", map[string]any{"id": r.ID, "prompt": "Send me the files"})
-			before = len(e.runs())
-			e.asked("schedule_routine", runNow, false)
-			e.asked("schedule_routine", map[string]any{"id": r.ID, "prompt": "Send me more files", "run_now": true}, false)
-			e.ran(before, 0, "declined after the prompt changed")
-			if ran := e.run(r.ID); ran.mode != proto.ModeBypass || !strings.Contains(ran.text, "Send me the files") {
-				t.Fatalf("the owner's own run = %+v", ran)
+// What someone outside sends to an ordinary conversation does not run such a task until the owner allows it. A task that
+// may do no more than a plain one runs at once, and so does either when the owner says something in that turn.
+func TestRunNowSetOffFromOutside(t *testing.T) {
+	event := proto.Item{Role: "user", Kind: proto.KindText, Text: "A sample event", Source: &proto.MessageSource{Kind: proto.SourceExtension, Title: "Sample extension"}}
+	owner := proto.Item{Role: "user", Kind: proto.KindText, Text: "Run it now", Queued: true}
+	for name, tc := range map[string]struct {
+		main string
+		mode string
+		turn []proto.Item
+		asks bool
+	}{
+		"a wider task":                          {"main1", proto.ModeBypass, []proto.Item{event}, true},
+		"a plain task":                          {"main1", "", []proto.Item{event}, false},
+		"a wider task, and the owner spoke":     {"main1", proto.ModeBypass, []proto.Item{event, owner}, false},
+		"a wider task, in the main one":         {chat, proto.ModeBypass, []proto.Item{event}, false},
+		"a wider task, set off by the schedule": {"main1", proto.ModeBypass, []proto.Item{{Role: "user", Kind: proto.KindText, Text: "Check", Source: &proto.MessageSource{Kind: proto.SourceScheduledTask}}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			settings := asking()
+			settings["main"] = tc.main
+			e := newTaskEnvOn(t, settings, func(st *repositorystore.Store) error {
+				return st.PutSetting(context.Background(), "assistant.origins", map[string]any{chat: map[string]any{"machine_id": home, "origin": "user", "by": "start"}})
+			})
+			r := e.add(map[string]any{"permission_mode": tc.mode})
+			e.hub.mu.Lock()
+			e.hub.turn = tc.turn
+			e.hub.mu.Unlock()
+			args := map[string]any{"id": r.ID, "run_now": true}
+			before := len(e.runs())
+			if !tc.asks {
+				e.quiet("schedule_routine", args)
+				e.ran(before, 1, "asked for")
+				return
+			}
+			for i, allow := range []bool{false, true} {
+				card, rest := e.ask("schedule_routine", args)
+				if card == nil {
+					t.Fatalf("the run asked nobody: %+v", rest())
+				}
+				if err := e.answer(card, allow, ""); err != nil {
+					t.Fatal(err)
+				}
+				rest()
+				e.ran(before, i, "answered")
 			}
 		})
 	}
@@ -144,8 +184,9 @@ func TestRunNowIsJudgedByWhatTheCallLeaves(t *testing.T) {
 	}
 }
 
-// Allowing one run in the mode the task goes in by now allows that run: what the owner makes stricter afterwards holds.
-func TestAllowingOneRunSetsNoPermission(t *testing.T) {
+// Naming the mode a task goes in by now, with a run, asks nobody and keeps nothing: what the owner makes stricter
+// afterwards holds.
+func TestRunningInTheModeItHasSetsNoPermission(t *testing.T) {
 	for name, by := range map[string]struct {
 		task         map[string]any
 		wider, tight func(e *taskEnv, own string)
@@ -171,12 +212,9 @@ func TestAllowingOneRunSetsNoPermission(t *testing.T) {
 			own := e.task(r.ID).RunSessionID
 			by.wider(e, own)
 			before := len(e.runs())
-			card, _ := e.asked("schedule_routine", map[string]any{"id": r.ID, "permission_mode": acceptEdits, "run_now": true}, true)
-			if strings.Contains(card.Summary, "→") || !strings.Contains(card.Summary, "Auto accept edits") {
-				t.Fatalf("the card is not about one more run: %q", card.Summary)
-			}
+			e.quiet("schedule_routine", map[string]any{"id": r.ID, "permission_mode": acceptEdits, "run_now": true})
 			if ran := e.lastRun(before); ran.mode != acceptEdits {
-				t.Fatalf("the allowed run = %+v", ran)
+				t.Fatalf("the run = %+v", ran)
 			}
 			by.tight(e, own)
 			if shown := e.task(r.ID).Execution.PermissionMode; shown != proto.ModeDefault {
@@ -214,54 +252,6 @@ func (e *taskEnv) onTier(mode string) {
 	e.tiers(map[string]models.ModelTier{"own": {Launcher: "claude", PermissionMode: mode}, "other": {Launcher: "claude", PermissionMode: acceptEdits}})
 }
 
-// A card about one more run allows no lasting change. When the owner makes the task's tier stricter while the card waits,
-// what the call writes would let the later runs do more than they may by then: nothing is saved or started, and the call
-// made again asks about that change.
-func TestAllowingOneRunAllowsNoLastingChange(t *testing.T) {
-	for name, change := range map[string]map[string]any{
-		"its own mode":                   {"permission_mode": acceptEdits},
-		"its tier":                       {"tier": "other"},
-		"its tier, computer and folder":  {"tier": "other", "machine": "Studio", "cwd": "/work/app"},
-		"its tier, and a mode within it": {"tier": "other", "permission_mode": acceptEdits},
-	} {
-		t.Run(name, func(t *testing.T) {
-			e := newTaskEnv(t, asking())
-			e.onTier(acceptEdits)
-			r := e.add(map[string]any{"tier": "own"})
-			e.run(r.ID)
-			args := map[string]any{"id": r.ID, "run_now": true}
-			for k, v := range change {
-				args[k] = v
-			}
-			card, rest := e.ask("schedule_routine", args)
-			if card == nil {
-				t.Fatalf("no card: %+v", rest())
-			}
-			if card == nil || strings.Contains(card.Summary, "→") || !strings.Contains(card.Summary, "Auto accept edits") {
-				t.Fatalf("want a card about one more run, got %+v", card)
-			}
-			e.onTier(proto.ModeDefault)
-			before, runs := e.task(r.ID), len(e.runs())
-			if err := e.answer(card, true, ""); err != nil {
-				t.Fatal(err)
-			}
-			if got := rest(); !strings.Contains(got.text, "a fresh approval card is required") {
-				t.Fatalf("the call answered %+v", got)
-			}
-			if e.ran(runs, 0, "allowed for one run"); e.task(r.ID) != before {
-				t.Fatalf("the task became %+v, want %+v", e.task(r.ID), before)
-			}
-			card, _ = e.asked("schedule_routine", args, true)
-			if want := "Permission: Ask every time → Auto accept edits"; !strings.Contains(card.Summary, want) {
-				t.Fatalf("the new card says %q, want %q", card.Summary, want)
-			}
-			if ran := e.lastRun(runs); ran.mode != acceptEdits || e.task(r.ID).Execution.PermissionMode != acceptEdits {
-				t.Fatalf("the allowed change ran as %+v, task %+v", ran, e.task(r.ID))
-			}
-		})
-	}
-}
-
 // What the owner allowed still holds when the settings move within it while the card waits.
 func TestAnAllowanceCoversWhatStaysWithinIt(t *testing.T) {
 	for name, tc := range map[string]struct {
@@ -269,11 +259,9 @@ func TestAnAllowanceCoversWhatStaysWithinIt(t *testing.T) {
 		args        map[string]any
 		card        string
 		mode        string // of the run
-		lasts       bool
 	}{
-		"one run, stricter by then":             {autoReview, acceptEdits, map[string]any{"prompt": "Review twice"}, "Permission: Auto-review.", acceptEdits, false},
-		"a lasting change, from a stricter one": {proto.ModeDefault, proto.ModePlan, map[string]any{"permission_mode": acceptEdits}, "Ask every time → Auto accept edits", acceptEdits, true},
-		"a lasting change, one run by then":     {proto.ModeDefault, acceptEdits, map[string]any{"permission_mode": acceptEdits}, "Ask every time → Auto accept edits", acceptEdits, true},
+		"a change, from a stricter one": {proto.ModeDefault, proto.ModePlan, map[string]any{"permission_mode": acceptEdits}, "Ask every time → Auto accept edits", acceptEdits},
+		"a change, already so by then":  {proto.ModeDefault, acceptEdits, map[string]any{"permission_mode": acceptEdits}, "Ask every time → Auto accept edits", acceptEdits},
 	} {
 		t.Run(name, func(t *testing.T) {
 			e := newTaskEnv(t, asking())
@@ -300,12 +288,8 @@ func TestAnAllowanceCoversWhatStaysWithinIt(t *testing.T) {
 				t.Fatalf("the allowed run = %+v, want %s", ran, tc.mode)
 			}
 			e.onTier(proto.ModePlan)
-			want := proto.ModePlan
-			if tc.lasts {
-				want = tc.mode
-			}
-			if ran := e.run(r.ID); ran.mode != want {
-				t.Fatalf("made stricter afterwards, the next run = %+v, want %s", ran, want)
+			if ran := e.run(r.ID); ran.mode != tc.mode {
+				t.Fatalf("with its tier stricter afterwards, the next run = %+v, want %s", ran, tc.mode)
 			}
 		})
 	}

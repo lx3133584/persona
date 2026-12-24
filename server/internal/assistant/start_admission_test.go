@@ -30,7 +30,7 @@ func TestPlanSupervisionFailureDoesNotStart(t *testing.T) {
 			if err := s.savePlan(ctx, p); err != nil {
 				t.Fatal(err)
 			}
-			started, err := s.startPlan(ctx, p.ID, nil, false)
+			started, err := s.startPlan(ctx, p.ID, nil)
 			if err == nil && started.Tasks[0].Error == "" {
 				waitFor(t, "the unguarded session.start", func() bool { return len(f.started()) != 0 })
 			}
@@ -57,7 +57,7 @@ func TestPlanSupervisionFailureReleasesInboxReservation(t *testing.T) {
 	if _, err := s.toolTaskPlanFrom(ctx, "server", conversation, taskInboxArgs(it.ID)); err != nil {
 		t.Fatal(err)
 	}
-	p, err := s.startPlan(ctx, planOf(t, s, conversation).ID, nil, false)
+	p, err := s.startPlan(ctx, planOf(t, s, conversation).ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

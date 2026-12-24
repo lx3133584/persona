@@ -97,7 +97,7 @@ func TestContinuationOfAContinuedTodoIsRefused(t *testing.T) {
 	if _, err := e.s.toolTaskPlan(ctx, "m1", continuesArgs("todo_a")); err == nil || !strings.Contains(err.Error(), "todo_id todo_b") {
 		t.Fatalf("a second continuation: %v", err)
 	}
-	if _, err := e.s.startPlan(ctx, card.ID, nil, false); err == nil || !strings.Contains(err.Error(), "todo_b") {
+	if _, err := e.s.startPlan(ctx, card.ID, nil); err == nil || !strings.Contains(err.Error(), "todo_b") {
 		t.Fatalf("the stale card's Start: %v", err)
 	}
 	if todoCount(e.s) != before || len(e.f.starts) != 0 {

@@ -35,7 +35,7 @@ func TestAutomaticPlanCardFirstSnapshotIsDispatched(t *testing.T) {
 	result, err := s.toolTaskPlan(t.Context(), "conv1", planArgsWithOverrides(t, map[string]any{
 		"launcher": "codex", "effort": "high", "permission": "default",
 	}))
-	if err != nil || !strings.Contains(result, "automatic start initiated") {
+	if err != nil || !strings.Contains(result, "without asking") {
 		t.Fatalf("automatic dispatch: %q %v", result, err)
 	}
 	items, err := s.rawFeed(t.Context(), "conv1", time.Time{})
@@ -110,7 +110,7 @@ func TestStartDispatchedPlanReturnsExistingHandoff(t *testing.T) {
 	seedVerifiedOwnerTurn(t, s, f, s.mainMachine(t.Context()), "conv1", "Fix login crash")
 	s.mainPlansWait = false
 	result, err := s.toolTaskPlan(t.Context(), "conv1", planArgs(false))
-	if err != nil || !strings.Contains(result, "automatic start initiated") {
+	if err != nil || !strings.Contains(result, "without asking") {
 		t.Fatalf("automatic dispatch: %q %v", result, err)
 	}
 	id := planIDRe.FindString(result)
@@ -126,8 +126,8 @@ func TestStartDispatchedPlanReturnsExistingHandoff(t *testing.T) {
 			t.Fatalf("stale Start did not return the original handoff: %+v", out.Plan)
 		}
 	}
-	if todoCount(s) != 1 || len(startsOf(f)) != 1 || trustedTask(s.trustCover(t.Context()), PlanTask{Machine: "box", Cwd: "/code/app"}) {
-		t.Fatal("repeat Start created another handoff or remembered new trust")
+	if todoCount(s) != 1 || len(startsOf(f)) != 1 {
+		t.Fatal("repeat Start created another handoff")
 	}
 }
 
@@ -171,7 +171,7 @@ func TestAutomaticReleaseUpdatesMatchingPendingCard(t *testing.T) {
 				revision[field] = value
 			}
 			started, isErr := tool(t, s, "task_plan", briefTask(revision))
-			if isErr || !strings.Contains(started, "automatic start initiated") || (planID(t, started) == id) != tc.reuse {
+			if isErr || !strings.Contains(started, "without asking") || (planID(t, started) == id) != tc.reuse {
 				t.Fatalf("automatic release did not handle the original card as expected: %s", started)
 			}
 			waitFor(t, "the released agent to link", func() bool { return len(onlyTodo(s).Agents) == 1 })
@@ -297,8 +297,8 @@ func TestAutomaticAdmissionFailureAndRetrySharePlanCard(t *testing.T) {
 
 	s.restage(ctx, old.ID, func(stage *todoStage) { stage.Readonly = true })
 	args["distinct_from"] = []TaskDistinctFrom{{TodoID: old.ID, Reason: distinctEvidence}}
-	if msg, refused := tool(t, s, "task_plan", briefTask(args)); !refused || !strings.Contains(msg, "needs_user") || !strings.Contains(msg, old.ID) {
-		t.Fatalf("retry did not enforce the read-only gate: %s", msg)
+	if msg, refused := tool(t, s, "task_plan", briefTask(args)); !refused || !strings.Contains(msg, "continues="+old.ID) {
+		t.Fatalf("retry did not point to the read-only to-do: %s", msg)
 	}
 	item, again := singleHandoffCard(t, s, "")
 	if item.ID != first.ID || again.ID != failed.ID || again.State != planStarted || again.Tasks[0].Error == "" || again.Tasks[0].TodoID != "" ||
@@ -310,7 +310,7 @@ func TestAutomaticAdmissionFailureAndRetrySharePlanCard(t *testing.T) {
 	args["distinct_from"] = []TaskDistinctFrom{{TodoID: old.ID, Reason: distinctEvidence + " keeps the compiler changes isolated."}}
 	args["out_of_bounds"] = []string{"Leave all existing checkouts alone."}
 	started, refused := tool(t, s, "task_plan", briefTask(args))
-	if refused || !strings.Contains(started, "automatic start initiated") || planID(t, started) != failed.ID {
+	if refused || !strings.Contains(started, "without asking") || planID(t, started) != failed.ID {
 		t.Fatalf("retry did not start the same plan: %t %s", refused, started)
 	}
 	waitFor(t, "the retried Agent to link", func() bool { // and its start to finish the plan update read below

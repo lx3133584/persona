@@ -777,7 +777,9 @@ func TestAssistantDelegationEndToEndStep1(t *testing.T) {
 			"distinct_from": distinctList(turn1TodoID, prevTodoID, oldTodoID),
 		}},
 	})
+	restore := planMode(t, h, boxNew, convSessionID) // a plan that waits for the owner's Start
 	planRes := h.asst().Tool(ctx, assistant.ToolCall{Name: "task_plan", Arguments: planBody, MachineID: boxNew, SessionID: convSessionID})
+	restore()
 	if planRes.IsError {
 		t.Fatalf("open task_plan failed: %s", planRes.Content[0].Text)
 	}
@@ -855,7 +857,9 @@ func TestAssistantDelegationEndToEndStep1(t *testing.T) {
 			"distinct_from": distinctList(turn1TodoID, prevTodoID, oldTodoID, autoTodoID, relayTodoID),
 		}},
 	})
+	restore = planMode(t, h, boxNew, convSessionID)
 	planRes2 := h.asst().Tool(ctx, assistant.ToolCall{Name: "task_plan", Arguments: planBody3, MachineID: boxNew, SessionID: convSessionID})
+	restore()
 	if planRes2.IsError {
 		t.Fatalf("unattended task_plan failed: %s", planRes2.Content[0].Text)
 	}
@@ -1335,6 +1339,8 @@ func TestAssistantPlanStartDirectOwnershipEndToEnd(t *testing.T) {
 			"owner_step": "outward",
 		}
 		raw, _ := json.Marshal(map[string]any{"tasks": []map[string]any{task}})
+		restore := planMode(t, h, boxNew, convSessionID) // a plan that waits for the owner's Start
+		defer restore()
 		res := h.asst().Tool(ctx, assistant.ToolCall{Name: "task_plan", Arguments: raw, MachineID: boxNew, SessionID: convSessionID})
 		if res.IsError {
 			t.Fatalf("task_plan %s failed: %s", title, res.Content[0].Text)

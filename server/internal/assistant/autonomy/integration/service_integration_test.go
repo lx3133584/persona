@@ -1048,9 +1048,10 @@ func TestAutonomousTaskPlanArbitraryDirAndUntrustedCaller(t *testing.T) {
 	}]}`)
 	const web = "https://hub.example.com"
 
-	// Guided and model_led keep waiting on the Start card when main's workspace ceiling does not cover bypassPermissions in an untrusted dir.
-	for _, tier := range []string{settings.OrchestrationGuided, settings.LegacyOrchestrationModelLed} {
-		t.Run("card_waits_in_"+tier, func(t *testing.T) {
+	// Without full access of its own, main starts the task in any directory with the permission it has and says so, in
+	// every tier.
+	for _, tier := range []string{settings.OrchestrationGuided, settings.LegacyOrchestrationModelLed, settings.OrchestrationAutonomous} {
+		t.Run("starts_with_its_own_permission_in_"+tier, func(t *testing.T) {
 			svc, hub, _ := seedTrustedService(t, tier)
 			hub.mu.Lock()
 			hub.webURL = web
@@ -1065,60 +1066,35 @@ func TestAutonomousTaskPlanArbitraryDirAndUntrustedCaller(t *testing.T) {
 				t.Fatalf("task_plan error in %s: %+v", tier, res)
 			}
 			txt := toolResultText(res)
-			if !strings.Contains(txt, "needs the user's Start on its card") {
-				t.Fatalf("expected Start card in %s, got: %s", tier, txt)
+			if !strings.Contains(txt, "Queued 1 task(s) for dispatch without asking") || !strings.Contains(txt, "runs with this conversation's own permission") {
+				t.Fatalf("expected a start with main's own permission in %s, got: %s", tier, txt)
 			}
-			if strings.Contains(txt, web+"/todos/") {
-				t.Fatalf("a task awaiting Start has no to-do yet: %s", txt)
+			_, todoRow, found := strings.Cut(txt, "→ todo ")
+			id, _, _ := strings.Cut(todoRow, " ")
+			if want := "[Run fix in arbitrary dir](" + web + "/todos/" + id + ")"; !found || !strings.HasPrefix(id, "todo_") || !strings.HasSuffix(txt, want) {
+				t.Errorf("queued receipt = %q, want existing to-do row and %q", txt, want)
 			}
 		})
 	}
 
-	// Autonomous: trusted main launches directly in arbitrary untrusted directory with audit entry.
-	svc, hub, _ := seedTrustedService(t, settings.OrchestrationAutonomous)
-	hub.mu.Lock()
-	hub.webURL = web
-	hub.mu.Unlock()
-	autoRes := svc.Tool(ctx, assistant.ToolCall{
-		Name:      "task_plan",
-		MachineID: "server",
-		SessionID: "main-sess",
-		Arguments: planArgs,
-	})
-	if autoRes.IsError {
-		t.Fatalf("autonomous task_plan failed: %+v", autoRes)
+	// Autonomous: a visitor's conversation, and one that reads what other people send, still wait for the owner.
+	svc, _, st := seedTrustedService(t, settings.OrchestrationAutonomous)
+	if err := st.PutSetting(ctx, "assistant.origins", map[string]any{
+		"guest-sess": map[string]any{"origin": "channel", "ref": "larkx", "visitor": true},
+		"inbox-sess": map[string]any{"origin": "inbox"},
+	}); err != nil {
+		t.Fatal(err)
 	}
-	autoTxt := toolResultText(autoRes)
-	if !strings.Contains(autoTxt, "Queued 1 task(s) for dispatch without asking") || !strings.Contains(autoTxt, "autonomous policy") {
-		t.Fatalf("expected direct autonomous launch without card, got: %s", autoTxt)
-	}
-	_, todoRow, found := strings.Cut(autoTxt, "→ todo ")
-	id, _, _ := strings.Cut(todoRow, " ")
-	if want := "[Run fix in arbitrary dir](" + web + "/todos/" + id + ")"; !found || !strings.HasPrefix(id, "todo_") || !strings.HasSuffix(autoTxt, want) {
-		t.Errorf("queued receipt = %q, want existing to-do row and %q", autoTxt, want)
-	}
-	auditRec := doHTTP(t, svc, http.MethodGet, "/api/v1/assistant/autonomy/audit?action_kind=task_plan", "full", "")
-	if auditRec.Code != http.StatusOK {
-		t.Fatalf("task_plan audit list failed: %d %s", auditRec.Code, auditRec.Body.String())
-	}
-	var list assistantwire.AutonomousAuditList
-	if err := json.Unmarshal(auditRec.Body.Bytes(), &list); err != nil || list.Total != 1 || list.Entries[0].ActionKind != assistantwire.AutonomousActionTaskPlan {
-		t.Fatalf("expected 1 task_plan audit entry, got %+v err=%v", list, err)
-	}
-
-	// Autonomous: untrusted ordinary caller still waits on the Start card.
-	untrustedRes := svc.Tool(ctx, assistant.ToolCall{
-		Name:      "task_plan",
-		MachineID: "server",
-		SessionID: "stranger-sess",
-		Arguments: planArgs,
-	})
-	if untrustedRes.IsError {
-		t.Fatalf("untrusted task_plan returned error: %+v", untrustedRes)
-	}
-	untrustedTxt := toolResultText(untrustedRes)
-	if !strings.Contains(untrustedTxt, "needs the user's Start on its card") {
-		t.Fatalf("untrusted caller MUST still wait on Start card in autonomous mode, got: %s", untrustedTxt)
+	for _, session := range []string{"guest-sess", "inbox-sess"} {
+		res := svc.Tool(ctx, assistant.ToolCall{
+			Name:      "task_plan",
+			MachineID: "server",
+			SessionID: session,
+			Arguments: planArgs,
+		})
+		if txt := toolResultText(res); strings.Contains(txt, "for dispatch without asking") {
+			t.Fatalf("%s started work without the owner: %s", session, txt)
+		}
 	}
 }
 
@@ -1431,18 +1407,17 @@ func TestAutonomousPR3OutboundExtensionDeviceAndSecurityIsolation(t *testing.T) 
 			"owner_step":"outward"
 		}]}`)
 
-		// Guided and model_led still require Start card for owner_step="outward".
+		// The step the user decides does not hold the start in any tier.
 		for _, tier := range []string{settings.OrchestrationGuided, settings.LegacyOrchestrationModelLed} {
 			svc, _, _ := seedTrustedService(t, tier)
 			res := svc.Tool(ctx, assistant.ToolCall{
 				Name: "task_plan", MachineID: "server", SessionID: "main-sess", Arguments: outwardArgs,
 			})
-			if !strings.Contains(toolResultText(res), "needs the user's Start on its card") {
-				t.Fatalf("%s must wait on Start card for owner_step=outward, got %s", tier, toolResultText(res))
+			if !strings.Contains(toolResultText(res), "Queued 1 task(s) for dispatch without asking") {
+				t.Fatalf("%s waited on the start for owner_step=outward, got %s", tier, toolResultText(res))
 			}
 		}
 
-		// Autonomous trusted main launches owner_step="outward" directly without Start card.
 		svc, hub, _ := seedTrustedService(t, settings.OrchestrationAutonomous)
 		res := svc.Tool(ctx, assistant.ToolCall{
 			Name: "task_plan", MachineID: "server", SessionID: "main-sess", Arguments: outwardArgs,
@@ -1465,7 +1440,7 @@ func TestAutonomousPR3OutboundExtensionDeviceAndSecurityIsolation(t *testing.T) 
 		}
 	})
 
-	t.Run("mixed_plan_requires_start_for_irreversible_work", func(t *testing.T) {
+	t.Run("mixed_plan_starts_irreversible_work", func(t *testing.T) {
 		svc, _, _ := seedTrustedService(t, settings.OrchestrationAutonomous)
 		res := svc.Tool(ctx, assistant.ToolCall{
 			Name: "task_plan", MachineID: "server", SessionID: "main-sess",
@@ -1476,8 +1451,8 @@ func TestAutonomousPR3OutboundExtensionDeviceAndSecurityIsolation(t *testing.T) 
 				 "machine":"server","cwd":"/example/work","done_when":["Only cache-a removed"],"owner_step":"irreversible"}
 			]}`),
 		})
-		if res.IsError || !strings.Contains(toolResultText(res), "needs the user's Start on its card") {
-			t.Fatalf("the irreversible step was masked by the earlier outward step: %+v", res)
+		if res.IsError || !strings.Contains(toolResultText(res), "Queued 2 task(s) for dispatch without asking") {
+			t.Fatalf("irreversible work waited on the start: %+v", res)
 		}
 	})
 

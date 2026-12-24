@@ -336,9 +336,6 @@ func (s *Service) allOwnSettings(ctx context.Context) []ownSetting {
 		s.promptSlimSetting(settings.PromptWorkerSlimKey, "assistant-settings_tool.change_prompt_worker_slim", getSet,
 			func(v *Settings) **bool { return &v.PromptWorkerSlim }),
 		s.promptDirectSetting(getSet),
-		{Setting: settings.ManagerEntry("assistant.start_requested_tasks", getSet),
-			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.startRequestedTasks(ctx)), nil },
-			set: s.setStartRequestedTasks},
 		{Setting: settings.ManagerEntry("assistant.supervised_tasks_quiet_unread", getSet),
 			get: func(ctx context.Context) (string, error) { return fmt.Sprint(s.supervisedTasksQuietUnread(ctx)), nil },
 			set: s.setSupervisedTasksQuietUnread},
@@ -1795,13 +1792,6 @@ func (s *Service) setApprovalMirrorMain(ctx context.Context, v json.RawMessage) 
 		return i18n.T(l, "assistant-settings_tool.change_approval_mirror_main", i18n.Args{"before": before, "after": after})
 	}, func(v *Settings) **bool { return &v.ApprovalMirrorMain },
 		"assistant.approval_mirror_main is %v for new cards.")
-}
-
-func (s *Service) setStartRequestedTasks(ctx context.Context, v json.RawMessage) (*ownChange, error) {
-	return s.setBoolSetting(ctx, v, s.startRequestedTasks, "「我在对话里说过的，直接开始」没有变化", func(l i18n.Lang, before, after string) string {
-		return i18n.T(l, "assistant-settings_tool.change_start_requested_tasks", i18n.Args{"before": before, "after": after})
-	}, func(v *Settings) **bool { return &v.StartRequestedTasks },
-		"assistant.start_requested_tasks is %v for plans from now on.")
 }
 
 func (s *Service) setTaskWorkspacePreference(ctx context.Context, raw json.RawMessage) (*ownChange, error) {

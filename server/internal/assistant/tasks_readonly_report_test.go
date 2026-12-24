@@ -113,7 +113,7 @@ func TestReadonlyReportKeepsOtherApprovals(t *testing.T) {
 						synctest.Wait()
 						if !task.Readonly {
 							plan := readonlyFeedPlan(t, s, "readonly-chat")
-							if _, err := s.startPlan(context.Background(), plan.ID, nil, false); err != nil {
+							if _, err := s.startPlan(context.Background(), plan.ID, nil); err != nil {
 								t.Fatal(err)
 							}
 							synctest.Wait()

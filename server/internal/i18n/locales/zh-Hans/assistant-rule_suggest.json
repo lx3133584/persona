@@ -1,5 +1,4 @@
 {
-  "plan_start": "这类任务你已经点了 {n} 次开始。以后在 {machine} 的 {directory} 及其子目录里改文件的任务都直接开始吗？",
   "merge": "这件事你已经同意了 {n} 次。以后 {machine} 的 {directory} 在检查通过且没有冲突时都允许合并吗？",
   "push": "这件事你已经同意了 {n} 次。以后 {machine} 的 {directory} 都允许推送吗？",
   "deploy_test": "这件事你已经同意了 {n} 次。以后 {machine} 的 {directory} 都允许部署到测试环境吗？",

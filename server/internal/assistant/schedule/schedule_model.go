@@ -224,8 +224,7 @@ func (c *Component) permissionRaise(ctx context.Context, old *Task, next Task, l
 	return c.runRaise(ctx, next, launcher, model, effort)
 }
 
-// runRaise is what a run of t may do beyond one of a new task that names nothing, however t came to it: an Agent starts
-// one only with the owner's word, each time. Nil for any other task.
+// runRaise is what a run of t may do beyond one of a new task that names nothing; nil when it asks at least as much.
 func (c *Component) runRaise(ctx context.Context, t Task, launcher, model, effort *string) *runsettings.Raise {
 	plain := t
 	plain.ID, plain.PermissionMode, plain.PermissionLimit, plain.Tier, plain.ExecutionMachineID = "", "", false, "", ""

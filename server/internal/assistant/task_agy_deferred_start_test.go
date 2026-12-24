@@ -43,7 +43,7 @@ func planAgyLeader(t *testing.T, s *Service) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	startOrAssertAuditedPlan(t, s, res)
+	startWaitingPlan(t, s, res)
 }
 
 func startAgyLeader(t *testing.T, s *Service, f *fakeHub) Todo {
@@ -279,7 +279,7 @@ func planAgyLeaderWith(t *testing.T, s *Service, mutate func(map[string]any)) {
 		t.Fatal(err)
 	}
 	if id := planIDRe.FindString(res); id != "" && !strings.Contains(res, "without asking") {
-		if _, err := s.startPlan(context.Background(), id, nil, false); err != nil {
+		if _, err := s.startPlan(context.Background(), id, nil); err != nil {
 			t.Fatalf("%s: %v", res, err)
 		}
 	}

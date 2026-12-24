@@ -659,7 +659,6 @@ func TestSensitiveSettingsStillRequireApprovalWhenSwitchOn(t *testing.T) {
 	}{
 		{key: "assistant.notes", value: `"changed"`},
 		{key: "assistant.main_tasks_quiet", value: `false`},
-		{key: "assistant.start_requested_tasks", value: `false`},
 		{key: "assistant.idle_auto_compact", value: `false`},
 		{key: "assistant.idle_auto_compact_minutes", value: `31`},
 		{key: "assistant.idle_auto_compact_tokens", value: `300001`},

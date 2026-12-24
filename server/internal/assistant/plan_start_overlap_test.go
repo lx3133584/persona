@@ -702,9 +702,6 @@ func TestReconcileOpenPlansOnLinkTodoAgentAutoDismissAndPartialCollapse(t *testi
 		if open, _ := s.openTaskPlans(ctx); len(open) != 0 {
 			t.Fatalf("auto-covered plan remained in openTaskPlans: %+v", open)
 		}
-		if retained := withoutWithdrawn([]*TaskPlan{updated}, nil); len(retained) != 0 {
-			t.Fatalf("auto-covered plan was not filtered by withoutWithdrawn: %+v", retained)
-		}
 
 		// Confirm a TaskPlanChanged broadcast was sent after auto-dismissing.
 		f.mu.Lock()
@@ -761,8 +758,8 @@ func TestReconcileOpenPlansOnLinkTodoAgentAutoDismissAndPartialCollapse(t *testi
 			t.Fatalf("remaining tasks should remain active: t1=%v t2=%v", updated.Tasks[1].Skipped, updated.Tasks[2].Skipped)
 		}
 		presented := s.planWithSpace(ctx, updated)
-		if presented.Start == nil || !slices.Equal(presented.Start.Remember, []int{1, 2}) {
-			t.Fatalf("Start.Remember = %+v, want [1 2]", presented.Start)
+		if presented.Start == nil || len(presented.Start.Remember) != 0 {
+			t.Fatalf("start = %+v, want a presentation that offers nothing to remember", presented.Start)
 		}
 	})
 }
@@ -826,9 +823,6 @@ func TestHTTPPlanStartSkipAndAllowOverlapIndices(t *testing.T) {
 		if body.Plan.Tasks[1].TodoID == "" || body.Plan.Tasks[2].TodoID == "" {
 			t.Fatalf("expected tasks 1 & 2 to start: t1=%q t2=%q", body.Plan.Tasks[1].TodoID, body.Plan.Tasks[2].TodoID)
 		}
-		if ruleStartable(t0) {
-			t.Fatalf("ruleStartable should skip manually skipped task")
-		}
 		cards, err := s.taskCards(ctx, []FeedItem{{Kind: feedPlan, Ref: p.ID}}, map[string]*TaskPlan{p.ID: body.Plan})
 		if err != nil {
 			t.Fatal(err)
@@ -878,7 +872,7 @@ func TestHTTPPlanStartSkipAndAllowOverlapIndices(t *testing.T) {
 		}
 
 		// Non-owner caller passing allow_overlap_indices is still refused.
-		if _, err := s.startPlanWithOptions(ctx, p.ID, nil, false, planStartOptions{allowOverlapIndices: []int{0}}); err == nil {
+		if _, err := s.startPlanWithOptions(ctx, p.ID, nil, planStartOptions{allowOverlapIndices: []int{0}}); err == nil {
 			t.Fatalf("expected non-owner allow_overlap_indices to be refused")
 		}
 

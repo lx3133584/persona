@@ -217,8 +217,8 @@ func (b *Starts) Space(machine, sessionID string) (space string, known, ambiguou
 // stands. A start that named session beforehand answers at once, and one that named another id is another conversation's:
 // unlike in Space, it says nothing here. The rest learn the id their runtime chose only as they return, so recorded is asked
 // again each time a start ends. Those in flight after wait (one may be waiting for this very call), looked up anew as others
-// may have begun meanwhile, answer for session when all of them are for one space.
-func (b *Starts) AwaitSpace(ctx context.Context, machine, session string, wait time.Duration, recorded func() (string, bool)) (string, bool) {
+// may have begun meanwhile, answer for session when all of them are for one space, and else may are their spaces.
+func (b *Starts) AwaitSpace(ctx context.Context, machine, session string, wait time.Duration, recorded func() (string, bool)) (space string, known bool, may []string) {
 	timeout := time.NewTimer(wait)
 	defer timeout.Stop()
 	for waited := false; ; {
@@ -235,13 +235,13 @@ func (b *Starts) AwaitSpace(ctx context.Context, machine, session string, wait t
 		b.mu.Unlock()
 		// Asked after the look above: a start is recorded before it ends.
 		if space, known := recorded(); known || len(spaces) == 0 {
-			return space, known
+			return space, known, nil
 		}
 		if named || waited {
 			if len(spaces) == 1 {
-				return spaces[0], true
+				return spaces[0], true, nil
 			}
-			return "", false
+			return "", false, spaces
 		}
 		select {
 		case <-ended:

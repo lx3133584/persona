@@ -2,8 +2,6 @@ package cardpolicy
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
@@ -35,49 +33,6 @@ var (
 	standingTestDeployment = lazyre.New(`(?i)\bdeploy-test\b|\bdeploy(?:ment)?\s+[^.;,\n]{0,80}?\bto\s+(?:test(?:ing)?|staging|ppe|boe)\b|\bdeploy(?:ment)?(?:[- ]to)?\s+(?:to\s+)?(?:the\s+)?(?:test(?:ing)?(?:[- ]environment)?|staging|ppe|boe)\b|部署(?:到|至)?(?:测试|预发)|发布(?:到|至)(?:测试|预发)|テスト(?:環境)?(?:に|へ)?デプロイ`) // i18n-ignore: environment data
 	standingNegativeAnswer = lazyre.New(`(?i)^(?:no\b|not\b|never\b|don't\b|do not\b|wait\b|hold\b|cancel\b|defer\b|skip\b|stop\b|先不|暂不|不要|不用|别|先别|不|否|取消|等待|いいえ|キャンセル)`)                                                                                                                                            // i18n-ignore: negative options
 )
-
-// StandingTaskPaths collects all target paths required for revocation checking on one task.
-// Missing required paths are represented as "" so MatchRevokedScopes fails closed on machines with revocations.
-func StandingTaskPaths(isContainer, isScratchOrSpace bool, cwd, runDir, targetDir string, repoPaths, extra []string) []string {
-	var paths []string
-	switch {
-	case isContainer:
-		if cwd != "" {
-			paths = append(paths, cwd)
-		}
-		if runDir != "" {
-			paths = append(paths, runDir)
-		}
-		if len(repoPaths) == 0 {
-			paths = append(paths, "")
-		} else {
-			paths = append(paths, repoPaths...)
-		}
-	case isScratchOrSpace:
-		if runDir != "" {
-			paths = append(paths, runDir)
-		} else if cwd != "" {
-			paths = append(paths, cwd)
-		} else {
-			paths = append(paths, "")
-		}
-		if targetDir != "" {
-			paths = append(paths, targetDir)
-		}
-	default:
-		paths = append(paths, cwd)
-		if runDir != "" && runDir != cwd {
-			paths = append(paths, runDir)
-		}
-		paths = append(paths, repoPaths...)
-	}
-	for _, p := range extra {
-		if p != "" {
-			paths = append(paths, p)
-		}
-	}
-	return paths
-}
 
 // StandingCardText returns the JSON representation of the user-facing fields of ix for standing-action assessment.
 func StandingCardText(ix proto.Interaction) string {
@@ -584,13 +539,6 @@ func StandingAllQuestionsHaveOptions(ix proto.Interaction) bool {
 		}
 	}
 	return true
-}
-
-// StandingHoldPlanID derives a deterministic plan ID for one launch-time standing hold so recovery
-// recreates the same owner Start card idempotently without ever producing duplicate open cards.
-func StandingHoldPlanID(planID string, index int, todoID string) string {
-	sum := sha256.Sum256([]byte(planID + "\x00" + strconv.Itoa(index) + "\x00" + todoID))
-	return "plan_hold_" + hex.EncodeToString(sum[:6])
 }
 
 // StandingFormatCardLines renders the plain-text summary lines for a standing-authorization approval card.

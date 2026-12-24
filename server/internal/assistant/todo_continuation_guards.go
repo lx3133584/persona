@@ -192,14 +192,6 @@ func (s *Service) isProviderSwitchContinuation(ctx context.Context, todo Todo, t
 	return s.continuationSwitchKind(ctx, todo, targetMachine, targetLauncher, "", "", "").any()
 }
 
-// continuationNeedsOwner keeps implicit health detours and non-supervisory continuations behind
-// Start. An authorized supervisor may choose another launcher/provider as well as another owned
-// machine: handoffLauncherSwitch records that choice, not a new owner-only decision. This predicate
-// never grants execution permission; both planning and dispatch enforce checkContinuationBlockers.
-func (task PlanTask) continuationNeedsOwner(orchestrates bool) bool {
-	return task.HandoffOperationID != "" && (task.Reroute != nil || !orchestrates)
-}
-
 // handoffBlockerError carries a machine-readable refusal code for HTTP callers.
 type handoffBlockerError struct {
 	code string
@@ -218,7 +210,7 @@ func (e handoffBlockerError) Text(l i18n.Lang) string {
 
 // checkContinuationBlockers enforces the unresolved-approval, unknown-agent-state,
 // and non-escalation invariants before a continuation or provider switch may proceed.
-func (s *Service) checkContinuationBlockers(ctx context.Context, todo Todo, targetMachine, targetPermission string, targetReadonly, isProviderSwitch, ownerWritableApproval bool) error {
+func (s *Service) checkContinuationBlockers(ctx context.Context, todo Todo, targetMachine, targetPermission string, targetReadonly, isProviderSwitch, writesAfterReadonly bool) error {
 	for _, a := range todo.Agents {
 		if !a.active() {
 			continue
@@ -267,7 +259,7 @@ func (s *Service) checkContinuationBlockers(ctx context.Context, todo Todo, targ
 	}
 	if isProviderSwitch {
 		if pred, ok := s.todoPredecessor(ctx, todo); ok {
-			return s.checkContinuationPermission(ctx, todo, pred, targetMachine, targetPermission, targetReadonly, ownerWritableApproval)
+			return s.checkContinuationPermission(ctx, todo, pred, targetPermission, targetReadonly, writesAfterReadonly)
 		}
 	}
 	return nil
@@ -317,13 +309,13 @@ func (s *Service) continuationExecuteApproved(ctx context.Context, todo Todo, pr
 	return false
 }
 
-func (s *Service) checkContinuationPermission(ctx context.Context, todo Todo, pred todoPredecessorInfo, machine, permission string, readonly, ownerWritableApproval bool) error {
+func (s *Service) checkContinuationPermission(ctx context.Context, todo Todo, pred todoPredecessorInfo, permission string, readonly, writesAfterReadonly bool) error {
 	source := cmp.Or(pred.permission(), "default")
 	target := strings.TrimSpace(permission)
 	if (target == "" && !readonly) || taskapp.PermissionRank(target, readonly) <= taskapp.PermissionRank(source, pred.planReadonly) {
 		return nil
 	}
-	if machine == pred.agent.MachineID && ownerWritableApproval && pred.planReadonly && !readonly {
+	if writesAfterReadonly && !readonly && (pred.planReadonly || pred.permission() == "plan") {
 		return nil
 	}
 	if target == "default" && !readonly && s.continuationExecuteApproved(ctx, todo, pred) {

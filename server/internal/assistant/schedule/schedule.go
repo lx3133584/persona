@@ -2331,9 +2331,10 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 	if isDraftPage && settings.RunNow() {
 		return "", errors.New("run_now: a draft's routine is held until the owner taps Keep")
 	}
-	setsPermission := settings.Present() || needsOwn || a.Tier != nil || a.FreshEachRun != nil
-	judges, judged := setsPermission || settings.RunNow(), "" // and the owner's pick it was last judged by
-	asksPermission := func(ctx context.Context) (raise *runsettings.Raise) {
+	// Only a change of what the task's runs may do needs the owner: starting one more run of it as it is does not, unless
+	// someone else is behind it (othersRun).
+	judges, judged := settings.Present() || needsOwn || a.Tier != nil || a.FreshEachRun != nil, "" // and the owner's pick it was last judged by
+	asksPermission := func(ctx context.Context) *runsettings.Raise {
 		if !judges {
 			return nil
 		}
@@ -2344,13 +2345,7 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 		if hasOld {
 			judged, _ = s.pickedMode(ctx, *was)
 		}
-		if setsPermission {
-			raise = s.permissionRaise(ctx, was, next, a.Launcher, a.Model, a.Effort)
-		}
-		if raise != nil || !hasOld || !settings.RunNow() {
-			return raise
-		}
-		return s.runRaise(ctx, next, a.Launcher, a.Model, a.Effort).Held()
+		return s.permissionRaise(ctx, was, next, a.Launcher, a.Model, a.Effort)
 	}
 	stands := func(now Task) error { // checked as the call is written: the owner may have picked another mode since
 		picked, err := s.pickedMode(ctx, now)
@@ -2572,10 +2567,11 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 	if raise != nil {
 		grantNotice := approveNotice && !notOwner && s.ownerTurnRequestedRecurring(ctx, consentReq)
 		return s.confirmRecurringTask(ctx, consentReq, func(applyCtx context.Context, _ proto.Resolution) (string, error) {
-			return commitRoutine(applyCtx, true, grantNotice, raise.Lasts())
+			return commitRoutine(applyCtx, true, grantNotice, true)
 		})
 	}
-	if notOwner && (needsConsent || settings.RunNow()) {
+	othersRun := settings.RunNow() && (notOwner || hasOld && s.runRaise(ctx, candidate, a.Launcher, a.Model, a.Effort) != nil && s.host.SetOffByOthers(ctx, machine, self))
+	if notOwner && needsConsent || othersRun {
 		return s.confirmRecurringTask(ctx, consentReq, func(applyCtx context.Context, _ proto.Resolution) (string, error) {
 			return commitRoutine(applyCtx, true, false, false)
 		})

@@ -344,8 +344,14 @@ func (s *Service) ownedAgentFollowUp(ctx context.Context, machine, self string, 
 // than the assistant's is not found there: its own computer lists it or attested its directory, or a record names who
 // dispatched it, and it counts as the space that did. A conversation in its first turn may be known to its start only.
 func (s *Service) outboundSpace(ctx context.Context, machine, self string) (string, bool) {
+	space, known, _ := s.outboundSpaces(ctx, machine, self)
+	return space, known
+}
+
+// outboundSpaces is outboundSpace and, when it could not be told, the spaces of the starts in flight that may be self's.
+func (s *Service) outboundSpaces(ctx context.Context, machine, self string) (space string, known bool, may []string) {
 	if space, known := s.selfSpace(ctx, self); known {
-		return space, true
+		return space, true, nil
 	}
 	c, _ := ctx.Value(toolCallerKey{}).(toolCaller)
 	if machine == "" && c.conversation == self {
@@ -354,15 +360,16 @@ func (s *Service) outboundSpace(ctx context.Context, machine, self string) (stri
 	if machine = s.canonical(machine); machine != "" {
 		_, listed := s.callerSpaceSession(ctx, machine, self)
 		if listed || s.callerCwd(ctx, machine, self) != "" || len(s.custodyLevels(ctx, machine, self)) > 0 {
-			return cmp.Or(s.custodySpaceOfAgent(ctx, machine, self), s.agentCallerSpace(ctx, machine, self)), true
+			return cmp.Or(s.custodySpaceOfAgent(ctx, machine, self), s.agentCallerSpace(ctx, machine, self)), true, nil
 		}
 	}
 	if seat, _ := s.activeSupervisor(ctx, self); seat.IsDirection() || s.isMain(ctx, self) || s.isBackgroundSession(ctx, self) {
-		return "", true
+		return "", true, nil
 	}
 	recorded := func() (string, bool) { return s.conversationSpace(ctx, self) }
 	if c.conversation != self { // only a call with the assistant's tools can be of a conversation it is starting
-		return recorded()
+		space, known = recorded()
+		return space, known, nil
 	}
 	return s.startingAssistants.AwaitSpace(ctx, machine, self, 2*time.Second, recorded)
 }

@@ -69,6 +69,23 @@ func (t PlanTask) linkSource() (source, via string) {
 	return "manual", ""
 }
 
+// led says whether open to-do t is a task leader's now: whoever carries it on in the same to-do leads its workers too.
+// The Agent that took it over last says so, never one before it. Helpers, reviewers and Agents that are listed there for
+// their folder or chat took nothing over.
+func (t Todo) led() bool {
+	var last TodoAgent
+	for _, a := range t.Agents {
+		switch a.Source {
+		case sourceSpawned, sourceReview, "role-seat", "space", "chat":
+		default:
+			if !a.LinkedAt.Before(last.LinkedAt) {
+				last = a
+			}
+		}
+	}
+	return t.DoneAt == nil && last.Source == sourceLeader
+}
+
 // linkPlanAgent links the agent just started for plan task t to its todo.
 func (s *Service) linkPlanAgent(ctx context.Context, t PlanTask, mid, sid string, allowDone bool) error {
 	source, via := t.linkSource()
@@ -164,9 +181,9 @@ func (s *Service) isLeaderRef(ref string) bool {
 	return ok && s.isLeaderSession(m, sid)
 }
 
-// leaderSupervisor is the leader agent that supervises task t now: the session its ledger names while that is the
-// agent of an open leader task, else the current agent of the leader task its worker's row says it belongs to (a leader
-// started again has a new session). supervised says t's supervisor is a leader agent at all; ok that it can be reached.
+// leaderSupervisor is the leader agent that supervises task t now: the one that last took the open leader task whose
+// agent its ledger names, else the leader task its worker's row says it belongs to (a leader started again has a new
+// session, on another computer maybe). supervised says t's supervisor is a leader agent at all; ok that it can be reached.
 func (s *Service) leaderSupervisor(t Todo) (lead TodoAgent, supervised, ok bool) {
 	if !s.agentSupervised(t) {
 		return TodoAgent{}, false, false
@@ -176,18 +193,17 @@ func (s *Service) leaderSupervisor(t Todo) (lead TodoAgent, supervised, ok bool)
 	open := func(l *Todo) bool { return l != nil && l.DoneAt == nil && !l.Cancelled() }
 	machine, supSession, _ := parseLeaderRef(t.Supervision.Supervisor)
 	machine = s.canonical(machine)
-	// anyMachine: the fallback by the leader task's link takes its current agent wherever it runs now (a flexible leader
-	// started again on another computer); the ledger's own session is matched on its computer.
-	pick := func(l *Todo, sid string, anyMachine bool) {
+	leads := func(a TodoAgent) bool { return a.active() && a.Source == sourceLeader }
+	pick := func(l *Todo) {
 		for _, a := range l.Agents {
-			if (anyMachine || a.MachineID == machine) && a.active() && a.Source == sourceLeader && (sid == "" || a.SessionID == sid) && (!ok || a.LinkedAt.After(lead.LinkedAt)) {
+			if leads(a) && (!ok || a.LinkedAt.After(lead.LinkedAt)) {
 				lead, ok = a, true
 			}
 		}
 	}
 	for _, l := range s.todos.todos {
-		if open(l) {
-			pick(l, supSession, false)
+		if open(l) && slices.ContainsFunc(l.Agents, func(a TodoAgent) bool { return leads(a) && a.MachineID == machine && a.SessionID == supSession }) {
+			pick(l)
 		}
 	}
 	if ok {
@@ -195,7 +211,7 @@ func (s *Service) leaderSupervisor(t Todo) (lead TodoAgent, supervised, ok bool)
 	}
 	for _, a := range t.Agents {
 		if a.Source == sourceWorker && a.Via != "" && open(s.todos.todos[a.Via]) {
-			pick(s.todos.todos[a.Via], "", true)
+			pick(s.todos.todos[a.Via])
 		}
 	}
 	return lead, true, ok

@@ -4,4 +4,8 @@
 
 {{with .Files}}{{.}}
 
+{{end}}{{with .OwnerStep}}{{.}}
+
+{{end}}{{with .Leader}}{{.}}
+
 {{end}}{{.Text}}

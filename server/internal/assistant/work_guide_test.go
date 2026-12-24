@@ -115,11 +115,10 @@ func TestWorkGuidePrepareTracksToolAvailability(t *testing.T) {
 	}
 }
 
-func TestWorkGuideLinkedDispatchAndApproval(t *testing.T) {
+func TestWorkGuideLinkedDispatch(t *testing.T) {
 	s, f, _ := briefService(t, "Have someone prepare my release checklist")
 	f.setItems()
 	seedVerifiedOwnerTurn(t, s, f, "server", "conv1", "Have someone prepare my release checklist")
-	setSettings(t, s, func(v *Settings) { v.StartRequestedTasks = ptr(false) })
 	if out, bad := tool(t, s, "todo_create", map[string]any{"title": "Prepare the release checklist"}); bad {
 		t.Fatal(out)
 	}
@@ -129,21 +128,7 @@ func TestWorkGuideLinkedDispatchAndApproval(t *testing.T) {
 	}
 
 	args := briefTask(map[string]any{"title": "Draft checklist.md", "prompt": "Prepare checklist.md for review", "goal": "Release checklist ready for review", "done_when": []string{"checklist.md ready to review"}, "part_of": parent.ID, "readonly": false, "user_requested": true})
-	if out, bad := tool(t, s, "task_plan", args); bad || !strings.Contains(out, "nothing has started") {
-		t.Fatal(out)
-	}
-	p := planOf(t, s, "conv1")
-	if p.State != planOpen || p.Tasks[0].PartOf != parent.ID {
-		t.Fatal("plan did not await approval for the recorded request")
-	}
-	if _, err := s.dismissPlan(t.Context(), p.ID, ""); err != nil {
-		t.Fatal(err)
-	}
-	if len(f.started()) != 0 || todoCount(s) != 1 {
-		t.Fatal("declining started work or added a task")
-	}
-
-	setSettings(t, s, func(v *Settings) { v.StartRequestedTasks = ptr(true) })
+	s.mainPlansWait = false
 	if out, bad := tool(t, s, "task_plan", args); bad || !strings.Contains(out, "dispatch") {
 		t.Fatal(out)
 	}

@@ -660,19 +660,21 @@ function AutomationPageInner({
       {/* 3. Task dispatch & auto-start trust rules */}
       {info && (
         <Group anchor="dispatch-tasks" title={t("settings-assistantsettings.start_title")}>
-          <Row
-            anchor="start-requested"
-            label={t("settings-assistantsettings.start_requested")}
-            hint={t("settings-assistantsettings.start_footer")}
-            wrapHint
-          >
-            <Switch
-              on={info.start_requested_tasks ?? true}
-              disabled={busyField === "start_requested_tasks"}
-              onChange={(on) => void patchOptimistic("start_requested_tasks", { start_requested_tasks: on })}
+          {info.start_requested_tasks !== undefined && ( // an older hub: a newer one starts every task and does not send it
+            <Row
+              anchor="start-requested"
               label={t("settings-assistantsettings.start_requested")}
-            />
-          </Row>
+              hint={t("settings-assistantsettings.start_footer")}
+              wrapHint
+            >
+              <Switch
+                on={info.start_requested_tasks}
+                disabled={busyField === "start_requested_tasks"}
+                onChange={(on) => void patchOptimistic("start_requested_tasks", { start_requested_tasks: on })}
+                label={t("settings-assistantsettings.start_requested")}
+              />
+            </Row>
+          )}
           <Row
             anchor="workspace-preference"
             label={t("settings-assistantsettings.workspace_preference")}

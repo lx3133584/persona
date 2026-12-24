@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -108,6 +109,28 @@ func newTaskHub(t *testing.T) (*Hub, *taskNode) {
 	t.Cleanup(func() { taskSettleDelay = old })
 	connectAssistant(t, h)
 	return h, tn
+}
+
+// planMode puts conversation conv of machine in plan mode until the returned func is called: a task that writes is then
+// more than the conversation may do, so its plan waits for the owner's Start.
+func planMode(t *testing.T, h *Hub, machine, conv string) (restore func()) {
+	t.Helper()
+	m := h.machineByID(machine)
+	set := func(mode string) (before string) {
+		m.mu.Lock()
+		sessions := slices.Clone(m.sessions)
+		m.mu.Unlock()
+		i := slices.IndexFunc(sessions, func(c proto.Session) bool { return c.SessionID == conv })
+		if i < 0 {
+			sessions = append(sessions, proto.Session{SessionID: conv, Assistant: true, Status: proto.StatusIdle})
+			i = len(sessions) - 1
+		}
+		before, sessions[i].PermissionMode = sessions[i].PermissionMode, mode
+		m.setSessions(sessions)
+		return before
+	}
+	before := set(proto.ModePlan)
+	return func() { set(before) }
 }
 
 // taskPlan is the assistant's task_plan tool, called from conversation conv.
@@ -544,9 +567,11 @@ func TestTaskRetryWithTheStore(t *testing.T) {
 	}
 }
 
-// A plan that edits waits for the user; starting it takes their edits once, a second start or a dismiss is refused.
+// A plan that does more than its conversation may waits for the user; starting it takes their edits once, a second start
+// or a dismiss is refused.
 func TestTaskPlanWaitsForTheUser(t *testing.T) {
 	h, tn := newTaskHub(t)
+	planMode(t, h, "box", "conv1")
 	res, err := taskPlan(h, "conv1", planArgs(false))
 	if err != nil {
 		t.Fatal(err)

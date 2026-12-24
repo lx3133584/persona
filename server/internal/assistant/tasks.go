@@ -22,7 +22,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/managedworkspace"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
-	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/task/planproposal"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -159,18 +158,17 @@ type PlanTask struct {
 	Ultracode *bool `json:"ultracode,omitempty"`
 	// AgyMode: optional Antigravity execution mode ("boost", "goal", "teamwork", or "" to opt out). A pointer so that
 	// an edit from the card can clear it, and a client that omits the field keeps the assistant's choice.
-	AgyMode               *string `json:"agy_mode,omitempty"`
-	Readonly              bool    `json:"readonly,omitempty"`
-	ReadonlyScopeChange   bool    `json:"readonly_scope_change,omitempty"` // Hub-owned owner approval gate for an explicit writable continuation.
-	ReadonlyOwnerApproved bool    `json:"-"`                               // Current owner decision or owner Start satisfies the gate; never tool input.
-	MultiIssueReport      bool    `json:"multi_issue_report,omitempty"`
-	// UserRequested: the user asked for this very task in the turn that planned it (#2559); with
-	// assistant.start_requested_tasks on it starts without the card's "Start".
+	AgyMode  *string `json:"agy_mode,omitempty"`
+	Readonly bool    `json:"readonly,omitempty"`
+	// WritesAfterReadonly: it carries on read-only work with an explicit writable permission; the hub's, never tool input.
+	WritesAfterReadonly bool `json:"-"`
+	MultiIssueReport    bool `json:"multi_issue_report,omitempty"`
+	// UserRequested: the user asked for this very task in the turn that planned it (#2559).
 	UserRequested          bool `json:"user_requested,omitempty"`
 	OwnerRequestedVerified bool `json:"owner_requested_verified,omitempty"`
 	OwnerDelivery          bool `json:"owner_delivery,omitempty"`
 	// OwnerStep declares spending (money), speaking as the owner (outward), or irreversible work (irreversible).
-	// Irreversible plans always wait for the owner's Start. Other steps can be released by the autonomous policy.
+	// The task starts like any other; its Agent asks the owner before that step (prompts/agents/owner_step_task.md).
 	OwnerStep string `json:"owner_step,omitempty"`
 	Why       string `json:"why,omitempty"`
 	// OwnerStarted: the owner tapped Start on the plan's card (POST …/start), as against the hub starting it without
@@ -209,7 +207,7 @@ type PlanTask struct {
 	DoneWhen       []string `json:"done_when,omitempty"`
 	ExpectMinutes  int      `json:"expect_minutes,omitempty"`
 	EstimateSource string   `json:"estimate_source,omitempty"`
-	// Due: the to-do's deadline as task_plan's due gave it (todo_create's forms, kept as a day or an RFC 3339 moment),
+	// Due: the to-do's deadline as task_plan's due gave it (todo_create's forms, kept as a day, an RFC 3339 moment or "2h"),
 	// and once the task started the deadline its to-do has; DueSource says whose it is (plan_due.go): "explicit" from
 	// due, "kept" from the reused to-do, "auto" from the estimate. DueSource is the hub's, never the tool call's.
 	Due              string                `json:"due,omitempty"`
@@ -333,14 +331,18 @@ type PlanTask struct {
 	// repoOf: the machine NUL folder Repo was resolved for, so that admission resolves again only when the folder
 	// that runs is another one.
 	repoOf string
-	// grantSchedule: the owner ticked "let this scheduled task start these" on Start; the kind is added to that
-	// schedule's StartGrant once admission fixed the folder that runs, as rememberKind is (schedule_grant.go).
-	grantSchedule string
-	// rememberKind: the owner ticked "start these directly" on Start; the kind is remembered once the task's
-	// workspace is admitted, from the repository that actually runs (startTaskAgent).
-	rememberKind bool
 	// task_spawn preserves the caller's mode instead of applying a fresh task's Claude-family permission default.
 	preservePermission bool
+	// namedPermission is the permission mode, else the capability, the call that planned it names; "" leaves it to the
+	// user's settings.
+	namedPermission string
+	// permissionCap is the widest mode read-only work that names one runs in (fitPlanPermissions), whatever its launcher
+	// gives read-only work, on every try; "" for none.
+	permissionCap string
+	// asked is what the call that planned it says of it; the zero value for a task no conversation's task_plan planned.
+	asked planAsked
+	// mayBeHealth: the conversation that planned it could not be told then and may be the health space's (applyPlanPrivacy).
+	mayBeHealth bool
 	// spawnedSubagent marks a worker-spawned child session (task_spawn): never serialized, and suppresses
 	// parent-feed startup notices that belong only to primary task starts.
 	spawnedSubagent bool
@@ -412,9 +414,6 @@ type TaskPlan struct {
 	WithdrawnReason string    `json:"withdrawn_reason,omitempty"`
 	CreatedAt       time.Time `json:"created_at"`
 	UpdatedAt       time.Time `json:"updated_at"`
-	// Suggestion: the owner started this kind of task three times; the open plan's card offers to start it directly
-	// from now on (rule_suggest.go, #4929). Filled in where the apps read the plan, never kept with it.
-	Suggestion *proto.RuleSuggestion `json:"suggestion,omitempty"`
 	// Start: why an open plan waits and which tasks have a useful trust rule to remember. Computed where the apps read
 	// the plan, never stored; nil on a started or dismissed plan. Hubs from before #17853 omit it.
 	Start *assistantwire.PlanStartView `json:"start,omitempty"`
@@ -617,15 +616,17 @@ func newTasksState() tasksState {
 
 // ---- plans and the feed: storage ----
 
-func clonePlan(p *TaskPlan) *TaskPlan {
-	return planFromRow(db.TaskPlanRow{
+func clonePlan(p *TaskPlan) *TaskPlan { return planFromRow(planRow(p)) }
+
+func planRow(p *TaskPlan) db.TaskPlanRow {
+	return db.TaskPlanRow{
 		ID:           p.ID,
 		Conversation: p.Conversation,
 		Tasks:        marshalPlanTasks(p.Tasks),
 		State:        p.State,
 		CreatedAt:    p.CreatedAt,
 		UpdatedAt:    p.UpdatedAt,
-	})
+	}
 }
 
 func (s *Service) savePlan(ctx context.Context, p *TaskPlan) error {
@@ -640,9 +641,7 @@ func (s *Service) savePlan(ctx context.Context, p *TaskPlan) error {
 		s.tasks.mu.Unlock()
 		return nil
 	}
-	raw := marshalPlanTasks(p.Tasks)
-	return st.CreateTaskPlan(ctx, db.TaskPlanRow{ID: p.ID, Conversation: p.Conversation, Tasks: raw, State: p.State,
-		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt})
+	return st.CreateTaskPlan(ctx, planRow(p))
 }
 
 var errPlanNotFound = errors.New("plan not found")
@@ -699,6 +698,9 @@ type storedPlanTask struct {
 	StartAttempt            *taskStartAttempt `json:"start_attempt,omitempty"`
 	InferredWorkspaceSource string            `json:"inferred_workspace_source,omitempty"`
 	Withdrawn               string            `json:"withdrawn_reason,omitempty"`
+	PermissionCap           string            `json:"permission_cap,omitempty"`
+	Asked                   planAsked         `json:"asked,omitzero"`
+	MayBeHealth             bool              `json:"may_be_health,omitempty"`
 }
 
 func marshalPlanTasks(tasks []PlanTask) json.RawMessage {
@@ -707,7 +709,7 @@ func marshalPlanTasks(tasks []PlanTask) json.RawMessage {
 		stored = make([]storedPlanTask, len(tasks))
 		for i, task := range tasks {
 			task.Prerequisites = nil
-			stored[i] = storedPlanTask{PlanTask: task, Run: task.run, AutomaticStartFailed: task.automaticStartFailed, StartAttempt: task.startAttempt, InferredWorkspaceSource: task.inferredWorkspaceSource, Withdrawn: task.withdrawn}
+			stored[i] = storedPlanTask{PlanTask: task, Run: task.run, AutomaticStartFailed: task.automaticStartFailed, StartAttempt: task.startAttempt, InferredWorkspaceSource: task.inferredWorkspaceSource, Withdrawn: task.withdrawn, PermissionCap: task.permissionCap, Asked: task.asked, MayBeHealth: task.mayBeHealth}
 		}
 	}
 	raw, _ := json.Marshal(stored)
@@ -727,6 +729,9 @@ func planFromRow(row db.TaskPlanRow) *TaskPlan {
 			p.Tasks[i].startAttempt = task.StartAttempt
 			p.Tasks[i].inferredWorkspaceSource = task.InferredWorkspaceSource
 			p.Tasks[i].withdrawn, p.WithdrawnReason = task.Withdrawn, task.Withdrawn
+			p.Tasks[i].permissionCap = task.PermissionCap
+			p.Tasks[i].asked = task.Asked
+			p.Tasks[i].mayBeHealth = task.MayBeHealth
 		}
 		if len(p.Tasks) > 0 && p.Tasks[0].Origin != "" {
 			p.Origin = p.Tasks[0].Origin
@@ -780,29 +785,6 @@ func (s *Service) movePlanVersion(ctx context.Context, p *TaskPlan, from string,
 	return st.UpdateTaskPlan(ctx, p.ID, from, p.State, raw, p.UpdatedAt)
 }
 
-func (s *Service) movePlanWithStandingRevision(ctx context.Context, p *TaskPlan, from string, previous *time.Time, expectedRev int64) (bool, error) {
-	if writer, ok := s.store().(interface {
-		UpdateTaskPlanWithSettingRevision(context.Context, string, string, string, json.RawMessage, time.Time, *time.Time, string, int64) (bool, error)
-	}); ok {
-		p.UpdatedAt = time.Now().UTC()
-		moved, err := writer.UpdateTaskPlanWithSettingRevision(ctx, p.ID, from, p.State, marshalPlanTasks(p.Tasks), p.UpdatedAt, previous, standingAuthorizationsKey, expectedRev)
-		if moved && err == nil && from == planOpen && p.State != planOpen {
-			s.planPushOver(p.ID)
-		}
-		return moved, err
-	}
-	s.standingMu.Lock()
-	defer s.standingMu.Unlock()
-	list, err := s.standingAuthorizations(ctx)
-	if err != nil {
-		return false, err
-	}
-	if list.Revision != expectedRev {
-		return false, db.ErrSettingRevisionConflict
-	}
-	return s.movePlanVersion(ctx, p, from, previous)
-}
-
 func (s *Service) publishTaskPlan(ctx context.Context, p *TaskPlan) {
 	s.broadcastEvent(ctx, assistantwire.TaskPlanEvent[*TaskPlan]{Type: assistantwire.TaskPlanChanged, Plan: s.planWithSpace(ctx, p)})
 }
@@ -811,11 +793,6 @@ func (s *Service) publishTaskPlan(ctx context.Context, p *TaskPlan) {
 // The edit lock keeps siblings intact and broadcasts (one-way) in write order; change must not call the hub or a node.
 func (s *Service) patchPlanTask(ctx context.Context, planID string, i int, change func(*PlanTask)) error {
 	_, err := s.patchPlanTaskOptsChecked(ctx, planID, i, nil, func(pt *PlanTask) error { change(pt); return nil })
-	return err
-}
-
-func (s *Service) patchPlanTaskWithStandingRevision(ctx context.Context, planID string, i int, expectedRev int64, change func(*PlanTask)) error {
-	_, err := s.patchPlanTaskOptsChecked(ctx, planID, i, &expectedRev, func(pt *PlanTask) error { change(pt); return nil })
 	return err
 }
 
@@ -1085,12 +1062,6 @@ func (s *Service) feedPlans(ctx context.Context, items []FeedItem, refs ...strin
 	return plans
 }
 
-// planStartsAtOnce: every task only reads, was asked for by the user in this turn (while start_requested_tasks is on),
-// or is a kind the user said to start without asking (its directory or one it is under, task_trust_scope.go).
-func (s *Service) planStartsAtOnce(ctx context.Context, tasks []PlanTask) bool {
-	return s.planAutoStartReasons(ctx, tasks, nil) != nil
-}
-
 // previewRolePlan checks the whole task before approval, before stage zero narrows its own permissions.
 func (s *Service) previewRolePlan(ctx context.Context, t PlanTask) (*assistantwire.RolePipeline, error) {
 	if t.RolePipeline == nil || !t.RolePipeline.Enabled || !s.rolePipelineOn(ctx) {
@@ -1110,43 +1081,6 @@ func (s *Service) pureReadOnlyRolePipeline(ctx context.Context, t PlanTask) bool
 	return err == nil && p != nil && !slices.ContainsFunc(p.Stages, func(st assistantwire.RolePipelineStage) bool { return !st.ReadOnly || st.Worktree })
 }
 
-// planAutoStartReasons gives each task's reason in plan order, or nil if the whole plan must wait. A scheduled
-// round's grant is read only if a task needs it (schedule_grant.go).
-func (s *Service) planAutoStartReasons(ctx context.Context, tasks []PlanTask, granted func() func(PlanTask) bool) []string {
-	trusted := s.trustCover(ctx)
-	requested := s.startRequestedTasks(ctx)
-	reasons := make([]string, len(tasks))
-	var cover func(PlanTask) bool
-	for i, t := range tasks {
-		switch {
-		case t.Readonly:
-			reasons[i] = "read-only"
-		case s.pureReadOnlyRolePipeline(ctx, t):
-			reasons[i] = "read-only role pipeline"
-		case requested && t.OwnerRequestedVerified:
-			reasons[i] = "requested by the user this turn"
-		case trustedTask(trusted, t):
-			reasons[i] = "trusted directory or repository"
-		default:
-			if cover == nil && granted != nil {
-				cover = granted()
-				granted = nil
-			}
-			if cover == nil || !cover(t) {
-				return nil
-			}
-			reasons[i] = "allowed by the user's schedule grant"
-		}
-	}
-	return reasons
-}
-
-func trustKey(t PlanTask) string {
-	return planproposal.TrustKey(t.Machine, t.Repo, taskRunDir(t), t.Readonly)
-}
-func trustFolderKey(t PlanTask) string {
-	return planproposal.TrustFolderKey(t.Machine, taskRunDir(t), t.Readonly)
-}
 func taskRunDir(t PlanTask) string {
 	r := t.WorkspaceResolved
 	if r == nil || r.Path == "" || r.Machine != t.Machine || !proto.NodeAbs(r.Path) {
@@ -1156,9 +1090,6 @@ func taskRunDir(t PlanTask) string {
 		return t.Cwd
 	}
 	return r.Path
-}
-func trustedTask(covered func(key string) bool, t PlanTask) bool {
-	return covered(trustKey(t)) || covered(trustFolderKey(t))
 }
 
 // repoLookup bounds asking a machine which repository a task's directory is in.
@@ -1400,25 +1331,8 @@ func statusNames(st proto.WorktreeStatus, of, want string) bool {
 }
 func repoOfStatus(st proto.WorktreeStatus) string { return planproposal.RepoOfStatus(st) }
 
-func (s *Service) trustedKinds(ctx context.Context) map[string]bool {
-	have, err := s.trustedKindsErr(ctx)
-	if err != nil {
-		s.logf("tasks: trust: read: %v", err)
-		return map[string]bool{}
-	}
-	return have
-}
-
 func (s *Service) trustedKindsErr(ctx context.Context) (map[string]bool, error) {
 	return planproposal.TrustRead(ctx, s.store(), trustSetting)
-}
-
-func (s *Service) trustKinds(ctx context.Context, tasks []PlanTask) {
-	keys := make([]string, len(tasks))
-	for i, t := range tasks {
-		keys[i] = trustKey(t)
-	}
-	planproposal.TrustRemember(ctx, &s.tasks.trustMu, s.store(), trustSetting, keys, s.logf)
 }
 
 // ---- HTTP ----
@@ -1458,10 +1372,9 @@ func (s *Service) listTaskPlans(w http.ResponseWriter, r *http.Request) {
 		}
 		_, visible, _ = s.extensionFeed(ctx, nil, byID)
 	}
-	lang := s.requestLang(r)
 	for _, p := range pending {
 		if !ext || visible[p.ID] != nil {
-			plans = append(plans, s.planWithSpace(ctx, s.planWithSuggestion(ctx, p, lang)))
+			plans = append(plans, s.planWithSpace(ctx, p))
 		}
 	}
 	apierr.WriteJSON(w, map[string]any{"plans": plans})
@@ -1480,7 +1393,7 @@ func (s *Service) taskRoutes() {
 			planErr(w, err)
 			return
 		}
-		apierr.WriteJSON(w, map[string]any{"plan": s.planWithSpace(r.Context(), s.planWithSuggestion(r.Context(), p, s.requestLang(r)))})
+		apierr.WriteJSON(w, map[string]any{"plan": s.planWithSpace(r.Context(), p)})
 	})
 	s.handle("POST /api/v1/task-plans/{id}/start", func(w http.ResponseWriter, r *http.Request) {
 		if !fullRole(r) {
@@ -1488,12 +1401,10 @@ func (s *Service) taskRoutes() {
 			return
 		}
 		var in struct {
+			// Older apps also send remember and schedule_grant, for cards that offered to skip the next one: ignored.
 			Tasks               []PlanTask `json:"tasks"`
-			Remember            bool       `json:"remember"`
 			SkipIndices         []int      `json:"skip_indices"`
 			AllowOverlapIndices []int      `json:"allow_overlap_indices"`
-			// ScheduleGrant: let the scheduled task whose round made this plan start these kinds by itself (#8045).
-			ScheduleGrant bool `json:"schedule_grant"`
 		}
 		if r.ContentLength != 0 {
 			if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&in); err != nil {
@@ -1502,10 +1413,7 @@ func (s *Service) taskRoutes() {
 			}
 		}
 		ctx := ownerStart(r.Context())
-		if in.ScheduleGrant {
-			ctx = schedule.ScheduleGranting(ctx)
-		}
-		p, err := s.startPlanWithOptions(ctx, r.PathValue("id"), in.Tasks, in.Remember, planStartOptionsFromInput(in.SkipIndices, in.AllowOverlapIndices))
+		p, err := s.startPlanWithOptions(ctx, r.PathValue("id"), in.Tasks, planStartOptionsFromInput(in.SkipIndices, in.AllowOverlapIndices))
 		if err != nil {
 			s.writePlanStartErr(w, r, err)
 			return
@@ -1668,7 +1576,7 @@ func (s *Service) taskRoutes() {
 			_ = s.ensureTodosLoaded(r.Context())
 		}
 		for id, p := range plans {
-			plans[id] = s.planWithSpace(r.Context(), s.planWithSuggestion(r.Context(), p, s.requestLang(r)))
+			plans[id] = s.planWithSpace(r.Context(), p)
 		}
 		// Extension visibility checks both the stored snapshot and the current plan.
 		// Refresh or omit the embedded snapshot only once the item has passed that check.

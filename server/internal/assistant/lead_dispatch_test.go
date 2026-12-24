@@ -38,8 +38,7 @@ func TestSupervisorSensitiveHandoffStillChecksPrivacyBoundary(t *testing.T) {
 	}
 }
 
-// A direction lead's plan starts at once, writable work in a folder the owner never let start by itself included: no
-// card, no push. An ordinary conversation's same plan still waits on its card.
+// A direction lead's plan starts at once: no card, no push.
 func TestLeadPlanStartsAtOnce(t *testing.T) {
 	s, f := newQuietService(t)
 	ctx := context.Background()
@@ -53,20 +52,9 @@ func TestLeadPlanStartsAtOnce(t *testing.T) {
 	if !strings.Contains(res, "without asking") {
 		t.Fatalf("the lead's plan waits on a card: %s", res)
 	}
-	if !strings.Contains(res, "automatic start initiated (delegated by the direction lead)") {
-		t.Fatalf("the lead's plan does not say why it started: %s", res)
-	}
 	waitFor(t, "the lead's task to start", func() bool { return len(onlyTodo(s).Agents) == 1 })
 	if got := f.pushed(); len(got) != 0 {
 		t.Fatalf("the lead's plan was pushed: %+v", got)
-	}
-
-	s2, f2 := newQuietService(t)
-	if res, err := s2.toolTaskPlan(ctx, "side1", planArgs(false)); err != nil || !strings.Contains(res, "card") {
-		t.Fatalf("an ordinary conversation's writable plan did not wait on its card: %s %v", res, err)
-	}
-	if got := f2.pushed(); len(got) != 0 {
-		t.Fatalf("an ordinary conversation without authority must not push a category-zero plan: %+v", got)
 	}
 }
 
@@ -146,206 +134,54 @@ func setupScheduledTurn(f *fakeHub, s *Service, machine, session, sourceKind str
 	}
 }
 
-// A direction lead or main conversation running its own scheduled follow-up or patrol round still orchestrates on the
-// owner's behalf: its task_plan starts automatically whether user_requested is false or true, including after a hub
-// restart when only the transcript identifies the scheduled turn. Ordinary unauthorized conversations still wait for
-// Start even if they pass user_requested=true.
+// A round the hub started has no message of the owner's: its plan starts at once all the same, in a lead, the main
+// conversation or an ordinary one, and user_requested is cleared on it, also after a hub restart when only the
+// transcript identifies the scheduled turn.
 func TestSupervisorPlanStartsAtOnceInScheduledFollowup(t *testing.T) {
 	ctx := context.Background()
-
 	for _, tc := range []struct {
-		name            string
-		session         string
-		isLeader        bool
-		mainPlansWait   bool
-		sourceKind      string
-		noteActiveRound bool
-		userRequested   bool
-		wantAutoStart   bool
-		wantReason      string
+		name, session, source string
+		round, requested      bool
 	}{
-		{
-			name:            "lead followup user_requested=false",
-			session:         "lead1",
-			isLeader:        true,
-			sourceKind:      proto.SourceFollowup,
-			noteActiveRound: true,
-			userRequested:   false,
-			wantAutoStart:   true,
-			wantReason:      "automatic start initiated (delegated by the direction lead)",
-		},
-		{
-			name:            "lead followup user_requested=true",
-			session:         "lead1",
-			isLeader:        true,
-			sourceKind:      proto.SourceFollowup,
-			noteActiveRound: true,
-			userRequested:   true,
-			wantAutoStart:   true,
-			wantReason:      "automatic start initiated (delegated by the direction lead)",
-		},
-		{
-			name:            "lead followup after restart (transcript only)",
-			session:         "lead1",
-			isLeader:        true,
-			sourceKind:      proto.SourceFollowup,
-			noteActiveRound: false,
-			userRequested:   false,
-			wantAutoStart:   true,
-			wantReason:      "automatic start initiated (delegated by the direction lead)",
-		},
-		{
-			name:            "lead recurring patrol in own conversation",
-			session:         "lead1",
-			isLeader:        true,
-			sourceKind:      proto.SourcePatrol,
-			noteActiveRound: true,
-			userRequested:   false,
-			wantAutoStart:   true,
-			wantReason:      "automatic start initiated (delegated by the direction lead)",
-		},
-		{
-			name:            "main conversation followup round",
-			session:         "conv1",
-			isLeader:        false,
-			mainPlansWait:   false,
-			sourceKind:      proto.SourceFollowup,
-			noteActiveRound: true,
-			userRequested:   false,
-			wantAutoStart:   true,
-			wantReason:      "automatic start initiated (released by you as their supervisor)",
-		},
-		{
-			name:            "ordinary conversation followup user_requested=false still waits",
-			session:         "side1",
-			isLeader:        false,
-			sourceKind:      proto.SourceFollowup,
-			noteActiveRound: true,
-			userRequested:   false,
-			wantAutoStart:   false,
-		},
-		{
-			name:            "ordinary conversation followup user_requested=true still waits",
-			session:         "side1",
-			isLeader:        false,
-			sourceKind:      proto.SourceFollowup,
-			noteActiveRound: true,
-			userRequested:   true,
-			wantAutoStart:   false,
-		},
+		{"lead follow-up", "lead1", proto.SourceFollowup, true, false},
+		{"lead follow-up that claims a request", "lead1", proto.SourceFollowup, true, true},
+		{"lead follow-up after a restart", "lead1", proto.SourceFollowup, false, false},
+		{"lead patrol", "lead1", proto.SourcePatrol, true, false},
+		{"main conversation", "conv1", proto.SourceFollowup, true, false},
+		{"ordinary conversation", "side1", proto.SourceFollowup, true, false},
+		{"ordinary conversation that claims a request", "side1", proto.SourceFollowup, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st := &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}
-			s, f := newQuietServiceOn(t, st)
-			s.mainPlansWait = tc.mainPlansWait
-			if tc.isLeader {
-				setSettings(t, s, func(v *Settings) { v.Leaders = []string{tc.session} })
-			}
+			s, f := newQuietServiceOn(t, &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}})
+			s.mainPlansWait = false
+			setSettings(t, s, func(v *Settings) { v.Leaders = []string{"lead1"} })
 			f.mu.Lock()
 			f.known[tc.session] = true
 			f.mu.Unlock()
-			setupScheduledTurn(f, s, "server", tc.session, tc.sourceKind, tc.noteActiveRound)
+			setupScheduledTurn(f, s, "server", tc.session, tc.source, tc.round)
 			if !s.schedule().InScheduledTurn(ctx, "server", tc.session) {
 				t.Fatalf("expected %s to be recognized as inScheduledTurn", tc.session)
 			}
-
-			args := planArgsWithOverrides(t, map[string]any{"user_requested": tc.userRequested})
-			res, err := s.toolTaskPlanFrom(ctx, "server", tc.session, args)
-			if err != nil {
-				t.Fatalf("task_plan: %v", err)
+			res, err := s.toolTaskPlanFrom(ctx, "server", tc.session, planArgsWithOverrides(t, map[string]any{"user_requested": tc.requested}))
+			if err != nil || !strings.Contains(res, "without asking") {
+				t.Fatalf("expected automatic start, got: %s %v", res, err)
 			}
-			planID := planIDPattern.FindString(res)
-			if planID == "" {
-				t.Fatalf("missing plan id in output: %s", res)
+			if saved, err := s.loadPlan(ctx, planIDPattern.FindString(res)); err != nil || saved.Tasks[0].UserRequested {
+				t.Fatalf("a scheduled turn must clear user_requested on the saved plan: %+v %v", saved, err)
 			}
-			saved, err := s.loadPlan(ctx, planID)
-			if err != nil {
-				t.Fatalf("loadPlan: %v", err)
-			}
-			if saved.Tasks[0].UserRequested {
-				t.Fatalf("scheduled turn must clear user_requested on saved plan: %+v", saved.Tasks[0])
-			}
-
-			if tc.wantAutoStart {
-				if !strings.Contains(res, "without asking") || strings.Contains(res, "needs the user's Start") {
-					t.Fatalf("expected automatic start, got: %s", res)
-				}
-				if !strings.Contains(res, tc.wantReason) {
-					t.Fatalf("expected reason %q, got: %s", tc.wantReason, res)
-				}
-				waitFor(t, "scheduled supervisor task to start", func() bool { return len(onlyTodo(s).Agents) == 1 })
-				if got := f.pushed(); len(got) != 0 {
-					t.Fatalf("auto-started plan should not push: %+v", got)
-				}
-				return
-			}
-
-			if strings.Contains(res, "without asking") || !strings.Contains(res, "needs the user's Start") {
-				t.Fatalf("expected Start card for unauthorized conversation, got: %s", res)
-			}
-			s.todos.mu.RLock()
-			started := len(s.todos.todos)
-			s.todos.mu.RUnlock()
-			if started != 0 {
-				t.Fatalf("unauthorized conversation started %d task(s) without Start", started)
-			}
+			waitFor(t, "the task to start", func() bool { return len(onlyTodo(s).Agents) == 1 })
 			if got := f.pushed(); len(got) != 0 {
-				t.Fatalf("missing auto-start authority must not push a category-zero plan: %+v", got)
+				t.Fatalf("auto-started plan should not push: %+v", got)
 			}
 		})
 	}
 }
 
-// Guardrails remain intact during a supervisor's scheduled follow-up round: owner_step tasks and health-track leads
-// still wait for the owner's Start, while read-only launcher refusals and unavailable machines or launchers are
-// refused before creating a plan.
+// Guardrails remain intact during a supervisor's scheduled follow-up round: a health-track lead still waits for the
+// owner's Start, while read-only launcher refusals and unavailable machines or launchers are refused before creating a
+// plan.
 func TestSupervisorFollowupPlanPreservesGuardrails(t *testing.T) {
 	ctx := context.Background()
-
-	t.Run("owner_step still waits for Start", func(t *testing.T) {
-		for step, want := range map[string]struct {
-			source string
-			kind   int
-		}{
-			ownerStepMoney:        {cardPlanMoney, cardCatMoney},
-			ownerStepOutward:      {cardPlanOutward, cardCatOutward},
-			ownerStepIrreversible: {cardPlanIrreversible, cardCatIrreversible},
-		} {
-			for _, self := range []string{"lead1", "conv1"} {
-				s, f := newQuietService(t)
-				s.mainPlansWait = false
-				setSettings(t, s, func(v *Settings) { v.Leaders = []string{"lead1"} })
-				f.mu.Lock()
-				f.known["lead1"] = true
-				f.mu.Unlock()
-				setupScheduledTurn(f, s, "server", self, proto.SourceFollowup, true)
-				if !s.schedule().InScheduledTurn(ctx, "server", self) {
-					t.Fatalf("%s %s: expected inScheduledTurn", self, step)
-				}
-
-				args := planArgsWithOverrides(t, map[string]any{"owner_step": step})
-				res, err := s.toolTaskPlanFrom(ctx, "server", self, args)
-				if err != nil {
-					t.Fatalf("%s %s: %v", self, step, err)
-				}
-				if strings.Contains(res, "without asking") || !strings.Contains(res, "needs the user's Start") {
-					t.Fatalf("%s %s: expected Start card, got: %s", self, step, res)
-				}
-				s.todos.mu.RLock()
-				started := len(s.todos.todos)
-				s.todos.mu.RUnlock()
-				if started != 0 {
-					t.Fatalf("%s %s: started %d task(s) despite owner_step", self, step, started)
-				}
-				if got := f.pushed(); len(got) != 1 {
-					t.Fatalf("%s %s: expected one push, got %+v", self, step, got)
-				}
-				if c := cardsToday(t, s)[want.source]; c.Category != want.kind || c.N != 1 {
-					t.Errorf("%s %s: counted %+v, want %s kind %d once", self, step, c, want.source, want.kind)
-				}
-			}
-		}
-	})
 
 	t.Run("health track leader still waits for Start", func(t *testing.T) {
 		s, f := newQuietService(t)

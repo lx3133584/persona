@@ -6,9 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sort"
 	"strings"
-	"sync"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -127,31 +125,6 @@ func TrustRead(ctx context.Context, st TrustStore, key string) (map[string]bool,
 	return out, nil
 }
 
-// TrustRemember merges newKeys into the stored trusted task-plan kinds under mu, aborting if the prior read fails.
-func TrustRemember(ctx context.Context, mu *sync.Mutex, st TrustStore, key string, newKeys []string, logf func(string, ...any)) {
-	if st == nil {
-		return
-	}
-	mu.Lock()
-	defer mu.Unlock()
-	have, err := TrustRead(ctx, st, key)
-	if err != nil {
-		logf("tasks: trust: not remembering %d tasks' kinds: read: %v", len(newKeys), err)
-		return
-	}
-	for _, k := range newKeys {
-		have[k] = true
-	}
-	keys := make([]string, 0, len(have))
-	for k := range have {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	if err := st.PutSetting(ctx, key, keys); err != nil {
-		logf("tasks: trust: %v", err)
-	}
-}
-
 // WithoutEmbeddedPlan strips an embedded "plan" key from a feed item body when the projected plan is returned separately.
 func WithoutEmbeddedPlan(raw json.RawMessage) json.RawMessage {
 	if len(raw) == 0 {
@@ -186,11 +159,6 @@ func TrustKey(machine, repo, runDir string, readonly bool) string {
 		dir = runDir
 	}
 	return machine + "|" + dir + "|" + TrustMode(readonly)
-}
-
-// TrustFolderKey builds the exact-folder trust key for a task.
-func TrustFolderKey(machine, runDir string, readonly bool) string {
-	return machine + "|" + runDir + "|" + TrustMode(readonly)
 }
 
 // TaskDirCacheKey normalizes a machine + directory cache key.

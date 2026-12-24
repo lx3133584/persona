@@ -16,14 +16,18 @@ func PlanDueText(v string, loc *time.Location) string {
 	if at, err := time.Parse(time.RFC3339, v); err == nil {
 		return at.In(loc).Format("2006-01-02 15:04 MST")
 	}
-	return v + " (end of day)"
+	if _, err := time.Parse(time.DateOnly, v); err == nil {
+		return v + " (end of day)"
+	}
+	return v + " after it starts"
 }
 
 // TimeParser reads a tool due value the way the root's readToolTime does: it
 // returns the moment, whether it was a whole day, and an error.
 type TimeParser func(v string, now time.Time, loc *time.Location) (time.Time, bool, error)
 
-// NormalizeDue reads task_plan's due v in loc: a day stays a day, anything else
+// NormalizeDue reads task_plan's due v in loc: a day stays a day, one that counts
+// from now, such as "2h", stays as given until the task starts, and anything else
 // becomes an RFC 3339 moment. "" stays "". A moment already past is refused.
 func NormalizeDue(v string, now time.Time, loc *time.Location, parse TimeParser, dayLayout string) (string, error) {
 	if strings.TrimSpace(v) == "" {
@@ -38,6 +42,9 @@ func NormalizeDue(v string, now time.Time, loc *time.Location, parse TimeParser,
 	}
 	if at.Before(now.Add(-time.Minute)) {
 		return "", fmt.Errorf("due %q is already past", strings.TrimSpace(v))
+	}
+	if later, _, err := parse(v, now.Add(time.Hour), loc); err == nil && !later.Equal(at) {
+		return strings.TrimSpace(v), nil
 	}
 	return at.UTC().Format(time.RFC3339), nil
 }

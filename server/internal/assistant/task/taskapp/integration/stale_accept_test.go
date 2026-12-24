@@ -75,6 +75,18 @@ func (s *staleAcceptStore) TaskPlans(_ context.Context, conv string) ([]db.TaskP
 	return out, nil
 }
 
+func (s *staleAcceptStore) StartedTaskPlansForTodo(_ context.Context, id string) ([]db.TaskPlanRow, error) {
+	s.plansMu.Lock()
+	defer s.plansMu.Unlock()
+	var out []db.TaskPlanRow
+	for _, p := range s.plans {
+		if p.State == "started" && strings.Contains(string(p.Tasks), `"todo_id":"`+id+`"`) {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
 func (s *staleAcceptStore) UpdateTaskPlan(_ context.Context, id, expectState, nextState string, tasks json.RawMessage, at time.Time) (bool, error) {
 	s.plansMu.Lock()
 	defer s.plansMu.Unlock()

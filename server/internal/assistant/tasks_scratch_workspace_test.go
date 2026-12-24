@@ -47,7 +47,7 @@ func TestTaskWorkspaceScratchPlanPreviewAndDispatch(t *testing.T) {
 			pt.WorkspaceResolved.Path != wantPath || pt.WorkspaceResolved.Created || pt.WorkspaceResolved.Reused {
 			t.Fatalf("unexpected preview resolution: %+v", pt)
 		}
-		started, err := s.startPlan(context.Background(), p.ID, nil, false)
+		started, err := s.startPlan(context.Background(), p.ID, nil)
 		if err != nil {
 			t.Fatalf("startPlan: %v", err)
 		}
@@ -413,7 +413,7 @@ func TestSpaceWorkspaceMachineSelection(t *testing.T) {
 		if task := p.Tasks[0]; task.Machine != host || !task.spaceWorkspace() {
 			t.Fatalf("default placement = %+v", task)
 		}
-		_, err = s.startPlan(ctx, p.ID, []PlanTask{{Machine: remote}}, false)
+		_, err = s.startPlan(ctx, p.ID, []PlanTask{{Machine: remote}})
 		wantError(err, "space_host_required")
 		s.trustSrc = nil
 		for _, tc := range []struct{ name, chat, machine string }{

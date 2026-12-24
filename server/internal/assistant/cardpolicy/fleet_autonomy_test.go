@@ -41,67 +41,6 @@ func TestFleetCallerEligibleFailClosed(t *testing.T) {
 	}
 }
 
-func TestValidFleetTaskDir(t *testing.T) {
-	const home = "/home/dev"
-	const realHome = "/srv/home/dev"
-
-	allowed := []string{
-		"/home/dev/code/project",
-		"~/code/project",
-		"/tmp/worktree-1",
-		"/var/folders/ab/cd/T/work",
-		"/home/dev/repo/pkg/.config",
-		`C:\Users\dev\code\project`,
-	}
-	for _, dir := range allowed {
-		if !ValidFleetTaskDir(dir, home, realHome) {
-			t.Errorf("expected %q to be allowed", dir)
-		}
-	}
-
-	blocked := []string{
-		"",
-		"relative/path",
-		"/",
-		"/etc",
-		"/etc/ssh",
-		"/proc/1",
-		"/sys/kernel",
-		"/dev",
-		"/root",
-		"~",
-		"~/.ssh",
-		"~/.ssh/keys",
-		"~/.persona",
-		"~/.persona/managers/assistant",
-		"~/.lark-cli",
-		"~/.config",
-		"~/.config/lark-cli",
-		"~/.gnupg",
-		"~/.aws",
-		"~/.kube",
-		"/home/dev/.ssh",
-		"/home/dev/.persona/data",
-		"/home/dev/.lark-cli/tokens",
-		"/home/dev/.config",
-		"/home/dev/code/../../dev/.ssh",
-		"/srv/home/dev/.config/secret",
-		"/Users/dev/.ssh",
-		"/Users/dev/.config",
-		"/tmp/foo/.persona/state",
-		`C:\`,
-		`C:\Users\dev\.ssh`,
-		`C:\Users\dev\.persona`,
-		`C:\Users\dev\.config`,
-		`C:\Windows\System32`,
-	}
-	for _, dir := range blocked {
-		if ValidFleetTaskDir(dir, home, realHome) {
-			t.Errorf("expected %q to be blocked", dir)
-		}
-	}
-}
-
 func TestInternalScheduleEligible(t *testing.T) {
 	base := InternalScheduleInput{
 		callerOK:               true,

@@ -70,19 +70,13 @@ func TestRaiseOf(t *testing.T) {
 		now, allowed *Raise
 		beyond       bool
 	}{{nil, nil, false}, {nil, RaiseOf(plan, edits), false}, {RaiseOf(plan, edits), nil, true}, {RaiseOf(plan, edits), RaiseOf(ask, edits), false},
-		{RaiseOf(plan, ask), RaiseOf(plan, edits), false}, {RaiseOf(plan, bypass), RaiseOf(plan, edits), true}, {RaiseOf(plan, ""), RaiseOf(plan, edits), true},
-		{RaiseOf(plan, edits), RaiseOf(ask, edits).Held(), true}, {RaiseOf(plan, ask), RaiseOf(ask, edits).Held(), true},
-		{RaiseOf(plan, edits).Held(), RaiseOf(ask, edits).Held(), false}, {RaiseOf(plan, ask).Held(), RaiseOf(ask, edits).Held(), false},
-		{RaiseOf(ask, bypass).Held(), RaiseOf(ask, edits).Held(), true}, {RaiseOf(ask, edits).Held(), RaiseOf(ask, edits), false}} {
+		{RaiseOf(plan, ask), RaiseOf(plan, edits), false}, {RaiseOf(plan, bypass), RaiseOf(plan, edits), true}, {RaiseOf(plan, ""), RaiseOf(plan, edits), true}} {
 		if got := tc.now.Beyond(tc.allowed); got != tc.beyond {
 			t.Errorf("%+v beyond %+v = %t", tc.now, tc.allowed, got)
 		}
 	}
-	if RaiseOf(ask, ask).Held() != nil || RaiseOf(ask, bypass).Held().Beyond(RaiseOf(ask, edits)) != true {
-		t.Error("what the runs may do already is judged as a change is")
-	}
-	if change, held := RaiseOf(ask, bypass).Line(i18n.En), RaiseOf(ask, bypass).Held().Line(i18n.En); change == held || !strings.Contains(held, "Full access") {
-		t.Errorf("a change reads %q and what the runs may do already %q", change, held)
+	if line := RaiseOf(ask, bypass).Line(i18n.En); !strings.Contains(line, "Full access") {
+		t.Errorf("a change reads %q", line)
 	}
 	for _, l := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {
 		names := map[string]bool{}

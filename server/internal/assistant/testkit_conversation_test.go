@@ -2624,7 +2624,7 @@ func planDedicatedWorkspaceTask(t *testing.T, s *Service, over map[string]any) T
 	if _, plans, err := s.feed(context.Background(), "conv1", time.Time{}); err == nil {
 		for _, p := range plans {
 			if p.State == planOpen {
-				if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
+				if _, err := s.startPlan(context.Background(), p.ID, nil); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -2757,7 +2757,7 @@ func failOnWork(t *testing.T, s *Service, f *fakeHub, failure error, writable ..
 	args, _ := json.Marshal(map[string]any{"tasks": []map[string]any{task}})
 	res, err := s.toolTaskPlan(context.Background(), "conv1", args)
 	if err == nil && task["readonly"] == false {
-		_, err = s.startPlan(ownerStart(context.Background()), planID(t, res), nil, false)
+		_, err = s.startPlan(ownerStart(context.Background()), planID(t, res), nil)
 	}
 	if err != nil {
 		t.Fatal(err)

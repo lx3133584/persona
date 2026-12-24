@@ -79,13 +79,12 @@ Neither end is taken as the default reference.
 
 ### D5 Plan card (waiting to start)
 
-Both ends have almost the same structure: a small heading (icon + "Start like this") → task title (multiple tasks are numbered) → chip row (machine / directory / model / permission) → why → "Start these directly" → button row. The differences:
+Both ends have almost the same structure: a small heading (icon + "Start like this") → task title (multiple tasks are numbered) → chip row (machine / directory / model / permission) → why → button row. Most plans start without this card; it is for the few that still ask, and it offers nothing to remember for next time ([Starting work](../assistant/unified-entry.md#starting-work)). The differences:
 
 | Aspect | iOS | Web | Choice |
 | --- | --- | --- | --- |
 | Button-row position | Follows the content; when the card is long, the row scrolls off screen (iOS to add) | `sticky bottom-0`; when the card is taller than the tray the buttons stay pinned to the tray bottom (#3822) | **Web**: in one-handed use the buttons scrolling away is the worst outcome |
 | Button width | Start already fills the width (`maxWidth: .infinity`); the other two fit their content | Start fills the width; the other two fit their content | The same; no change needed. The real gaps are the bottom pinning and the brief below |
-| Start-directly option | Round checkmark + "Start These Directly" | Square checkbox + "Start these right away from now on" | **Use each platform's native control; use Web's copy**: "from now on" makes clear this is a persistent preference, not just for this time |
 | Title font size | `bodyStrong` (17 semibold) | 14.5 px semibold | Each keeps its own; see §4 (Web's overall type size is one step smaller than iOS's; this is a platform difference, not an error) |
 | Brief / workspace | None | The card has a folded `task.brief` and workspace editing | **Web**: before starting, the criteria the task is accepted against are visible; iOS to add |
 
@@ -151,7 +150,6 @@ The unified specification for the four conclusion states is in §3.3.
 │   Why this arrangement       (caption, secondary)
 │   ▸ Acceptance-criteria brief (folded; already on Web, iOS to add)
 │ ② … (multiple tasks: numbering + divider)
-│ ☐ Start these directly from now on
 ├──────────────────────────────────────────┤  ← pinned to bottom
 │ [   Start / Start N tasks   ] [Edit] [Don't start]
 └──────────────────────────────────────────┘
@@ -305,7 +303,7 @@ On 2026-11-12 the owner decided: P1–P7 all follow the recommendations below. E
 | P2 Needs you folded rows + in-place expansion | Done: three kinds of rows are folded by default — plans, reply drafts and tasks with unanswered asks; tapping the row or arrow expands it in place into the full card; a lone row is not auto-expanded; the conversation's own question rows still close the tray and take you to the card at the bottom. Expanded cards stay in the view tree (folded to zero height), so plan-card checkboxes and draft edits are not lost |
 | P3 / D7 conclusion cards | Done: Show All / Show Less, Copy / Quote (the ⋯ menu), Retry on failure, Continue on interruption (none when a usage limit will resume the work on its own) |
 | P4 the word pair | Done: Later / Don't handle (Chinese 「稍后 / 不处理」, Japanese 「あとで / 対応しない」); on the decision row Later lasts only for this App run, while Don't handle is persisted and undoable (6-second Undo) <!-- i18n-ignore --> |
-| §3.1 plan card | Done: Start fills the width; when they do not fit, Edit / Don't Start wrap to the next line; the brief is shown folded; in the tray the buttons are pinned below the list; "Start these directly from now on" |
+| §3.1 plan card | Done: Start fills the width; when they do not fit, Edit / Don't Start wrap to the next line; the brief is shown folded; in the tray the buttons are pinned below the list |
 | §3.2 progress rows / D3 | Done: the status word is colored in the right column, the trailing ›, the second line (usage limit = reason + reset time, orange clock), the Starting hollow circle plus a caution dot |
 | D6 hand-off card | Done: `DispatchHandoffCard`, **one card per task** (Web has one per Agent, merged within 120 seconds); this is an acceptable difference |
 | P7 cleanup | Done: `TaskCard`, `TaskLine`, `TaskNowLine`, `TaskSentList`, `TaskProgressLine` and `TaskOpenButton` deleted; `SentToAgents.takenIn` / `shown` were left untouched, but the App never called them in the first place (hand-off messages were always drawn as ordinary exchange rows), so no messages disappeared in this change; making the hand-off card list them is later work |

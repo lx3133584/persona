@@ -103,7 +103,7 @@ func TestReadonlyTaskWaitingPlanEdits(t *testing.T) {
 				if p.State != planOpen || p.Tasks[0].Permission != "bypassPermissions" || len(f.starts) != 0 {
 					t.Fatalf("waiting plan = %+v, starts = %v", p, f.starts)
 				}
-				p, err := s.startPlan(context.Background(), p.ID, []PlanTask{{Permission: "acceptEdits"}}, false)
+				p, err := s.startPlan(context.Background(), p.ID, []PlanTask{{Permission: "acceptEdits"}})
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -154,7 +154,7 @@ func TestReadonlyTaskLegacyStartAndRetry(t *testing.T) {
 					if _, err := s.retryTask(ctx, p.Tasks[0].TodoID); err != nil {
 						t.Fatal(err)
 					}
-				} else if _, err := s.startPlan(ctx, p.ID, nil, false); err != nil {
+				} else if _, err := s.startPlan(ctx, p.ID, nil); err != nil {
 					t.Fatal(err)
 				}
 				synctest.Wait()
@@ -354,7 +354,7 @@ func TestReadonlyPlanExitDoesNotSuppressOtherApprovals(t *testing.T) {
 				synctest.Wait()
 				if !tc.readonly {
 					plan := readonlyFeedPlan(t, s, "readonly-chat")
-					if _, err := s.startPlan(context.Background(), plan.ID, nil, false); err != nil {
+					if _, err := s.startPlan(context.Background(), plan.ID, nil); err != nil {
 						t.Fatal(err)
 					}
 					synctest.Wait()
@@ -505,7 +505,7 @@ func testReusedWritableTaskKeepsApproval(t *testing.T, report bool) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if _, err := s.startPlan(ownerStart(ctx), planIDRe.FindString(result), nil, false); err != nil {
+				if _, err := s.startPlan(ownerStart(ctx), planIDRe.FindString(result), nil); err != nil {
 					t.Fatal(err)
 				}
 				var agent TodoAgent
@@ -685,7 +685,7 @@ func checkEnginePlan(t *testing.T, launcher string, readonly bool, capability, w
 				t.Fatalf("unexpected plan: %+v", p)
 			}
 			if !readonly {
-				if _, err := s.startPlan(t.Context(), p.ID, nil, false); err != nil {
+				if _, err := s.startPlan(t.Context(), p.ID, nil); err != nil {
 					t.Fatal(err)
 				}
 				synctest.Wait()
@@ -714,7 +714,7 @@ func TestReadonlyTaskStartRefusesLaunchersWithoutReadonly(t *testing.T) {
 		if err := s.savePlan(ctx, p); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.startPlan(ctx, p.ID, []PlanTask{{Launcher: "pi"}}, false); err != nil {
+		if _, err := s.startPlan(ctx, p.ID, []PlanTask{{Launcher: "pi"}}); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -911,7 +911,7 @@ func TestReadonlyAgyKeepsCodexSandboxAndWritableRegression(t *testing.T) {
 			if planID == "" {
 				t.Fatal("writable agy plan was not saved")
 			}
-			if _, err := s.startPlan(ctx, planID, nil, false); err != nil {
+			if _, err := s.startPlan(ctx, planID, nil); err != nil {
 				t.Fatal(err)
 			}
 			synctest.Wait()

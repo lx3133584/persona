@@ -529,32 +529,6 @@ func AutonomousCardResolution(kind string) proto.Resolution {
 	return r
 }
 
-// EvaluateTaskPlan decides whether task_plan may launch directly in any valid directory without a
-// directory or plan confirmation card under autonomous mode (including owner_step == "outward").
-//
-// Irreversible work, privacy-space cross-boundary confirmations and explicit RequireAcceptedAfter
-// prerequisites always wait for the owner.
-func EvaluateTaskPlan(caller TrustDecision, confirmsOutbound bool, ownerStep string, hasRequestGate bool) GateDecision {
-	if !caller.Allowed() && !(caller.CanAudit() && ownerStep == "") {
-		return denyGate(caller.Reason())
-	}
-	if confirmsOutbound {
-		return denyGate("privacy_outbound_confirmation_required")
-	}
-	if hasRequestGate {
-		return denyGate("request_prerequisite_gate_required")
-	}
-	step := strings.TrimSpace(ownerStep)
-	if step == "irreversible" {
-		return denyGate("irreversible_plan_owner_start_required")
-	}
-	target := "task_plan"
-	if step != "" {
-		target = "task_plan:" + step
-	}
-	return allowGate(assistantwire.AutonomousActionTaskPlan, target, "autonomous_task_plan")
-}
-
 // EvaluateParkWatch decides whether a non-forbidden park_watch command may execute without an approval card.
 func EvaluateParkWatch(caller TrustDecision, risk, machine, command string) GateDecision {
 	risk = strings.ToLower(strings.TrimSpace(risk))

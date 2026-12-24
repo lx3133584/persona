@@ -25,7 +25,7 @@ func TestTaskPlanInboxExplicitSourcePersistsAndKeepsItsExactHandoff(t *testing.T
 	}
 	// A later handoff must not silently retarget a card that already has a validated source.
 	taskInboxItem(t, reloaded, "example:later", "box", conversation)
-	started, err := reloaded.startPlan(t.Context(), plan.ID, nil, false)
+	started, err := reloaded.startPlan(t.Context(), plan.ID, nil)
 	if err != nil || started.Tasks[0].Error != "" {
 		t.Fatalf("plan with an explicit source could not start: %+v, %v", started, err)
 	}
@@ -155,7 +155,7 @@ func TestTaskPlanInboxExplicitSourceRespectsHandoffPolicy(t *testing.T) {
 						t.Fatal("explicit ineligible source bypassed link policy")
 					}
 				}
-				started, err := s.startPlan(t.Context(), plan.ID, nil, false)
+				started, err := s.startPlan(t.Context(), plan.ID, nil)
 				if err != nil || started.Tasks[0].Error != "" || started.Tasks[0].TodoID == "" {
 					t.Fatalf("eligible or unlinked work could not start: %+v, %v", started, err)
 				}
@@ -185,7 +185,7 @@ func TestTaskPlanInboxExplicitSourceRetainsStartChecks(t *testing.T) {
 				it.Source, it.Kind = "larkcli", "bot_handoff"
 			}
 			s.inbox.mu.Unlock()
-			started, err := s.startPlan(t.Context(), planOf(t, s, conversation).ID, nil, false)
+			started, err := s.startPlan(t.Context(), planOf(t, s, conversation).ID, nil)
 			if err != nil || started.Tasks[0].Error == "" || started.Tasks[0].TodoID != "" {
 				t.Fatalf("an explicit source bypassed the Start recheck: %+v, %v", started, err)
 			}

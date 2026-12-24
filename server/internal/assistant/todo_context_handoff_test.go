@@ -90,7 +90,7 @@ func TestTodoContextHandoffClaudeToCodexAndProfileSwitch(t *testing.T) {
 				t.Fatalf("no plan id in response: %s", planRes)
 			}
 			// Repeating the already-started plan must not dispatch or inject the handoff twice.
-			if _, err := e.s.startPlan(ctx, planID, nil, false); !errors.Is(err, errPlanNotOpen) {
+			if _, err := e.s.startPlan(ctx, planID, nil); !errors.Is(err, errPlanNotOpen) {
 				t.Fatalf("repeated start must reject the closed plan: %v", err)
 			}
 			waitFor(t, "replacement agent linked", func() bool {
@@ -895,7 +895,7 @@ func TestTodoContextHandoffPostgresWriteFailureKeepsPredecessor(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				plan, err := e.s.startPlan(ownerStart(t.Context()), planIDRe.FindString(result), nil, false)
+				plan, err := e.s.startPlan(ownerStart(t.Context()), planIDRe.FindString(result), nil)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -967,11 +967,7 @@ func TestTodoContextHandoffPlanContinuationOrderingGuards(t *testing.T) {
 				if err != nil {
 					t.Fatalf("toolTaskPlan: %v", err)
 				}
-				if !strings.Contains(planRes, "nothing has started") {
-					t.Fatalf("expected owner approval card, got: %s", planRes)
-				}
-				planID := planIDRe.FindString(planRes)
-				plan, err := e.s.loadPlan(ctx, planID)
+				plan, err := e.s.loadPlan(ctx, planIDRe.FindString(planRes))
 				if err != nil {
 					t.Fatalf("loadPlan: %v", err)
 				}
@@ -980,10 +976,6 @@ func TestTodoContextHandoffPlanContinuationOrderingGuards(t *testing.T) {
 				}
 				if plan.Tasks[0].Permission != "plan" {
 					t.Fatalf("expected Permission=plan, got %q", plan.Tasks[0].Permission)
-				}
-
-				if _, err := e.s.startPlan(ownerStart(ctx), planID, nil, false); err != nil {
-					t.Fatalf("startPlan: %v", err)
 				}
 				waitFor(t, "replacement agent linked", func() bool {
 					return len(todoNow(e.s, todo.ID).Agents) == 2 && e.s.taskStarting.Load() == 0
@@ -1143,8 +1135,8 @@ func TestTodoContextHandoffPlanContinuationOrderingGuards(t *testing.T) {
 		if err != nil {
 			t.Fatalf("toolTaskPlan: %v", err)
 		}
-		if !strings.Contains(planRes, "nothing has started") {
-			t.Fatalf("health-detoured continuation auto-started without owner approval: %s", planRes)
+		if strings.Contains(planRes, "nothing has started") {
+			t.Fatalf("health-detoured continuation waited for Start: %s", planRes)
 		}
 		plan, err := e.s.loadPlan(ctx, planIDRe.FindString(planRes))
 		if err != nil {
@@ -1541,23 +1533,7 @@ func TestTodoContextHandoffSameEngineCrossMachineAutoStart(t *testing.T) {
 			t.Fatalf("expected permission escalation refusal, got: %v", err)
 		}
 
-		// 2) owner_step still requires explicit owner Start card even for same-engine cross-machine move.
-		ownerStepArgs, _ := json.Marshal(map[string]any{
-			"tasks": []map[string]any{{
-				"title": "Outward step on box2", "prompt": "Publish update", "machine": "box2", "cwd": "/code/app", "launcher": "claude",
-				"owner_step": "outward", "role": "worker", "user_requested": true, "continues": todo.ID,
-				"continues_why": "Continue with outward owner_step",
-			}},
-		})
-		ownerRes, err := e.s.toolTaskPlan(ctx, "m1", ownerStepArgs)
-		if err != nil {
-			t.Fatalf("toolTaskPlan owner_step: %v", err)
-		}
-		if !strings.Contains(ownerRes, "nothing has started") {
-			t.Fatalf("owner_step continuation auto-started: %s", ownerRes)
-		}
-
-		// 3) Cross-machine AND cross-provider choice is also within the main supervisor's authority.
+		// 2) Cross-machine AND cross-provider choice is also within the main supervisor's authority.
 		crossProvArgs, _ := json.Marshal(map[string]any{
 			"tasks": []map[string]any{{
 				"title": "Switch to codex on box2", "prompt": "Continue with codex", "machine": "box2", "cwd": "/code/app",
@@ -1577,7 +1553,7 @@ func TestTodoContextHandoffSameEngineCrossMachineAutoStart(t *testing.T) {
 			return len(todoNow(e.s, todo.ID).Agents) == 2 && e.s.taskStarting.Load() == 0
 		})
 
-		// 4) Non-orchestrator (ordinary conversation) moving across machines on same launcher still waits for Start.
+		// 3) An ordinary conversation moving across machines on the same launcher starts too.
 		e.sessions("box",
 			proto.Session{SessionID: "m1", Title: "Main", Assistant: true, Status: proto.StatusIdle},
 			proto.Session{SessionID: "ord1", Title: "Ordinary", Assistant: true, Status: proto.StatusIdle},
@@ -1605,9 +1581,12 @@ func TestTodoContextHandoffSameEngineCrossMachineAutoStart(t *testing.T) {
 		if err != nil {
 			t.Fatalf("toolTaskPlan ordinary: %v", err)
 		}
-		if !strings.Contains(ordRes, "nothing has started") {
-			t.Fatalf("ordinary conversation cross-machine continuation auto-started: %s", ordRes)
+		if strings.Contains(ordRes, "nothing has started") {
+			t.Fatalf("ordinary conversation cross-machine continuation waited for Start: %s", ordRes)
 		}
+		waitFor(t, "the ordinary conversation's replacement", func() bool {
+			return len(todoNow(e.s, ordTodo.ID).Agents) == 2 && e.s.taskStarting.Load() == 0
+		})
 	})
 }
 
@@ -1730,7 +1709,7 @@ func TestTodoContextHandoffAuthorizedLauncherSwitches(t *testing.T) {
 						t.Fatalf("brief lost: %+v", kept)
 					}
 					// Retrying the same plan must not create another todo, replacement or audit record.
-					if _, err := e.s.startPlan(ctx, planID, nil, false); !errors.Is(err, errPlanNotOpen) {
+					if _, err := e.s.startPlan(ctx, planID, nil); !errors.Is(err, errPlanNotOpen) {
 						t.Fatalf("repeated start must reject the closed plan: %v", err)
 					}
 					if todoCount(e.s) != wantTodos || len(taskStartMachines(e.f)) != len(tasks) || len(todoNow(e.s, todo.ID).Agents) != 2 {

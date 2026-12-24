@@ -277,7 +277,7 @@ func TestRolePipelineStageZeroKeepsItsRoleOverTheDefault(t *testing.T) {
 	enablePipeline(t, s, map[string]assistantwire.ModelTier{
 		"review": {Launcher: "isoline-claude", DisplayName: "Reviewer"},
 	})
-	require(t, s.store().PutSetting(t.Context(), trustSetting, []string{trustKey(PlanTask{Machine: "box", Cwd: "/code/app"})}) == nil, "trust workspace")
+	s.mainPlansWait = false
 	args := planArgsWithOverrides(t, map[string]any{
 		"role_pipeline": map[string]any{"enabled": true, "stages": []map[string]any{
 			{"role": "@review", "prompt": "Investigate read-only."},
@@ -379,12 +379,12 @@ func TestRolePipelineSummaryClearsReworkAfterPass(t *testing.T) {
 	}
 	require(t, !(rp.LastFinding != ""), "pending review kept the old rework finding: %+v", rp)
 }
-func TestTrustedWriteRolePipelinePlanAutoStarts(t *testing.T) {
+func TestWriteRolePipelinePlanAutoStarts(t *testing.T) {
 	st := &pipelinePlanStore{profileTaskStore: &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}, rp: newPipelineTestStore()}
 	s, f := newQuietServiceOn(t, st)
 	seedVerifiedOwnerTurn(t, s, f, s.mainMachine(t.Context()), "conv1", "Implement the fix")
 	enablePipeline(t, s, nil)
-	require(t, s.store().PutSetting(t.Context(), trustSetting, []string{trustKey(PlanTask{Machine: "box", Cwd: "/code/app"})}) == nil, "trust workspace")
+	s.mainPlansWait = false
 	args := planArgsWithOverrides(t, map[string]any{
 		"role_pipeline": map[string]any{"enabled": true, "stages": []map[string]any{
 			{"role": "@codeinsight", "prompt": "Investigate read-only and hand on the findings."},
@@ -393,11 +393,11 @@ func TestTrustedWriteRolePipelinePlanAutoStarts(t *testing.T) {
 	})
 	res, err := s.toolTaskPlan(t.Context(), "conv1", args)
 	require(t, err == nil, "%v", err)
-	require(t, !(strings.Contains(res, "needs the user's Start") || !strings.Contains(res, "without asking")), "a trusted write role pipeline waited for a manual Start: %s", res)
-	waitFor(t, "the trusted write pipeline's task to start", func() bool { return len(onlyTodo(s).Agents) == 1 })
+	require(t, !(strings.Contains(res, "needs the user's Start") || !strings.Contains(res, "without asking")), "a write role pipeline waited for a manual Start: %s", res)
+	waitFor(t, "the write pipeline's task to start", func() bool { return len(onlyTodo(s).Agents) == 1 })
 	p, err := s.loadRolePipeline(t.Context(), onlyTodo(s).ID)
-	require(t, !(err != nil || p == nil || p.State != assistantwire.RolePipelineRunning || len(p.Stages) != 2 || p.Stages[1].Role != "@dev"), "trusted write pipeline = %+v %v", p, err)
-	require(t, len(f.pushed()) == 0, "trusted write pipeline pushed a card: %+v", f.pushed())
+	require(t, !(err != nil || p == nil || p.State != assistantwire.RolePipelineRunning || len(p.Stages) != 2 || p.Stages[1].Role != "@dev"), "write pipeline = %+v %v", p, err)
+	require(t, len(f.pushed()) == 0, "write pipeline pushed a card: %+v", f.pushed())
 }
 func TestAutoStartedPlanSendsStageZeroOnce(t *testing.T) {
 	st := &pipelinePlanStore{profileTaskStore: &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}, rp: newPipelineTestStore()}
@@ -620,7 +620,7 @@ func TestPlanStartCreatesAndProjectsRolePipeline(t *testing.T) {
 			}
 			require(t, s.savePlan(ctx, plan) == nil, "save plan")
 			setSettings(t, s, func(v *Settings) { v.CollaborationRoles = tc.labs })
-			_, err := s.startPlan(ctx, plan.ID, nil, false)
+			_, err := s.startPlan(ctx, plan.ID, nil)
 			require(t, err == nil, "%v", err)
 			waitFor(t, "one linked agent", func() bool { return len(onlyTodo(s).Agents) == 1 })
 			task := onlyTodo(s)
@@ -1573,7 +1573,7 @@ func TestPersonalStagePlanDefersTerminalUntilHandoff(t *testing.T) {
 	if err := s.savePlan(ctx, plan); err != nil {
 		t.Fatal(err)
 	}
-	started, err := s.startPlan(ctx, plan.ID, nil, false)
+	started, err := s.startPlan(ctx, plan.ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1639,7 +1639,7 @@ func TestRolePipelineReworkPreservesBypassPermissions(t *testing.T) {
 		}},
 	}}}
 	require(t, s.savePlan(ctx, plan) == nil, "save plan")
-	_, err := s.startPlan(ctx, plan.ID, nil, false)
+	_, err := s.startPlan(ctx, plan.ID, nil)
 	require(t, err == nil, "startPlan: %v", err)
 	waitFor(t, "stage 0 linked", func() bool {
 		todo := onlyTodo(s)
@@ -1748,7 +1748,7 @@ func TestRolePipelinePermissionBoundaries(t *testing.T) {
 			}},
 		}}}
 		require(t, s.savePlan(ctx, plan) == nil, "save plan")
-		_, err := s.startPlan(ctx, plan.ID, nil, false)
+		_, err := s.startPlan(ctx, plan.ID, nil)
 		require(t, err == nil, "startPlan: %v", err)
 		waitFor(t, "stage 0", func() bool {
 			_, ok := rolepipeline.StageSessionFor(mustRolePipeline(t, s, onlyTodo(s).ID), 0)

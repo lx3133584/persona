@@ -308,6 +308,7 @@ type resumeFakeHub struct {
 	broadcasts  []assistant.Broadcast
 	snapshotIxs []proto.Interaction
 	ixCh        chan proto.Interaction
+	turns       map[string][]proto.Item // the latest turn of a conversation
 }
 
 func newResumeFakeHub() *resumeFakeHub {
@@ -364,6 +365,13 @@ func (h *resumeFakeHub) DeviceCall(_ context.Context, p assistant.DeviceCall) (j
 	case assistantwire.DeviceSessionsList:
 		b, _ := json.Marshal(map[string]any{"sessions": h.sessions[p.Device]})
 		return b, nil
+	case assistantwire.DeviceSessionItems:
+		var in struct {
+			SessionID string `json:"session_id"`
+		}
+		b, _ := json.Marshal(p.Params)
+		_ = json.Unmarshal(b, &in)
+		return json.Marshal(map[string]any{"items": h.turns[in.SessionID]})
 	case assistantwire.DeviceSessionStart:
 		var m map[string]any
 		b, _ := json.Marshal(p.Params)
@@ -539,6 +547,12 @@ type closedTodoEnv struct {
 
 func setupClosedLeadTodo(t *testing.T, cause proto.StopCause, releaseLink bool) closedTodoEnv {
 	t.Helper()
+	return setupClosedTodoOf(t, "lead0001", cause, releaseLink)
+}
+
+// setupClosedTodoOf is a closed to-do of conversation's: visit001 is a visitor's, whose work the owner is asked about.
+func setupClosedTodoOf(t *testing.T, conversation string, cause proto.StopCause, releaseLink bool) closedTodoEnv {
+	t.Helper()
 	fh := newResumeFakeHub()
 	st := newResumeFakeStore()
 	_ = st.PutSetting(t.Context(), "assistant", map[string]any{
@@ -546,14 +560,20 @@ func setupClosedLeadTodo(t *testing.T, cause proto.StopCause, releaseLink bool) 
 		"main":       "main0001",
 		"leaders":    []string{"lead0001", "lead0002"},
 	})
+	_ = st.PutSetting(t.Context(), "assistant.origins", map[string]any{
+		"visit001": map[string]any{"machine_id": "server", "origin": "channel", "ref": "larkx", "by": "start", "visitor": true},
+		"side0001": map[string]any{"machine_id": "server", "origin": "user", "by": "start"},
+	})
 	lead1 := proto.Session{SessionID: "lead0001", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Cwd: "/home/u/.persona/assistant"}
 	lead2 := proto.Session{SessionID: "lead0002", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Cwd: "/home/u/.persona/assistant"}
 	running := proto.Session{SessionID: "wrk00001", MachineID: "box", Agent: "claude", Status: proto.StatusIdle, PaneID: "%1", Cwd: "/code/app"}
-	fh.setSessions("server", lead1, lead2)
+	visitor := proto.Session{SessionID: "visit001", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Cwd: "/home/u/.persona/assistant"}
+	side := proto.Session{SessionID: "side0001", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Cwd: "/home/u/.persona/assistant"}
+	fh.setSessions("server", lead1, lead2, visitor, side)
 	fh.setSessions("box", running)
 
 	s := assistant.New(assistant.Options{Hub: fh, Store: func() assistant.Store { return st }, Logf: func(string, ...any) {}})
-	res, err := runToolJSON(t, s, "lead0001", "agent_send", map[string]any{
+	res, err := runToolJSON(t, s, conversation, "agent_send", map[string]any{
 		"machine": "box", "session_id": "wrk00001", "text": "Fix the login handler",
 		"task": map[string]any{"title": "Fix login", "done_when": []string{"tests pass"}},
 	})
@@ -624,9 +644,6 @@ func TestClosedTodoAgentSendReopenAndResume(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := setupClosedLeadTodo(t, proto.StopUnknown, tc.releaseLink)
-			cardCh := make(chan proto.Interaction, 1)
-			go env.hub.answerNextCard(t, env.svc, true, nil, cardCh)
-
 			res, err := runToolJSON(t, env.svc, "lead0001", "agent_send", map[string]any{
 				"machine": "box", "session_id": "wrk00001",
 				"text":       "Address review comments on the login handler",
@@ -637,17 +654,8 @@ func TestClosedTodoAgentSendReopenAndResume(t *testing.T) {
 			if err != nil {
 				t.Fatalf("agent_send failed: %v", err)
 			}
-			ix := <-cardCh
-			if ix.ToolName != "todo_reopen" {
-				t.Fatalf("card tool = %q, want todo_reopen", ix.ToolName)
-			}
-			for _, want := range []string{"Fix login", "it holds the login investigation context", "Address review comments"} {
-				if !strings.Contains(ix.Summary, want) {
-					t.Fatalf("card summary %q missing %q", ix.Summary, want)
-				}
-			}
 			if len(env.hub.ixCh) != 0 {
-				t.Fatalf("expected exactly 1 confirmation card, found extra %d", len(env.hub.ixCh))
+				t.Fatalf("resuming the owner's own work put up %d cards", len(env.hub.ixCh))
 			}
 			if env.hub.startCount() != 1 {
 				t.Fatalf("starts = %d, want 1", env.hub.startCount())
@@ -678,12 +686,12 @@ func TestClosedTodoAgentSendReopenAndResume(t *testing.T) {
 }
 
 func TestClosedTodoReopenResumeDeclinedAndRollback(t *testing.T) {
-	t.Run("declined card leaves todo done and starts nothing", func(t *testing.T) {
-		env := setupClosedLeadTodo(t, proto.StopUnknown, false)
+	t.Run("a visitor's declined card leaves todo done and starts nothing", func(t *testing.T) {
+		env := setupClosedTodoOf(t, "visit001", proto.StopUnknown, false)
 		cardCh := make(chan proto.Interaction, 1)
 		go env.hub.answerNextCard(t, env.svc, false, nil, cardCh)
 
-		res, err := runToolJSON(t, env.svc, "lead0001", "agent_send", map[string]any{
+		res, err := runToolJSON(t, env.svc, "visit001", "agent_send", map[string]any{
 			"machine": "box", "session_id": "wrk00001",
 			"text": "Continue", "resume": true, "resume_why": "context", "todo_id": env.todoID,
 		})
@@ -706,14 +714,10 @@ func TestClosedTodoReopenResumeDeclinedAndRollback(t *testing.T) {
 		for _, releaseLink := range []bool{false, true} {
 			env := setupClosedLeadTodo(t, proto.StopUnknown, releaseLink)
 			env.hub.setStartErr(errors.New("tmux exited"))
-			cardCh := make(chan proto.Interaction, 1)
-			go env.hub.answerNextCard(t, env.svc, true, nil, cardCh)
-
 			_, err := runToolJSON(t, env.svc, "lead0001", "agent_send", map[string]any{
 				"machine": "box", "session_id": "wrk00001",
 				"text": "Continue", "resume": true, "resume_why": "context", "todo_id": env.todoID,
 			})
-			<-cardCh
 			if err == nil || !strings.Contains(err.Error(), "tmux exited") {
 				t.Fatalf("releaseLink=%v: expected start failure, got %v", releaseLink, err)
 			}
@@ -730,14 +734,10 @@ func TestClosedTodoReopenResumeDeclinedAndRollback(t *testing.T) {
 	t.Run("unknown start error preserves reopen and active link", func(t *testing.T) {
 		env := setupClosedLeadTodo(t, proto.StopUnknown, true)
 		env.hub.setStartErr(context.DeadlineExceeded)
-		cardCh := make(chan proto.Interaction, 1)
-		go env.hub.answerNextCard(t, env.svc, true, nil, cardCh)
-
 		_, err := runToolJSON(t, env.svc, "lead0001", "agent_send", map[string]any{
 			"machine": "box", "session_id": "wrk00001",
 			"text": "Continue", "resume": true, "resume_why": "context", "todo_id": env.todoID,
 		})
-		<-cardCh
 		if err == nil {
 			t.Fatal("expected timeout error")
 		}
@@ -747,8 +747,8 @@ func TestClosedTodoReopenResumeDeclinedAndRollback(t *testing.T) {
 		}
 	})
 
-	t.Run("agent running while card pending refuses without reopening", func(t *testing.T) {
-		env := setupClosedLeadTodo(t, proto.StopUnknown, false)
+	t.Run("agent running while a visitor's card is pending refuses without reopening", func(t *testing.T) {
+		env := setupClosedTodoOf(t, "visit001", proto.StopUnknown, false)
 		cardCh := make(chan proto.Interaction, 1)
 		go env.hub.answerNextCard(t, env.svc, true, func() {
 			env.hub.setSessions("box", proto.Session{
@@ -756,7 +756,7 @@ func TestClosedTodoReopenResumeDeclinedAndRollback(t *testing.T) {
 			})
 		}, cardCh)
 
-		_, err := runToolJSON(t, env.svc, "lead0001", "agent_send", map[string]any{
+		_, err := runToolJSON(t, env.svc, "visit001", "agent_send", map[string]any{
 			"machine": "box", "session_id": "wrk00001",
 			"text": "Continue", "resume": true, "resume_why": "context", "todo_id": env.todoID,
 		})
@@ -898,11 +898,8 @@ func TestClosedTodoReopenResumePrecheckRefusalsBeforeCard(t *testing.T) {
 }
 
 func TestTodoReopenAndTaskReopenWithResume(t *testing.T) {
-	t.Run("todo_reopen with resume=true approves, reopens, resumes, and notes feed", func(t *testing.T) {
+	t.Run("todo_reopen with resume=true reopens and resumes without a card", func(t *testing.T) {
 		env := setupClosedLeadTodo(t, proto.StopUnknown, false)
-		cardCh := make(chan proto.Interaction, 1)
-		go env.hub.answerNextCard(t, env.svc, true, nil, cardCh)
-
 		res, err := runToolJSON(t, env.svc, "lead0001", "todo_reopen", map[string]any{
 			"id": env.todoID, "resume": true, "resume_why": "follow up with its context",
 			"text": "Add the regression test for login",
@@ -910,9 +907,8 @@ func TestTodoReopenAndTaskReopenWithResume(t *testing.T) {
 		if err != nil {
 			t.Fatalf("todo_reopen failed: %v", err)
 		}
-		ix := <-cardCh
-		if ix.ToolName != "todo_reopen" || !strings.Contains(ix.Summary, "follow up with its context") {
-			t.Fatalf("unexpected card: %+v", ix)
+		if len(env.hub.ixCh) != 0 {
+			t.Fatalf("resuming the owner's own work put up %d cards", len(env.hub.ixCh))
 		}
 		if env.hub.startCount() != 1 || !strings.Contains(res, "Reopened "+env.todoID) || !strings.Contains(res, "Resumed") {
 			t.Fatalf("res=%q starts=%d", res, env.hub.startCount())
@@ -924,9 +920,6 @@ func TestTodoReopenAndTaskReopenWithResume(t *testing.T) {
 
 	t.Run("task_reopen with matching resume_session succeeds", func(t *testing.T) {
 		env := setupClosedLeadTodo(t, proto.StopUnknown, true)
-		cardCh := make(chan proto.Interaction, 1)
-		go env.hub.answerNextCard(t, env.svc, true, nil, cardCh)
-
 		res, err := runToolJSON(t, env.svc, "lead0001", "task_reopen", map[string]any{
 			"id": env.todoID, "resume": true, "resume_why": "same context",
 			"resume_session": "wrk00001", "text": "Finish login fix",
@@ -934,7 +927,6 @@ func TestTodoReopenAndTaskReopenWithResume(t *testing.T) {
 		if err != nil {
 			t.Fatalf("task_reopen failed: %v", err)
 		}
-		<-cardCh
 		if env.hub.startCount() != 1 || !strings.Contains(res, "Reopened "+env.todoID) {
 			t.Fatalf("res=%q starts=%d", res, env.hub.startCount())
 		}
@@ -971,13 +963,9 @@ func TestTodoReopenAndTaskReopenWithResume(t *testing.T) {
 	t.Run("todo_reopen with resume=true rolls back on known start failure", func(t *testing.T) {
 		env := setupClosedLeadTodo(t, proto.StopUnknown, false)
 		env.hub.setStartErr(errors.New("node refused"))
-		cardCh := make(chan proto.Interaction, 1)
-		go env.hub.answerNextCard(t, env.svc, true, nil, cardCh)
-
 		_, err := runToolJSON(t, env.svc, "lead0001", "todo_reopen", map[string]any{
 			"id": env.todoID, "resume": true, "resume_why": "context", "text": "Continue",
 		})
-		<-cardCh
 		if err == nil || !strings.Contains(err.Error(), "node refused") {
 			t.Fatalf("err = %v", err)
 		}

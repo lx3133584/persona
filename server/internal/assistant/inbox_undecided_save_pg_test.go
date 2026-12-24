@@ -467,7 +467,7 @@ func TestPhase2FailedAdmissionKeepsANamedTaskPG(t *testing.T) {
 				}
 				return errUndecided
 			}
-			p, err := s.startPlan(ctx, planOf(t, s, conversation).ID, nil, false)
+			p, err := s.startPlan(ctx, planOf(t, s, conversation).ID, nil)
 			if err != nil || p.Tasks[0].Error == "" || linked == "" {
 				t.Fatalf("setup: the admission must fail visibly after linking %q: %+v %v", linked, p, err)
 			}

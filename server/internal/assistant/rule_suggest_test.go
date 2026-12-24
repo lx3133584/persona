@@ -20,13 +20,6 @@ import (
 
 func ruleAgo(d time.Duration) time.Time { return time.Now().UTC().Add(-d) }
 
-// rulePlan is a plan with one task that changes files in /code/app on box, made days ago.
-func rulePlan(id, state string, days int, owner bool) *TaskPlan {
-	at := ruleAgo(time.Duration(days) * 24 * time.Hour)
-	return &TaskPlan{ID: id, Conversation: "conv1", State: state, CreatedAt: at, UpdatedAt: at,
-		Tasks: []PlanTask{{Title: "t", Machine: "box", Cwd: "/code/app", OwnerStarted: owner}}}
-}
-
 func TestRuleActionReadsOnlyGoAheadsARuleMayCover(t *testing.T) {
 	for _, c := range []struct {
 		question, choice, action string
@@ -55,29 +48,6 @@ func TestRuleActionReadsOnlyGoAheadsARuleMayCover(t *testing.T) {
 		if action != c.action || yes != c.yes || ok != c.ok {
 			t.Errorf("ruleAction(%q, %q) = %q %v %v, want %q %v %v", c.question, c.choice, action, yes, ok, c.action, c.yes, c.ok)
 		}
-	}
-}
-
-func TestRulePlanRunsCountTheOwnersStartsInARow(t *testing.T) {
-	key := trustKey(PlanTask{Machine: "box", Cwd: "/code/app"})
-	three := []*TaskPlan{rulePlan("p1", planStarted, 5, true), rulePlan("p2", planStarted, 4, true), rulePlan("p3", planStarted, 3, true)}
-	if runs, task := rulePlanRuns(three); runs[key] != 3 || task[key].Machine != "box" || task[key].Cwd != "/code/app" || task[key].Readonly {
-		t.Fatalf("three starts: %v %+v", runs, task)
-	}
-	// A plan the hub started without asking is no answer; a dismissed one starts the count again.
-	if runs, _ := rulePlanRuns(append([]*TaskPlan{rulePlan("p0", planStarted, 6, false)}, three[:2]...)); runs[key] != 2 {
-		t.Fatalf("an automatic start counted: %v", runs)
-	}
-	if runs, _ := rulePlanRuns([]*TaskPlan{three[0], three[1], rulePlan("px", planDismissed, 3, false), three[2]}); runs[key] != 1 {
-		t.Fatalf("a dismissal did not start the count again: %v", runs)
-	}
-	// A plan counts once for a kind; read-only tasks and a leader's workers are no answer.
-	p := rulePlan("p4", planStarted, 2, true)
-	p.Tasks = append(p.Tasks, p.Tasks[0],
-		PlanTask{Machine: "box", Cwd: "/code/read", Readonly: true, OwnerStarted: true},
-		PlanTask{Machine: "box", Cwd: "/code/worker", Parent: "todo_1", OwnerStarted: true})
-	if runs, _ := rulePlanRuns([]*TaskPlan{p}); len(runs) != 1 || runs[key] != 1 {
-		t.Fatalf("one plan: %v", runs)
 	}
 }
 
@@ -168,80 +138,11 @@ func TestRuleEscalationsReadTheCardKindAndRecommendation(t *testing.T) {
 	}
 }
 
-// Three Starts in 14 days: the next plan of that kind carries the suggestion, Always adds the tasks.trust entry and
-// only a full device may tap it, and an id whose answers do not earn it makes nothing.
-func TestPlanStartSuggestionAndAlways(t *testing.T) {
-	ctx := context.Background()
-	s, ev := newRuleService(t)
-	open := rulePlan("open", planOpen, 0, false)
-	key := trustKey(open.Tasks[0])
-	id := ruleSuggestionID(ruleKindPlanStart, key)
-
-	// Two recent starts and one from before the window: not earned, and a crafted id mints nothing.
-	ev.plans = []*TaskPlan{rulePlan("p0", planStarted, 20, true), rulePlan("p1", planStarted, 5, true), rulePlan("p2", planStarted, 4, true)}
-	if p := s.planWithSuggestion(ctx, open, i18n.En); p.Suggestion != nil {
-		t.Fatalf("suggested after two starts: %+v", p.Suggestion)
-	}
-	if w := ruleRequest(s, "", "/api/v1/assistant/rule-suggestions/"+id+"/always"); w.Code != http.StatusNotFound {
-		t.Fatalf("always on an unearned id: %d %s", w.Code, w.Body)
-	}
-	if have := s.trustedKinds(ctx); len(have) != 0 {
-		t.Fatalf("an unearned id made a rule: %v", have)
-	}
-
-	ev.plans = append(ev.plans, rulePlan("p3", planStarted, 1, true))
-	s.rules.forget()
-	p := s.planWithSuggestion(ctx, open, i18n.En)
-	sg := p.Suggestion
-	if sg == nil || sg.ID != id || sg.Kind != ruleKindPlanStart || sg.Creates != trustSetting || sg.Count != 3 ||
-		sg.Scope.MachineID != "box" || sg.Scope.Directory != "/code/app" || !strings.Contains(sg.Text, "/code/app") {
-		t.Fatalf("suggestion: %+v", sg)
-	}
-	if open.Suggestion != nil {
-		t.Fatal("the suggestion was kept with the plan")
-	}
-	// Not on a plan that no longer waits, nor on one of another kind.
-	started := rulePlan("s", planStarted, 0, true)
-	elsewhere := rulePlan("e", planOpen, 0, false)
-	elsewhere.Tasks[0].Cwd = "/code/other"
-	if s.planWithSuggestion(ctx, started, i18n.En).Suggestion != nil || s.planWithSuggestion(ctx, elsewhere, i18n.En).Suggestion != nil {
-		t.Fatal("suggested on a started plan or another directory's")
-	}
-
-	for _, role := range []string{roleAnswer, roleExtension} {
-		if w := ruleRequest(s, role, "/api/v1/assistant/rule-suggestions/"+id+"/always"); w.Code != http.StatusForbidden {
-			t.Fatalf("%s device: %d %s", role, w.Code, w.Body)
-		}
-	}
-	if have := s.trustedKinds(ctx); len(have) != 0 {
-		t.Fatalf("a device without full access made a rule: %v", have)
-	}
-	w := ruleRequest(s, roleFull, "/api/v1/assistant/rule-suggestions/"+id+"/always")
-	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"creates":"tasks.trust"`) {
-		t.Fatalf("always: %d %s", w.Code, w.Body)
-	}
-	if have := s.trustedKinds(ctx); !have[key] || len(have) != 1 {
-		t.Fatalf("tasks.trust = %v", have)
-	}
-	if s.planWithSuggestion(ctx, open, i18n.En).Suggestion != nil {
-		t.Fatal("still suggested after Always")
-	}
-	// Removing the rule where it is listed does not bring the line straight back.
-	if ok, err := s.forgetTrust(ctx, key); err != nil || !ok {
-		t.Fatalf("forget: %v %v", ok, err)
-	}
-	s.rules.forget()
-	if s.planWithSuggestion(ctx, open, i18n.En).Suggestion != nil {
-		t.Fatal("suggested again right after the rule was removed")
-	}
-}
-
 func TestRuleNotNowIsRememberedThirtyDays(t *testing.T) {
 	ctx := context.Background()
 	s, ev := newRuleService(t)
-	ev.plans = []*TaskPlan{rulePlan("p1", planStarted, 5, true), rulePlan("p2", planStarted, 4, true), rulePlan("p3", planStarted, 3, true)}
-	open := rulePlan("open", planOpen, 0, false)
-	id := ruleSuggestionID(ruleKindPlanStart, trustKey(open.Tasks[0]))
+	ruleMergeAnswers(s, ev, 3)
+	id := ruleSuggestionID(ruleKindStanding, ruleStandingScope("box", "/code/app", "merge"))
 
 	if w := ruleRequest(s, roleAnswer, "/api/v1/assistant/rule-suggestions/"+id+"/not-now"); w.Code != http.StatusForbidden {
 		t.Fatalf("answer-only device: %d", w.Code)
@@ -252,14 +153,14 @@ func TestRuleNotNowIsRememberedThirtyDays(t *testing.T) {
 	if w := ruleRequest(s, roleFull, "/api/v1/assistant/rule-suggestions/"+id+"/not-now"); w.Code != http.StatusOK {
 		t.Fatalf("not now: %d %s", w.Code, w.Body)
 	}
-	if s.planWithSuggestion(ctx, open, i18n.En).Suggestion != nil {
+	if s.askSuggestion(ctx, "todo1", ruleDecision(""), i18n.En) != nil {
 		t.Fatal("suggested after Not now")
 	}
 	if w := ruleRequest(s, roleFull, "/api/v1/assistant/rule-suggestions/"+id+"/always"); w.Code != http.StatusNotFound {
 		t.Fatalf("always after Not now: %d", w.Code)
 	}
-	if have := s.trustedKinds(ctx); len(have) != 0 {
-		t.Fatalf("tasks.trust = %v", have)
+	if list, _ := s.standingAuthorizations(ctx); len(list.Authorizations) != 0 {
+		t.Fatalf("granted: %+v", list)
 	}
 	// 29 days on it is still quiet; after 30 the line is back.
 	for _, c := range []struct {
@@ -270,7 +171,7 @@ func TestRuleNotNowIsRememberedThirtyDays(t *testing.T) {
 			t.Fatal(err)
 		}
 		s.rules.forget()
-		if got := s.planWithSuggestion(ctx, open, i18n.En).Suggestion != nil; got != c.want {
+		if got := s.askSuggestion(ctx, "todo1", ruleDecision(""), i18n.En) != nil; got != c.want {
 			t.Fatalf("%d days after Not now: suggested = %v", c.days, got)
 		}
 	}
@@ -854,21 +755,5 @@ func TestRuleMessageSendDeduplicatesReplayedInteractionIDs(t *testing.T) {
 	}
 	if sg := s.messageSendRuleSuggestion(ctx, "larkcli", target, "assistant_message", "bot", i18n.En); sg != nil {
 		t.Fatalf("replayed interaction ID must not trigger 3x rule suggestion: %+v", sg)
-	}
-}
-
-func TestRulePlanRunsIgnoreRotationRetirement(t *testing.T) {
-	d, ctx, now := todoTestDB(t), t.Context(), time.Now().UTC()
-	p := rulePlan("retired", planOpen, 8, false)
-	mustDo(t, d.CreateTaskPlan(ctx, db.TaskPlanRow{ID: p.ID, Conversation: p.Conversation, State: p.State, Tasks: marshalPlanTasks(p.Tasks), CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt}))
-	rows, err := d.RetireOpenPlans(ctx, p.Conversation, now)
-	if err != nil || len(rows) != 1 {
-		t.Fatal(rows, err)
-	}
-	events, err := d.WorkEventsBetween(ctx, now.Add(-ruleSuggestWindow), now, []string{taskPlanWithdrawnEvent})
-	mustDo(t, err)
-	plans := []*TaskPlan{rulePlan("start", planStarted, 10, true), planFromRow(rows[0])}
-	if runs, _ := rulePlanRuns(withoutWithdrawn(plans, events)); runs[trustKey(p.Tasks[0])] != 1 {
-		t.Fatal(runs, events)
 	}
 }

@@ -25,7 +25,7 @@ import (
 //   - not_delivered: it will not be tried again (Code: the refusal's code, or handoverGone).
 //
 // The entries are a lazy settings record shaped like the verified quotes, kept as long and as many. Besides the log,
-// only the start rule of a lead a hand-over was sent into reads them (relay_lead_hold.go: one past its 14 days marks no
+// only the mark of a lead a hand-over was sent into reads them (relay_lead_hold.go: one past its 14 days marks no
 // lead).
 const (
 	handoversKey   = "assistant.handovers" // settings key of the hand-overs

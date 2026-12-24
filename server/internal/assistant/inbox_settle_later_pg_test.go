@@ -232,7 +232,7 @@ func TestPhase2UndecidedAdmissionKeepsTheTaskPG(t *testing.T) {
 			if !tc.related {
 				blind.lost, blind.blind, blind.write = tc.lost, true, func() error { return errUndecided }
 			}
-			p, err := s.startPlan(ctx, planOf(t, s, conversation).ID, nil, false)
+			p, err := s.startPlan(ctx, planOf(t, s, conversation).ID, nil)
 			if err != nil || p.Tasks[0].Error == "" || p.Tasks[0].TodoID == "" {
 				t.Fatalf("the admission has to fail visibly and keep its task: %+v %v", p, err)
 			}
@@ -330,7 +330,7 @@ func TestPhase2UndecidedAdmissionGivesAReusedTaskBackPG(t *testing.T) {
 				}
 				for _, p := range plans {
 					if p.State == planOpen {
-						if p, err = s.startPlan(ctx, p.ID, nil, false); err != nil {
+						if p, err = s.startPlan(ctx, p.ID, nil); err != nil {
 							t.Fatal(err)
 						}
 						return p.Tasks[0]

@@ -165,7 +165,7 @@ func TestTaskLeaderAndWorkerAgentKindsComeFromTheirOwnStarts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.startPlan(ctx, planIDRe.FindString(res), nil, false); err != nil {
+	if _, err := s.startPlan(ctx, planIDRe.FindString(res), nil); err != nil {
 		t.Fatalf("%s: %v", res, err)
 	}
 	waitFor(t, "the leader's link", func() bool { return len(onlyTodo(s).Agents) == 1 })

@@ -689,7 +689,7 @@ func (s *Service) userSpoke(id string, clientMsgID ...string) {
 	}
 	b.ownerSpokeLocked(id, time.Now(), clientMsgID...)
 	delete(b.st.Hops, id)
-	delete(b.st.Handed, id)       // the owner is in it again: what they ask for there starts as they ask (relay_lead_hold.go)
+	delete(b.st.Handed, id)       // the owner is in it again: its turns are the owner's own (relay_lead_hold.go)
 	b.roundsFrom[id] = time.Now() // the owner is in it again: its round trips count from here (#10400)
 	s.saveRelayBestEffortLocked()
 }
@@ -1148,7 +1148,7 @@ func (s *Service) sendRelayMut(ctx context.Context, machine, to string, msgPtr *
 			return superviseRoundReply{}, false, beforeNodeWrite(DeviceAssistantSend, err)
 		}
 	}
-	// A hand-over of the owner's words into a lead holds its writable plans from before the send (relay_lead_hold.go).
+	// A hand-over of the owner's words into a lead marks it from before the send (relay_lead_hold.go).
 	handed := s.holdForHandover(to, msg)
 	rollbackFollowup := func() {}
 	// Background, scheduled, supervision, and extension-event turns do not originate from a user's device; a message for
@@ -1283,7 +1283,7 @@ func (s *Service) relayDelivered(ctx context.Context, to string, msg relayMsg) {
 		return
 	}
 	s.handoverWentIn(to, msg) // the hand-over of the owner's words it is, or answers (relay_handover.go)
-	s.noteHandedOver(to, msg) // and a lead it went into waits for the owner before writable work (relay_lead_hold.go)
+	s.noteHandedOver(to, msg) // and a lead it went into is marked (relay_lead_hold.go)
 	now := time.Now().UTC()
 	b := &s.relays
 	b.mu.Lock()

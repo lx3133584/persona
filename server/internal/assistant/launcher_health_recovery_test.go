@@ -103,7 +103,7 @@ func TestFixedTaskUsageLimitRecoversOnRetryBeforeReset(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := regexp.MustCompile(`plan_[0-9a-f]+`).FindString(res)
-	p, err := s.startPlan(ctx, id, []PlanTask{{Title: "Inspect files"}}, false)
+	p, err := s.startPlan(ctx, id, []PlanTask{{Title: "Inspect files"}})
 	if err != nil {
 		t.Fatal(err)
 	}

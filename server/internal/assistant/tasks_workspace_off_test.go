@@ -57,7 +57,7 @@ func TestTaskWorkspacePreferenceNone(t *testing.T) {
 			s, f := busyCwdService(t, nil)
 			setSettings(t, s, func(v *Settings) { v.TaskWorkspacePreference = "none" })
 			p := workspacePlan(t, s, "")
-			if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
+			if _, err := s.startPlan(context.Background(), p.ID, nil); err != nil {
 				t.Fatal(err)
 			}
 			synctest.Wait()

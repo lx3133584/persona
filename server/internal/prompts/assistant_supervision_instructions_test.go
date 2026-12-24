@@ -161,7 +161,7 @@ func TestGuidedSupervisionUsesOfferedToolSchemas(t *testing.T) {
 	leader := RenderSupervisionInstructionsFor(SupervisionParts{Leader: true, StartRemedies: true})
 	for _, want := range []string{
 		"in the direction tree with result-oriented `task_create` titles. Private notes hold details",
-		"Use `task_dispatch` for one item if it takes `todo_id`. Otherwise find `task_plan`, also for splits, continuations and approvals. Reuse the ID.",
+		"Use `task_dispatch` for one item if it takes `todo_id`. Otherwise find `task_plan`, also for splits, continuations, `owner_step`. Reuse the ID.",
 		"with `schedule_followup` if it offers `every`, else find `schedule_routine`",
 		"Recurring schedules apply directly without phone confirmation",
 		sendFallback,

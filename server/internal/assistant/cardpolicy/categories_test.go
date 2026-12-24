@@ -42,7 +42,7 @@ func TestCategoryTableSixKinds(t *testing.T) {
 		"day_recap": LedgerCatSubscribed, "brief_fallback": LedgerCatSubscribed, "agent_done": LedgerCatSubscribed,
 		"agent_cards_to_owner": LedgerCatSubscribed,
 		"confirm_outbound":     LedgerCatNone, "settings_change": LedgerCatNone, "agent_permission": LedgerCatNone,
-		"agent_plan": LedgerCatNone, "agent_question": LedgerCatNone, "plan_waiting": LedgerCatNone,
+		"agent_plan": LedgerCatNone, "agent_question": LedgerCatNone, "plan_waiting": LedgerCatDirection,
 		"ask_user": LedgerCatNone, "tool_permission": LedgerCatNone, "manager_question": LedgerCatNone,
 		"task_failed": LedgerCatNone, "untagged": LedgerCatNone,
 		"a source nobody named": LedgerCatNone,

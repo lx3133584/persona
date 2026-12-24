@@ -87,7 +87,7 @@ func TestFixedTaskHealthChangesBetweenPreviewDispatchAndRetry(t *testing.T) {
 	id := regexp.MustCompile(`plan_[0-9a-f]+`).FindString(res)
 	// The launcher fails after the preview, before dispatch.
 	s.models().HealthRound(ctx, true)
-	p, err := s.startPlan(ctx, id, []PlanTask{{Title: "Inspect files"}}, false)
+	p, err := s.startPlan(ctx, id, []PlanTask{{Title: "Inspect files"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -425,7 +425,7 @@ func TestTaskPlanKeepsTheExplicitBypassWhateverTheDefaultsSay(t *testing.T) {
 			if starts != 0 {
 				t.Fatalf("writable plan started before approval: %d", starts)
 			}
-			if _, err := s.startPlan(ctx, id, nil, false); err != nil {
+			if _, err := s.startPlan(ctx, id, nil); err != nil {
 				t.Fatal(err)
 			}
 			waitFor(t, "approved tasks started", func() bool {

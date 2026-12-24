@@ -52,7 +52,7 @@ func TestDispatchReuseHighOverlapRequiresAChoice(t *testing.T) {
 			case "agent_start":
 				got, refused = tool(t, s, entry, map[string]any{"machine": "box", "cwd": "/code/app", "prompt": intent, "worktree": map[string]string{"branch": "new-work"}})
 			case "Start":
-				if _, err := s.startPlan(t.Context(), planID, nil, false); err != nil {
+				if _, err := s.startPlan(t.Context(), planID, nil); err != nil {
 					got, refused = err.Error(), true
 				}
 				if p, err := s.loadPlan(t.Context(), planID); err != nil || p.State != planOpen {
@@ -79,7 +79,7 @@ func TestDispatchReuseOverlapDistinctReasonSurvivesStart(t *testing.T) {
 	got, refused := tool(t, s, "task_plan", briefTask(map[string]any{"title": intent, "prompt": intent, "owner_step": "outward", "distinct_from": []TaskDistinctFrom{{TodoID: todo.ID, Reason: reason}}}))
 	if id := planIDRe.FindString(got); refused || id == "" {
 		t.Fatalf("separate work did not get a plan: %v %s", refused, got)
-	} else if p, err := s.startPlan(t.Context(), id, nil, false); err != nil {
+	} else if p, err := s.startPlan(t.Context(), id, nil); err != nil {
 		t.Fatal(err)
 	} else if b, ok := s.briefOfTodo(p.Tasks[0].TodoID); !ok || len(b.DistinctFrom) != 1 || b.DistinctFrom[0].Reason != reason {
 		t.Fatalf("separation reason missing from new brief: %+v", b.DistinctFrom)
@@ -138,7 +138,7 @@ func TestSimilarDispatchUsesLauncherBudgetAndLogsFailureReason(t *testing.T) {
 		t.Fatal(err)
 	} else if err := s.checkDispatchReuse(ctx, "conv1", task, nil); err == nil || !strings.Contains(err.Error(), existing.ID) {
 		t.Fatalf("foreground check err=%v, want overlap with %s", err, existing.ID)
-	} else if _, err := s.startPlan(ctx, "plan-bg", nil, false); err == nil || !strings.Contains(err.Error(), existing.ID) {
+	} else if _, err := s.startPlan(ctx, "plan-bg", nil); err == nil || !strings.Contains(err.Error(), existing.ID) {
 		t.Fatalf("foreground Start err=%v, want overlap with %s", err, existing.ID)
 	}
 	bgCtx, cancelBG := context.WithCancel(ctx)

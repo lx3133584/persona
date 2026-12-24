@@ -56,7 +56,7 @@ func startPlanBounded(t *testing.T, s *Service, id string) *TaskPlan {
 	}
 	done := make(chan result, 1)
 	go func() {
-		p, err := s.startPlan(context.Background(), id, nil, false)
+		p, err := s.startPlan(context.Background(), id, nil)
 		done <- result{p, err}
 	}()
 	select {

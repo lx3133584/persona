@@ -35,7 +35,7 @@ func TestTaskPlanInboxExplicitSourceUsesTheActualHandoff(t *testing.T) {
 	if _, err := s.toolTaskPlanFrom(ctx, "box", "m1", taskInboxArgs(it.ID)); err != nil {
 		t.Fatal(err)
 	}
-	p, err := s.startPlan(ctx, planOf(t, s, "m1").ID, nil, false)
+	p, err := s.startPlan(ctx, planOf(t, s, "m1").ID, nil)
 	if err != nil || p.Tasks[0].Error != "" {
 		t.Fatalf("handoff admission: %+v %v", p, err)
 	}
@@ -62,7 +62,7 @@ func TestTaskPlanInboxSourcesPersistWithExplicitItemChoices(t *testing.T) {
 			t.Fatalf("task %d lost its validated source: %+v", i, p.Tasks[i])
 		}
 	}
-	started, err := s.startPlan(ctx, p.ID, nil, false)
+	started, err := s.startPlan(ctx, p.ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestTaskPlanInboxRechecksHandoffAtStart(t *testing.T) {
 				it.Kind = KindBot
 			}
 			s.inbox.mu.Unlock()
-			p, err := s.startPlan(context.Background(), p.ID, nil, false)
+			p, err := s.startPlan(context.Background(), p.ID, nil)
 			if err != nil || p.Tasks[0].Error == "" || p.Tasks[0].TodoID != "" || todoCount(s) != 0 {
 				t.Fatalf("stale admission: %+v, %v, todos %d", p, err, todoCount(s))
 			}
@@ -188,7 +188,7 @@ func TestTaskPlanInboxReusePreservesSourceAndCorrectsTheLegacyLink(t *testing.T)
 	if _, err := s.toolTaskPlanFrom(ctx, "box", "c1x1x1", raw); err != nil {
 		t.Fatal(err)
 	}
-	p, err := s.startPlan(ctx, planOf(t, s, "c1x1x1").ID, nil, false)
+	p, err := s.startPlan(ctx, planOf(t, s, "c1x1x1").ID, nil)
 	if err != nil || p.Tasks[0].TodoID != td.ID {
 		t.Fatalf("reuse: %+v %v", p, err)
 	}
@@ -217,7 +217,7 @@ func TestTaskPlanInboxSourceIsPresentWhenCreated(t *testing.T) {
 	if _, err := s.toolTaskPlanFrom(ctx, "box", conversation, taskInboxArgs(it.ID)); err != nil {
 		t.Fatal(err)
 	}
-	p, err := s.startPlan(ctx, planOf(t, s, conversation).ID, nil, false)
+	p, err := s.startPlan(ctx, planOf(t, s, conversation).ID, nil)
 	if err != nil || p.Tasks[0].Error != "" || p.Tasks[0].TodoID == "" {
 		t.Fatalf("source must be in the initial insert: %+v %v", p, err)
 	}
@@ -253,7 +253,7 @@ func TestTaskPlanInboxConcurrentWriteCannotLeaveADeletedTarget(t *testing.T) {
 		}
 	}
 	st.failInbox.Store(true)
-	p, err := s.startPlan(ctx, planOf(t, s, conversation).ID, nil, false)
+	p, err := s.startPlan(ctx, planOf(t, s, conversation).ID, nil)
 	if err != nil || p.Tasks[0].Error == "" {
 		t.Fatalf("expected a visible admission failure: %+v %v", p, err)
 	}
@@ -289,7 +289,7 @@ func TestTaskPlanInboxConcurrentWriteCannotLeaveADeletedTarget(t *testing.T) {
 		if next.ID == p.ID {
 			continue
 		}
-		retried, err := s.startPlan(ctx, next.ID, nil, false)
+		retried, err := s.startPlan(ctx, next.ID, nil)
 		if err != nil || retried.Tasks[0].TodoID != id || retried.Tasks[0].Error != "" {
 			t.Fatalf("retry on the retained task: %+v %v", retried, err)
 		}
@@ -330,7 +330,7 @@ func TestTaskPlanInboxFailedAdmissionLeavesNoDanglingLink(t *testing.T) {
 			st.failCreate.Store(failure == "create")
 			st.failEdit.Store(failure == "source")
 			st.failInbox.Store(failure == "item")
-			p, err := s.startPlan(ctx, planOf(t, s, conversation).ID, nil, false)
+			p, err := s.startPlan(ctx, planOf(t, s, conversation).ID, nil)
 			if err != nil || p.Tasks[0].Error == "" || p.Tasks[0].TodoID != "" || todoCount(s) != wantTodos {
 				t.Fatalf("failed admission: %+v %v, todos %d", p, err, todoCount(s))
 			}
@@ -392,7 +392,7 @@ func TestTaskPlanInboxExplicitLinkSurvivesURLRecheck(t *testing.T) {
 	if _, err := s.toolTaskPlanFrom(ctx, "box", "c1x1x1", taskInboxArgs(it.ID)); err != nil {
 		t.Fatal(err)
 	}
-	p, err := s.startPlan(ctx, planOf(t, s, "c1x1x1").ID, nil, false)
+	p, err := s.startPlan(ctx, planOf(t, s, "c1x1x1").ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -454,7 +454,7 @@ func TestTaskPlanCanDeclineInboxSourceWithSeveralHandoffs(t *testing.T) {
 	if got.InboxItem != "" || got.InboxHandoff != "" {
 		t.Fatalf("unrelated plan recorded an Inbox association: %q %q", got.InboxItem, got.InboxHandoff)
 	}
-	started, err := s.startPlan(t.Context(), plan.ID, nil, false)
+	started, err := s.startPlan(t.Context(), plan.ID, nil)
 	if err != nil || started.Tasks[0].Error != "" {
 		t.Fatalf("unrelated plan did not start: %+v, %v", started, err)
 	}

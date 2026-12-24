@@ -155,30 +155,15 @@ func TestTodosV2WakeupWriteConflictDigest(t *testing.T) {
 	}))
 	out, bad := dispatchToolFrom(t, s, "lead0001", "task_plan", dispatchTaskArgs("Overlapping explicit write scope", map[string]any{
 		"write_prefixes": []string{"src/shared/button"},
-		"owner_step":     "irreversible",
 	}))
-	if bad || !strings.Contains(out, "needs the user's Start") {
-		t.Fatalf("expected a plan waiting for the owner: %s", out)
+	if bad {
+		t.Fatalf("the overlapping plan was refused: %s", out)
 	}
-	plans, err := s.conversationPlans(t.Context(), "lead0001")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var pending *TaskPlan
-	for _, p := range plans {
-		if p.State == planOpen {
-			pending = p
-			break
-		}
-	}
-	if pending == nil {
-		t.Fatal("missing the plan that needs owner approval")
-	}
-	started, err := s.startPlan(ownerStart(t.Context()), pending.ID, nil, false)
+	waitFor(t, "the dispatch", func() bool { return s.taskStarting.Load() == 0 })
+	started, err := s.loadPlan(t.Context(), planIDRe.FindString(out))
 	if err != nil || started.Tasks[0].Error != "" || started.Tasks[0].TodoID == "" {
-		t.Fatalf("owner Start did not dispatch the plan: plan=%+v, err=%v", started, err)
+		t.Fatalf("the plan was not dispatched: plan=%+v, err=%v", started, err)
 	}
-	waitFor(t, "the owner-approved dispatch", func() bool { return s.taskStarting.Load() == 0 })
 	taskID := started.Tasks[0].TodoID
 	sendV2WakeupDigest(t, s)
 	got := wakeupDigests(f, "lead0001", taskID, "write_conflict")

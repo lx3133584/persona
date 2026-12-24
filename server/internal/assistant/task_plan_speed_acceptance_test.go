@@ -238,7 +238,7 @@ func TestStartDefaultsPresetSpeedNotStoredOnRetry11141(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := planID(t, res)
-	if _, err := s.startPlan(ctx, id, nil, false); err != nil {
+	if _, err := s.startPlan(ctx, id, nil); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the policy start", func() bool { return len(startsOf(f)) == 1 })

@@ -305,7 +305,7 @@ func TestStartDefaultsFactsSayWhoSupervises(t *testing.T) {
 			if id == "" {
 				return // an auto-queued task dispatches itself
 			}
-			if _, err := s.startPlan(ctx, id, nil, false); err != nil {
+			if _, err := s.startPlan(ctx, id, nil); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -368,7 +368,7 @@ func TestStartDefaultsPolicyOnlyWhereItsRuleMatches(t *testing.T) {
 			t.Fatal(err)
 		}
 		if strings.Contains(res, "nothing has started") {
-			if _, err := s.startPlan(ctx, planID(t, res), nil, false); err != nil {
+			if _, err := s.startPlan(ctx, planID(t, res), nil); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -782,7 +782,7 @@ func TestStartDefaultsNotStoredWithTheTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := planID(t, res)
-	if _, err := s.startPlan(ctx, id, nil, false); err != nil {
+	if _, err := s.startPlan(ctx, id, nil); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the start", func() bool { return len(startsOf(f)) == 1 })
@@ -871,7 +871,7 @@ func TestStartDefaultsPermissionOfThePolicysAgentNotStored(t *testing.T) {
 	if p, err := s.loadPlan(ctx, id); err != nil || p.Tasks[0].Permission != "acceptEdits" {
 		t.Fatalf("the plan does not keep the task's mode: %+v %v", p, err)
 	}
-	if _, err := s.startPlan(ctx, id, nil, false); err != nil {
+	if _, err := s.startPlan(ctx, id, nil); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the start", func() bool { return len(startsOf(f)) == 1 })

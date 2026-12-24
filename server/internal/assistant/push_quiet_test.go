@@ -521,14 +521,13 @@ func TestLeaderReportLevel(t *testing.T) {
 	}
 }
 
-// A real owner-step plan keeps the existing P1 priority. Missing ordinary dispatch authority alone
-// no longer produces a phone notification; it is covered by TestNonOwnerPlanWaitsDoNotPush.
+// A plan that waits for the owner is pushed at P1.
 func TestOwnerPlanWaitingForStartIsNotP0(t *testing.T) {
 	ctx := context.Background()
 	s, f := newTaskService(t)
 	f.hello.Assistant.MachineID = "box"
 	setSettings(t, s, func(v *Settings) { v.Main, v.MachineID = "main1", "box" })
-	if _, err := s.toolTaskPlan(ctx, "side1", planArgsWithStep(t, ownerStepMoney)); err != nil {
+	if _, err := s.toolTaskPlan(withOutwardReader(ctx), "side1", planArgs(false)); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the push", func() bool { return len(f.pushed()) == 1 })

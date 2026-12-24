@@ -616,6 +616,7 @@ func newGrantFixture(t *testing.T, tasks ...schedule.Task) *grantFixture {
 	f.sessions["box"] = nil
 	f.settings = &Settings{Timezone: "Asia/Shanghai"}
 	s := newServiceOn(t, f, st)
+	s.mainPlansWait = false
 	repoMachine(f, nil)
 	if len(tasks) == 0 {
 		tasks = []schedule.Task{depsTask()}
@@ -1022,4 +1023,10 @@ func newTaskExecutionWaitService(t *testing.T, f *fakeHub, h Hub, assistantConfi
 	}
 	st := &memStore{}
 	return withSettings(t, f, New(Options{Hub: h, Store: func() Store { return st }, Logf: testLogf(t)}))
+}
+
+// granted is t with a grant for box's /code/app repository, given under t as it is.
+func granted(t schedule.Task) schedule.Task {
+	t.StartGrant = &schedule.StartGrant{Kinds: []string{"box|/code/app|edit"}, Basis: t.GrantBasis(), GrantedAt: time.Now()}
+	return t
 }

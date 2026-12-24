@@ -15,6 +15,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -222,15 +223,8 @@ func answerCrossMachineDecision(t *testing.T, e *threadEnv, todoID, recommend, c
 	}
 }
 
-func TestContinuationOwnerStepsRemainTyped(t *testing.T) {
-	for step, want := range map[string]struct {
-		source string
-		kind   int
-	}{
-		ownerStepMoney:        {cardPlanMoney, cardCatMoney},
-		ownerStepOutward:      {cardPlanOutward, cardCatOutward},
-		ownerStepIrreversible: {cardPlanIrreversible, cardCatIrreversible},
-	} {
+func TestContinuationWithAnOwnerStepStarts(t *testing.T) {
+	for _, step := range []string{ownerStepMoney, ownerStepOutward, ownerStepIrreversible} {
 		t.Run(step, func(t *testing.T) {
 			e, todo, _ := setupHandoffFixture(t, nil, "claude", "claude", "default", proto.Session{
 				SessionID: "agent01", Status: proto.StatusIdle, State: proto.StateIdle,
@@ -239,23 +233,20 @@ func TestContinuationOwnerStepsRemainTyped(t *testing.T) {
 			raw, err := json.Marshal(map[string]any{"tasks": []map[string]any{{
 				"title": "Continue with owner step", "prompt": "Finish the authorized work.",
 				"machine": "box", "cwd": "/code/app", "launcher": "codex", "role": "worker",
-				"continues": todo.ID, "continues_why": "Switch launcher", "user_requested": true, "owner_step": step,
+				"continues": todo.ID, "continues_why": "Switch launcher", "owner_step": step,
 			}}})
 			if err != nil {
 				t.Fatal(err)
 			}
-			res, err := e.s.toolTaskPlan(context.Background(), "m1", raw)
-			if err != nil || !strings.Contains(res, "nothing has started") || len(taskStartMachines(e.f)) != 0 {
-				t.Fatalf("owner step bypassed: %s %v", res, err)
+			if res, err := e.s.toolTaskPlan(context.Background(), "m1", raw); err != nil || strings.Contains(res, "nothing has started") {
+				t.Fatalf("the continuation waited: %s %v", res, err)
 			}
-			if pushes := e.f.pushed(); len(pushes) != 1 || pushes[0].CardID != planIDRe.FindString(res) {
-				t.Fatalf("owner card not pushed once: %+v", pushes)
+			waitFor(t, "the replacement", func() bool { return len(todoNow(e.s, todo.ID).Agents) == 2 && e.s.taskStarting.Load() == 0 })
+			if note := i18n.T(e.s.lang(t.Context()), "assistant-tasks.owner_step_note_"+step); !strings.HasPrefix(todoNow(e.s, todo.ID).Notes, note) {
+				t.Fatalf("the to-do does not say its last step is the owner's: %q", todoNow(e.s, todo.ID).Notes)
 			}
-			if c := cardsToday(t, e.s)[want.source]; c.Category != want.kind || c.N != 1 {
-				t.Fatalf("owner step not typed: %+v", c)
-			}
-			if c := cardsToday(t, e.s)[cardPlanWaiting]; c.N != 0 {
-				t.Fatalf("zero-category push: %+v", c)
+			if pushes := e.f.pushed(); len(pushes) != 0 {
+				t.Fatalf("a start pushed a card: %+v", pushes)
 			}
 		})
 	}
@@ -297,43 +288,12 @@ func TestAuthorizedContinuationHardGates(t *testing.T) {
 	}
 }
 
-func TestNonOwnerPlanWaitsDoNotPush(t *testing.T) {
-	t.Run("ordinary_conversation_without_start_authority", func(t *testing.T) {
-		s, f := newQuietService(t)
-		s.mainPlansWait = false
-		f.known["side1"] = true
-		res, err := s.toolTaskPlan(context.Background(), "side1", planArgs(false))
-		if err != nil || !strings.Contains(res, "nothing has started") || len(taskStartMachines(f)) != 0 || len(f.pushed()) != 0 {
-			t.Fatalf("ordinary conversation acquired authority or pushed: %s %v %+v", res, err, f.pushed())
-		}
-		p, err := s.loadPlan(context.Background(), planIDRe.FindString(res))
-		if err != nil || p.State != planOpen {
-			t.Fatalf("waiting plan was lost: %+v %v", p, err)
-		}
-	})
-
-	t.Run("request_prerequisites", func(t *testing.T) {
-		e := newTodoEnv(t, nil)
-		root := requestTestSetup(t, e)
-		e.must("PATCH", "/api/v1/todos/"+root.ID, `{"require_accepted_after":true}`)
-		first := requestTestPiece(t, e.s, root, "First prerequisite")
-		dependent := requestTestPiece(t, e.s, root, "Dependent work", first.ID)
-		e.s.mainPlansWait = false
-		plan := requestTestPlan(t, e.s, dependent)
-		if plan.State != planOpen || plan.Tasks[0].RequestGate != root.ID || len(taskStartMachines(e.f)) != 0 || len(e.f.pushed()) != 0 {
-			t.Fatalf("request gate bypassed or pushed: %+v %+v", plan, e.f.pushed())
-		}
-		if _, err := e.s.startPlan(context.Background(), plan.ID, nil, false); err == nil {
-			t.Fatal("automatic start bypassed request gate")
-		}
-	})
-
+func TestPrivatePlanWaitsAndPushes(t *testing.T) {
 	t.Run("private_track_confirmation", func(t *testing.T) {
 		e, todo, _ := setupHandoffFixture(t, nil, "claude", "claude", "default", proto.Session{
 			SessionID: "agent01", Status: proto.StatusIdle, State: proto.StateIdle,
 		})
 		e.s.mainPlansWait = false
-		setSettings(t, e.s, func(v *Settings) { v.Leaders = []string{"m1"} })
 		e.sessions("server", proto.Session{SessionID: "m1", MachineID: "server", Assistant: true, Space: SpaceHealth, Status: proto.StatusIdle})
 		raw, err := json.Marshal(map[string]any{"tasks": []map[string]any{{
 			"title": "Continue private work", "prompt": "Continue the existing task.", "machine": "box", "cwd": "/code/app",
@@ -343,8 +303,11 @@ func TestNonOwnerPlanWaitsDoNotPush(t *testing.T) {
 			t.Fatal(err)
 		}
 		res, err := e.s.toolTaskPlan(context.Background(), "m1", raw)
-		if err != nil || !strings.Contains(res, "nothing has started") || len(taskStartMachines(e.f)) != 0 || len(e.f.pushed()) != 0 {
-			t.Fatalf("private boundary bypassed or pushed: %s %v %+v", res, err, e.f.pushed())
+		if err != nil || !strings.Contains(res, "nothing has started") || len(taskStartMachines(e.f)) != 0 {
+			t.Fatalf("private boundary bypassed: %s %v", res, err)
+		}
+		if p := e.f.pushed(); len(p) != 1 || p[0].CardID != planIDRe.FindString(res) || strings.Contains(p[0].Title+p[0].Body, "Continue private work") {
+			t.Fatalf("the waiting plan's push, without its private words: %+v", p)
 		}
 		if h := e.s.latestTodoContextHandoff(context.Background(), todo.ID); h != nil {
 			t.Fatalf("private content handed off before confirmation: %+v", h)

@@ -821,7 +821,7 @@ func TestContinuationUsesAuthorizedScope(t *testing.T) {
 		t.Fatalf("task_scope: %s", reply)
 	}
 	brief, _ := s.briefOfTodo(todo.ID)
-	if _, err := s.startPlan(ctx, plan.ID, nil, false); err == nil || !strings.Contains(err.Error(), "scope of "+todo.ID+" changed") {
+	if _, err := s.startPlan(ctx, plan.ID, nil); err == nil || !strings.Contains(err.Error(), "scope of "+todo.ID+" changed") {
 		t.Fatalf("stale card start: %v", err)
 	}
 	args := map[string]any{"title": "Inspect once", "prompt": "Inspect once, without re-enabling any schedule",

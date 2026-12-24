@@ -98,7 +98,7 @@ func TestOrcaLeaderOnHerdrDefaultRecoversPlacementBeforeFirstWorker(t *testing.T
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.startPlan(ctx, planIDRe.FindString(result), nil, false); err != nil {
+	if _, err := s.startPlan(ctx, planIDRe.FindString(result), nil); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "leader link without a placement reply", func() bool { return len(onlyTodo(s).Agents) == 1 })

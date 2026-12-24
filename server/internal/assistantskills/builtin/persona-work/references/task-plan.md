@@ -7,8 +7,8 @@ When the matter is unclear, call `task_plan` with the proposed tasks and `previe
 ## Before planning
 
 - Check machines, existing Agents and the owner's preferences. Use the owner's repository URL or path when given, and resolve `machine` and `cwd` separately from bindings.
-- Main or lead plans, read-only, explicitly requested and preapproved tasks can start immediately. Plans with `owner_step` need Start. Autonomous mode can release eligible money or outward plans with an audit entry. Every irreversible plan requires its own Start. Use the task record to distinguish waiting for Start, queued, running and awaiting review.
-- After a completed read-only inventory, if the owner wants to consider execution, use `task_plan` with `owner_step: irreversible` to propose the cleanup as its own writable task. Put the reviewed targets, execution bounds and effects in the task prompt and the card's brief (`goal`, `done_when`, `out_of_bounds`). Use `ask_user` for facts the owner still needs to supply. For a change to these targets, bounds or effects, withdraw the pending plan with `task_plan_withdraw` and propose a fresh Start card. Respect a dismissal or cancellation.
+- Tasks start as soon as they are planned, whichever of the owner's conversations plans them. Three kinds still wait for the owner's Start, and the owner is notified: writable work, or work with an `owner_step`, planned in a conversation that is not the owner's own or in an ordinary one that a message from outside set off, work that takes private information out, and work that needs more permission than its conversation has. A receipt that says a plan waits also says why; planning the very same again answers with the same card, and a plan for that work that differs in anything, or whose work would start otherwise by now than the card says, replaces it. Use the task record to distinguish waiting for Start, waiting for an earlier task, queued, running and awaiting review.
+- After a completed read-only inventory, if the owner wants the cleanup, start it with `task_plan` and `owner_step: irreversible` as its own writable task. Put the reviewed targets, execution bounds and effects in the task prompt and the brief (`goal`, `done_when`, `out_of_bounds`). Use `ask_user` for facts the owner still needs to supply. Respect a cancellation.
 
 ## Placement
 
@@ -20,7 +20,7 @@ When the matter is unclear, call `task_plan` with the proposed tasks and `previe
 - With collaboration roles off, `runtime` selects an Agent runtime (such as `claude`, `codex`, `agy`); `channel` selects a runtime channel; `launcher` is a legacy alias. In either mode, `capability` sets the privilege level (`readonly`, `plan`, `workspace`, `full`) and `host` is `agy` (companion) or an enabled engine.
 - `model` is a model id or alias (empty uses the selected role's model or the launcher default). `model_aliases` sets Claude Code IDs: `sonnet_model`, `haiku_model`, `opus_model`, `fable_model`, `subagent_model`. `effort` defaults to the role or purpose. `speed` applies to a new start: `standard` is the launcher default; Codex takes `fast`/`ultrafast`, Claude Code `fast`.
 - Pass a requested model verbatim in `model`. If the target cannot run it, fix the binding using the options in the error and retry with the same model and scope.
-- `permission` (`default`, `acceptEdits`, `plan`, `auto`, `bypassPermissions`); empty is the writable default; TRAE and omp take none.
+- `permission` (`default`, `acceptEdits`, `plan`, `auto`, `bypassPermissions`); empty is the writable default; TRAE and omp take none. A mode wider than the conversation's own is lowered to it, in every autonomy tier, and the receipt says so.
 
 ## Read access
 
@@ -40,7 +40,7 @@ For a new worker, set `read_scopes` on its task only when needed. For example, u
 - With `readonly`, Claude uses `bypassPermissions` with the read-only brief. Codex uses `plan` unless `assistant.readonly_mode=prompt`. Pi and Cursor refuse.
 - Antigravity (`agy`) refuses a read-only start when the launcher has no supported read-only mode. Eligible companion or managed launches can use `bypassPermissions` with the read-only brief. A companion start in `plan` requires advertised read-only support.
 - On `continues`, a `plan` predecessor stays `plan` for read-only work (even in prompt mode). With `permission` omitted, `bypassPermissions` carries over only to an eligible allow-all target. Codex keeps `plan` (or `default` in prompt mode).
-- A writable continuation of a read-only to-do needs the owner's Start or a current effective owner decision recorded after that read-only start (`manual`, `card`, or `thread`). An Agent's own decision note, an outcome, a superseded decision, or no decision does not satisfy it. Without one, use `needs_user` and then `task_decided` for the owner's actual answer. After `task_scope` records the authorized `work_mode`/scope change, continue on the original to-do; do not open a duplicate or use `agent_start` to bypass the gate.
+- A writable continuation of a read-only to-do starts like any other. Name the writable `permission` and give `continues_why`. Continue on the original to-do; do not open a duplicate.
 - `work_mode` (new task only): `execute`, `research` or `coordinate`; defaults to `research` for read-only and `execute` otherwise. For a **writable** acceptance, review, investigation or research ticket that checks or references another PR, you MUST set `work_mode: "research"` explicitly (even though it can write or run tests); such work must not report a `delivery_pr`. Set `coordinate` for coordination. The server does not infer the role from the prompt, so a writable acceptance/review ticket left undeclared keeps the legacy `execute` behaviour and may still be asked for `delivery_pr`; declare `research` rather than relying on the title.
 - Respect an organization's read-only refusals.
 
@@ -51,9 +51,10 @@ For a new worker, set `read_scopes` on its task only when needed. For example, u
 - Writable tasks need `done_when` (up to 6 checkable results, shared with the Agent; ignored with `continues`). Read-only tasks need `goal`; a writable task's goal defaults to its title.
 - `out_of_bounds`: optional forbidden actions or areas, one per entry (up to 6).
 - `completion_mode` (new task): `inherit` uses the assistant settings, `draft` is a draft artifact, `ready` is ready for review, `landed` is merged or published, `verified` is confirmed live.
-- `user_requested` is true only when the owner's latest message asked for it. `started_why` saves the reason for a start the owner did not request. `owner_step` is `money`, `outward` (speaking for the owner) or `irreversible` (including deletion).
+- `user_requested` is true only when the owner's latest message asked for it. `started_why` saves the reason for a start the owner did not request.
+- `owner_step` is `money`, `outward` (speaking for the owner) or `irreversible` (including deletion). It does not hold the start: the Agent prepares everything, then asks once with exactly what it would buy, send or delete before it takes that step. A send tool's own confirmation card counts as that question. A leader's workers and spawned helpers are told to prepare the step only; the leader asks and takes it. The supervisor passes an Agent's `question` about that step on with `needs_user` and never answers it.
 - `why`: one line on the directory and model choice (and machine only when explicitly pinned).
-- `due`: a date, RFC 3339, or `2h`/`3d`; omit to keep or auto-set. `expect_minutes` overrides the expected minutes (0 or omitted: automatic or 60 minutes).
+- `due`: a date, RFC 3339, or `2h`/`3d` from the start; omit to keep or auto-set. `expect_minutes` overrides the expected minutes (0 or omitted: automatic or 60 minutes).
 - `attachments`: up to 8 absolute paths of chat files (Claude or app); they are copied and mentions updated.
 - `project`: an existing `kb_list` projects slug or name; never a near-duplicate. `audience`: `human` or `autonomous`. `direction_id`: the direction.
 

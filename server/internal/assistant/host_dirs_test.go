@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -146,14 +145,15 @@ func TestIdlePlanReuseSkipsHostDirs(t *testing.T) {
 // in a repository (TestRoundRefusedForItsPreviousRoundsTaskIsRecordedSkipped): the overlap is only suspected there,
 // and the refusal does not depend on that.
 func TestRoundInHomeIsStillSkippedForItsPreviousRound(t *testing.T) {
-	g := newGrantFixture(t)
+	g := newGrantFixture(t, granted(depsTask()))
 	machine, session := g.round("deps", nil)
 	out, err := roundTaskPlan(g, machine, session, "~")
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := httptest.NewRecorder()
-	g.s.ServeHTTP(w, httptest.NewRequest("POST", "/api/v1/task-plans/"+planIDPattern.FindString(out)+"/start", strings.NewReader(`{"schedule_grant":true}`)))
+	if waitsForStart(out) {
+		t.Fatal(out)
+	}
 	waitFor(t, "the first round's agent", func() bool { return fakeStarts(g.f) == 1 && len(onlyTodo(g.s).Agents) == 1 })
 	g.s.schedule().EndRound(machine, session, "deps")
 

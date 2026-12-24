@@ -102,7 +102,7 @@ func TestStandingAuthorizationTaskPlanReadsAtStart(t *testing.T) {
 			} else {
 				saveDispatchAuthorizations(t, database, grant)
 			}
-			if _, err := s.startPlan(t.Context(), plans[0].ID, nil, false); err != nil {
+			if _, err := s.startPlan(t.Context(), plans[0].ID, nil); err != nil {
 				t.Fatal(err)
 			}
 			waitFor(t, "task dispatch", func() bool { return len(f.started()) == 1 })

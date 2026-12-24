@@ -61,7 +61,7 @@ func TestTaskWorkspaceNestedCheckoutAdmission(t *testing.T) {
 				}
 				ctx := context.Background()
 				p := workspacePlan(t, s, `"none"`)
-				if _, err := s.startPlan(ctx, p.ID, nil, false); err != nil {
+				if _, err := s.startPlan(ctx, p.ID, nil); err != nil {
 					t.Fatal(err)
 				}
 				synctest.Wait()
@@ -222,7 +222,7 @@ func TestTaskWorkspaceExistingAdmissionFollowsOverlapAndLifecycle(t *testing.T) 
 		t.Helper()
 		ctx := context.Background()
 		p := workspacePlan(t, s, choice)
-		_, err := s.startPlan(ctx, p.ID, nil, false)
+		_, err := s.startPlan(ctx, p.ID, nil)
 		synctest.Wait()
 		saved, _ := s.loadPlan(ctx, p.ID)
 		reason := saved.Tasks[0].Error

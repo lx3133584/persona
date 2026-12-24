@@ -95,25 +95,21 @@ func NeedsReason(missing []string) string {
 }
 
 // ReadonlyGateSatisfied reports whether an execution-time read-only scope mismatch against todoID is cleared.
-// Non-owner callers (auto-start, agent_start) never pass. An explicit owner Start passes when it carries
-// overrideReason, or when the overlapping read-only to-do is already closed (so task_scope/continues cannot widen
-// its brief) and the plan explicitly names it in distinct_from (#32128).
+// It is when the read-only to-do is already closed (so task_scope/continues cannot widen its brief) and the plan
+// names it in distinct_from (#32128), or when the owner's own Start carries overrideReason.
 func ReadonlyGateSatisfied(todoID string, todoDone bool, reasons map[string]string, ownerStart bool, overrideReason string) bool {
-	if !ownerStart {
-		return false
-	}
 	id := strings.TrimSpace(todoID)
 	if id == "" {
 		return false
 	}
-	if overrideReason != "" && strings.TrimSpace(reasons[id]) == overrideReason {
+	if ownerStart && overrideReason != "" && strings.TrimSpace(reasons[id]) == overrideReason {
 		return true
 	}
 	return todoDone && Covered(id, reasons)
 }
 
 // ReadonlyOverlapErrorKey returns the i18n catalog key for a read-only scope mismatch refusal.
-// A closed read-only to-do cannot be modified with task_scope, so callers are directed to a Start-gated separate plan.
+// A closed read-only to-do cannot be modified with task_scope, so callers are directed to a separate plan.
 func ReadonlyOverlapErrorKey(todoDone bool) string {
 	if todoDone {
 		return "assistant-tasks.readonly_overlap_closed"

@@ -15,7 +15,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
-	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/kernel"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
@@ -1281,7 +1280,6 @@ func TestFleetAutonomyPermanentHardLocks(t *testing.T) {
 		{"add", "tasks.trust", `{"machine":"box","dir":"/srv/dev/code/app","access":"edit"}`},
 		{"set", "assistant.readonly_mode", `"off"`},
 		{"set", "assistant.tool_folding_sensitive", `"fold"`},
-		{"set", "assistant.start_requested_tasks", `false`},
 		{"set", "assistant.agent_card_supervision", `"all"`},
 		{"set", "assistant.agent_cards_to_owner", `true`},
 		{"set", "assistant.question_timeout_minutes", `10`},
@@ -1310,89 +1308,42 @@ func TestFleetAutonomyPermanentHardLocks(t *testing.T) {
 func TestFleetAutonomyTaskPlanPillarB(t *testing.T) {
 	s, hub, store, trust, _, _ := newFleetHarness(t, true)
 	seedGuidedOwner(t, store, "chat-1")
-
-	// 1. Ordinary non-supervisor conversation dispatches writable task on confirmed box (not in tasks.trust).
-	res := s.Tool(t.Context(), assistant.ToolCall{
-		Name:      "task_plan",
-		MachineID: "server",
-		SessionID: "chat-1",
-		Arguments: json.RawMessage(`{"tasks":[{"title":"Run unit tests","role":"worker","prompt":"Run go test","done_when":["go test passes"],"machine":"box","cwd":"/srv/dev/code/app"}]}`),
-	})
-	text := toolText(res)
-	if res.IsError || !strings.Contains(text, cardpolicy.FleetAutonomyPlanReason) {
-		t.Fatalf("expected fleet autonomy auto-start with reason %q, got err=%v text=%s", cardpolicy.FleetAutonomyPlanReason, res.IsError, text)
+	plan := func(s *assistant.Service, session, task string) string {
+		t.Helper()
+		return toolText(s.Tool(t.Context(), assistant.ToolCall{
+			Name: "task_plan", MachineID: "server", SessionID: session,
+			Arguments: json.RawMessage(`{"tasks":[` + task + `]}`),
+		}))
 	}
 
-	// 2. Sensitive/root directories must NOT auto-start.
-	for _, badDir := range []string{"/", "/srv/dev/.ssh", "/srv/dev/.persona", "/srv/dev/.lark-cli", "/srv/dev/.config"} {
-		res := s.Tool(t.Context(), assistant.ToolCall{
-			Name:      "task_plan",
-			MachineID: "server",
-			SessionID: "chat-1",
-			Arguments: json.RawMessage(fmt.Sprintf(`{"tasks":[{"title":"Bad dir","role":"worker","prompt":"Inspect","done_when":["checked"],"machine":"box","cwd":%q}]}`, badDir)),
-		})
-		if strings.Contains(toolText(res), cardpolicy.FleetAutonomyPlanReason) {
-			t.Fatalf("blocked directory %q must NOT auto-start via fleet autonomy: %s", badDir, toolText(res))
-		}
+	// 1. An ordinary conversation's writable task on a confirmed box starts.
+	if text := plan(s, "chat-1", `{"title":"Run unit tests","role":"worker","prompt":"Run go test","done_when":["go test passes"],"machine":"box","cwd":"/srv/dev/code/app"}`); !strings.Contains(text, startedText) {
+		t.Fatalf("ordinary work waited: %s", text)
 	}
 
-	// 3. Pending target machine must NOT auto-start.
-	res = s.Tool(t.Context(), assistant.ToolCall{
-		Name:      "task_plan",
-		MachineID: "server",
-		SessionID: "chat-1",
-		Arguments: json.RawMessage(`{"tasks":[{"title":"Pending host","role":"worker","prompt":"Run","done_when":["ok"],"machine":"pending","cwd":"/srv/dev/code/app"}]}`),
-	})
-	if strings.Contains(toolText(res), cardpolicy.FleetAutonomyPlanReason) {
-		t.Fatalf("pending machine must NOT auto-start: %s", toolText(res))
+	// 2. A computer the owner has not confirmed gets no task, card or not.
+	if text := plan(s, "chat-1", `{"title":"Pending host","role":"worker","prompt":"Run","done_when":["ok"],"machine":"pending","cwd":"/srv/dev/code/app"}`); strings.Contains(text, startedText) ||
+		!strings.Contains(text, i18n.T("zh-Hans", "assistant-tasks.plan_machine_pending", i18n.Args{"task": "Pending host", "machine": "pending"})) {
+		t.Fatalf("the plan for an unconfirmed computer started or does not say where to confirm it: %s", text)
 	}
 
-	// 4. Capability ceiling: plan-only caller cannot auto-start writable task.
-	res = s.Tool(t.Context(), assistant.ToolCall{
-		Name:      "task_plan",
-		MachineID: "server",
-		SessionID: "plan-only",
-		Arguments: json.RawMessage(`{"tasks":[{"title":"Writable from plan","role":"worker","prompt":"Edit","done_when":["ok"],"machine":"box","cwd":"/srv/dev/code/app"}]}`),
-	})
-	if strings.Contains(toolText(res), cardpolicy.FleetAutonomyPlanReason) {
-		t.Fatalf("plan-only caller must NOT auto-start writable task: %s", toolText(res))
+	// 3. A plan-only conversation's writable task needs more than the conversation has, so it asks.
+	if text := plan(s, "plan-only", `{"title":"Writable from plan","role":"worker","prompt":"Edit","done_when":["ok"],"machine":"box","cwd":"/srv/dev/code/app"}`); !strings.Contains(text, "needs the user's Start") {
+		t.Fatalf("a plan-only conversation started writable work: %s", text)
 	}
 
-	// 5. Capability ceiling: default caller cannot auto-start bypassPermissions task.
-	res = s.Tool(t.Context(), assistant.ToolCall{
-		Name:      "task_plan",
-		MachineID: "server",
-		SessionID: "default-only",
-		Arguments: json.RawMessage(`{"tasks":[{"title":"Bypass from default","role":"worker","prompt":"Edit","done_when":["ok"],"machine":"box","cwd":"/srv/dev/code/app","permission":"bypassPermissions"}]}`),
-	})
-	if strings.Contains(toolText(res), cardpolicy.FleetAutonomyPlanReason) {
-		t.Fatalf("default caller must NOT auto-start bypassPermissions task: %s", toolText(res))
+	// 4. Full access asked for from a conversation without it starts with the conversation's own permission.
+	if text := plan(s, "default-only", `{"title":"Bypass from default","role":"worker","prompt":"Edit","done_when":["ok"],"machine":"box","cwd":"/srv/dev/code/app","permission":"bypassPermissions"}`); !strings.Contains(text, startedText) || !strings.Contains(text, "runs with this conversation's own permission") {
+		t.Fatalf("full access from a default conversation: %s", text)
 	}
 
-	// 6. owner_step must still hold for owner confirmation.
-	res = s.Tool(t.Context(), assistant.ToolCall{
-		Name:      "task_plan",
-		MachineID: "server",
-		SessionID: "chat-1",
-		Arguments: json.RawMessage(`{"tasks":[{"title":"Needs human","role":"worker","prompt":"Check","done_when":["ok"],"machine":"box","cwd":"/srv/dev/code/app","owner_step":"Approve external release"}]}`),
-	})
-	if strings.Contains(toolText(res), cardpolicy.FleetAutonomyPlanReason) {
-		t.Fatalf("owner_step task must NOT auto-start: %s", toolText(res))
-	}
-
-	// 7. Unknown trust error fails closed.
+	// 5. While the hub cannot tell which computers are confirmed, none gets work.
 	trust.mu.Lock()
 	trust.err = errors.New("db unavailable")
 	trust.mu.Unlock()
 	s2 := assistant.New(assistant.Options{Hub: hub, Store: func() assistant.Store { return newFleetTestStore() }, Devices: &fleetTestDevices{hub: hub}, Trust: trust, Logf: t.Logf})
-	res = s2.Tool(t.Context(), assistant.ToolCall{
-		Name:      "task_plan",
-		MachineID: "server",
-		SessionID: "chat-1",
-		Arguments: json.RawMessage(`{"tasks":[{"title":"Unknown trust","role":"worker","prompt":"Run","done_when":["ok"],"machine":"box","cwd":"/srv/dev/code/app"}]}`),
-	})
-	if strings.Contains(toolText(res), cardpolicy.FleetAutonomyPlanReason) {
-		t.Fatalf("errTrustUnknown must fail closed: %s", toolText(res))
+	if text := plan(s2, "chat-1", `{"title":"Unknown trust","role":"worker","prompt":"Run","done_when":["ok"],"machine":"box","cwd":"/srv/dev/code/app"}`); strings.Contains(text, startedText) {
+		t.Fatalf("errTrustUnknown must fail closed: %s", text)
 	}
 }
 

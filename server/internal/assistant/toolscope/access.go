@@ -159,6 +159,17 @@ func SameRequest(a, b json.RawMessage) bool {
 	return jsonv2.Unmarshal(a, &x, jsonv2.RejectUnknownMembers(true)) == nil && jsonv2.Unmarshal(b, &y, jsonv2.RejectUnknownMembers(true)) == nil && reflect.DeepEqual(x, y)
 }
 
+// Ordered is raw with its properties in one order, so that the same request always reads the same. What is no valid request,
+// which the grant validator refuses, stays as it is.
+func Ordered(raw json.RawMessage) json.RawMessage {
+	var r request
+	if len(raw) == 0 || jsonv2.Unmarshal(raw, &r, jsonv2.RejectUnknownMembers(true)) != nil {
+		return raw
+	}
+	out, _ := json.Marshal(r)
+	return out
+}
+
 func InSpace(source, space string, hidden, private bool) bool {
 	return !hidden && !private && (space == "" || !strings.HasPrefix(source, "ext:"))
 }

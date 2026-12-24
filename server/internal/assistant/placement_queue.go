@@ -22,7 +22,6 @@ import (
 	placementrank "github.com/nwverse/persona/server/internal/assistant/placement"
 	"github.com/nwverse/persona/server/internal/assistant/spacework"
 	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -913,6 +912,7 @@ func (s *Service) assignPendingPlacementWith(
 	if candidate.Permission == "" && takesModes {
 		candidate.Permission = s.taskPermission(ctx, m.ID, nil)
 	}
+	candidate.Permission = candidate.capped(candidate.Permission)
 	// Name the resolved launcher, not the task's possibly empty field: a default-launcher task must never format a
 	// blank launcher in fixed_launcher_unhealthy.
 	checkedLauncher, checkedModel := s.models().StartLauncher(ctx, cmp.Or(candidate.Launcher, resolvedLauncher)), cmp.Or(candidate.Model, resolved.EffectiveModel())
@@ -1054,32 +1054,7 @@ func (s *Service) assignPendingPlacementWith(
 		}
 		casResult = "ok"
 	}
-	if !candidate.OwnerStarted {
-		var patchErr error
-		for attempt := 0; attempt < 2; attempt++ {
-			revBlocked, standingRev, revErr := standingRevocationBlocksTask(ctx, s, candidate)
-			if revErr != nil {
-				return nil, fmt.Errorf("read standing authorizations: %w", revErr)
-			}
-			if revBlocked {
-				return nil, &placementHTTPError{status: http.StatusUnprocessableEntity, code: "standing_revoked",
-					err: errors.New("standing authorization was revoked for this computer and directory; owner confirmation is required")}
-			}
-			casResult = "not_pending"
-			patchErr = s.patchPlanTaskWithStandingRevision(ctx, planID, idx, standingRev, applyPatch)
-			if errors.Is(patchErr, db.ErrSettingRevisionConflict) {
-				if attempt == 0 {
-					continue
-				}
-				return nil, &placementHTTPError{status: http.StatusUnprocessableEntity, code: "standing_revoked",
-					err: errors.New("standing authorizations changed during placement; owner confirmation is required")}
-			}
-			break
-		}
-		if patchErr != nil {
-			return nil, patchErr
-		}
-	} else if err := s.patchPlanTask(ctx, planID, idx, applyPatch); err != nil {
+	if err := s.patchPlanTask(ctx, planID, idx, applyPatch); err != nil {
 		return nil, err
 	}
 	switch casResult {

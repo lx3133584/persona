@@ -56,6 +56,7 @@ func taskHandoffTestFixture(t *testing.T, agent string) (*Service, *fakeHub, *ta
 	s := newServiceOn(t, f, &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}})
 	s.hub = &hubOver{Hub: f, deviceCall: h.deviceCall}
 	setModel(t, s, "agent.new", ModelBinding{Provider: "launcher.test-runner"})
+	s.mainPlansWait = false
 	return s, f, h
 }
 

@@ -228,7 +228,8 @@ func TestTaskPlanRepositoryRechecksUnsafeURLAtStart(t *testing.T) {
 		t.Fatalf("auto-startable plan admitted or echoed an unsafe URL: %q (isErr=%v)", got, isErr)
 	}
 	assertRepositoryDuplicateNoDispatch(t, s, f, database, 0, 1)
-	if got, isErr := tool(t, s, "task_plan", briefTask(map[string]any{"readonly": false, "owner_step": ownerStepOutward})); isErr {
+	s.mainPlansWait = true // a card, to start below
+	if got, isErr := tool(t, s, "task_plan", briefTask(map[string]any{"readonly": false})); isErr {
 		t.Fatal(got)
 	}
 	rows, err := database.TaskPlans(t.Context(), "conv1")
@@ -236,7 +237,7 @@ func TestTaskPlanRepositoryRechecksUnsafeURLAtStart(t *testing.T) {
 		t.Fatal(rows, err)
 	}
 	edits := []PlanTask{{Prompt: "https://github.com/example/project/issues/17?private_token=test-only"}}
-	if _, err := s.startPlan(t.Context(), rows[0].ID, edits, false); err == nil ||
+	if _, err := s.startPlan(t.Context(), rows[0].ID, edits); err == nil ||
 		!strings.Contains(err.Error(), "unsafe repository") || strings.Contains(err.Error(), "test-only") {
 		t.Fatalf("waiting card dispatched or echoed an unsafe URL: %v", err)
 	}
@@ -283,7 +284,6 @@ func TestTaskPlanRepositoryDuplicateUsesOnlySavedOpenLinks(t *testing.T) {
 			if isErr || !strings.Contains(got, "without asking") {
 				t.Fatalf("refused or failed to auto-start unrelated or closed work: %s (isErr=%v)", got, isErr)
 			}
-			assertTaskPlanAudited(t, s, planID(t, got))
 			waitFor(t, "auto-started unrelated work", func() bool { return len(f.started()) == 1 })
 			if saved, err := database.TaskPlans(t.Context(), "conv1"); err != nil || len(saved) != 1 || todoCount(s) != 2 {
 				t.Fatalf("unexpected auto-start state: plans=%d todos=%d err=%v", len(saved), todoCount(s), err)
@@ -328,9 +328,8 @@ func TestTaskPlanRepositoryDuplicateDistinctReasonsPersist(t *testing.T) {
 			assertRepositoryDuplicateNoDispatch(t, s, f, database, 0, 2)
 		})
 	}
-	got, isErr := tool(t, s, "task_plan", briefTask(map[string]any{
-		"readonly": false, "owner_step": ownerStepOutward, "prompt": link, "distinct_from": valid,
-	}))
+	s.mainPlansWait = true // a card, to start below
+	got, isErr := tool(t, s, "task_plan", briefTask(map[string]any{"readonly": false, "prompt": link, "distinct_from": valid}))
 	if isErr {
 		t.Fatal(got)
 	}
@@ -346,7 +345,7 @@ func TestTaskPlanRepositoryDuplicateDistinctReasonsPersist(t *testing.T) {
 	s.todos.mu.Lock()
 	s.todos.todos[other.ID].DoneAt = new(time.Now())
 	s.todos.mu.Unlock()
-	started, err := s.startPlan(t.Context(), plan.ID, nil, false)
+	started, err := s.startPlan(t.Context(), plan.ID, nil)
 	if err != nil || started.Tasks[0].TodoID == "" {
 		t.Fatalf("separate work could not start: %+v, %v", started, err)
 	}
@@ -391,7 +390,8 @@ func TestTaskPlanRepositoryDuplicateRechecksWaitingCards(t *testing.T) {
 				prompt = "Unrelated work"
 				addRepositoryDuplicateLinks(t, s, todo.ID, link)
 			}
-			got, isErr := tool(t, s, "task_plan", briefTask(map[string]any{"readonly": false, "owner_step": ownerStepOutward, "prompt": prompt}))
+			s.mainPlansWait = true // a card, to start below
+			got, isErr := tool(t, s, "task_plan", briefTask(map[string]any{"readonly": false, "prompt": prompt}))
 			if isErr {
 				t.Fatal(got)
 			}
@@ -406,7 +406,7 @@ func TestTaskPlanRepositoryDuplicateRechecksWaitingCards(t *testing.T) {
 			} else {
 				addRepositoryDuplicateLinks(t, s, todo.ID, link)
 			}
-			if _, err := s.startPlan(t.Context(), rows[0].ID, edits, false); err == nil || !strings.Contains(err.Error(), todo.ID) {
+			if _, err := s.startPlan(t.Context(), rows[0].ID, edits); err == nil || !strings.Contains(err.Error(), todo.ID) {
 				t.Fatalf("waiting card bypassed conflict: %v", err)
 			}
 			assertRepositoryDuplicateNoDispatch(t, s, f, database, 1, 1)

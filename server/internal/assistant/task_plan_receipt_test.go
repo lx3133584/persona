@@ -3,7 +3,6 @@
 package assistant
 
 import (
-	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -12,83 +11,45 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+// The receipt says of each task whether it starts by itself or waits, and why it waits: a plan is one or the other as a whole.
 func TestTaskPlanReportsEachTaskStartDisposition(t *testing.T) {
-	ctx := context.Background()
-	readonly := PlanTask{Title: "Inspect tests", Prompt: "List unit tests", Machine: "box", Cwd: "/code/app", Readonly: true, UserRequested: true}
-	requested := PlanTask{Title: "Update docs", Prompt: "Update the usage example", Machine: "box", Cwd: "/code/other", UserRequested: true}
-	trusted := PlanTask{Title: "Format source", Prompt: "Format the example", Machine: "box", Cwd: "/wt/app/format"}
-	inferred := PlanTask{Title: "Upgrade dependencies", Prompt: "Update dependencies", Machine: "box", Cwd: "/code/other"}
-	for _, tc := range []struct {
-		name       string
-		tasks      []PlanTask
-		disable    bool
-		want       []string
-		wantStarts int
-	}{
-		{
-			name:  "automatic reasons",
-			tasks: []PlanTask{readonly, requested, trusted},
-			want: []string{
-				"- Inspect tests: automatic start initiated (read-only)",
-				"- Update docs: automatic start initiated (requested by the user this turn)",
-				"- Format source: automatic start initiated (trusted directory or repository)",
-			},
-			wantStarts: 3,
-		},
-		{
-			name:  "mixed plan waits as a whole",
-			tasks: []PlanTask{readonly, inferred},
-			want: []string{
-				"- Inspect tests: waiting for the user to tap Start",
-				"- Upgrade dependencies: waiting for the user to tap Start",
-			},
-		},
-		{
-			name:    "direct start disabled",
-			tasks:   []PlanTask{requested},
-			disable: true,
-			want:    []string{"- Update docs: waiting for the user to tap Start"},
-		},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
+	tasks := []PlanTask{
+		{Title: "Inspect tests", Prompt: "List unit tests", Machine: "box", Cwd: "/code/app", Readonly: true, UserRequested: true},
+		{Title: "Upgrade dependencies", Prompt: "Update dependencies", Machine: "box", Cwd: "/code/other"},
+	}
+	for _, others := range []bool{false, true} {
+		t.Run(map[bool]string{false: "the owner's conversation", true: "a conversation that writes to other people"}[others], func(t *testing.T) {
+			ctx, session := t.Context(), "conv1"
+			if others {
+				ctx, session = withOutwardReader(ctx), "side1"
+			}
 			st := &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}}
 			s, f := newTaskServiceOn(t, st)
-			seedVerifiedOwnerTurn(t, s, f, s.mainMachine(ctx), "conv1", "Update docs")
-			f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", PermissionMode: "plan"})
+			s.mainPlansWait = false
+			seedVerifiedOwnerTurn(t, s, f, s.mainMachine(ctx), session, "Update docs")
+			f.setSessions("server", proto.Session{SessionID: session, MachineID: "server", PermissionMode: "bypassPermissions"})
 			repoMachine(f, nil)
-			s.trustKinds(ctx, []PlanTask{resolvedTask(s, "/code/app", false)})
-			if tc.disable {
-				setSettings(t, s, func(v *Settings) { off := false; v.StartRequestedTasks = &off })
-			}
-			raw, err := json.Marshal(map[string]any{"tasks": tc.tasks})
+			raw, err := json.Marshal(map[string]any{"tasks": tasks})
 			if err != nil {
 				t.Fatal(err)
 			}
-			out, err := s.toolTaskPlan(ctx, "conv1", raw)
+			out, err := s.toolTaskPlan(ctx, session, raw)
 			if err != nil {
 				t.Fatal(err)
 			}
-			for _, want := range tc.want {
-				if !strings.Contains(out, want) {
-					t.Errorf("receipt missing %q:\n%s", want, out)
+			want, wantStarts := " → todo ", len(tasks)
+			if others {
+				want, wantStarts = ": waiting for the user to tap Start", 0
+				if !strings.Contains(out, "because it comes from someone else: this conversation is not the user's own") {
+					t.Errorf("the receipt does not say why it waits:\n%s", out)
 				}
 			}
-			starts := func() int {
-				f.mu.Lock()
-				defer f.mu.Unlock()
-				return len(f.starts)
-			}
-			if tc.wantStarts > 0 {
-				waitFor(t, "all automatic starts", func() bool { return starts() == tc.wantStarts })
-				if strings.Contains(out, "nothing has started") {
-					t.Errorf("automatic receipt reports waiting:\n%s", out)
-				}
-			} else {
-				p, err := s.loadPlan(ctx, planIDPattern.FindString(out))
-				if err != nil || p.State != planOpen || starts() != 0 {
-					t.Fatalf("waiting plan = %+v, err = %v, launches = %d", p, err, starts())
+			for _, task := range tasks {
+				if !strings.Contains(out, "- "+task.Title+want) {
+					t.Errorf("receipt missing %q for %s:\n%s", want, task.Title, out)
 				}
 			}
+			waitFor(t, "the starts", func() bool { return fakeStarts(f) == wantStarts && s.taskStarting.Load() == 0 })
 		})
 	}
 }

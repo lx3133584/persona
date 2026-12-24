@@ -47,7 +47,7 @@ func TestTaskWorkspaceNewUsesEngineOnOlderNodeAndPersistsActualCwd(t *testing.T)
 		if len(f.starts) != 0 {
 			t.Fatal("preview started an agent")
 		}
-		p, err := s.startPlan(context.Background(), p.ID, nil, false)
+		p, err := s.startPlan(context.Background(), p.ID, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -73,7 +73,7 @@ func TestTaskWorkspaceCreateFailureStartsNothing(t *testing.T) {
 		s, f := workspaceTaskService(t)
 		f.failWorktree = errors.New("branch already checked out")
 		p := workspacePlan(t, s, `"new"`)
-		if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
+		if _, err := s.startPlan(context.Background(), p.ID, nil); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -96,7 +96,7 @@ func TestTaskWorkspaceUsesReturnedEnginePathNotPreview(t *testing.T) {
 		if p.Tasks[0].WorkspaceResolved.Path == "/engine/actual-checkout" {
 			t.Fatal("fixture preview must differ from the final engine answer")
 		}
-		if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
+		if _, err := s.startPlan(context.Background(), p.ID, nil); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -143,7 +143,7 @@ func TestTaskWorkspaceExistingBusyRefusesWithOwner(t *testing.T) {
 			t.Fatal(err)
 		}
 		p := workspacePlan(t, s, `{"existing":"/code/app/"}`)
-		_, err = s.startPlan(ctx, p.ID, nil, false)
+		_, err = s.startPlan(ctx, p.ID, nil)
 		synctest.Wait()
 		saved, _ := s.loadPlan(ctx, p.ID)
 		reason := saved.Tasks[0].Error
@@ -160,7 +160,7 @@ func TestTaskWorkspaceNoneDoesNotCreate(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, f := workspaceTaskService(t)
 		p := workspacePlan(t, s, `"none"`)
-		if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
+		if _, err := s.startPlan(context.Background(), p.ID, nil); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -223,7 +223,7 @@ func TestTaskWorkspacePreferenceIsRecheckedWhenDispatching(t *testing.T) {
 			t.Fatal("default preference did not reuse the free checkout")
 		}
 		setSettings(t, s, func(v *Settings) { v.TaskWorkspacePreference = preferNew })
-		if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
+		if _, err := s.startPlan(context.Background(), p.ID, nil); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -243,7 +243,7 @@ func TestTaskWorkspaceExistingCatalogIDsAndCanonicalPath(t *testing.T) {
 				if p.Tasks[0].WorkspaceResolved.Path != "/code/other" {
 					t.Fatalf("catalog ID did not resolve: %+v", p.Tasks[0])
 				}
-				if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
+				if _, err := s.startPlan(context.Background(), p.ID, nil); err != nil {
 					t.Fatal(err)
 				}
 				synctest.Wait()
@@ -288,7 +288,7 @@ func TestTaskWorkspaceRetryKeepsCreatedCheckout(t *testing.T) {
 		s, f := workspaceTaskService(t)
 		f.failStart = errors.New("launcher failed")
 		p := workspacePlan(t, s, `{"new":{"branch":"fix/Login"}}`)
-		if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
+		if _, err := s.startPlan(context.Background(), p.ID, nil); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -324,7 +324,7 @@ func TestTaskWorkspaceConcurrentExistingStartsCannotBothWrite(t *testing.T) {
 			t.Fatal(err)
 		}
 		p := readonlyFeedPlan(t, s, "workspace-chat")
-		if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
+		if _, err := s.startPlan(context.Background(), p.ID, nil); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -404,7 +404,7 @@ func TestTaskWorkspaceInferredFallsBackToCwdWhenEngineCannotPrepare(t *testing.T
 			synctest.Test(t, func(t *testing.T) {
 				s, f := busyCwdService(t, cannotPrepare(kind))
 				p := workspacePlan(t, s, "")
-				if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
+				if _, err := s.startPlan(context.Background(), p.ID, nil); err != nil {
 					t.Fatal(err)
 				}
 				synctest.Wait()
@@ -441,7 +441,7 @@ func TestTaskWorkspaceSharedFallbackPersistsWhenBusyAppearsAtAdmission(t *testin
 			t.Fatal(err)
 		}
 		p := readonlyFeedPlan(t, s, "workspace-chat")
-		if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
+		if _, err := s.startPlan(context.Background(), p.ID, nil); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -503,7 +503,7 @@ func TestTaskWorkspaceExplicitNewStillFailsWhenEngineCannotPrepare(t *testing.T)
 			reason = err.Error()
 		} else {
 			p := readonlyFeedPlan(t, s, "workspace-chat")
-			if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
+			if _, err := s.startPlan(context.Background(), p.ID, nil); err != nil {
 				reason = err.Error()
 			}
 			synctest.Wait()
@@ -520,7 +520,7 @@ func TestTaskWorkspaceInferredBusyStillCreatesWhenEngineCanPrepare(t *testing.T)
 	synctest.Test(t, func(t *testing.T) {
 		s, f := busyCwdService(t, nil)
 		p := workspacePlan(t, s, "")
-		if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
+		if _, err := s.startPlan(context.Background(), p.ID, nil); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -550,7 +550,7 @@ func TestTaskWorkspaceInferredBusyWithoutCommitsNamesTheOwner(t *testing.T) {
 			reason = err.Error()
 		} else {
 			p := readonlyFeedPlan(t, s, "workspace-chat")
-			if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
+			if _, err := s.startPlan(context.Background(), p.ID, nil); err != nil {
 				reason = err.Error()
 			}
 			synctest.Wait()
@@ -643,7 +643,7 @@ func continuePlan(t *testing.T, s *Service, from string) {
 	}
 	for _, p := range plans {
 		if p.State == planOpen {
-			if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
+			if _, err := s.startPlan(context.Background(), p.ID, nil); err != nil {
 				t.Fatal(err)
 			}
 			return
@@ -667,7 +667,7 @@ func TestTaskWorkspaceOwnBranchContinuesWithUntrackedDrafts(t *testing.T) {
 		s, f := workspaceTaskService(t)
 		f.failStart = errors.New("launcher failed")
 		p := workspacePlan(t, s, `"new"`)
-		if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
+		if _, err := s.startPlan(context.Background(), p.ID, nil); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -768,7 +768,7 @@ func TestTaskWorkspaceOwnBranchRefusals(t *testing.T) {
 					return proto.WorktreeCreateResult{Path: "/wt/app/new", Branch: "x"}, nil
 				})
 				p := workspacePlan(t, s, `"new"`)
-				if _, err := s.startPlan(ctx, p.ID, nil, false); err != nil {
+				if _, err := s.startPlan(ctx, p.ID, nil); err != nil {
 					t.Fatal(err)
 				}
 				synctest.Wait()
@@ -812,7 +812,7 @@ func TestTaskWorkspaceNewTodoBranchStillCreates(t *testing.T) {
 			return proto.WorktreeCreateResult{WorkspaceID: "ws-new", Path: in.Path, Branch: in.Branch}, nil
 		}
 		p := workspacePlan(t, s, `"new"`)
-		if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
+		if _, err := s.startPlan(context.Background(), p.ID, nil); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -840,7 +840,7 @@ func TestTaskWorkspaceOwnBranchLookupErrorFallsBackToCreate(t *testing.T) {
 			return nil, &rpc.Error{Code: proto.CodeWorktreePathTaken, Message: "taken", Data: data}
 		}
 		p := workspacePlan(t, s, `"new"`)
-		if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
+		if _, err := s.startPlan(context.Background(), p.ID, nil); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -891,7 +891,7 @@ func TestTaskWorkspaceExplicitBranchReusesIdleCheckout(t *testing.T) {
 		if len(f.starts) != 0 || creates != 0 {
 			t.Fatal("preview must not start an Agent or create a checkout")
 		}
-		if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
+		if _, err := s.startPlan(context.Background(), p.ID, nil); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -970,7 +970,7 @@ func TestTaskWorkspaceExplicitBranchReuseRefusals(t *testing.T) {
 					return proto.WorktreeCreateResult{Path: "/wt/app/fix-login", Branch: "fix/login"}, nil
 				})
 				p := workspacePlan(t, s, `{"new":{"branch":"fix/login"}}`)
-				if _, err := s.startPlan(ctx, p.ID, nil, false); err != nil {
+				if _, err := s.startPlan(ctx, p.ID, nil); err != nil {
 					t.Fatal(err)
 				}
 				synctest.Wait()
@@ -987,7 +987,7 @@ func TestTaskWorkspaceExplicitBranchOlderNodeStillCreates(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, f := workspaceTaskService(t)
 		p := workspacePlan(t, s, `{"new":{"branch":"fix/login"}}`)
-		if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
+		if _, err := s.startPlan(context.Background(), p.ID, nil); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()

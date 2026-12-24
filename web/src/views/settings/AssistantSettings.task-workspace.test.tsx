@@ -187,7 +187,8 @@ describe("AssistantSettings transitional convergence for task-workspace", () => 
 
     // All other Assistant settings stay intact
     expect(host.querySelector('[data-settings-group="dispatch-tasks"]')).not.toBeNull();
-    expect(host.querySelector('[data-settings-row="start-requested"]')).not.toBeNull();
+    // This hub does not send start_requested_tasks (tasks always start), so there is no switch for it.
+    expect(host.querySelector('[data-settings-row="start-requested"]')).toBeNull();
     expect(host.querySelector('[data-settings-row="workspace-preference"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-row="workspace-cleanup-retention"]')).not.toBeNull();
     expect(host.querySelector('[data-settings-row="default-permissions"]')).not.toBeNull();

@@ -3152,7 +3152,7 @@ hub sends (`GET /api/v1/assistant`, the value in effect). Who it is for: people 
 
 | Section | Row | Field (default) | Control |
 | --- | --- | --- | --- |
-| Starting tasks | Start What I Ask Right Away | `start_requested_tasks` (on) | switch |
+| Starting tasks | Start What I Ask Right Away | `start_requested_tasks` (on; a hub that starts work without a card no longer sends it, and the switch changes nothing) | switch |
 | | New Tasks Prefer | `task_workspace_preference` (`prefer-existing`) | menu: Existing / New Workspaces |
 | Task orchestration | Task Orchestration | `orchestration_policy` (`guided`) | menu: Guided (default), Full Autonomy |
 | | Shorter Assistant Instructions, Fewer Repeated Context, Shorter Task Worker Instructions | `prompt_runtime_slim`, `prompt_context_dedup`, `prompt_worker_slim` (effective values) | switch each; read-only while on under Full Autonomy |

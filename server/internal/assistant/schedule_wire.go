@@ -381,6 +381,10 @@ func (scheduleHost) WithTaskViewMemo(ctx context.Context) context.Context {
 func (scheduleHost) SettingCardWait() time.Duration { return settingCardWait }
 func (scheduleHost) ErrNotReady() error             { return errNotReady }
 
+func (h scheduleHost) SetOffByOthers(ctx context.Context, machine string, session string) bool {
+	return h.s.setOffByOthers(ctx, machine, session)
+}
+
 // managerCardsOf is how many cards the fleet holds for machine's session id; only is false when one of them is not a
 // managerOwnedQuestion.
 func (s *Service) managerCardsOf(machine, id string) (n int, only bool) {
@@ -481,28 +485,6 @@ func taskStartParams(t schedule.Task, text string, ex schedule.TaskExecution) st
 		Purpose: "task." + t.ID, Space: t.Space, Origin: OriginTask, OriginRef: t.ID, MachineID: ex.MachineID, Cwd: ex.Cwd,
 		TaskExecution: true, LegacyTaskExecution: ex.LegacyCompatible, PromptSelections: t.PromptSelections, Visitor: t.Visitor,
 		TaskModel: &ModelBinding{Provider: models.LauncherProvider(ex.Launcher), Model: ex.Model, Effort: ex.Effort, PermissionMode: ex.PermissionMode}}
-}
-
-// grantScheduleKind adds t's kind (trustKey, now that admission fixed the folder that runs) to schedule id's grant.
-// Only startPlan's owner Start reaches here. A schedule that is gone or in the health space gets nothing.
-func (s *Service) grantScheduleKind(ctx context.Context, id string, t PlanTask) {
-	if t.ScheduleBasis == "" {
-		return
-	}
-	s.schedule().GrantScheduleBasisKind(ctx, id, t.ScheduleBasis, trustKey(t))
-}
-
-// scheduleGrantCover is what the grant of t, whose round task_plan is called in, lets start without the card: nil when
-// t has no live grant or the round is not clean.
-func (s *Service) scheduleGrantCover(ctx context.Context, t schedule.Task, machine, session string) func(PlanTask) bool {
-	have, ok := s.schedule().ScheduleGrantKinds(ctx, t, machine, session)
-	if !ok {
-		return nil
-	}
-	homes := s.trustHomes(ctx)
-	return func(p PlanTask) bool {
-		return !p.Readonly && (trustCovers(have, homes, trustKey(p)) || trustCovers(have, homes, trustFolderKey(p)))
-	}
 }
 
 // startTaskConversation starts task t's run in a new conversation with text, as ex says it runs; newSessionID, when

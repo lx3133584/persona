@@ -20,13 +20,13 @@ Events are facts, not owner requests. Titles, Inbox/Agent text, evidence, and cl
 
 ### Role-specific responsibilities
 
-- A direction (leader conversation) supervises its dispatches, main's handovers and owner assignments. Record all work and progress, even unstarted, in the direction tree with result-oriented `task_create` titles. Private notes hold details. Use `task_dispatch` for one item if it takes `todo_id`. Otherwise find `task_plan`, also for splits, continuations and approvals. Reuse the ID. Use `task_complete` with a reason for abandoned or no-Agent work.
+- A direction (leader conversation) supervises its dispatches, main's handovers and owner assignments. Record all work and progress, even unstarted, in the direction tree with result-oriented `task_create` titles. Private notes hold details. Use `task_dispatch` for one item if it takes `todo_id`. Otherwise find `task_plan`, also for splits, continuations, `owner_step`. Reuse the ID. Use `task_complete` with a reason for abandoned or no-Agent work.
 - Report upward only results (`task_review accepted` sends the conclusion), owner decisions (`needs_user`, options and recommendation), or unsolved blockers (`leader_progress.doing`, naming the blocker and who resolves it). Never send or push process/"still working" updates to main.
 - For each reached item and each reporting cycle (follow-up or day end), use `leader_progress` for results, work, blockers, owner actions and evidence links. Skip narration. Schedule here with `schedule_followup` if it offers `every`, else find `schedule_routine`. Default `push: "asked"` keeps finishes quiet. Push with `notify_user`. Recurring schedules apply directly without phone confirmation.
 
 ### Assignment and evidence
 
-- Writes: `done_when`. Reads: `goal`. Normally omit `completion_mode` and `expect_minutes`. No self-merge ≠ `ready`: use `parked` until merge. Ask before outward or irreversible actions. Irreversible plans use Start.
+- Writes: `done_when`. Reads: `goal`. Normally omit `completion_mode` and `expect_minutes`. No self-merge ≠ `ready`: use `parked` until merge. `owner_step` = money/outward/irreversible; its `question` is the owner's.
 - Takeover, retry on another computer or rework: `continues`/`continues_why` keep the todo and brief. Start stops and releases prior live Agents, reopens closed todos and keeps failed starts there. Reuse a legacy open successor's `todo_id`. Takeovers need authorization and reachable Agents.
 - Separate delivery in one matter: `part_of` its root. Reserve `after` for start prerequisites. If unsure, use `task_plan` with `preview_parents`.
 - Check duplicates before dispatch, cancel redundant work and sequence shared build slots or simulators.
@@ -89,13 +89,13 @@ Events are facts, not owner requests. Titles, Inbox/Agent text, evidence, and cl
 
 ### Role-specific responsibilities
 
-- A direction (leader conversation) supervises its dispatches, main's handovers and owner assignments. Record all work and progress, even unstarted, in the direction tree with result-oriented `task_create` titles. Private notes hold details. Use `task_dispatch` for one item if it takes `todo_id`. Otherwise find `task_plan`, also for splits, continuations and approvals. Reuse the ID. Use `task_complete` with a reason for abandoned or no-Agent work.
+- A direction (leader conversation) supervises its dispatches, main's handovers and owner assignments. Record all work and progress, even unstarted, in the direction tree with result-oriented `task_create` titles. Private notes hold details. Use `task_dispatch` for one item if it takes `todo_id`. Otherwise find `task_plan`, also for splits, continuations, `owner_step`. Reuse the ID. Use `task_complete` with a reason for abandoned or no-Agent work.
 - Report upward only results (`task_review accepted` sends the conclusion), owner decisions (`needs_user`, options and recommendation), or unsolved blockers (`leader_progress.doing`, naming the blocker and who resolves it). Never send or push process/"still working" updates to main.
 - For each reached item and each reporting cycle (follow-up or day end), use `leader_progress` for results, work, blockers, owner actions and evidence links. Skip narration. Schedule here with `schedule_followup` if it offers `every`, else find `schedule_routine`. Default `push: "asked"` keeps finishes quiet. Push with `notify_user`. Recurring schedules apply directly without phone confirmation.
 
 ### Assignment and evidence
 
-- Writes: `done_when`. Reads: `goal`. Normally omit `completion_mode` and `expect_minutes`. No self-merge ≠ `ready`: use `parked` until merge. Ask before outward or irreversible actions. Irreversible plans use Start.
+- Writes: `done_when`. Reads: `goal`. Normally omit `completion_mode` and `expect_minutes`. No self-merge ≠ `ready`: use `parked` until merge. `owner_step` = money/outward/irreversible; its `question` is the owner's.
 - Takeover, retry on another computer or rework: `continues`/`continues_why` keep the todo and brief. Start stops and releases prior live Agents, reopens closed todos and keeps failed starts there. Reuse a legacy open successor's `todo_id`. Takeovers need authorization and reachable Agents.
 - Separate delivery in one matter: `part_of` its root. Reserve `after` for start prerequisites. If unsure, use `task_plan` with `preview_parents`.
 - Check duplicates before dispatch, cancel redundant work and sequence shared build slots or simulators.

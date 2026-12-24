@@ -309,9 +309,6 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	if err := s.enforceTaskWorkspacePreference(ctx, t, s.taskWorkspacePreference(ctx)); err != nil {
 		return "", "", err
 	}
-	if t.OwnerStep == ownerStepIrreversible && !t.OwnerStarted {
-		return "", "", i18n.Err("assistant-tasks.irreversible_plan_owner_start")
-	}
 	shareDel := t.shareDelegation
 	t.shareDelegation = nil
 	if t.startAttempt != nil || t.reconnectReplay {
@@ -558,6 +555,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	if !t.preservePermission && t.CallerPermission != nil && t.Permission == "" && modes {
 		t.Permission = s.taskPermission(ctx, t.Machine, nil)
 	}
+	t.Permission = t.capped(t.Permission)
 	if !models.StartTakesEffort(fit.Agent) {
 		delete(params, "effort")
 		t.Effort = ""
@@ -581,40 +579,15 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	if err := s.checkRequestStart(ctx, *t); err != nil {
 		return "", "", err
 	}
-	sourceCwd, sourceRunDir := t.Cwd, taskRunDir(*t)
 	if err := s.admitTaskWorkspace(ctx, t); err != nil {
 		return "", "", err
 	}
-	if t.usesPreparedWorkspace() || (t.Workspace != nil && t.Workspace.Mode == workspaceNew && t.WorkspaceResolved != nil && t.WorkspaceResolved.Created) {
+	if t.usesPreparedWorkspace() {
 		defer func() {
-			if err == nil || startResultUnknown(err) {
-				return
-			}
-			if t.usesPreparedWorkspace() {
+			if err != nil && !startResultUnknown(err) {
 				s.releaseUnusedBackendStart(ctx, t)
-				return
-			}
-			var hold *standingLaunchHoldError
-			if errors.As(err, &hold) && t.WorkspaceResolved != nil && t.WorkspaceResolved.Path != "" {
-				rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-				remErr := s.call(rctx, t.Machine, "worktree.remove", map[string]any{"path": t.WorkspaceResolved.Path}, nil)
-				rcancel()
-				if remErr == nil {
-					hold.releasedWorktree = true
-				} else {
-					s.logf("task %s: release unused worktree %s: %v", t.TodoID, t.WorkspaceResolved.Path, remErr)
-				}
 			}
 		}()
-	}
-	if t.rememberKind { // "start these directly": the machine and repository that run, now that admission fixed them
-		t.rememberKind = false
-		s.trustKinds(ctx, []PlanTask{*t})
-	}
-	if t.grantSchedule != "" { // "let this scheduled task start these": the same kind, the schedule's own (#8045)
-		id := t.grantSchedule
-		t.grantSchedule = ""
-		s.grantScheduleKind(ctx, id, *t)
 	}
 	effectiveAgyMode := ""
 	if t.AgyMode != nil {
@@ -685,8 +658,9 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	language := answerLanguage(s.hello(ctx).Locale)
 	if t.Readonly {
 		prompt += "\n\n" + prompts.RenderReadonlyTaskConstraint(language)
-	} else if t.OwnerStep == ownerStepIrreversible {
-		prompt += "\n\n" + prompts.RenderIrreversibleTaskConstraint(language)
+	}
+	if rule := s.ownerStepConstraint(current, t.spawnedSubagent, t.OwnerStep, language); rule != "" { // read-only work may still buy a report or write to someone
+		prompt += "\n\n" + rule
 	}
 	if t.planFirst && !slim {
 		prompt += "\n\n" + prompts.RenderPlanFirstTaskConstraint()
@@ -727,7 +701,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 		}
 		switch {
 		case t.Role == roleLeader: // the leader uses the same verified entry as the handoff note above
-			rules = append(rules, prompts.RenderTaskLeader(prompts.TaskLeader{Terminal: entry.Terminal()}))
+			rules = append(rules, prompts.RenderTaskLeader(prompts.TaskLeader{Terminal: entry.Terminal(), OwnerStep: t.OwnerStep != ""}))
 		case t.Parent != "":
 			rules = append(rules, prompts.RenderTaskWorker(s.autonomousOrchestration(ctx)))
 		}
@@ -976,7 +950,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 				return err
 			}
 		}
-		builtPrompt, err := s.prepareStandingLaunchAttempt(ctx, t, sourceCwd, sourceRunDir, buildPrompt)
+		builtPrompt, err := s.prepareStandingLaunchAttempt(ctx, t, buildPrompt)
 		if err != nil {
 			return err
 		}
@@ -1069,8 +1043,7 @@ func (s *Service) startTaskAgent(ctx context.Context, t *PlanTask, retry bool) (
 	if err != nil {
 		var stateErr *gatewayQueueStateError
 		var blocked *todoStartBlocked
-		var holdErr *standingLaunchHoldError
-		if err == errGatewayTaskHandled || errors.As(err, &stateErr) || errors.As(err, &blocked) || errors.As(err, &holdErr) {
+		if err == errGatewayTaskHandled || errors.As(err, &stateErr) || errors.As(err, &blocked) {
 			return "", "", err
 		}
 		s.models().RecordStartFailure(ctx, m.ID, s.models().StartLauncher(ctx, picked), err, cmp.Or(t.Model, resolved.EffectiveModel()))

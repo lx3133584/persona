@@ -628,6 +628,7 @@ func TestPlanWithPersonalWordsStarts(t *testing.T) {
 	s.noInfoTag = false
 	setSettings(t, s, func(v *Settings) { v.MachineID, v.Main = "server", "conv1" })
 	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle},
+		proto.Session{SessionID: "reads1", MachineID: "server", Assistant: true, PermissionMode: proto.ModePlan, Status: proto.StatusIdle},
 		proto.Session{SessionID: "ledger1", MachineID: "server", Assistant: true, Space: "qa-ledger", Status: proto.StatusIdle},
 		proto.Session{SessionID: "health1", MachineID: "server", Assistant: true, Space: SpaceHealth, Status: proto.StatusIdle})
 	started := s.beginAssistantStartSpace("server", SpaceHealth, "health2") // its first turn, which no list or record has yet
@@ -672,15 +673,95 @@ func TestPlanWithPersonalWordsStarts(t *testing.T) {
 		t.Error("a plan under a supervisor of another space asks nothing")
 	}
 	// A plan that waits for another reason still keeps its words off the lock screen.
-	res, err := s.taskPlanFrom(t.Context(), "server", "conv1", planArgsWithOverrides(t, map[string]any{
-		"title": "qa pay the bank statement", "prompt": personalWords, "cwd": "/code/pay", "owner_step": "outward"}), nil)
+	res, err := s.taskPlanFrom(t.Context(), "server", "reads1", planArgsWithOverrides(t, map[string]any{
+		"title": "qa pay the bank statement", "prompt": personalWords, "cwd": "/code/pay"}), nil)
 	pushed := f.pushed()
 	if err != nil || !strings.Contains(res, "needs the user's Start") || len(pushed) == 0 {
-		t.Fatalf("plan with an outward step: %s (%v), pushes %+v", res, err, pushed)
+		t.Fatalf("writable plan of a read-only conversation: %s (%v), pushes %+v", res, err, pushed)
 	}
 	for _, p := range pushed {
 		if strings.Contains(p.Title+p.Subtitle+p.Body, "bank statement") {
 			t.Errorf("a waiting plan's push shows its words: %+v", p)
 		}
+	}
+}
+
+// A conversation in its first turn that may be one of several being started counts as the health space's when one of them is:
+// its read-only plan waits for the owner, confirms no category, and neither its push nor Main's list says anything of it until
+// the conversation can be told. With none of the health space's among them the plan starts at once.
+func TestPlanOfAConversationThatMayBeTheHealthSpaces(t *testing.T) {
+	for name, tc := range map[string]struct {
+		starting []string // the spaces of the starts in flight
+		later    []string // of those that begin while the plan waits to learn which is its own
+		waits    bool
+		own      string // the space it turns out to be of
+	}{
+		"one of health and an ordinary one":        {starting: []string{SpaceHealth, ""}, waits: true, own: SpaceHealth},
+		"one of health, then an ordinary one":      {starting: []string{SpaceHealth}, later: []string{""}, waits: true},
+		"an ordinary one, then one of health":      {starting: []string{""}, later: []string{SpaceHealth}, waits: true},
+		"an ordinary one and one of another space": {starting: []string{"", "qa-plain"}},
+		"an ordinary one":                          {starting: []string{""}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			st := &planStartInfoStore{
+				profileTaskStore: &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}},
+				tracks:           []db.Track{{Slug: "qa-plain", Kind: trackKindSpace, Template: trackTemplateSpace}},
+				info:             &infoCategoryMemStore{trackRegistryStore: &trackRegistryStore{memStore: &memStore{}}},
+			}
+			s, f := newQuietServiceOn(t, st)
+			setSettings(t, s, func(v *Settings) { v.MachineID, v.Main = "server", "conv1" })
+			f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
+			for _, space := range tc.starting {
+				defer s.beginAssistantStartSpace("server", space, "")()
+			}
+			time.AfterFunc(time.Second, func() {
+				for _, space := range tc.later {
+					s.beginAssistantStartSpace("server", space, "")
+				}
+			})
+			res, err := s.taskPlanFrom(withToolCaller(t.Context(), "server", "first1"), "server", "first1", planArgsWithOverrides(t, map[string]any{
+				"title": "qa look up the clinic", "prompt": "Look up the sample clinic", "readonly": true, "permission": "plan"}), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var tasks []PlanTask
+			st.planMu.Lock()
+			for _, row := range st.plans {
+				tasks = append(tasks, planFromRow(row).Tasks...)
+			}
+			st.planMu.Unlock()
+			if len(tasks) != 1 || tasks[0].ConfirmOutbound == nil || *tasks[0].ConfirmOutbound != tc.waits || len(tasks[0].MemoryTopic) != 0 {
+				t.Fatalf("the plan has %+v", tasks)
+			}
+			pushed := f.pushed()
+			if !tc.waits {
+				if !strings.Contains(res, "without asking") || len(pushed) != 0 {
+					t.Fatalf("the plan does not start at once, %d pushes: %s", len(pushed), res)
+				}
+				return
+			}
+			if !strings.Contains(res, "needs the user's Start") || len(pushed) != 1 || strings.Contains(pushed[0].Title+pushed[0].Subtitle+pushed[0].Body, "clinic") {
+				t.Fatalf("the plan waits with pushes %+v: %s", pushed, res)
+			}
+			inMain := func() []*TaskPlan {
+				t.Helper()
+				plans, err := s.mainPendingPlans(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				return plans
+			}
+			if plans, told := inMain(), f.plansTold(); len(plans) != 0 || len(told) == 0 || told[len(told)-1].Space != SpaceHealth {
+				t.Fatalf("before the conversation can be told Main lists %d plans and the apps heard %+v", len(plans), told)
+			}
+			before := len(f.plansTold())
+			s.noteConversationSpaces(t.Context(), []db.ConversationSpace{{MachineID: "server", SessionID: "first1", Space: tc.own}})
+			if told := f.plansTold(); len(told) != before+1 || told[before].Space != tc.own || told[before].State != planOpen {
+				t.Fatalf("once it is told to be of %q the apps heard %+v", tc.own, told[before:])
+			}
+			if plans := inMain(); len(plans) != map[string]int{"": 1}[tc.own] || len(f.pushed()) != 1 {
+				t.Fatalf("Main lists %d plans of a conversation of %q after %d pushes", len(plans), tc.own, len(f.pushed()))
+			}
+		})
 	}
 }

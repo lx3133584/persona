@@ -36,7 +36,7 @@ func continueOn(t *testing.T, s *Service, f *fakeHub, todo string, extra map[str
 	}
 	before := len(startsOf(f))
 	id := planRestartTask(t, s, args)
-	if _, err := s.startPlan(context.Background(), id, nil, false); err != nil {
+	if _, err := s.startPlan(context.Background(), id, nil); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the continuation's start", func() bool { return len(startsOf(f)) > before && s.taskStarting.Load() == 0 })

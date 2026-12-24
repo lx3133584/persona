@@ -320,7 +320,7 @@ func TestTaskPlanAgyModeCardSnapshotAndEdits(t *testing.T) {
 		if err := json.Unmarshal([]byte(editBody), &in); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.startPlan(ctx, id, in.Tasks, false); err != nil {
+		if _, err := s.startPlan(ctx, id, in.Tasks); err != nil {
 			t.Fatal(err)
 		}
 		waitFor(t, "agy start", func() bool { return len(startsOf(f)) == 1 })
@@ -394,7 +394,7 @@ func TestTaskPlanAgyModeCardSnapshotAndEdits(t *testing.T) {
 			t.Fatal(err)
 		}
 		id := planID(t, res)
-		if _, err := s.startPlan(ctx, id, []PlanTask{{AgyMode: strp("swarm")}}, false); err == nil {
+		if _, err := s.startPlan(ctx, id, []PlanTask{{AgyMode: strp("swarm")}}); err == nil {
 			t.Fatal("startPlan accepted invalid agy_mode edit")
 		} else {
 			var inv planInvalid
@@ -565,7 +565,7 @@ func TestStartDefaultsAgyModeNotStoredAndRetryBehavior(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := planID(t, res)
-	if _, err := s.startPlan(ctx, id, nil, false); err != nil {
+	if _, err := s.startPlan(ctx, id, nil); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "first agy start", func() bool { return len(startsOf(f)) == 1 })
@@ -648,12 +648,12 @@ func TestAgyModeSecurityGuardrails(t *testing.T) {
 			t.Fatal(err)
 		}
 		id := planID(t, res)
-		if _, err := s.startPlan(ctx, id, []PlanTask{{AgyMode: strp("teamwork")}}, false); err == nil {
+		if _, err := s.startPlan(ctx, id, []PlanTask{{AgyMode: strp("teamwork")}}); err == nil {
 			t.Fatal("startPlan allowed agy_mode edit on origin:inbox plan")
 		}
 
 		// 3. Starting the inbox plan with a teamwork start_defaults policy never injects /teamwork.
-		if _, err := s.startPlan(ctx, id, nil, false); err != nil {
+		if _, err := s.startPlan(ctx, id, nil); err != nil {
 			t.Fatal(err)
 		}
 		waitFor(t, "inbox plan start", func() bool { return len(startsOf(f)) == 1 })
@@ -844,7 +844,7 @@ func TestAgyModeSecurityGuardrails(t *testing.T) {
 			t.Fatal(err)
 		}
 		id := planID(t, res)
-		if _, err := s.startPlan(ctx, id, []PlanTask{{AgyMode: strp("boost")}}, false); err == nil {
+		if _, err := s.startPlan(ctx, id, []PlanTask{{AgyMode: strp("boost")}}); err == nil {
 			t.Fatal("startPlan accepted agy_mode edit for task reusing an origin:inbox todo")
 		} else {
 			var inv planInvalid

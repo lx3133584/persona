@@ -192,7 +192,7 @@ func TestTaskPlanContinuesKeepsTheTiersCandidate(t *testing.T) {
 				}
 				before := len(startsOf(f))
 				id := planRestartTask(t, s, extra)
-				if _, err := s.startPlan(context.Background(), id, nil, false); err != nil {
+				if _, err := s.startPlan(context.Background(), id, nil); err != nil {
 					t.Fatal(err)
 				}
 				waitFor(t, "the continuation's start", func() bool { return len(startsOf(f)) > before && s.taskStarting.Load() == 0 })
@@ -261,7 +261,7 @@ func TestEngineInsteadIsWhatThePlanKeeps(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := planID(t, res)
-	if _, err := s.startPlan(ctx, id, nil, false); err != nil {
+	if _, err := s.startPlan(ctx, id, nil); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the start's bookkeeping", func() bool { return len(startsOf(f)) == 1 && s.taskStarting.Load() == 0 })
@@ -294,7 +294,7 @@ func TestDispatchStandInKeepsTheTasksModel(t *testing.T) {
 	f.hostLaunchers["pbox"] = host
 	f.mu.Unlock()
 	s.models().InvalidateLauncherListCache("pbox")
-	if _, err := s.startPlan(ctx, id, nil, false); err != nil {
+	if _, err := s.startPlan(ctx, id, nil); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the start's bookkeeping", func() bool { return len(startsOf(f)) == 1 && s.taskStarting.Load() == 0 })
@@ -329,7 +329,7 @@ func TestDispatchSwapKeepsTheTasksModel(t *testing.T) {
 	f.mu.Lock()
 	f.zshrc["l4"] = l4
 	f.mu.Unlock()
-	if _, err := s.startPlan(ctx, id, nil, false); err != nil {
+	if _, err := s.startPlan(ctx, id, nil); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the start's bookkeeping", func() bool { return len(startsOf(f)) == 1 && s.taskStarting.Load() == 0 })
@@ -700,7 +700,7 @@ func TestPlanTimeSubstitutionStaysPlanOwned(t *testing.T) {
 		t.Fatalf("plan-time substitution saved %q/%q, want claude with the explicit model", pt.Launcher, pt.Model)
 	}
 	f.setFailStart(errors.New("the example start failed"))
-	if _, err := s.startPlan(ctx, id, nil, false); err != nil {
+	if _, err := s.startPlan(ctx, id, nil); err != nil {
 		t.Fatal(err)
 	}
 	todo := todoIDOfPlan(t, s, id)
@@ -805,7 +805,7 @@ func TestTaskPlanEditDoesNotPromoteSettledPermission(t *testing.T) {
 			s, f := restartHub(t)
 			id := planRestartTask(t, s, nil)
 			f.setFailStart(errors.New("the example start failed"))
-			if _, err := s.startPlan(context.Background(), id, []PlanTask{c.edit}, false); err != nil {
+			if _, err := s.startPlan(context.Background(), id, []PlanTask{c.edit}); err != nil {
 				t.Fatal(err)
 			}
 			todo := todoIDOfPlan(t, s, id)
@@ -868,7 +868,7 @@ func TestAutomaticRetryDoesNotPreserveGeneratedModelOnFallback(t *testing.T) {
 			f.failStart = nil
 		}
 	}
-	if _, err := s.startPlan(context.Background(), id, nil, false); err != nil {
+	if _, err := s.startPlan(context.Background(), id, nil); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the automatic second start", func() bool { return len(startsOf(f)) >= 2 && s.taskStarting.Load() == 0 })

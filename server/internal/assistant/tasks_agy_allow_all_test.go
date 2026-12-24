@@ -47,7 +47,7 @@ func TestPlannedAgyTaskAllowsAll(t *testing.T) {
 				if p.Tasks[0].Permission != tc.want {
 					t.Fatalf("card = %+v, want permission %s", p.Tasks[0], tc.want)
 				}
-				if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
+				if _, err := s.startPlan(context.Background(), p.ID, nil); err != nil {
 					t.Fatal(err)
 				}
 				synctest.Wait()
@@ -81,7 +81,7 @@ func TestAgyAllowsAllWhenLauncherDiscoveryUnavailable(t *testing.T) {
 			if p.Tasks[0].Permission != "bypassPermissions" {
 				t.Fatalf("card permission = %q, want bypassPermissions", p.Tasks[0].Permission)
 			}
-			if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
+			if _, err := s.startPlan(context.Background(), p.ID, nil); err != nil {
 				t.Fatal(err)
 			}
 			synctest.Wait()
@@ -172,7 +172,7 @@ func TestAgyAllowsAllWhenLauncherDiscoveryUnavailable(t *testing.T) {
 							pid = id
 						}
 						st.planMu.Unlock()
-						if _, err := s.startPlan(context.Background(), pid, nil, false); err != nil {
+						if _, err := s.startPlan(context.Background(), pid, nil); err != nil {
 							t.Fatal(err)
 						}
 						synctest.Wait()

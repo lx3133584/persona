@@ -199,6 +199,8 @@ type Host interface {
 	StateWithBackground(host string, sess proto.Session) (string, bool)
 	// WithTaskViewMemo is ctx with a memo of the task views (devices_list_cache.go).
 	WithTaskViewMemo(ctx context.Context) context.Context
+	// SetOffByOthers is Service.setOffByOthers (1 uses).
+	SetOffByOthers(ctx context.Context, machine string, session string) bool
 	// SettingCardWait is how long a settings card waits for the owner (settings_tool.go).
 	SettingCardWait() time.Duration
 	// ErrNotReady is why a run whose inputs were not ready was skipped (schedule_ready.go).

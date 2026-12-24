@@ -54,8 +54,16 @@ func taskTrustList(t *testing.T, s *Service) taskTrustResponse {
 	return result
 }
 
+// rememberKinds stores the kinds of tasks as an earlier version's plan card did.
+func rememberKinds(s *Service, tasks ...PlanTask) error {
+	return s.editTrust(context.Background(), func(have map[string]bool) {
+		for _, t := range tasks {
+			have[trustKey(t)] = true
+		}
+	})
+}
+
 func TestTaskTrustHTTPPersistentKeysAndLegacyClient(t *testing.T) {
-	ctx := context.Background()
 	st := &memStore{}
 	s := newServiceOn(t, newFakeHub(), st)
 	dir := filepath.Join(t.TempDir(), "a|b")
@@ -70,15 +78,10 @@ func TestTaskTrustHTTPPersistentKeysAndLegacyClient(t *testing.T) {
 	otherMachine := PlanTask{Machine: "example|other", Cwd: "/example/work", Readonly: true}
 	escaped := PlanTask{Machine: "example|node", Cwd: "/example/#?+%|work"}
 	tasks := []PlanTask{ordinary, read, pipeDir, pipeMachine, otherMachine, escaped}
-	s.trustKinds(ctx, tasks)
+	mustDo(t, rememberKinds(s, tasks...))
 
 	// Reconstruct the service on the same persistent store, as after a restart.
 	s = newServiceOn(t, newFakeHub(), st)
-	for _, task := range []PlanTask{ordinary, pipeDir, pipeMachine} {
-		if !s.planStartsAtOnce(ctx, []PlanTask{task}) {
-			t.Fatalf("saved edit rule no longer matches: %q", trustKey(task))
-		}
-	}
 	w := taskTrustRequest(s, http.MethodGet, "", roleFull)
 	if w.Code != http.StatusOK {
 		t.Fatalf("list: %d %s", w.Code, w.Body.String())
@@ -152,7 +155,7 @@ func TestTaskTrustHTTPPersistentKeysAndLegacyClient(t *testing.T) {
 	if got := taskTrustRequest(s, http.MethodDelete, trustKey(pipeDir), "answer").Code; got != http.StatusForbidden {
 		t.Errorf("read-only DELETE: %d", got)
 	}
-	if !s.planStartsAtOnce(ctx, []PlanTask{pipeDir}) {
+	if !slices.Contains(storedTrust(t, st), trustKey(pipeDir)) {
 		t.Fatal("forbidden delete changed the edit rule")
 	}
 
@@ -160,7 +163,7 @@ func TestTaskTrustHTTPPersistentKeysAndLegacyClient(t *testing.T) {
 	if w := taskTrustRequest(s, http.MethodDelete, trustKey(read), roleFull); w.Code != http.StatusOK {
 		t.Fatalf("delete read: %d %s", w.Code, w.Body.String())
 	}
-	if !s.planStartsAtOnce(ctx, []PlanTask{ordinary}) || slices.Contains(storedTrust(t, st), trustKey(read)) {
+	if !slices.Contains(storedTrust(t, st), trustKey(ordinary)) || slices.Contains(storedTrust(t, st), trustKey(read)) {
 		t.Fatal("deleting read did not preserve the edit rule or remove the read key")
 	}
 	for _, task := range []PlanTask{pipeDir, pipeMachine, otherMachine, escaped, ordinary} {
@@ -170,9 +173,6 @@ func TestTaskTrustHTTPPersistentKeysAndLegacyClient(t *testing.T) {
 		}
 		if slices.Contains(storedTrust(t, st), key) {
 			t.Fatalf("key survived DELETE: %q", key)
-		}
-		if !task.Readonly && s.planStartsAtOnce(ctx, []PlanTask{task}) {
-			t.Fatalf("deleted edit key still admits %q", key)
 		}
 	}
 	if got := taskTrustRequest(s, http.MethodDelete, trustKey(pipeDir), roleFull).Code; got != http.StatusNotFound {
@@ -184,7 +184,6 @@ func TestTaskTrustHTTPPersistentKeysAndLegacyClient(t *testing.T) {
 }
 
 func TestTaskTrustHTTPAmbiguousCollisionKeepsMatching(t *testing.T) {
-	ctx := context.Background()
 	st := &memStore{}
 	s := newServiceOn(t, newFakeHub(), st)
 	machinePipe := PlanTask{Machine: "example|node", Cwd: "/work"}
@@ -192,13 +191,8 @@ func TestTaskTrustHTTPAmbiguousCollisionKeepsMatching(t *testing.T) {
 	if trustKey(machinePipe) != trustKey(directoryPipe) {
 		t.Fatal("fixture must demonstrate the legacy collision")
 	}
-	s.trustKinds(ctx, []PlanTask{machinePipe})
+	mustDo(t, rememberKinds(s, machinePipe))
 	s = newServiceOn(t, newFakeHub(), st)
-	for _, task := range []PlanTask{machinePipe, directoryPipe} {
-		if !s.planStartsAtOnce(ctx, []PlanTask{task}) {
-			t.Fatal("legacy key matching changed")
-		}
-	}
 	list := taskTrustList(t, s)
 	if len(list.Kinds) != 1 || !list.Kinds[0].Ambiguous || list.Kinds[0].Machine != "" || list.Kinds[0].Cwd != url.PathEscape(trustKey(machinePipe)) {
 		t.Fatalf("ambiguous collision must not choose a machine/directory pair: %+v", list)
@@ -206,17 +200,14 @@ func TestTaskTrustHTTPAmbiguousCollisionKeepsMatching(t *testing.T) {
 	if w := taskTrustRequest(s, http.MethodDelete, list.Kinds[0].Key, roleFull); w.Code != http.StatusOK {
 		t.Fatalf("delete collision: %d %s", w.Code, w.Body.String())
 	}
-	for _, task := range []PlanTask{machinePipe, directoryPipe} {
-		if s.planStartsAtOnce(ctx, []PlanTask{task}) {
-			t.Fatal("deleted collision still admits a matching edit task")
-		}
+	if len(storedTrust(t, st)) != 0 {
+		t.Fatal("the deleted collision is still stored")
 	}
 }
 
 // Apple clients predating ambiguous use NSString.lastPathComponent(cwd) as the row title. A single escaped path
 // component preserves the entire distinct identifier there, even when the original keys share a last path component.
 func TestTaskTrustHTTPLegacyTitleDistinguishesOpaqueKeys(t *testing.T) {
-	ctx := context.Background()
 	st := &memStore{}
 	s := newServiceOn(t, newFakeHub(), st)
 	tasks := []PlanTask{
@@ -225,7 +216,7 @@ func TestTaskTrustHTTPLegacyTitleDistinguishesOpaqueKeys(t *testing.T) {
 		{Machine: "example|node", Cwd: "/%2F|é🚀"},
 		{Machine: "example|node", Cwd: "//|é🚀"},
 	}
-	s.trustKinds(ctx, tasks)
+	mustDo(t, rememberKinds(s, tasks...))
 	list := taskTrustList(t, s)
 	if len(list.Kinds) != len(tasks) {
 		t.Fatalf("legacy client received %d rows, want %d", len(list.Kinds), len(tasks))
@@ -245,34 +236,25 @@ func TestTaskTrustHTTPLegacyTitleDistinguishesOpaqueKeys(t *testing.T) {
 			t.Errorf("delete exact key %q: %d %s", kind.Key, w.Code, w.Body.String())
 		}
 	}
-	for _, task := range tasks {
-		if s.planStartsAtOnce(ctx, []PlanTask{task}) {
-			t.Errorf("deleted key still admits %q", trustKey(task))
-		}
+	if left := storedTrust(t, st); len(left) != 0 {
+		t.Errorf("deleted keys are still stored: %q", left)
 	}
 }
 
 func TestTaskTrustHTTPFailedReadAndRecovery(t *testing.T) {
-	ctx := context.Background()
 	st := &memStore{}
 	s := newServiceOn(t, newFakeHub(), st)
 	task := PlanTask{Machine: "example", Cwd: "/work"}
-	s.trustKinds(ctx, []PlanTask{task})
+	mustDo(t, rememberKinds(s, task))
 	before := storedTrust(t, st)
 	st.FailKey(trustSetting, errors.New("synthetic storage failure"))
 	w := taskTrustRequest(s, http.MethodGet, "", roleFull)
 	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "synthetic storage failure") {
 		t.Errorf("GET on failed read: %d %s", w.Code, w.Body.String())
 	}
-	if s.planStartsAtOnce(ctx, []PlanTask{task}) {
-		t.Error("failed trust read admitted an edit task")
+	if err := rememberKinds(s, PlanTask{Machine: "example", Cwd: "/new"}); err == nil {
+		t.Error("a write went through on a failed read")
 	}
-	read := task
-	read.Readonly = true
-	if !s.planStartsAtOnce(ctx, []PlanTask{read}) {
-		t.Error("failed trust read changed read-only auto-admission")
-	}
-	s.trustKinds(ctx, []PlanTask{{Machine: "example", Cwd: "/new"}})
 	if w := taskTrustRequest(s, http.MethodDelete, trustKey(task), roleFull); w.Code != http.StatusServiceUnavailable {
 		t.Errorf("DELETE on failed read: %d %s", w.Code, w.Body.String())
 	}
@@ -292,9 +274,6 @@ func TestTaskTrustHTTPFailedReadAndRecovery(t *testing.T) {
 	}
 	if got := taskTrustList(t, s); len(got.Kinds) != 1 || got.Kinds[0].Key != trustKey(task) {
 		t.Fatalf("retry did not recover rule: %+v", got)
-	}
-	if !s.planStartsAtOnce(ctx, []PlanTask{task}) {
-		t.Fatal("recovered rule no longer admits edit task")
 	}
 }
 
@@ -335,15 +314,10 @@ func TestTaskTrustHTTPBadAndMissingValues(t *testing.T) {
 }
 
 func TestTaskTrustHTTPWithoutStore(t *testing.T) {
-	ctx := context.Background()
 	s := newStorelessService(t, newFakeHub())
 	edit := PlanTask{Machine: "example", Cwd: "/work"}
-	s.trustKinds(ctx, []PlanTask{edit})
 	if got := taskTrustList(t, s); got.Kinds == nil || len(got.Kinds) != 0 {
 		t.Fatalf("no-store GET: %+v", got)
-	}
-	if s.planStartsAtOnce(ctx, []PlanTask{edit}) {
-		t.Fatal("no-store edit rule unexpectedly admitted")
 	}
 	if got := taskTrustRequest(s, http.MethodDelete, trustKey(edit), roleFull).Code; got != http.StatusServiceUnavailable {
 		t.Fatalf("no-store DELETE: %d", got)
@@ -351,19 +325,17 @@ func TestTaskTrustHTTPWithoutStore(t *testing.T) {
 }
 
 func TestTaskTrustHTTPConcurrentListAndWrites(t *testing.T) {
-	ctx := context.Background()
 	st := &memStore{}
 	s := newServiceOn(t, newFakeHub(), st)
 	old := PlanTask{Machine: "example", Cwd: "/old|dir"}
-	s.trustKinds(ctx, []PlanTask{old})
+	mustDo(t, rememberKinds(s, old))
 	const count = 12
 	start := make(chan struct{})
 	done := make(chan error, count+2)
 	for i := range count {
 		go func() {
 			<-start
-			s.trustKinds(ctx, []PlanTask{{Machine: "example", Cwd: fmt.Sprintf("/work|%02d", i)}})
-			done <- nil
+			done <- rememberKinds(s, PlanTask{Machine: "example", Cwd: fmt.Sprintf("/work|%02d", i)})
 		}()
 	}
 	go func() {

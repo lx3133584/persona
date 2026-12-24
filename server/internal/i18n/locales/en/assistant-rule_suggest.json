@@ -1,5 +1,4 @@
 {
-  "plan_start": "You started tasks like this {n} times. Always start tasks that change files in {directory} and its subfolders on {machine} directly?",
   "merge": "You approved this {n} times. Always allow merging in {directory} on {machine} once checks pass and there are no conflicts?",
   "push": "You approved this {n} times. Always allow pushing in {directory} on {machine}?",
   "deploy_test": "You approved this {n} times. Always allow deploying to the test environment from {directory} on {machine}?",

@@ -151,7 +151,7 @@ func createAndStartBlockedPlan(t *testing.T, s *Service, st *memBlockerQueueStor
 		t.Fatalf("loadPlan(%s): %v", planID, err)
 	}
 	if plan.State != planStarted {
-		plan, err = s.startPlan(ctx, planID, nil, false)
+		plan, err = s.startPlan(ctx, planID, nil)
 		if err != nil {
 			t.Fatalf("startPlan: %v", err)
 		}

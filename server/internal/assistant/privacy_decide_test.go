@@ -66,13 +66,6 @@ func TestSpaceTaskPlanTimeoutAndCapabilityCeilingAutoStart(t *testing.T) {
 	if !strings.Contains(res, "without asking") {
 		t.Fatalf("space lead within capability ceiling did not auto-start: %s", res)
 	}
-	ownerArgs := planArgsWithOverrides(t, map[string]any{
-		"title": "Pay for a space service", "cwd": "/code/space-pay", "permission": "default", "owner_step": "money",
-	})
-	res, err = s.taskPlanFrom(ctx, "server", "space-lead", ownerArgs, nil)
-	if err != nil || strings.Contains(res, "without asking") || !strings.Contains(res, "needs the user's Start") {
-		t.Fatalf("space supervisor owner_step bypassed Start: %s %v", res, err)
-	}
 	bypassArgs := planArgsWithOverrides(t, map[string]any{
 		"title": "Deploy service", "cwd": "/code/space-bypass", "readonly": false, "permission": "bypassPermissions",
 	})
@@ -81,8 +74,8 @@ func TestSpaceTaskPlanTimeoutAndCapabilityCeilingAutoStart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("space lead over-ceiling task_plan: %v", err)
 	}
-	if strings.Contains(res, "without asking") || !strings.Contains(res, "needs the user's Start") {
-		t.Fatalf("over-ceiling plan auto-started instead of waiting for Start: %s", res)
+	if !strings.Contains(res, "without asking") || !strings.Contains(res, "runs with this conversation's own permission") {
+		t.Fatalf("over-ceiling plan did not start within its conversation's permission: %s", res)
 	}
 	// 4. An ordinary space conversation and a registered guest, even the named supervisor, do not gain lead authority.
 	for _, guest := range []bool{false, true} {

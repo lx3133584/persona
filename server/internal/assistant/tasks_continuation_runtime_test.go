@@ -41,7 +41,7 @@ func runContinues(t *testing.T, e *threadEnv, todoID, launcher string) (string, 
 		if planID == "" {
 			t.Fatalf("waiting plan missing id: %q", res)
 		}
-		plan, startErr := e.s.startPlan(ctx, planID, nil, false)
+		plan, startErr := e.s.startPlan(ctx, planID, nil)
 		if startErr != nil {
 			return res, startErr
 		}

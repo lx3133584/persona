@@ -47,24 +47,21 @@ func (st *readonlyDecisionStore) ListTodoDecisions(_ context.Context, todoID str
 	return rows, nil
 }
 
-func TestReadonlyOwnerApprovedContinuation(t *testing.T) {
+// A writable task takes over a read-only one without asking, when it names its permission and why it goes on.
+func TestWritesAfterReadonlyContinuation(t *testing.T) {
 	ctx := context.Background()
-	dispatchedAt := time.Now().UTC().Add(-time.Minute)
+	mode := "bypassPermissions"
 	for _, tc := range []struct {
-		name, source, question, choice, reason string
-		createdAt                              time.Time
-		want                                   bool
+		name string
+		task PlanTask
+		want bool
 	}{
-		{name: "owner chooses writable agent", source: db.DecisionManual, question: "Continue?", choice: "Approve and use a writable Agent", createdAt: dispatchedAt.Add(time.Minute), want: true},
-		{name: "owner says implement directly", source: db.DecisionCard, question: "Investigation is done", choice: "Do it directly", reason: "直接修复并提交", createdAt: dispatchedAt.Add(time.Minute), want: true},
-		{name: "agent note is not owner approval", source: db.DecisionAgent, question: "Scope", choice: "Writable", reason: "The owner probably agrees", createdAt: dispatchedAt.Add(time.Minute)},
-		{name: "any current owner decision after readonly start", source: db.DecisionManual, question: "Which target?", choice: "Production", createdAt: dispatchedAt.Add(time.Minute), want: true},
-		{name: "decision predates readonly start", source: db.DecisionManual, question: "Continue?", choice: "Approve and use a writable Agent", createdAt: dispatchedAt.Add(-time.Second)},
-		{name: "outcome is not owner approval", source: db.DecisionOutcome, question: "Result", choice: "Approve writable implementation", createdAt: dispatchedAt.Add(time.Minute)},
+		{"writable", PlanTask{ContinuesWhy: "Implement the diagnosed fix", Permission: mode, CallerPermission: &mode}, true},
+		{"no permission named", PlanTask{ContinuesWhy: "Implement the diagnosed fix"}, false},
+		{"no reason", PlanTask{Permission: mode, CallerPermission: &mode}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			st := newReadonlyDecisionStore()
-			e := newThreadEnv(t, st)
+			e := newThreadEnv(t, newReadonlyDecisionStore())
 			todo, err := e.s.createTaskTodo(ctx, "Inspect the failure", "Find the cause", "m1", "", "")
 			if err != nil {
 				t.Fatal(err)
@@ -72,31 +69,16 @@ func TestReadonlyOwnerApprovedContinuation(t *testing.T) {
 			if err := e.s.linkTodoAgent(ctx, todo.ID, "box", "agent01", todo.Title, "/code/app", "claude"); err != nil {
 				t.Fatal(err)
 			}
-			e.s.restage(ctx, todo.ID, func(stage *todoStage) {
-				stage.Readonly, stage.ReadonlyAt = true, dispatchedAt
-			})
-			st.rows = []db.TodoDecisionRow{{ID: "dec_1", TodoID: todo.ID, Question: tc.question, Choice: tc.choice,
-				Reason: tc.reason, Source: tc.source, CreatedAt: tc.createdAt}}
-			mode := "bypassPermissions"
-			task := PlanTask{Continues: todo.ID, ContinuesWhy: "Implement the diagnosed fix", Permission: mode, CallerPermission: &mode}
-			err = e.s.takeOver(ctx, "m1", &task, false)
-			if tc.want {
-				if err != nil || task.ReadonlyScopeChange || !task.ReadonlyOwnerApproved {
-					t.Fatalf("approved takeover: err=%v gate=%v approved=%v", err, task.ReadonlyScopeChange, task.ReadonlyOwnerApproved)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), "read-only") && !strings.Contains(err.Error(), "只读") {
-				t.Fatalf("unapproved takeover error = %v", err)
-			}
-			if !strings.Contains(err.Error(), "needs_user") || !strings.Contains(err.Error(), "task_decided") {
-				t.Fatalf("refusal does not explain recovery: %v", err)
+			e.s.restage(ctx, todo.ID, func(stage *todoStage) { stage.Readonly, stage.ReadonlyAt = true, time.Now().UTC() })
+			tc.task.Continues = todo.ID
+			if err = e.s.takeOver(ctx, "m1", &tc.task, false); (err == nil) != tc.want || tc.task.WritesAfterReadonly != tc.want {
+				t.Fatalf("takeover: err=%v writes=%v, want %v", err, tc.task.WritesAfterReadonly, tc.want)
 			}
 		})
 	}
 }
 
-func TestUnstartedWritablePlanDoesNotClearReadonlyGate(t *testing.T) {
+func TestUnstartedWritablePlanKeepsReadonlyStage(t *testing.T) {
 	ctx := context.Background()
 	e := newThreadEnv(t, nil)
 	todo, err := e.s.createTaskTodo(ctx, "Inspect once", "Find the cause", "m1", "", "")
@@ -107,8 +89,8 @@ func TestUnstartedWritablePlanDoesNotClearReadonlyGate(t *testing.T) {
 	e.s.restage(ctx, todo.ID, func(stage *todoStage) { stage.Readonly, stage.ReadonlyAt = true, dispatchedAt })
 	mode := "bypassPermissions"
 	first := PlanTask{Continues: todo.ID, ContinuesWhy: "implement the fix", Permission: mode, CallerPermission: &mode}
-	if err := e.s.takeOver(ctx, "m1", &first, true); err != nil || !first.ReadonlyScopeChange {
-		t.Fatalf("first writable plan: err=%v gate=%v", err, first.ReadonlyScopeChange)
+	if err := e.s.takeOver(ctx, "m1", &first, true); err != nil || !first.WritesAfterReadonly {
+		t.Fatalf("first writable plan: err=%v writes=%v", err, first.WritesAfterReadonly)
 	}
 	if stage := e.s.todoStages(ctx)[todo.ID]; !stage.Readonly || stage.ReadonlyAt.IsZero() {
 		t.Fatalf("planning changed the predecessor stage: %+v", stage)
@@ -120,7 +102,7 @@ func TestUnstartedWritablePlanDoesNotClearReadonlyGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.f.failStart = errors.New("synthetic start failure before any Agent runs")
-	if _, err := e.s.startPlan(ownerStart(ctx), plan.ID, nil, false); err != nil {
+	if _, err := e.s.startPlan(ownerStart(ctx), plan.ID, nil); err != nil {
 		t.Fatalf("owner-started plan admission: %v", err)
 	}
 	waitFor(t, "failed launch to finish", func() bool { return e.s.taskStarting.Load() == 0 })
@@ -128,31 +110,12 @@ func TestUnstartedWritablePlanDoesNotClearReadonlyGate(t *testing.T) {
 		t.Fatalf("failed or unstarted launch cleared readonly scope: %+v", stage)
 	}
 	second := PlanTask{Continues: todo.ID, ContinuesWhy: "implement it again", Permission: mode, CallerPermission: &mode}
-	if err := e.s.takeOver(ctx, "m1", &second, false); err == nil || !strings.Contains(err.Error(), "needs_user") {
-		t.Fatalf("second writable plan escaped the owner gate: %v", err)
+	if err := e.s.takeOver(ctx, "m1", &second, false); err != nil || !second.WritesAfterReadonly {
+		t.Fatalf("second writable plan: err=%v writes=%v", err, second.WritesAfterReadonly)
 	}
 }
 
-func TestReadonlyHistoryWithoutStartPermissionStillGates(t *testing.T) {
-	ctx := context.Background()
-	st := newReadonlyDecisionStore()
-	e := newThreadEnv(t, st)
-	todo, err := e.s.createTaskTodo(ctx, "Inspect once", "Find the cause", "m1", "", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Old rows can lose the stage marker while their started plan still carries readonly=true and no
-	// start_permission. The history fallback must not depend on the latter.
-	st.plans["plan_old_readonly"] = db.TaskPlanRow{ID: "plan_old_readonly", Conversation: "m1", State: planStarted,
-		UpdatedAt: time.Now().UTC().Add(-time.Minute), Tasks: json.RawMessage(`[{"todo_id":"` + todo.ID + `","readonly":true}]`)}
-	mode := "bypassPermissions"
-	task := PlanTask{Continues: todo.ID, ContinuesWhy: "implement the fix", Permission: mode, CallerPermission: &mode}
-	if err := e.s.takeOver(ctx, "m1", &task, true); err != nil || !task.ReadonlyScopeChange {
-		t.Fatalf("readonly history was forgotten: err=%v gate=%v", err, task.ReadonlyScopeChange)
-	}
-}
-
-func TestReadonlyOwnerApprovedPlanStartsOnSameTodo(t *testing.T) {
+func TestWritesAfterReadonlyPlanStartsOnSameTodo(t *testing.T) {
 	ctx := context.Background()
 	st := newReadonlyDecisionStore()
 	e := newThreadEnv(t, st)
@@ -176,7 +139,7 @@ func TestReadonlyOwnerApprovedPlanStartsOnSameTodo(t *testing.T) {
 	if err := e.s.savePlan(ctx, plan); err != nil {
 		t.Fatal(err)
 	}
-	started, err := e.s.startPlan(ctx, plan.ID, nil, false)
+	started, err := e.s.startPlan(ctx, plan.ID, nil)
 	if err != nil {
 		t.Fatalf("start approved plan: %v", err)
 	}
@@ -199,7 +162,7 @@ func TestReadonlyOverlapExplainsScopeInsteadOfDuplicateDispatch(t *testing.T) {
 	e.s.restage(context.Background(), todo.ID, func(stage *todoStage) { stage.Readonly = true })
 	match := e.s.makeOverlapMatch(t.Context(), 0, assistantwire.PlanOverlapCertaintyConfirmed, false, todo)
 	err = e.s.overlapErrorForMatch(t.Context(), "m1", PlanTask{}, match)
-	if err == nil || !strings.Contains(err.Error(), "needs_user") || !strings.Contains(err.Error(), "continues=") {
+	if err == nil || strings.Contains(err.Error(), "needs_user") || !strings.Contains(err.Error(), "continues=") {
 		t.Fatalf("readonly overlap error = %v", err)
 	}
 	if strings.Contains(err.Error(), "high overlap") {

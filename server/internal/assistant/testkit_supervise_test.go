@@ -1518,7 +1518,7 @@ func startReviewPlanTask(t *testing.T, s *Service, self string, task PlanTask) T
 	}
 	plan := plans[index]
 	if plan.State == planOpen {
-		if _, err := s.startPlan(ctx, plan.ID, nil, false); err != nil {
+		if _, err := s.startPlan(ctx, plan.ID, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1544,7 +1544,7 @@ func planAndStart(t *testing.T, s *Service, conv string, raw json.RawMessage) st
 		t.Fatal(err)
 	}
 	if strings.Contains(receipt, "needs the user's Start") {
-		if _, err := s.startPlan(t.Context(), planIDRe.FindString(receipt), nil, false); err != nil {
+		if _, err := s.startPlan(t.Context(), planIDRe.FindString(receipt), nil); err != nil {
 			t.Fatal(err)
 		}
 	}

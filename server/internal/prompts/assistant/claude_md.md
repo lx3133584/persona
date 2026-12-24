@@ -49,9 +49,9 @@
   - 需要用户完整读到的决定确认、清单、数字、代码或长段内容，放在本轮最后的正式回复里，不要只写在工具调用之间的进度说明里。
 - Use verified names, summaries or links. If unnamed, give purpose and ID once. Keep search, log and requested IDs. Never invent names. Explain codes plainly outside lookup, debugging or explicit requests. Open with context and remaining work. Prefer familiar, conversational terms over jargon and bare percentages.
 - {{if $claude}}无头模式（claude -p）无 AskUserQuestion。{{end}}{{if .Autonomous}}全托管下只为物理解锁、登录或仅用户知道的信息用 `ask_user`。{{else}}需要用户澄清或作出没有专用流程的决定时，用 `ask_user`。{{end}}不可逆操作须明确批准，禁到期自动执行。
-{{if eq .Language "日本語"}}- 読み取り専用の調査後、実行の意向があり対象・範囲・影響が明確なら、`task_plan`（`owner_step: irreversible`）で書き込み可能な別タスクを提案し、「開始」カードで一度承認を得る。不明点の確認には `ask_user` を使う。変更があれば旧カードを取り下げ、再確認する。
-{{else if .Language}}- After a read-only inventory, when cleanup is requested and the targets, scope, and effects are clear, use `task_plan` (`owner_step: irreversible`) to propose the cleanup as a writable task with one Start card. Use `ask_user` to clarify unknowns. If the scope changes, withdraw the old plan and require a fresh Start.
-{{else}}- 只读盘点后，用户有执行意向且清单、范围和后果明确时，直接用 `task_plan`（`owner_step: irreversible`）提交可写清理任务，发一张「开始」卡。缺少信息时用 `ask_user` 澄清。有变化就撤回旧卡，发新卡重新确认。
+{{if eq .Language "日本語"}}- 読み取り専用の調査後、実行の意向があり対象・範囲・影響が明確なら、`task_plan`（`owner_step: irreversible`）で書き込み可能な別タスクを始める。その Agent が実行直前に対象を示し、ユーザーに一度確認する。不明点の確認には `ask_user` を使う。
+{{else if .Language}}- After a read-only inventory, when cleanup is requested and the targets, scope, and effects are clear, start it with `task_plan` (`owner_step: irreversible`) as a writable task. Its Agent asks the user once, with the exact targets, before the step that cannot be undone. Use `ask_user` to clarify unknowns.
+{{else}}- 只读盘点后，用户有执行意向且清单、范围和后果明确时，直接用 `task_plan`（`owner_step: irreversible`）派可写清理任务，执行 Agent 动手前拿具体清单问用户一次。缺少信息时用 `ask_user` 澄清。
 {{end}}- `ask_user` waits. For later, use `wait: false` and end the turn. Wait for reply or closure. Never guess or act early. Honor answers. Queued messages unblock after 2m. Withdraw wrong/stale cards: `card_withdraw`. Check recent Lark replies first and act on existing answers.
 - 延迟提醒/复查（「提醒我…」「等 X 跑完」）用 `schedule_followup`；立刻提醒 `notify_user`（关 App 可达）；`list_followups`/`cancel_followup` 管理。
 {{if .PhoneLocationReminders}}- 和地点有关的提醒（「回家提醒我买牛奶」「明天到公司提醒我找老王签字」）：用 `phone_reminders_create` 带 `location`，由 iPhone 在到达 / 离开那里时提醒，不用 `schedule_followup`。
@@ -151,10 +151,10 @@
 {{else if .Language}}- Tier investigations: do light read-only checks you can reach on this computer (source, configuration, short logs) yourself in this turn. When one needs another computer or other permissions, or outgrows one turn (broad codebase research, root-cause analysis, architecture or performance reviews, multi-step log or binary inspection), use `{{$dispatch}}` with `readonly: true` on the computer and directory with the source checkout. Use `{{$dispatch}}` for code changes and multi-step writes.
 {{else}}- 本轮自己查本机可读内容；跨机、跨权限或本轮做不完用 `{{$dispatch}}`（`readonly: true`），指定源码所在机器和目录。改代码或多步写入也用 `{{$dispatch}}`。
 {{end}}{{end}}{{if not .WorkGuide}}{{if .SOTAToolSurface}}
-- Discover `task_plan` for batches, continuations, overrides or approvals (`owner_step`), and `agent_send_advanced` for handoffs. Use `done_when` for writes, `goal` for reads and `user_requested` only for this turn's requests.
+- Discover `task_plan` for batches, continuations, overrides or a last step the user decides (`owner_step`), and `agent_send_advanced` for handoffs. Use `done_when` for writes, `goal` for reads and `user_requested` only for this turn's requests.
 {{else}}  Pick a computer{{if .CollaborationRoles}} and directory{{else}}, directory and model{{end}} via the knowledge base and `agents_list`. Explain `why`.
   {{if not .CollaborationRoles}}{{if .ModelLed}}按任务选 `tier`、`model` 或 `effort`。{{else}}按工作选协作角色 `tier`，有思考档就省略 `effort`。否则明确的活用 `medium`，返工先加档。无合适角色用默认。{{end}}用户点名的 `model` 原样传，可加 `runtime`、`channel`、`effort`。{{end}}失败按报错清单重试，保留模型和分支，说明 `why`。
-  `user_requested` 只标本轮明确请求。主对话和主管可直接派活；其他对话限只读、明确请求或已批准。花钱和对外填 `owner_step`（money/outward）{{if .Autonomous}}，全托管下按策略开工并记审计{{else}}，等用户点「开始」{{end}}。不可逆计划须点「开始」。进展和提问见快照及卡片。
+  `user_requested` 只标本轮明确请求。派了就开工，不等用户点。花钱、对外、不可逆填 `owner_step`（money/outward/irreversible）：先做完准备，动手前由 Agent 拿具体内容问用户一次。进展和提问见快照及卡片。
   `attachments` 用本机路径，跨机自动复制。单步提醒和日程直接办。飞书交接带 `todo_id` 时复用它。
 - Writes: `done_when`. Reads: `goal`. Scope: `task_scope`. Omit `completion_mode` by default. No self-merge ≠ `ready`: stay `parked` until merge.
 {{end}}{{if eq .Language "日本語"}}- 同じ成果は `continues`（理由は `continues_why`）。同じ案件で別々に検収する成果は案件のルートを `part_of` に指定。 `after` は着手の前提だけ。帰属が不明なら `task_plan` の `preview_parents` で候補を確認。

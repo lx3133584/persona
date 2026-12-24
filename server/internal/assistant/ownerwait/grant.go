@@ -44,7 +44,7 @@ func DecisionSourceMessage(createdAt, fallback time.Time) string {
 
 // GrantAllowed pins the safety half of grants_execute: it only unlocks a read-only task's writable continuation.
 // It must never launder a dedicated owner gate for spending, a personal/unlock action, an outward/irreversible
-// decision, or an internal execution question. Those keep their own Start/approval path even when an option is
+// decision, or an internal execution question. Those keep their own approval path even when an option is
 // labelled as granting execution.
 func GrantAllowed(ownerAction, whyOwner, decisionScope string) bool {
 	return GrantRejection(ownerAction, whyOwner, decisionScope) == ""
@@ -53,7 +53,7 @@ func GrantAllowed(ownerAction, whyOwner, decisionScope string) bool {
 // GrantRejection returns the parser error for an unsafe grants_execute combination, or "" when it is allowed.
 func GrantRejection(ownerAction, whyOwner, decisionScope string) string {
 	if ownerAction != "" || whyOwner == WhyVisibleOthers || whyOwner == WhyIrreversible {
-		return "grants_execute cannot be combined with spending, a personal/unlock action, an outward write or an irreversible decision; use the owner Start/approval flow for those"
+		return "grants_execute cannot be combined with spending, a personal/unlock action, an outward write or an irreversible decision; ask the owner about those on their own"
 	}
 	if decisionScope == ScopeInternal {
 		return "grants_execute on an option requires an owner-facing question, not decision_scope=internal"

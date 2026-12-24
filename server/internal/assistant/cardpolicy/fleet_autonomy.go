@@ -2,20 +2,14 @@ package cardpolicy
 
 import (
 	"encoding/json"
-	"path"
 	"slices"
 	"strings"
-
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 const (
 	// InternalFleetAutonomyKey is the manager.json-only administrator switch enabling audited cardless execution
 	// for strictly internal, reversible operations across the owner's confirmed paired computers.
 	InternalFleetAutonomyKey = "assistant.internal_fleet_autonomy"
-
-	// FleetAutonomyPlanReason explains a verified, audited internal dispatch.
-	FleetAutonomyPlanReason = "audited internal dispatch"
 
 	// FleetAutonomyMinScheduleMinutes is the minimum recurring cadence (in minutes) eligible for cardless internal
 	// schedules without an explicit until bound.
@@ -55,158 +49,6 @@ func FleetCallerEligible(in FleetCallerInput) bool {
 		return false
 	}
 	return strings.TrimSpace(in.space) == ""
-}
-
-var (
-	// fleetBlockedRoots are top-level POSIX system roots never eligible for automatic task_plan dispatch.
-	fleetBlockedRoots = []string{
-		"/etc", "/proc", "/sys", "/dev", "/root", "/boot",
-		"/usr", "/bin", "/sbin", "/lib", "/lib64", "/System", "/Library",
-	}
-	// fleetBlockedHomeDirs are credential and configuration directories under a user's home directory.
-	fleetBlockedHomeDirs = []string{
-		".ssh", ".persona", ".lark-cli", ".config", ".gnupg", ".aws", ".kube",
-	}
-	// fleetBlockedAnywhereSegments are credential directories refused anywhere in a target path.
-	fleetBlockedAnywhereSegments = []string{
-		".ssh", ".persona", ".lark-cli",
-	}
-)
-
-// ValidFleetTaskDir reports whether dir is a safe working directory for confirmed-fleet task_plan auto-start.
-// It rejects relative paths, filesystem roots, system directories, and credential/config directories
-// (~/.ssh, ~/.persona, ~/.lark-cli, ~/.config, ~/.gnupg, ~/.aws, ~/.kube).
-func ValidFleetTaskDir(dir, home, homeReal string) bool {
-	raw := strings.TrimSpace(dir)
-	if raw == "" || strings.ContainsRune(raw, '\x00') {
-		return false
-	}
-	if isRawTildeSensitive(raw) {
-		return false
-	}
-	expanded := proto.ExpandHome(raw, home)
-	if isWindowsAbsPath(expanded) {
-		return validWindowsFleetTaskDir(expanded, home, homeReal)
-	}
-	if !strings.HasPrefix(expanded, "/") || strings.Contains(expanded, "\\") {
-		return false
-	}
-	cleaned := path.Clean(expanded)
-	if cleaned == "/" || cleaned == "." || cleaned == "" {
-		return false
-	}
-	for _, root := range fleetBlockedRoots {
-		if pathUnderPOSIX(cleaned, root) {
-			return false
-		}
-	}
-	for _, seg := range strings.Split(strings.TrimPrefix(cleaned, "/"), "/") {
-		for _, blocked := range fleetBlockedAnywhereSegments {
-			if seg == blocked {
-				return false
-			}
-		}
-	}
-	for _, h := range []string{home, homeReal} {
-		h = strings.TrimSpace(h)
-		if h == "" || !strings.HasPrefix(h, "/") {
-			continue
-		}
-		h = path.Clean(h)
-		for _, sub := range fleetBlockedHomeDirs {
-			if pathUnderPOSIX(cleaned, path.Join(h, sub)) {
-				return false
-			}
-		}
-	}
-	// Even when the machine has not reported its home yet, block standard /home/<user>/.<cred> and /Users/<user>/.<cred>.
-	parts := strings.Split(strings.TrimPrefix(cleaned, "/"), "/")
-	if len(parts) >= 3 && (parts[0] == "home" || parts[0] == "Users") {
-		for _, sub := range fleetBlockedHomeDirs {
-			if parts[2] == sub {
-				return false
-			}
-		}
-	}
-	return true
-}
-
-func isRawTildeSensitive(raw string) bool {
-	norm := strings.ReplaceAll(raw, "\\", "/")
-	rest, ok := strings.CutPrefix(norm, "~/")
-	if !ok {
-		return norm == "~"
-	}
-	cleaned := path.Clean(rest)
-	if cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") {
-		return true
-	}
-	first := strings.SplitN(cleaned, "/", 2)[0]
-	for _, sub := range fleetBlockedHomeDirs {
-		if strings.EqualFold(first, sub) {
-			return true
-		}
-	}
-	return false
-}
-
-func pathUnderPOSIX(target, prefix string) bool {
-	return target == prefix || strings.HasPrefix(target, prefix+"/")
-}
-
-func isWindowsAbsPath(p string) bool {
-	if len(p) < 3 {
-		return false
-	}
-	c := p[0]
-	return ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) && p[1] == ':' && (p[2] == '\\' || p[2] == '/')
-}
-
-func validWindowsFleetTaskDir(expanded, home, homeReal string) bool {
-	norm := strings.ReplaceAll(expanded, "\\", "/")
-	drive := strings.ToUpper(norm[:2])
-	rest := path.Clean("/" + norm[2:])
-	if rest == "/" || rest == "." {
-		return false
-	}
-	lowerRest := strings.ToLower(rest)
-	for _, sys := range []string{"/windows", "/programdata"} {
-		if pathUnderPOSIX(lowerRest, sys) {
-			return false
-		}
-	}
-	parts := strings.Split(strings.TrimPrefix(lowerRest, "/"), "/")
-	for _, seg := range parts {
-		for _, blocked := range fleetBlockedAnywhereSegments {
-			if seg == blocked {
-				return false
-			}
-		}
-	}
-	for _, h := range []string{home, homeReal} {
-		h = strings.TrimSpace(h)
-		if !isWindowsAbsPath(h) {
-			continue
-		}
-		hNorm := strings.ReplaceAll(h, "\\", "/")
-		if !strings.EqualFold(hNorm[:2], drive) {
-			continue
-		}
-		hRest := strings.ToLower(path.Clean("/" + hNorm[2:]))
-		for _, sub := range fleetBlockedHomeDirs {
-			if pathUnderPOSIX(lowerRest, path.Join(hRest, sub)) {
-				return false
-			}
-		}
-	}
-	if len(parts) >= 3 && parts[0] == "users" {
-		for _, sub := range fleetBlockedHomeDirs {
-			if parts[2] == sub {
-				return false
-			}
-		}
-	}
-	return true
 }
 
 // InternalScheduleInput captures the deterministic guard inputs for cardless internal recurring schedules.

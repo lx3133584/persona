@@ -638,23 +638,7 @@ func (s *Service) planAwaitsOwnerStart(ctx context.Context, p *TaskPlan) bool {
 	if len(active) == 0 {
 		return false
 	}
-	orchestrates := s.supervisionRoleOf(ctx, p.Conversation).IsLeader() || (s.isMain(ctx, p.Conversation) && !s.mainPlansWait)
-	if !orchestrates {
-		return true
-	}
-	if s.selfPolicy(ctx, p.Conversation).ConfirmOutbound {
-		return true
-	}
-	// In a supervisor conversation (Main or a direction lead), a plan only waits for the owner when at
-	// least one active task carries an owner gate (outbound confirmation, owner step, request gate,
-	// owner-gated continuation, sensitive memory handoff, or a legacy row lacking ConfirmOutbound).
-	for _, task := range active {
-		if task.ConfirmOutbound == nil || *task.ConfirmOutbound || len(task.MemoryTopic) > 0 ||
-			task.RequestGate != "" || task.continuationNeedsOwner(true) {
-			return true
-		}
-	}
-	return planOwnerStep(active) != ""
+	return !s.tasks.planStarts.held(p.ID) // a plan being started is open until its Agents are on the way
 }
 
 func (s *Service) loadHighlightItemMeta(ctx context.Context, machine, session, history string, inputs []proto.UserInputPosition, stars []saved.Star) map[string]db.ConversationItemSummary {

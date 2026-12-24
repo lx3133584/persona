@@ -140,6 +140,12 @@ func TestPlanSelectors(t *testing.T) {
 	if !SameRequest(raw, []byte(`{"tools": ["docs_find"], "sources": ["ext:docs"]}`)) || SameRequest(raw, nil) {
 		t.Fatal("retry scope mismatch")
 	}
+	if again := []byte(`{"tools": ["docs_find"], "sources": ["ext:docs"]}`); string(Ordered(raw)) != string(Ordered(again)) || string(Ordered(raw)) == string(Ordered([]byte(`{"tools":["docs_find"]}`))) {
+		t.Fatal("ordered scope mismatch")
+	}
+	if invalid := []byte(`{"tools":["docs_find"],"all":true}`); string(Ordered(invalid)) != string(invalid) || Ordered(nil) != nil {
+		t.Fatal("an invalid scope was changed")
+	}
 	a, _ := setup()
 	if _, err := a.Grant(t.Context(), "node", "main", true, Select(raw, raw)); err == nil {
 		t.Fatal("ambiguous selector")

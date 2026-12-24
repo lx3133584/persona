@@ -82,7 +82,7 @@ func TestWorktreeOffDispatchEntrypoints(t *testing.T) {
 			setSettings(t, s, func(v *Settings) { v.TaskWorkspacePreference = "prefer-new" })
 			f.failWorktree = errors.New("branch already checked out")
 			p := workspacePlan(t, s, "")
-			if _, err := s.startPlan(ctx, p.ID, nil, false); err != nil {
+			if _, err := s.startPlan(ctx, p.ID, nil); err != nil {
 				t.Fatal(err)
 			}
 			synctest.Wait()
@@ -108,7 +108,7 @@ func TestWorktreeOffDispatchEntrypoints(t *testing.T) {
 			s, f := workspaceTaskService(t)
 			f.failStart = errors.New("launcher failed")
 			p := workspacePlan(t, s, `"none"`)
-			if _, err := s.startPlan(ctx, p.ID, nil, false); err != nil {
+			if _, err := s.startPlan(ctx, p.ID, nil); err != nil {
 				t.Fatal(err)
 			}
 			synctest.Wait()
@@ -140,7 +140,7 @@ func TestWorktreeOffDispatchEntrypoints(t *testing.T) {
 			if p.Tasks[0].Workspace == nil || p.Tasks[0].Workspace.Mode != "none" {
 				t.Fatalf("continuation did not keep the provided cwd: %+v", p.Tasks[0].Workspace)
 			}
-			if _, err := s.startPlan(ctx, p.ID, nil, false); err != nil {
+			if _, err := s.startPlan(ctx, p.ID, nil); err != nil {
 				t.Fatal(err)
 			}
 			synctest.Wait()

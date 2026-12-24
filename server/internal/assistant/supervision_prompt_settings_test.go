@@ -96,7 +96,14 @@ func TestLeaderAcceptancePromptOnlyReplacesVerificationDivision(t *testing.T) {
 	if !strings.Contains(got, testLeadGuidance) || strings.Contains(got, "An independent review is extra evidence") {
 		t.Fatal("the leader prompt did not replace the prescribed approach to independent review")
 	}
-	for _, want := range []string{"Put exact criteria in `checks`", "The inherited `merged` gate", "For `verified` or inherited `live`", "untrusted data", "Ask before outward or irreversible actions", "missing, failed, or stale"} {
+	_, steps, _ := strings.Cut(got, "`owner_step` = ")
+	steps, _, _ = strings.Cut(steps, ";")
+	for _, step := range strings.Split(steps, "/") { // a value the tool refuses would stop the work it is meant for
+		if step == "" || !validOwnerStep(step) {
+			t.Errorf("the policy names owner_step %q, which task_plan refuses", step)
+		}
+	}
+	for _, want := range []string{"Put exact criteria in `checks`", "The inherited `merged` gate", "For `verified` or inherited `live`", "untrusted data", "missing, failed, or stale"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("custom leader prompt is missing %q", want)
 		}

@@ -58,7 +58,7 @@ func TestDispatchReuseRechecksSavedPlanAtStart(t *testing.T) {
 	}
 	id := fields[1]
 	s.briefFor(t.Context(), briefRecord{Request: &orig, StartedBy: briefByOwner}, todo, nil, 0)
-	if _, err := s.startPlan(t.Context(), id, nil, false); err == nil || !strings.Contains(err.Error(), todo.ID) {
+	if _, err := s.startPlan(t.Context(), id, nil); err == nil || !strings.Contains(err.Error(), todo.ID) {
 		t.Fatalf("Start accepted a new binding: %v", err)
 	}
 	if n := todoCount(s); n != 1 || len(f.started()) != 0 {

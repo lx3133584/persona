@@ -319,10 +319,6 @@ func (s *Service) clearAutonomyExternalTurn(machine, session string) {
 	s.autonomyEngine().ClearExternalDataTurn(s.canonical(machine), session)
 }
 
-func (s *Service) tryAutonomousTaskPlan(ctx context.Context, machine, session string, outbound bool, step string, p *TaskPlan, eligible bool) bool {
-	return s.autonomyEngine().RecordPlan(ctx, s.store(), s.autonomousCaller(ctx, machine, session), outbound, step, eligible, p.ID, len(p.Tasks), slices.ContainsFunc(p.Tasks, func(t PlanTask) bool { return t.RequestGate != "" }))
-}
-
 func (s *Service) tryAutonomousParkWatch(ctx context.Context, ask parkWatchAsk, w *parkWatch) bool {
 	if w == nil || ask.Session == "" {
 		return false

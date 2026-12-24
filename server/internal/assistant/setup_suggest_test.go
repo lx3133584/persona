@@ -146,45 +146,6 @@ func TestSetupCountStandingIsRepeatedGoAheadsNoGrantCovers(t *testing.T) {
 	}
 }
 
-func setupPlan(id, state string, daysAgo float64, owner bool) *TaskPlan {
-	return &TaskPlan{ID: id, Conversation: "conv1", State: state, CreatedAt: setupAt(daysAgo), UpdatedAt: setupAt(daysAgo),
-		Tasks: []PlanTask{{Title: "t", Machine: "box", Cwd: "/code/app", OwnerStarted: owner}}}
-}
-
-func TestSetupCountTrustIsStartsOfAKindAlreadyStarted(t *testing.T) {
-	plans := []*TaskPlan{setupPlan("p1", planStarted, 20, true), setupPlan("p2", planStarted, 5, true), setupPlan("p3", planStarted, 2, true)}
-	if c := setupCounted(setupEvidence{plans: plans})[setupTrust]; c.n != 2 {
-		t.Fatalf("two repeats in the window: %+v", c)
-	}
-	// The first start of a kind is not a repeat; a start the hub made without asking is no answer either way.
-	fresh := []*TaskPlan{setupPlan("p0", planStarted, 6, false), setupPlan("p2", planStarted, 5, true), setupPlan("p3", planStarted, 2, true)}
-	if c := setupCounted(setupEvidence{plans: fresh})[setupTrust]; c.n != 1 {
-		t.Fatalf("first start or an automatic one counted: %+v", c)
-	}
-	// A kind the owner dismissed a plan of.
-	if c := setupCounted(setupEvidence{plans: append(slices.Clone(plans), setupPlan("p4", planDismissed, 1, false))})[setupTrust]; c.n != 0 {
-		t.Fatalf("counted a kind the owner dismissed: %+v", c)
-	}
-	// A kind tasks.trust already holds.
-	trusted := map[string]bool{trustKey(PlanTask{Machine: "box", Cwd: "/code/app"}): true}
-	if c := setupCounted(setupEvidence{plans: plans, trusted: trusted})[setupTrust]; c.n != 0 {
-		t.Fatalf("counted a trusted kind: %+v", c)
-	}
-	// A health plan waits for Start whatever is trusted.
-	if c := setupCounted(setupEvidence{plans: plans, health: func(string) bool { return true }})[setupTrust]; c.n != 0 {
-		t.Fatalf("counted health plans: %+v", c)
-	}
-	// A plan with a kind never started before is not one that would have started by itself.
-	mixed := setupPlan("p5", planStarted, 1, true)
-	mixed.Tasks = append(mixed.Tasks, PlanTask{Title: "u", Machine: "box", Cwd: "/code/other", OwnerStarted: true})
-	// A read-only task never waits for Start: it neither counts nor holds a plan back.
-	readonly := setupPlan("p6", planStarted, 1, true)
-	readonly.Tasks = append(readonly.Tasks, PlanTask{Title: "r", Machine: "box", Cwd: "/code/other", Readonly: true})
-	if c := setupCounted(setupEvidence{plans: append(slices.Clone(plans), mixed, readonly)})[setupTrust]; c.n != 3 {
-		t.Fatalf("mixed and read-only plans: %+v", c)
-	}
-}
-
 func setupReviewed(id string, daysAgo float64, change func(*Todo)) Todo {
 	t := Todo{ID: id, Title: id, Origin: "conv1", Delivery: &TodoDelivery{State: deliveryLive},
 		Supervision: &Supervision{Supervisor: "conv1", DoneWhen: []string{"tests pass", "deployed"}, State: reviewAccepted,

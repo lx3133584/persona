@@ -1,6 +1,6 @@
 {
   "agents": {
-    "count": 35,
+    "count": 34,
     "files": [
       "agents/a2a_message.md",
       "agents/answer.md",
@@ -12,7 +12,6 @@
       "agents/closeout_rules.md",
       "agents/delegate.md",
       "agents/delegate_input.md",
-      "agents/irreversible_task.md",
       "agents/limit_continue.md",
       "agents/limit_fallback_continue.md",
       "agents/notes_dispatch.md",

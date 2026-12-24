@@ -17,7 +17,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/agentcomm"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -26,9 +25,8 @@ import (
 const standingAuthorizationsKey = "assistant.standing_authorizations"
 
 var (
-	errStandingConflict     = errors.New("standing authorizations changed; read the current revision and try again")
-	errStandingRequiresCard = errors.New("standing authorizations changed; owner confirmation is required")
-	errLaunchClaimMismatch  = errors.New("planned launch target changed before dispatch")
+	errStandingConflict    = errors.New("standing authorizations changed; read the current revision and try again")
+	errLaunchClaimMismatch = errors.New("planned launch target changed before dispatch")
 )
 
 // StandingAuthorization is a user-approved computer/directory grant or explicit message scope.
@@ -409,86 +407,18 @@ func readStandingIdentity(ctx context.Context, s *Service, machine, dir string) 
 	}
 	return out, true
 }
-func standingTaskPaths(t PlanTask, extra ...string) []string {
-	var repos []string
-	targetDir := ""
-	if t.WorkspaceResolved != nil {
-		targetDir = t.WorkspaceResolved.TargetDir
-		for _, repo := range t.WorkspaceResolved.Repositories {
-			repos = append(repos, repo.AbsolutePath)
-		}
-	}
-	return cardpolicy.StandingTaskPaths(t.containerWorkspace(), t.scratchWorkspace() || t.spaceWorkspace(), t.Cwd, taskRunDir(t), targetDir, repos, extra)
-}
-func standingTaskUnverifiedAliases(t PlanTask, sourceCwd string) map[string]string {
-	if t.Workspace == nil || t.Workspace.Mode != workspaceNew || t.WorkspaceResolved == nil || !t.WorkspaceResolved.Created {
-		return nil
-	}
-	return cardpolicy.WorktreeUnverifiedAliases(t.Machine, sourceCwd, t.WorkspaceResolved.Path, firstNonEmpty(t.WorkspaceResolved.Branch, t.Workspace.Branch))
-}
-func standingRevocationMatchesTaskFromList(ctx context.Context, s *Service, list StandingAuthorizations, t PlanTask, confirmed []string, aliases map[string]string, extra ...string) (bool, []string) {
-	if len(list.RevokedScopes) == 0 || t.Skipped || t.Machine == "" {
-		return false, nil
-	}
-	state, keys := cardpolicy.MatchedRevokedScopeKeysWithAliases(cardpolicy.FilterRevokedScopes(list.RevokedScopes, confirmed), confirmed, t.Machine, standingTaskPaths(t, extra...), aliases, func(d string) (proto.RepositoryIdentity, bool) { return readStandingIdentity(ctx, s, t.Machine, d) })
-	return state != cardpolicy.ScopeNoMatch, keys
-}
-func standingRevocationBlocksTask(ctx context.Context, s *Service, t PlanTask, extra ...string) (bool, int64, error) {
-	list, err := s.standingAuthorizations(ctx)
-	if err != nil {
-		return true, 0, err
-	}
-	blocked, _ := standingRevocationMatchesTaskFromList(ctx, s, list, t, nil, nil, extra...)
-	return blocked, list.Revision, nil
-}
-func standingRevocationBlocksAutoStart(ctx context.Context, s *Service, tasks []PlanTask) (bool, int64) {
-	list, err := s.standingAuthorizations(ctx)
-	if err != nil || len(list.RevokedScopes) == 0 {
-		return err != nil, list.Revision
-	}
-	blocked := false
-	for i := range tasks {
-		if b, matched := standingRevocationMatchesTaskFromList(ctx, s, list, tasks[i], nil, nil); b {
-			blocked, tasks[i].StandingConfirmedScopes = true, matched
-		}
-	}
-	return blocked, list.Revision
-}
 
-type standingLaunchHoldError struct {
-	machine, target, sourceCwd string
-	scopes                     []string
-	releasedWorktree           bool
-}
-
-func (e *standingLaunchHoldError) Error() string {
-	return "standing authorization was revoked for the launch directory; owner confirmation is required"
-}
-
-// prepareStandingLaunchAttempt checks standing revocations (exempting only owner-confirmed scope or
-// unverified-path keys on Start cards), freezes the launch prompt, and claims the target atomically.
-func (s *Service) prepareStandingLaunchAttempt(ctx context.Context, t *PlanTask, sourceCwd, sourceRunDir string, buildPrompt func(StandingAuthorizations) (string, error)) (string, error) {
-	list, err := s.standingAuthorizations(ctx)
-	if err != nil {
-		return "", fmt.Errorf("read standing authorizations: %w", err)
-	}
-	if t.OwnerStarted && t.planID == "" {
-		return buildPrompt(list)
-	}
-	var confirmed []string
-	if t.OwnerStarted {
-		confirmed = t.StandingConfirmedScopes
-	}
-	hold := &standingLaunchHoldError{machine: t.Machine, target: taskRunDir(*t), sourceCwd: sourceCwd}
-	aliases := standingTaskUnverifiedAliases(*t, sourceCwd)
-	for attempt := range 2 {
-		if blocked, matched := standingRevocationMatchesTaskFromList(ctx, s, list, *t, confirmed, aliases, sourceCwd, sourceRunDir); blocked {
-			hold.scopes = cardpolicy.MergeScopeKeys(confirmed, matched)
-			return "", hold
+// prepareStandingLaunchAttempt freezes the launch prompt with the standing authorizations in force and claims the
+// target at that revision, so that one the owner revoked meanwhile is never handed to the Agent.
+func (s *Service) prepareStandingLaunchAttempt(ctx context.Context, t *PlanTask, buildPrompt func(StandingAuthorizations) (string, error)) (string, error) {
+	for range standingLaunchAttempts {
+		list, err := s.standingAuthorizations(ctx)
+		if err != nil {
+			return "", fmt.Errorf("read standing authorizations: %w", err)
 		}
-		builtPrompt, berr := buildPrompt(list)
-		if berr != nil {
-			return "", berr
+		builtPrompt, err := buildPrompt(list)
+		if err != nil || t.OwnerStarted && t.planID == "" {
+			return builtPrompt, err
 		}
 		claimID, changed := "lc_"+randomHex(8), false
 		if t.planID != "" {
@@ -500,7 +430,7 @@ func (s *Service) prepareStandingLaunchAttempt(ctx context.Context, t *PlanTask,
 				return nil
 			})
 		}
-		if t.planID == "" || (errors.Is(err, errPlanNotFound) && list.Revision == 0 && len(list.RevokedScopes) == 0) {
+		if t.planID == "" || (errors.Is(err, errPlanNotFound) && list.Revision == 0) {
 			s.standingMu.Lock()
 			cur, rerr := s.standingAuthorizations(ctx)
 			s.standingMu.Unlock()
@@ -508,125 +438,22 @@ func (s *Service) prepareStandingLaunchAttempt(ctx context.Context, t *PlanTask,
 				return "", fmt.Errorf("read standing authorizations: %w", rerr)
 			}
 			if changed, err = true, nil; cur.Revision != list.Revision {
-				err = db.ErrSettingRevisionConflict
+				continue
 			}
 		}
-		if errors.Is(err, db.ErrSettingRevisionConflict) && attempt == 0 {
-			if list, err = s.standingAuthorizations(ctx); err != nil {
-				return "", fmt.Errorf("read standing authorizations: %w", err)
-			}
+		switch {
+		case errors.Is(err, db.ErrSettingRevisionConflict):
 			continue
-		} else if errors.Is(err, db.ErrSettingRevisionConflict) {
-			return "", hold
-		} else if err != nil {
+		case err != nil:
 			return "", err
-		} else if !changed {
+		case !changed:
 			return "", errLaunchClaimMismatch
 		}
 		t.LaunchClaimID = claimID
 		return builtPrompt, nil
 	}
-	return "", hold
+	return "", errors.New("standing authorizations kept changing while the Agent was starting; retry the start")
 }
 
-func (s *Service) buildStandingHoldTask(ctx context.Context, conversation string, t PlanTask, target string, scopes []string, releasedWorktree bool, sourceCwd string) (string, PlanTask) {
-	holdConv := conversation
-	if t.Parent != "" {
-		if parent, ok := s.todoNow(t.Parent); ok && parent.Origin != "" {
-			holdConv = parent.Origin
-		}
-	}
-	if holdConv == "" {
-		holdConv = s.settings(ctx).Main
-	}
-	holdTask := t
-	holdTask.ReuseTodo, holdTask.TodoID, holdTask.ReservedTodoID, holdTask.MachinePolicy = t.TodoID, "", "", machineFixed
-	holdTask.Queue, holdTask.Placement, holdTask.StartOpID, holdTask.startAttempt, holdTask.WorkspaceError, holdTask.LaunchClaimID, holdTask.StandingHoldPlanID = nil, nil, "", nil, nil, "", ""
-	holdTask.StandingConfirmedScopes = slices.Clone(scopes)
-	holdTask.Error, holdTask.ErrorCode, holdTask.ErrorArgs, holdTask.RetryWith = "", "", nil, nil
-	holdTask.OwnerStarted, holdTask.UserRequested, holdTask.OwnerRequestedVerified = false, false, false
-	if releasedWorktree && sourceCwd != "" {
-		holdTask.Cwd, holdTask.WorkspaceResolved = sourceCwd, nil
-	} else if t.usesPreparedWorkspace() {
-		holdTask.WorkspaceResolved = nil
-	}
-	holdTask.noteWhy(fmt.Sprintf("Owner confirmation required for %s:%s", t.Machine, firstNonEmpty(target, t.Cwd)))
-	return holdConv, holdTask
-}
-
-func (s *Service) createStandingHoldPlan(ctx context.Context, planID, conversation string, i int, t PlanTask, hold *standingLaunchHoldError, release func()) {
-	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), taskFailTimeout)
-	defer cancel()
-	holdID := cardpolicy.StandingHoldPlanID(planID, i, t.TodoID)
-	holdConv, holdTask := s.buildStandingHoldTask(wctx, conversation, t, hold.target, hold.scopes, hold.releasedWorktree, hold.sourceCwd)
-	if planID != "" {
-		if err := s.patchPlanTask(wctx, planID, i, func(pt *PlanTask) {
-			if pt.TodoID == t.TodoID || pt.TodoID == "" {
-				pt.StartOpID, pt.startAttempt, pt.LaunchClaimID, pt.Queue = "", nil, "", nil
-				pt.StandingHoldPlanID, pt.StandingConfirmedScopes = holdID, slices.Clone(hold.scopes)
-				if hold.releasedWorktree && hold.sourceCwd != "" {
-					pt.Cwd, pt.WorkspaceResolved = hold.sourceCwd, nil
-				}
-			}
-		}); err != nil {
-			s.logf("task %s: bind standing hold plan %s: %v", t.TodoID, holdID, err)
-		}
-	}
-	if t.Queue != nil {
-		s.todosChanged(wctx)
-	}
-	if release != nil {
-		release()
-	}
-	s.saveStandingHoldPlanIfAbsent(wctx, holdID, holdConv, holdTask)
-}
-
-func (s *Service) saveStandingHoldPlanIfAbsent(ctx context.Context, holdID, conv string, holdTask PlanTask) {
-	if existing, err := s.loadPlan(ctx, holdID); err == nil && existing != nil {
-		return
-	}
-	now := time.Now().UTC()
-	holdPlan := &TaskPlan{ID: holdID, Conversation: conv, Tasks: []PlanTask{holdTask}, State: planOpen, CreatedAt: now, UpdatedAt: now}
-	if err := s.savePlan(ctx, holdPlan); err != nil {
-		s.logf("task %s: save standing hold plan %s: %v", holdTask.ReuseTodo, holdID, err)
-		return
-	}
-	s.appendPlanFeed(ctx, conv, holdPlan, now)
-	s.broadcastEvent(ctx, assistantwire.TaskPlanEvent[*TaskPlan]{Type: assistantwire.TaskPlanChanged, Plan: s.planWithSpace(ctx, s.planWithSuggestion(ctx, holdPlan, s.lang(ctx)))})
-	s.scheduleOpenPlanSuspectedRefresh(conv)
-}
-
-func persistOpenPlanStandingConfirmedScopes(ctx context.Context, s *Service, id string, tasks []PlanTask) {
-	cardpolicy.RetryOpenPlanStandingKeyWrite(id, func() (bool, bool, error) {
-		cur, err := s.loadPlan(ctx, id)
-		if err != nil {
-			return false, false, err
-		}
-		if cur.State != planOpen || len(cur.Tasks) != len(tasks) {
-			return true, false, nil
-		}
-		changed := false
-		for i := range cur.Tasks {
-			if merged := cardpolicy.MergeScopeKeys(cur.Tasks[i].StandingConfirmedScopes, tasks[i].StandingConfirmedScopes); !slices.Equal(cur.Tasks[i].StandingConfirmedScopes, merged) {
-				cur.Tasks[i].StandingConfirmedScopes, changed = merged, true
-			}
-		}
-		if !changed {
-			return true, false, nil
-		}
-		prev := cur.UpdatedAt
-		moved, err := s.movePlanVersion(ctx, cur, planOpen, &prev)
-		return moved, !moved, err
-	}, s.logf)
-}
-
-func (s *Service) ensureStandingHoldPlan(ctx context.Context, p *TaskPlan, i int, pt PlanTask) {
-	if existing, err := s.loadPlan(ctx, pt.StandingHoldPlanID); pt.StandingHoldPlanID == "" || (err == nil && existing != nil) {
-		return
-	}
-	if todo, ok := s.todoNow(pt.TodoID); !ok || todo.DoneAt != nil || len(todo.Agents) > 0 {
-		return
-	}
-	holdConv, holdTask := s.buildStandingHoldTask(ctx, p.Conversation, pt, firstNonEmpty(taskRunDir(pt), pt.Cwd), pt.StandingConfirmedScopes, false, "")
-	s.saveStandingHoldPlanIfAbsent(ctx, pt.StandingHoldPlanID, holdConv, holdTask)
-}
+// standingLaunchAttempts bounds the rebuilds of one launch prompt while the standing authorizations change under it.
+const standingLaunchAttempts = 5

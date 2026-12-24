@@ -41,6 +41,7 @@ type taskHub struct {
 	offline  map[string]bool
 	busy     map[string]bool // conversations that refuse a message as still working
 	said     string          // what the owner says in chat in the turn the tools are called in
+	turn     []proto.Item    // that turn, when it is more than that
 	next     int
 	checking func()          // runs while a computer checks a folder
 	reading  func()          // runs while a computer reads a conversation
@@ -97,6 +98,9 @@ func (h *taskHub) DeviceCall(_ context.Context, call assistant.DeviceCall) (json
 		}
 		return json.RawMessage(`{"ok":false}`), nil
 	case assistant.DeviceSessionItems:
+		if in.SessionID == chat && h.turn != nil {
+			return json.Marshal(map[string]any{"items": h.turn})
+		}
 		if in.SessionID == chat && h.said != "" {
 			return json.Marshal(map[string]any{"items": []proto.Item{{Role: "user", Kind: proto.KindText, Text: h.said}}})
 		}

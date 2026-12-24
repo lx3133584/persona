@@ -52,9 +52,22 @@ func RenderReadonlyTaskConstraint(language string) string {
 	return render("agents/readonly_task", struct{ Language string }{language})
 }
 
-// RenderIrreversibleTaskConstraint tells the Agent when the plan's approval needs to be renewed.
-func RenderIrreversibleTaskConstraint(language string) string {
-	return render("agents/irreversible_task", struct{ Language string }{language})
+// RenderOwnerStepTaskConstraint tells the Agent to prepare the work, then to ask the user with what it is about to do
+// before the step (money, outward or irreversible) only they may decide.
+func RenderOwnerStepTaskConstraint(step, language string) string {
+	return render("agents/owner_step_task", struct {
+		Step, Language string
+		Prepares       bool
+	}{step, language, false})
+}
+
+// RenderOwnerStepHelperConstraint tells an Agent that another Agent handed part of such a task to that it only prepares
+// the step: whoever handed the work out asks the user, once, and takes it.
+func RenderOwnerStepHelperConstraint(step, language string) string {
+	return render("agents/owner_step_task", struct {
+		Step, Language string
+		Prepares       bool
+	}{step, language, true})
 }
 
 type TaskContinuation struct {
@@ -472,6 +485,8 @@ type TaskSuccessor struct {
 	PreviousID string // its session id
 	LastReply  string // its last reply, clipped; "" when there is none
 	Files      string // the hand-over rule (agents/task_files), before the user's text
+	OwnerStep  string // the task's step only the owner may allow (agents/owner_step_task); "" when it has none
+	Leader     string // how a task leader reaches its tools, and its note (agents/task_leader); "" for any other Agent
 	Text       string
 }
 
@@ -483,6 +498,9 @@ type TaskLeader struct {
 	// before this one; the note then says how task_plan and task_review run through it (#12136). False keeps the text
 	// an Agent with the Persona MCP gets.
 	Terminal bool
+	// OwnerStep: the task ends in a step only the user may decide, which its workers only prepare
+	// (RenderOwnerStepHelperConstraint).
+	OwnerStep bool
 }
 
 // RenderTaskLeader is what follows the prompt of a task whose agent is a task leader (agents/task_leader, #3656): that it

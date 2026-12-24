@@ -43,7 +43,7 @@ func TestTier3HardRedLine(t *testing.T) {
 				t.Errorf("%s allowed %s %s", policy, ix.ToolName, ix.ToolInput)
 			}
 		}
-		if EvaluateTaskPlan(d, false, "irreversible", false).Allowed() || EvaluateTaskPlan(d, true, "", false).Allowed() || EvaluateParkWatch(d, "forbidden", "machine", "").Allowed() {
+		if EvaluateParkWatch(d, "forbidden", "machine", "").Allowed() {
 			t.Fatal(policy)
 		}
 	}
@@ -87,11 +87,6 @@ func TestGuidedTier1GateBoundaries(t *testing.T) {
 		want := risk == "low"
 		if EvaluateRoutineCheck(caller, "pwd", func(string) string { return risk }).Allowed() != want || EvaluateParkWatch(caller, risk, "machine", "pwd").Allowed() != want {
 			t.Fatal(risk)
-		}
-	}
-	for _, step := range []string{"money", "irreversible", "outward"} {
-		if EvaluateTaskPlan(caller, false, step, false).Allowed() {
-			t.Fatal(step)
 		}
 	}
 }

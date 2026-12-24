@@ -155,7 +155,7 @@ func TestTaskPlanTodoIDWaitsForStart(t *testing.T) {
 		t.Fatalf("started early: %+v, %d todos", got, todoCount(e.s))
 	}
 	// An edit from the card names no todo: the plan's is kept, and a todo_id in an edit is not taken.
-	if _, err := e.s.startPlan(ctx, p.ID, []PlanTask{{Title: "发安卓版", ReuseTodo: "todo_other", TodoID: "todo_other"}}, false); err != nil {
+	if _, err := e.s.startPlan(ctx, p.ID, []PlanTask{{Title: "发安卓版", ReuseTodo: "todo_other", TodoID: "todo_other"}}); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the agent to link to the todo", func() bool { return len(todoNow(e.s, todo.ID).Agents) == 1 })
@@ -192,7 +192,7 @@ func TestTaskPlanTodoIDIsCheckedAgainOnStart(t *testing.T) {
 				t.Fatal(err)
 			}
 			c.do(e, todo)
-			p, err := e.s.startPlan(ctx, planOf(t, e.s, "m1").ID, nil, false)
+			p, err := e.s.startPlan(ctx, planOf(t, e.s, "m1").ID, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

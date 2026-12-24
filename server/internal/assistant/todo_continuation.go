@@ -140,6 +140,14 @@ func (s *Service) prepareOwnerTodoHandoff(ctx context.Context, todo Todo, req to
 		taskLauncher, taskModel = req.Launcher, req.Model
 	}
 	resolvedCopy := resolved
+	ownerStep, err := s.assignedOwnerStep(ctx, todo.ID)
+	if err != nil {
+		return ownerTodoHandoffPlan{}, http.StatusServiceUnavailable, "handoff_unavailable", err
+	}
+	role := ""
+	if todo.led() {
+		role = roleLeader
+	}
 	return ownerTodoHandoffPlan{
 		pred: pred, targetLauncher: launcher, targetAgent: targetAgent,
 		task: PlanTask{
@@ -147,7 +155,7 @@ func (s *Service) prepareOwnerTodoHandoff(ctx context.Context, todo Todo, req to
 			Launcher: taskLauncher, Runtime: resolved.Runtime, Channel: resolved.Channel, Tier: resolved.Preset,
 			Model: taskModel, Effort: resolved.Effort, Speed: resolved.Speed, Permission: effectivePerm, Dispatch: dispatch,
 			Readonly: effectivePerm == "plan", Continues: todo.ID, ReuseTodo: todo.ID, TodoID: todo.ID,
-			OwnerStarted: true, HandoffOperationID: opID, preservePermission: true, Resolved: &resolvedCopy,
+			Role: role, OwnerStep: ownerStep, OwnerStarted: true, HandoffOperationID: opID, preservePermission: true, Resolved: &resolvedCopy,
 		},
 	}, 0, "", nil
 }
@@ -486,7 +494,7 @@ func (s *Service) recheckContinuationSnapshot(ctx context.Context, task *PlanTas
 		// continuation, readonly roles and unresolved approvals checked before the plan start) stay in force.
 		return todo, nil
 	}
-	return todo, s.checkContinuationPermission(ctx, todo, pred, task.Machine, task.Permission, task.Readonly, task.ReadonlyOwnerApproved || ownerStarts(ctx))
+	return todo, s.checkContinuationPermission(ctx, todo, pred, task.Permission, task.Readonly, task.WritesAfterReadonly || ownerStarts(ctx))
 }
 
 func checkHandoffBrief(task *PlanTask, snapshot TodoContextHandoff) error {

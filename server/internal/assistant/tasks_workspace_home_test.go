@@ -92,7 +92,7 @@ func TestTaskWorkspaceExistingBusyUnderTheOtherHomeSpelling(t *testing.T) {
 		if got := p.Tasks[0].WorkspaceResolved; got == nil || got.Path != "/home/me/code/app" {
 			t.Fatalf("preview = %+v, want the terminal's /home/me/code/app", got)
 		}
-		_, err := s.startPlan(ctx, p.ID, nil, false)
+		_, err := s.startPlan(ctx, p.ID, nil)
 		synctest.Wait()
 		saved, _ := s.loadPlan(ctx, p.ID)
 		reason := saved.Tasks[0].Error

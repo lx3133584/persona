@@ -13,7 +13,6 @@ var tierConfirmClauses = []string{
 	"改动须手机确认；",
 	"需要用户澄清或作出没有专用流程的决定时，用 `ask_user`。",
 	"先查证、起草，再请用户确认。",
-	"填 `owner_step`（money/outward），等用户点「开始」。",
 }
 
 // Text only the autonomous tier renders.
@@ -24,7 +23,6 @@ var tierAutonomousClauses = []string{
 	"全托管下非敏感改动免卡执行并记审计",
 	"全托管下只为物理解锁、登录或仅用户知道的信息用 `ask_user`。",
 	"再自行办结并汇报结果。",
-	"全托管下按策略开工并记审计。",
 }
 
 func tierClaudeMD(tier, lang string, workGuide bool) string {
@@ -40,9 +38,6 @@ func TestTierClaudeMDGuidedAndModelLedKeepConfirmations(t *testing.T) {
 			for _, tier := range []string{"guided", "model_led"} {
 				got := tierClaudeMD(tier, lang, workGuide)
 				for _, want := range tierConfirmClauses {
-					if workGuide && strings.Contains(want, "owner_step") {
-						continue // the work guide moves delegation into persona-work
-					}
 					if !strings.Contains(got, want) {
 						t.Errorf("%s lang=%q workGuide=%v lost %q", tier, lang, workGuide, want)
 					}
@@ -70,6 +65,23 @@ func TestTierClaudeMDGuidedEqualsModelLedOutsideModelLedBlock(t *testing.T) {
 	}
 }
 
+// Handed-out work starts in every tier, and the step the user decides is asked about when the work reaches it.
+func TestTierClaudeMDStartsWorkInEveryTier(t *testing.T) {
+	for _, lang := range []string{"", "English", "日本語"} {
+		for _, tier := range []string{"guided", "model_led", "autonomous"} {
+			got := tierClaudeMD(tier, lang, false) // the work guide moves delegation into persona-work
+			for _, want := range []string{"派了就开工，不等用户点。", "填 `owner_step`（money/outward/irreversible）：先做完准备，动手前由 Agent 拿具体内容问用户一次。"} {
+				if !strings.Contains(got, want) {
+					t.Errorf("%s lang=%q lacks %q", tier, lang, want)
+				}
+			}
+			if strings.Contains(got, "「开始」") {
+				t.Errorf("%s lang=%q still waits for a Start tap", tier, lang)
+			}
+		}
+	}
+}
+
 func TestTierClaudeMDAutonomousDropsConflictingConfirmations(t *testing.T) {
 	for _, lang := range []string{"", "English", "日本語"} {
 		for _, workGuide := range []bool{false, true} {
@@ -80,9 +92,6 @@ func TestTierClaudeMDAutonomousDropsConflictingConfirmations(t *testing.T) {
 				}
 			}
 			for _, want := range tierAutonomousClauses {
-				if workGuide && strings.Contains(want, "开工") {
-					continue
-				}
 				if !strings.Contains(got, want) {
 					t.Errorf("autonomous lang=%q workGuide=%v lacks %q", lang, workGuide, want)
 				}
@@ -90,7 +99,7 @@ func TestTierClaudeMDAutonomousDropsConflictingConfirmations(t *testing.T) {
 			// The hard limits stay.
 			for _, want := range []string{"physical passwords/unlocks/logins/2FA", "privacy-space outbound",
 				"escalation to `autonomous`", "someone else's PR", "external data", "personal_unlock", "only_owner_knows",
-				"Require explicit approval for deletion and irreversible plans."} {
+				"Require explicit approval before deletion and other irreversible steps."} {
 				if !strings.Contains(got, want) {
 					t.Errorf("autonomous lang=%q workGuide=%v lost the hard limit %q", lang, workGuide, want)
 				}

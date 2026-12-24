@@ -36,6 +36,13 @@ func (c *cardLocks) acquire(id string) {
 	l.mu.Lock()
 }
 
+// held says whether somebody holds card id's lock now.
+func (c *cardLocks) held(id string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.m[id] != nil
+}
+
 // release lets card id's lock go (taken with acquire), forgetting it when nobody else holds or waits on it.
 func (c *cardLocks) release(id string) {
 	c.mu.Lock()

@@ -847,7 +847,7 @@ func (s *Service) admitTaskWorkspace(ctx context.Context, t *PlanTask) error {
 	t.Cwd = t.WorkspaceResolved.Path
 	keep := t.Workspace.Mode != workspaceNone || t.WorkspaceResolved.Shared
 	repo := t.Repo
-	if t.repoOf != t.Machine+"\x00"+proto.NodeClean(t.Cwd) && (keep || t.rememberKind || t.grantSchedule != "") {
+	if t.repoOf != t.Machine+"\x00"+proto.NodeClean(t.Cwd) && keep {
 		s.resolveTaskRepo(ctx, t)
 	}
 	if t.Workspace.Mode != workspaceNone {
@@ -1014,7 +1014,7 @@ func (s *Service) previewPlanWorkspaces(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if p.State != planOpen {
-		planErr(w, errPlanNotOpen)
+		planErr(w, p.notOpen())
 		return
 	}
 	var in struct {

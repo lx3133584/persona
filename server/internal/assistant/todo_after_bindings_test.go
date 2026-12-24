@@ -148,7 +148,7 @@ func TestTodosV2AfterBindingsWithLegacyPlans(t *testing.T) {
 			t.Fatal("expected saved plan")
 		}
 
-		started, err := s.startPlan(ctx, planID, nil, false)
+		started, err := s.startPlan(ctx, planID, nil)
 		if err != nil {
 			t.Fatalf("startPlan: %v", err)
 		}
@@ -209,7 +209,7 @@ func TestTodosV2AfterBindingsWithLegacyPlans(t *testing.T) {
 			len(persisted.Tasks[0].UnlockContracts) != 1 || persisted.Tasks[0].UnlockContracts[0] != "dto_v1" {
 			t.Fatalf("saved stage context did not survive recreation: %+v", persisted.Tasks)
 		}
-		started, err := second.startPlan(ctx, planID, nil, false)
+		started, err := second.startPlan(ctx, planID, nil)
 		if err != nil {
 			t.Fatalf("startPlan after recreation: %v", err)
 		}
@@ -259,7 +259,7 @@ func TestTodosV2AfterBindingsWithLegacyPlans(t *testing.T) {
 			planID = id
 		}
 		st.planMu.Unlock()
-		if _, err := s.startPlan(ctx, planID, nil, false); err != nil {
+		if _, err := s.startPlan(ctx, planID, nil); err != nil {
 			t.Fatalf("startPlan todos_v2=false: %v", err)
 		}
 		rows, err := st.ListActiveTodoBlockers(ctx)

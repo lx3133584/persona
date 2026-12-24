@@ -296,6 +296,7 @@ func (s *Service) retryOn(ctx context.Context, t *PlanTask, m Device, with retry
 				t.Permission = s.taskPermission(ctx, t.Machine, nil)
 			}
 		}
+		t.Permission = t.capped(t.Permission)
 	}
 	t.RetryWith = nil
 	if name != from {

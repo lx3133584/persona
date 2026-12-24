@@ -70,8 +70,24 @@ func (s *Service) startTaskSuccessor(ctx context.Context, t Todo, last proto.Ses
 	if agent == "" {
 		agent = s.models().LauncherAgent(sctx, last.MachineID, last.Launcher)
 	}
+	language := answerLanguage(s.hello(ctx).Locale)
 	successor := prompts.TaskSuccessor{Previous: agentLabel(last), PreviousID: last.SessionID,
-		LastReply: clip(last.LastText, 2000), Files: prompts.RenderTaskFiles(answerLanguage(s.hello(ctx).Locale))}
+		LastReply: clip(last.LastText, 2000), Files: prompts.RenderTaskFiles(language)}
+	if t.DoneAt == nil {
+		step, err := s.assignedOwnerStep(sctx, t.ID)
+		if err != nil {
+			return proto.Session{}, err
+		}
+		successor.OwnerStep = s.ownerStepConstraint(t, false, step, language)
+		if t.led() {
+			entry := s.adoptedTaskEntry(sctx, m.ID, proto.Session{Agent: agent, Host: last.Host, SourceKind: last.SourceKind,
+				SourceInstanceID: last.SourceInstanceID, SourceThreadID: last.SourceThreadID})
+			successor.Leader = prompts.RenderTaskHandoff(entry) + "\n\n" +
+				prompts.RenderTaskLeader(prompts.TaskLeader{Terminal: entry.Terminal(), OwnerStep: step != ""})
+			s.leaderStarts.Add(1) // legacy one-shot tool discovery may wait for the link (task_leader.go)
+			defer s.leaderStarts.Add(-1)
+		}
+	}
 	prompt := ""
 	if agent == agentprompt.Antigravity {
 		if ordered, ok := agentprompt.WorkflowCommand(text); ok {
@@ -112,11 +128,11 @@ func (s *Service) startTaskSuccessor(ctx context.Context, t Todo, last proto.Ses
 		return proto.Session{}, err
 	}
 	c.MachineID = cmp.Or(c.MachineID, m.ID)
-	link := s.linkTodoAgent
-	if t.DoneAt != nil {
-		link = s.linkTodoAgentOfDoneTask
+	source := "manual"
+	if t.led() {
+		source = sourceLeader
 	}
-	if err := link(sctx, t.ID, m.ID, c.SessionID, t.Title, cmp.Or(c.Cwd, last.Cwd), cmp.Or(c.Agent, last.Agent)); err != nil {
+	if err := s.linkTodoAgentWithSourceAllowingDone(sctx, t.ID, m.ID, c.SessionID, t.Title, cmp.Or(c.Cwd, last.Cwd), cmp.Or(c.Agent, last.Agent), "", source, "", t.DoneAt != nil); err != nil {
 		s.logf("task %s: new agent %s/%s not linked: %v", t.ID, m.ID, short(c.SessionID), err)
 	}
 	// The task's ledger goes on with the new agent: an open task without a supervisor gets one, as any Agent Persona

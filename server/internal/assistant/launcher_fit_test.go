@@ -44,7 +44,7 @@ func TestScopedManagedDefaultIsSwappedForTask(t *testing.T) {
 		!strings.Contains(task.Why, "managed") || !strings.Contains(task.Why, "claude") {
 		t.Fatalf("task placement = %+v, want claude on l4 with a swap note", task)
 	}
-	if _, err := s.startPlan(ctx, id, nil, false); err != nil {
+	if _, err := s.startPlan(ctx, id, nil); err != nil {
 		t.Fatal(err)
 	}
 	todoID := todoIDOfPlan(t, s, id)
@@ -155,7 +155,7 @@ func TestDefaultLauncherTheComputerLacksIsSwappedAndSaid(t *testing.T) {
 		!strings.HasPrefix(task.Why, "A quick check (") || !strings.Contains(task.Why, "gateway") || !strings.Contains(task.Why, "claude") {
 		t.Fatalf("the card does not show what runs: %+v", task)
 	}
-	if _, err := s.startPlan(ctx, id, nil, false); err != nil {
+	if _, err := s.startPlan(ctx, id, nil); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the start", func() bool { return len(startsOf(f)) == 1 })
@@ -308,7 +308,7 @@ func TestTaskPlanTierWithItsLauncherPresentKeepsThePreset(t *testing.T) {
 	if task := p.Tasks[0]; task.Tier != "standard" || task.Launcher != "" {
 		t.Fatalf("the card did not keep the explicit tier: %+v", task)
 	}
-	if _, err := s.startPlan(ctx, id, nil, false); err != nil {
+	if _, err := s.startPlan(ctx, id, nil); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the preset's start", func() bool { return len(startsOf(f)) == 1 })
@@ -332,7 +332,7 @@ func TestExplicitTierRefusedAtDispatchWhenLauncherDisappears(t *testing.T) {
 	f.zshrc["box"] = []proto.Launcher{{Name: "claude", Source: "zshrc"}}
 	f.mu.Unlock()
 	s.models().InvalidateLauncherListCache("box")
-	if _, err := s.startPlan(ctx, id, nil, false); err != nil {
+	if _, err := s.startPlan(ctx, id, nil); err != nil {
 		t.Fatal(err)
 	}
 	todoID := todoIDOfPlan(t, s, id)
@@ -353,7 +353,7 @@ func TestExplicitTierOnAnUnreadableLauncherListIsNotRefused(t *testing.T) {
 		t.Fatalf("refused on a guess: %v", err)
 	}
 	id := planID(t, res)
-	if _, err := s.startPlan(ctx, id, nil, false); err != nil {
+	if _, err := s.startPlan(ctx, id, nil); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the start", func() bool { return len(startsOf(f)) == 1 })
@@ -416,7 +416,7 @@ func TestNamedLauncherTheComputerLacksIsRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := planID(t, res)
-	if _, err := s.startPlan(ctx, id, []PlanTask{{Machine: "l4"}}, false); err != nil {
+	if _, err := s.startPlan(ctx, id, []PlanTask{{Machine: "l4"}}); err != nil {
 		t.Fatal(err)
 	}
 	todoID := todoIDOfPlan(t, s, id)
@@ -443,7 +443,7 @@ func TestUnreadableLauncherListDoesNotBlock(t *testing.T) {
 	if task := p.Tasks[0]; task.Launcher != "" || task.Why != "A quick check" {
 		t.Fatalf("changed on a guess: %+v", task)
 	}
-	if _, err := s.startPlan(ctx, id, nil, false); err != nil {
+	if _, err := s.startPlan(ctx, id, nil); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the start", func() bool { return len(startsOf(f)) == 1 })
@@ -488,7 +488,7 @@ func TestDispatchSwapsWhenThePreviewCouldNotTell(t *testing.T) {
 	f.mu.Lock()
 	f.zshrc["l4"] = l4
 	f.mu.Unlock()
-	if _, err := s.startPlan(ctx, id, nil, false); err != nil {
+	if _, err := s.startPlan(ctx, id, nil); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the start", func() bool { return len(startsOf(f)) == 1 })
@@ -523,7 +523,7 @@ func TestTaskOnPaseoGetsAProviderOfTheSameKind(t *testing.T) {
 		!containsAll(task.Why, "Paseo", "pbox", "“codex”", "“codex-cpa”", "gpt-6") {
 		t.Fatalf("the card does not show what runs: %+v", task)
 	}
-	if _, err := s.startPlan(ctx, id, nil, false); err != nil {
+	if _, err := s.startPlan(ctx, id, nil); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the start", func() bool { return len(startsOf(f)) == 1 })
@@ -588,7 +588,7 @@ func TestEngineSaysWhatItRanInstead(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := planID(t, res)
-	if _, err := s.startPlan(ctx, id, nil, false); err != nil {
+	if _, err := s.startPlan(ctx, id, nil); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "the why updated", func() bool {

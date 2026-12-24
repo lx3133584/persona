@@ -95,7 +95,7 @@ func testTaskPlanContainerMirrorPrepare(t *testing.T, inline bool) {
 		t.Fatal(err)
 	}
 	plan := readonlyFeedPlan(t, h.s, "mirror-chat")
-	if _, err := h.s.startPlan(ctx, plan.ID, nil, false); err != nil {
+	if _, err := h.s.startPlan(ctx, plan.ID, nil); err != nil {
 		t.Fatal(err)
 	}
 	waitFor(t, "workspace agent link", func() bool {
@@ -254,7 +254,7 @@ func TestTaskDispatchPreparesWorkspaceOnNode(t *testing.T) {
 				h.prepareCalls != 0 || h.startCalls != 0 {
 				t.Fatal("plan was not read-only or used the wrong path", resolved)
 			}
-			if _, err := h.s.startPlan(ctx, plan.ID, nil, false); err != nil {
+			if _, err := h.s.startPlan(ctx, plan.ID, nil); err != nil {
 				t.Fatal(err)
 			}
 			waitFor(t, "managed workspace launch", func() bool {
@@ -392,7 +392,7 @@ func TestTaskDispatchLinkOnlyRepoUsesLocalCheckout(t *testing.T) {
 			t.Fatal(err)
 		}
 		plan := readonlyFeedPlan(t, h.s, "dispatch-chat")
-		if _, err := h.s.startPlan(ctx, plan.ID, nil, false); err != nil {
+		if _, err := h.s.startPlan(ctx, plan.ID, nil); err != nil {
 			t.Fatal(err)
 		}
 		waitFor(t, "link-only dispatch uses local checkout", func() bool {
@@ -478,7 +478,7 @@ func TestTaskDispatchLinkOnlyRepoUsesLocalCheckout(t *testing.T) {
 			t.Fatal(err)
 		}
 		plan := readonlyFeedPlan(t, h.s, "dispatch-chat")
-		if _, err := h.s.startPlan(ctx, plan.ID, nil, false); err != nil {
+		if _, err := h.s.startPlan(ctx, plan.ID, nil); err != nil {
 			t.Fatal(err)
 		}
 		waitFor(t, "catalog repo with sibling links", func() bool {

@@ -300,12 +300,6 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 				promptSlimTierNote,
 			Value: "true or false",
 		},
-		"assistant.start_requested_tasks": {
-			Title: i18n.T(i18n.Default, "assistant-settings_tool.title_start_requested_tasks"),
-			About: "on (the default): task_plan tasks marked user_requested (the user asked for that very task in this turn) start at once " +
-				"instead of waiting for " + i18n.T(i18n.Default, "assistant-settings_tool.label_plan_start") + " on the plan card; off: only read-only tasks and remembered kinds start without asking",
-			Value: "true or false",
-		},
 		"assistant.supervised_tasks_quiet_unread": {
 			Title: "Keep supervised task sessions out of Unread",
 			About: "off (the default): supervised task sessions (agent_start / task_plan) appear in Unread as usual. " +
@@ -1313,7 +1307,6 @@ var CardTitleKeys = map[string]string{
 	"assistant.prioritize_owner_requests":           "title_prioritize_owner_requests",
 	"assistant.task_workspace_preference":           "title_task_workspace_preference",
 	modapi.OwnerWordsTriageEnabledKey:               "owner_words_triage_title",
-	"assistant.start_requested_tasks":               "title_start_requested_tasks",
 	"assistant.launcher":                            "title_launcher",
 	"assistant.limit_fallbacks":                     "title_limit_fallbacks",
 	"assistant.rulebooks":                           "title_rulebooks",

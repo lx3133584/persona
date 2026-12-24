@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func TestExternalWatchWakeGoldens(t *testing.T) {
@@ -40,5 +42,25 @@ func TestExternalWatchWakeGoldens(t *testing.T) {
 				t.Fatalf("%s mismatch:\ngot:\n%s\nwant:\n%s", path, got, want)
 			}
 		})
+	}
+}
+
+func TestAWatchWakeIsToldByItsLayout(t *testing.T) {
+	hit := RenderExternalWatchWake(ExternalWatchWake{Event: "evt:sample/1", WatchTitle: "Sample watch"})
+	source := &proto.MessageSource{Kind: proto.SourceFollowup, Title: "Sample watch"}
+	for name, tc := range map[string]struct {
+		text string
+		want bool
+	}{
+		"as delivered":              {hit, true},
+		"behind its source":         {MessageSourceText(hit, source), true},
+		"quoted in a sentence":      {"Look at <persona_inbox_event>evt:sample/1</persona_inbox_event>", false},
+		"quoted on a later line":    {"The Agent reported:\n" + hit, false},
+		"followed by words at once": {"<persona_inbox_event>evt:sample/1</persona_inbox_event> is what it reads", false},
+		"nothing":                   {"", false},
+	} {
+		if got := IsExternalWatchWake(tc.text); got != tc.want {
+			t.Errorf("%s: %v, want %v", name, got, tc.want)
+		}
 	}
 }

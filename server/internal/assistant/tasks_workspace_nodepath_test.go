@@ -53,7 +53,7 @@ func TestTaskWorkspaceWindowsNodeStartsInItsDirectory(t *testing.T) {
 				if got := p.Tasks[0].WorkspaceResolved; got == nil || got.Path != `C:\code\app` {
 					t.Fatalf("preview = %+v, want C:\\code\\app", got)
 				}
-				if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
+				if _, err := s.startPlan(context.Background(), p.ID, nil); err != nil {
 					t.Fatal(err)
 				}
 				synctest.Wait()
@@ -73,7 +73,7 @@ func TestTaskWorkspaceWindowsNodeNewCheckout(t *testing.T) {
 		if got := p.Tasks[0].WorkspaceResolved.Path; got != `C:\wt\app\fix-login` {
 			t.Fatalf("preview = %q, want C:\\wt\\app\\fix-login", got)
 		}
-		if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
+		if _, err := s.startPlan(context.Background(), p.ID, nil); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()
@@ -97,7 +97,7 @@ func TestTaskWorkspaceWindowsNodeBusyDirectory(t *testing.T) {
 			t.Fatal(err)
 		}
 		p := windowsNodePlan(t, s, `{"existing":"C:\\code\\app"}`)
-		_, err = s.startPlan(ctx, p.ID, nil, false)
+		_, err = s.startPlan(ctx, p.ID, nil)
 		synctest.Wait()
 		saved, _ := s.loadPlan(ctx, p.ID)
 		reason := saved.Tasks[0].Error
@@ -122,7 +122,7 @@ func TestTaskWorkspaceWindowsNodeConcurrentClaimsIgnoreCase(t *testing.T) {
 			t.Fatal(err)
 		}
 		p := readonlyFeedPlan(t, s, "workspace-chat")
-		if _, err := s.startPlan(context.Background(), p.ID, nil, false); err != nil {
+		if _, err := s.startPlan(context.Background(), p.ID, nil); err != nil {
 			t.Fatal(err)
 		}
 		synctest.Wait()

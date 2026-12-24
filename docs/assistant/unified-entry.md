@@ -27,29 +27,51 @@ The prototype is the UI and interaction standard; compare screen by screen durin
 
 - Persona splits multiple requests in one sentence into tasks and passes them to hub through `task_plan`. Each task includes its inferred computer, directory (project), launcher / model, permissions,
   an optional host (`agy` for the Antigravity companion, which an agy launcher gets by default where the companion runs it, or an engine host; `docs/integrations/launchers.md`, "Work agents") and a one-line rationale. Inference uses knowledge-base project-to-directory mappings, the computer recently working in that directory (`agents_list`), the default launcher, and your past choices.
-- Three cost tiers determine whether to show a plan first:
+- What you ask for is done in one of two ways:
 
-  | Tier | Examples | Behavior |
+  | Way | Examples | Behavior |
   | --- | --- | --- |
   | Instant | Add a reminder, create an event, check weather | Not a task; Persona calls phone / mail tools directly. Render a result card (with Undo) in the chat, without adding it to the dock |
-  | Auto-start | Read-only: research, read code to answer a question | `task_plan` queues dispatch with `permission: bypassPermissions` for Claude, agy on its Antigravity companion, and a Paseo provider whose approval is Auto Accept (#8141), `plan` for Codex, and no mode for TRAE CLI and omp (#7559); pi, cursor and agy in a terminal have no read-only mode, so `task_plan` refuses the task (#8316). The first prompt carries the read-only constraint. The plan card collapses to "Started N tasks" |
-  | Plan first | Change code, start multiple Agents, first start in this project | Show a plan card in the chat, with editable labels for each item; start only after "Start" |
+  | Task | Research, change code, start several Agents | `task_plan` starts it at once, read-only or writable. The plan card collapses to "Started N tasks" |
 
-- **A supervisor's own plan starts at once** (decision rights, 2026-11-23): a plan from the main conversation or a direction's lead is that supervisor's own release, so it starts without a card, read-only or writable, whether or not you asked for that very task; `user_requested` then only records where the work came from. This also applies in scheduled follow-up and check-in rounds running inside the main conversation or a direction lead's own conversation. It still waits for your Start when an item needs you: a request gate, a track whose rules confirm every hand-off (health), or an item whose `owner_step` says it spends money (`money`), speaks outward as you (`outward`) or takes an irreversible step you have not agreed to (`irreversible`). Such a card's push is counted as that kind of the six in the card ledger (`plan_money`, `plan_outward`, `plan_irreversible`). Standalone scheduled tasks and ordinary conversations follow the rules below.
-- Tasks you explicitly request in the chat (a direct instruction, "have an Agent do it," "go ahead and start," #2559) also start directly. Persona sets `user_requested: true` for that `task_plan` item, and the card shows progress only. A direction's lead's own plan starts at once also after a hand-over of your quoted words was sent to it (decision rights; "Across a relay": **Start in a lead after a hand-over**).
-  Inferred tasks you did not request still wait for Start. If any item in a plan needs to wait, the whole plan waits. "Start tasks I request in chat directly" under Settings › Assistant (`assistant.start_requested_tasks`, on by default) can disable this.
-- The plan card offers "Start These Directly," remembered per "computer × repository (or directory) × read-only / file changes." Similar tasks no longer ask. Stored in settings `tasks.trust`; entries can be viewed and deleted in Settings.
-  Current hubs compute the open plan's optional `start` presentation wherever the plan is read: its `reason` says why Start is still required, and `remember` lists only the zero-based writable task indexes not already covered by `tasks.trust`. iOS and web draw the checkbox only for `start_authorization` with at least one such index. A hard owner/request/continuation/outbound gate, an unknown future reason, or a plan whose work is already covered offers no ineffective checkbox; withdrawing an offer also stops a previously ticked local choice from being submitted. This filtering does not withdraw the separate scheduled-task grant. Start itself and its authorization checks are unchanged. A hub without `start`, or a legacy plan whose gate is ambiguous without the hub-owned `confirm_outbound` decision and cannot be classified without another model call, keeps the legacy offer.
-  An entry covers its directory and every directory under it (#8095, `assistant/task_trust_scope.go`). Directories are compared as the computer
-  names them: `~` is its home, extra and trailing slashes and `.` / `..` are cleaned, and the home as its links resolve (`home_real` in
-  `node.info`) is the home as the node names it, so `/home/me/x` and `/data/home/me/x` are one directory when `/home/me` links there. An entry
-  for `/`, a directory right under it or the computer's home covers only that directory. Entries keep the spelling they were written in, so
-  ones remembered before keep matching. `persona_settings` key `tasks.trust` lists them (`get`) and adds or removes one
-  (`add` / `remove`, `{"machine", "directory", "access": "edit" | "read"}`) after the owner approves its card; `add` refuses those three
-  too-broad directories.
-  A task in a Git repository is remembered by the repository, named by its main checkout, so every worktree of it and its main checkout are one kind (#8259): the hub asks the task's computer (`worktree.status`) about the folder the task runs in (the workspace it resolved to, which can be in another repository than the plan's `cwd`) when the plan is made and again at Start, and keeps the answer as the task's hub-owned `repo`, never what `task_plan` or a card edit says. The box is remembered once the task's workspace is admitted: the hub resolves `repo` again from the admitted folder (an existing workspace, or the checkout the engine made), saves it with that `cwd`, and remembers that repository, or that exact folder when the computer names none; never the repository the plan was made from. A folder in no repository, or one whose computer cannot say (offline, an older node), is remembered as that folder, as every entry was before. A task starts without asking when an entry covers its repository or its own folder; different repositories, different computers, and reading versus file changes stay separate kinds.
-- Read-only tasks keep `permission: bypassPermissions` for Claude and an Auto Accept provider, and `permission: plan` for Codex, after card edits and on retries. Their first prompt says not to change files, commit, or write externally. Health-space plans still wait for Start. Runtime support and the current card labels are described in [To-dos](todos.md#read-only-planned-tasks).
-- `task_plan` **does not block**: once the plan is handed to you, the turn ends immediately and you can continue talking about something else. When you tap Start, hub starts the Agents directly; Persona sees the result in the next message's live snapshot.
+  A read-only task runs with `permission: bypassPermissions` for Claude, agy on its Antigravity companion, and a Paseo provider whose approval is Auto Accept (#8141), `plan` for Codex, and no mode for TRAE CLI and omp (#7559); pi, cursor and agy in a terminal have no read-only mode, so `task_plan` refuses the task (#8316). Its first prompt carries the read-only constraint.
+
+#### Starting work
+
+**Your own conversations start what they plan.** The main conversation, a direction's lead, an ordinary side conversation and a scheduled round all start a task without a card: a new task, a replacement Agent on the same to-do, a resumed Agent, a retry, a writable task after a read-only one, and an immediate run of a routine. It does not matter whether you asked for that very task, which directory it is in, or whether the message was sent while the conversation was still working; `user_requested` and `started_why` only record where the work came from. Holding the start back protected little, since the conversation can act by itself anyway, and left work you thought was under way waiting on a card.
+
+**The step you decide comes at that step.** A task that will spend money, speak to other people as you, or do something that cannot be undone says so in `owner_step` (`money`, `outward`, `irreversible`). It starts like any other. Its Agent is told to prepare everything first, then to ask once with exactly what it is about to do (what it buys and the amount, who gets which text, which targets are deleted and what is lost), and to do only what the answer covers. The question goes to the task's supervisor as a `question`, which passes it on to Needs you and does not answer it. A tool that puts up its own confirmation card, as sending mail or a Lark message does, needs no second question. Another Agent that takes over the unfinished to-do is held to the same step, unless its own plan names another one. The to-do's notes start with a line that says which step you will be asked about.
+
+**Only one Agent asks, and it takes the step itself.** The hub tells every worker a task leader hands out, and every helper an Agent starts with `task_spawn`, which step the task ends in, whether or not the one who hands out the work mentions it. They prepare the step and report exactly what is to be done; the leader asks you once and then takes it. This holds after your answer too. A decision on record is a question and an answer in words, with nothing that ties it to the step, and the leader's to-do and each worker's keep their own, so the hub cannot tell that a step was already answered; letting a worker ask could make you answer twice. Whoever carries the leader's open task on in the same to-do, after a message on its card or as another Agent picked there, leads the workers it left (what counts is the Agent that took the to-do over last: once it was handed to an ordinary Agent, whoever carries that on is one too): what they prepared reaches that Agent, which reviews them, asks you and takes the step. A task that is closed drops its last step, and what its workers still report goes to the conversation that planned it.
+
+**Three kinds still wait for you**, on a plan card that is also in Needs you and pushed to your phone whichever conversation it is in:
+
+- A plan that comes from someone else and changes files or ends in one of the steps above. Either the conversation is not yours: a guest's, a visitor's, a meeting room's or one that writes to other people, or one whose owner cannot be read. Or it is an ordinary conversation of yours that a message from outside set off ("What counts as from outside" below). Read-only work starts, and so does work of a kind you remembered to start without asking (`tasks.trust`), as long as the turn can be read. Under full autonomy a conversation the hub trusts (never a guest's, one that is not yours, or one whose turn took in an Inbox message, an extension's event or a meeting) is spared this question for everything but irreversible work.
+- A plan that takes private words out: a space whose rules confirm every hand-off (health), or words tagged with a sensitive category.
+- A task that needs more permission than its conversation has. It is first fitted to the conversation: a task whose call names a wider permission mode than the conversation has (`acceptEdits` and `auto` count, as full access does) starts in the conversation's own, and the receipt says so. For an Agent that takes over, this comes before the check that it may do no more than the one before it, so only what is left of the request counts. This is so for the main conversation and a direction's lead, and under full autonomy (`assistant.orchestration_policy` is `autonomous`) too: what they are spared is the question about where a plan comes from, not the one about its permission. From a conversation without full access, read-only work that names a mode is held to it, or to the conversation's when that is narrower, whichever launcher it ends up on. A call that names none uses what you set for the launcher or the role, which is not a wider request, and the receipt shows the mode the Agent really starts in. Only a task that no mode of the conversation fits (a writable task from a read-only conversation) waits.
+
+The receipt of a waiting plan and the card's note say which of the three it is. If any item in a plan has to wait, the whole plan waits. Asked again for the very same plan while its card waits, the hub answers with that card, leaves it as it is and does not push again; when you tell the conversation to go on, the work starts on that card. The same means that the call says the same of the work: the hub keeps a digest of what the call that planned a card filled in (`planAsked` in `server/internal/assistant/pending_plans.go`) and compares nothing else. A time, a workspace, an Inbox item or what the Agent may read counts when the call names it, and so does its saying that it is about no Inbox item. What the hub works out for the plan does not: how long it should take, which workspace and repositories it gets and in which folder, the Inbox item it finds by the words, the handoff of one the call names, the permission it is held to, how private its words are, and what the launcher and tier come to. That changes by itself as other work ends, messages arrive or the request it is part of moves to another repository. When the work would start otherwise now than the card says (`startsAs`: in another folder or repository, on another computer, launcher or model, with other access, for another Inbox item or handoff), the card is taken back and you get a new one, with a push. An estimate, a note or another word that is only there to read replaces nothing. A deadline like `2h` counts from when the work starts, so the receipts and the card say `2h` however long the card waits, and Start sets the time. A card that was taken back starts nothing any more, neither by a tap that comes late nor from an Edit dialog that was still open: you are told that it was taken back and why. If you tap Start while a card is being replaced, either the work starts as that card says and nothing new is planned, or the new card waits. A plan for the same to-do that differs in anything takes the place of that card: you get a new one, or it starts when you say so, and the card before is taken back in the same database transaction. Work that has no to-do yet has nothing that names it, so only a plan that is the same in all but `why`, the reason it was planned, takes the place of its card. One that differs in anything else (the title, the goal, the words, where it runs, its branch, the request it is part of) gets a card of its own and the card before stays: you can turn down a card too many, but work whose card is gone is lost. With several items it takes the place of a card whose every item it plans again, in whatever order and each as an item of its own; a card that also asks for something it leaves out stays, and in doubt it stays too. If the waiting plans cannot be read or any part of the exchange fails, nothing is planned, the card before stays and the conversation is told to call again unless you just started it. A card from a hub before this one has no digest: it stays and can be started, and a plan for work without a to-do gets a card of its own beside it. Other work gets a card of its own. When several cards ask for exactly the same, none is picked for you: the receipt names them all, and work you tell the conversation to start starts as a plan of its own. Cards left over for work that has started close by themselves, as covered by it.
+
+**What counts as from outside** (`setOffByOthers` in `server/internal/assistant/plan_owner_step.go`). Only an ordinary conversation asks: the main conversation, a direction's lead and a conversation that supervises work at the moment answer for what they take from a message, and start at once whatever set them off. In an ordinary conversation the turn's first message decides, by the source recorded with it, never by words it quotes: an Inbox message (one a watch rule caught, too), an extension's event, an Agent connected over A2A, and a conversation or an Agent that is known not to be yours, such as one an extension started. As soon as you say or show something in that turn, sent while it ran or as a picture alone, it is yours. What your own conversations and Agents send each other, Persona's follow-ups and notices and a scheduled round are yours, and so is a turn whose source cannot be told. The same check decides whether such a conversation asks before it reopens a closed to-do to resume its Agent, and before it runs a routine now that may do more than a new one ([assistant.md](assistant.md)).
+
+Two limits follow from reading only the message at hand. A request one of your own conversations passes on counts as that conversation's, also when something from outside had set that one off. A watch rule's hit carries no mark but its layout, so it is told by its first line.
+
+Other known limits:
+
+- In an ordinary conversation set off from outside, `owner_step` makes a plan wait even when the task is read-only or its folder is one you remembered.
+- The hub does not guess the step. A task whose conversation leaves out `owner_step` starts without that instruction.
+- A task leader takes the step from its own computer. One that must run on another needs a task of its own there.
+- Two first proposals of the same work that are saved at the same moment leave two cards.
+- A plan you turned down stays down. When you then tell the conversation to start that work, it is a new plan.
+- Read-only work that names a narrower permission in a conversation with full access is not held to it: started again on another launcher, it may run in the wider mode that launcher gives read-only work.
+- An Agent started with `agent_start` on a to-do whose task ends in one of the steps above is not told of that step.
+
+**Waiting for something else is not a card.** A task whose prerequisite must be accepted first (`require_accepted_after`), one over the running limit and one short of quota are queued and start by themselves. The checks for duplicate work, the queue, the choice of quota and the notice of a failed start are unchanged.
+
+**Cards from before.** A plan that was waiting when the hub was updated stays as it was: it does not start by itself, and Start or Dismiss still answers it. Older apps may send `remember` or `schedule_grant` with Start; the hub ignores both, and an open plan's `start` view offers nothing to remember (`remember` is empty). The kinds you remembered (`tasks.trust`: one computer, one directory with those under it) are still listed and can be deleted; they matter only for work someone else asks for. A schedule's start grant is listed and can be deleted, and decides nothing.
+
+- Read-only tasks keep `permission: bypassPermissions` for Claude and an Auto Accept provider, and `permission: plan` for Codex, after card edits and on retries. A `permission` the call names only narrows this ("Three kinds still wait for you" above); the receipt names the mode the Agent really gets. Their first prompt says not to change files, commit, or write externally. Runtime support and the current card labels are described in [To-dos](todos.md#read-only-planned-tasks).
+- `task_plan` **does not block**: the hub starts the Agents in the background, the turn ends and you can continue talking about something else. Persona sees the result in the next message's live snapshot. A plan that waits for you is started by the hub when you tap Start.
 
 ### Task workspace policy (#3659)
 
@@ -857,38 +879,15 @@ before the hand-over was sent again or moved does not), the oldest delivered one
 that waits untried is never named.
 A reply that is refused or dropped leaves its hand-over `delivered` for the next one. In a lead's queue a hand-over goes
 after the outcomes to report and before the rest (`docs/assistant/assistant.md`, "Messages from the system wait for the
-owner"). Besides the log, only the start rule below reads the hand-overs (a hand-over past its 14 days marks no lead): no
+owner"). Besides the log, only the mark below reads the hand-overs (a hand-over past its 14 days marks no lead): no
 route, event or client shows them.
 
-**Start in a lead after a hand-over** (#11699, `server/internal/assistant/relay_lead_hold.go`). Since decision rights
-(2026-11-23) this no longer holds a lead's plan back: a lead's own plan is its release and starts at once ("A supervisor's
-own plan starts at once"), since words handed to the wrong lead start work in the wrong place, which is reversible and the
-supervisor's to set right. The mark described below is still kept. Before then: once a hand-over of the
-owner's quoted words is sent into a direction's lead conversation, `task_plan` there ignores `user_requested`, whatever
-opened the turn: a writable task it plans waits for the owner's Start. The main conversation picks which lead gets the
-owner's words and can pick the wrong one, and a writable task would then start in the wrong repository before the owner
-sees it.
-
-- **From when:** the lead's wait is saved with the relay state (`handed` in `assistant.relay`) before the send leaves,
-  so a try that ends in doubt, or a manager restart during the send, has it before the turn the message opened plans
-  anything. It is taken back only when the try was definitely not taken and the lead had no wait before. A hand-over
-  still queued and never tried, or past its 14 days, sets none.
-- **Until when:** the owner's next message to that conversation, when it is submitted (before it is delivered, and from
-  any device or extension that posts as the owner). It has no expiry, and it holds after the conversation stops being a
-  lead.
-- **What it covers:** `task_plan`'s `user_requested`, narrowed by #12953 so a lead starts and closes its own work
-  without the owner or the main conversation starting it. A task whose brief carries the owner's words as the hub
-  verified them, from a hand-over delivered into this very lead, keeps `user_requested` and starts as the main
-  conversation's would (the owner chose this over a Start card for every relayed request; the brief shows the words).
-  Any other task there (a turn a task's report or a follow-up opened, where `user_requested` is only the model's word)
-  keeps it only for a kind (`trustKey`: the machine, the repository or exact folder, reading or writing) that a started
-  plan of the same lead already ran; work in a place new to the lead waits for the owner's Start. Read-only tasks and kinds the owner trusts
-  (`tasks.trust`) start as before, and the verified words still go into the brief's `request`, so the card shows them. Still starting
-  work with no card: `agent_start`, `agent_send` with `resume`, the lead's own tools on its computer, and passing the
-  words on to a conversation that is not a lead.
-- **Nothing else changes:** an unquoted message to a lead, an answer, a conversation that is not a lead and the main
-  conversation behave as before. A previous version drops `handed` on its next save; plans in that lead then start as
-  before.
+**A hand-over's mark on a lead** (#11699, `server/internal/assistant/relay_lead_hold.go`). Once a hand-over of the
+owner's quoted words is sent into a direction's lead conversation, the hub does not take what that lead says for the
+owner's own request until the owner next writes there: `task_plan` records `user_requested` only for a task whose brief
+carries those words as the hub verified them, and the checks that need the owner's own turn do not pass. The mark
+(`handed` in `assistant.relay`) is saved before the send leaves. It holds no task back: what one of the owner's own
+conversations sends on is still the owner's, so the lead's plans start at once ("Starting work").
 
 **Required.** `task_plan` refuses a writable task (`readonly` false) without `done_when` (at least one criterion),
 and a read-only task without `goal`; the refusal names what is missing and nothing is planned. `expect_minutes` is an
@@ -1075,7 +1074,7 @@ A supervisor owns the tasks it plans or starts from their first dispatch (#13362
 - **Transfers and cards** (#13344): `agent_transfer` persists `supervisor_source: "explicit"`. Immediate signals, queue rechecks, retries and restart recovery honor the new supervisor. Supervisor-held unanswered question, permission and plan cards rebuild their route, including cards already delivered to the former supervisor; owner-escalated cards retain their state. Repeated transfers create no signal, queued asks are reused on restart, and moves never extend approval deadlines. Current assigned leads receive cards directly; timeout handling does not turn main into another worker supervisor. The lead uses `ask_escalate` when an owner decision is needed.
 - **Repeated final failures**: the first final failed start is immediate. For different tasks of one current manual leader with the same canonical computer, actual launcher and whitespace-normalized reason, later final failures accepted within 30 minutes wait in the versioned `assistant.supervision_failed_batches` manager setting and join one supplementary digest at the fixed boundary, with every affected task listed. A new attempt of an already notified task, a remediable kept tab, and main or ordinary side conversations stay immediate and ungrouped. Unknown machine, launcher or reason fails open to the old per-task behavior. Deferred members recover after a manager restart; accepted relay members stay the relay's responsibility.
 - **Automatic start retries and the stuck watch**: a start that fails for a passing reason (its wait ran out, as in `context deadline exceeded`; a dropped or refused connection; a busy node; an upstream `404`, `429` or `5xx`) is retried by the hub itself, after 15 s, 45 s and 120 s (`startAutoRetryBackoff`, `server/internal/assistant/start_auto_retry.go`), with no conversation involved. A start whose result is unknown is retried only after the machine's own list shows no session with the to-do's creation id. A definite failure (missing directory, refused request, launcher key or route, unknown launcher, `permission denied`) is not retried. The retries and their reasons are kept in the `assistant.stuck_watch` manager setting and noted in the task's why. The stuck watch (`server/internal/assistant/stuck_watch.go`) runs with every supervision pass. A supervised task stuck in one of four ways wakes its own supervisor with a `stuck` signal: a failed start (at once, and again an hour after its supervisor last acted if it still did not start), handed out with no Agent for an hour, all its Agents stopped for an hour, or an open Agent with no progress for an hour. When that supervisor does nothing with it within 30 minutes (no review, park, cancel, retry, move or message to its Agent), the main conversation gets `stuck_escalated`. Each stretch is told once and escalated once; both survive a restart. These waits are left to their own rules: a park whose `until` has not come (and for an hour after it, while `parked_due` has the supervisor's attention), `needs_user`, `user_check`, `pending_review`, an Agent waiting for an answer or for a known usage-limit reset within its resume grace, and a start that is queued or on its way. A node-confirmed background shell wait also suppresses the ordinary no-progress wake (#30603). It does not extend a park past its recheck grace or move a task deadline. Failed starts older than 24 hours are left to the to-do list, and a pass raises at most five new wakes.
-- **Deadlines** (`server/internal/assistant/plan_due.go`): every supervised task `task_plan` starts gets a deadline on its to-do. `task_plan`'s optional `due` takes `todo_create`'s forms and wins; left out, a to-do that already has a deadline keeps it, and any other gets twice the estimate from its start, within 2 to 48 hours. The receipt says each task's deadline and where it came from. An open supervised task past its deadline counts as stuck (cause `overdue`): the stuck watch wakes its supervisor at once and escalates to the main conversation after 30 minutes, as above, with the same exemptions (parked, `needs_user`, `user_check`, `pending_review`, a recorded wait, a start on its way). If the supervisor acts but leaves the deadline, it is woken again an hour later; moving the deadline with `todo_update` ends the stretch, and passing the new one starts another. A deadline more than 24 hours past with nothing done since is not raised, so an upgrade does not wake supervisors for old to-dos.
+- **Deadlines** (`server/internal/assistant/plan_due.go`): every supervised task `task_plan` starts gets a deadline on its to-do. `task_plan`'s optional `due` takes `todo_create`'s forms and wins (one like `2h` counts from the start); left out, a to-do that already has a deadline keeps it, and any other gets twice the estimate from its start, within 2 to 48 hours. The receipt says each task's deadline and where it came from. An open supervised task past its deadline counts as stuck (cause `overdue`): the stuck watch wakes its supervisor at once and escalates to the main conversation after 30 minutes, as above, with the same exemptions (parked, `needs_user`, `user_check`, `pending_review`, a recorded wait, a start on its way). If the supervisor acts but leaves the deadline, it is woken again an hour later; moving the deadline with `todo_update` ends the stretch, and passing the new one starts another. A deadline more than 24 hours past with nothing done since is not raised, so an upgrade does not wake supervisors for old to-dos.
 - **Depth cap**: an agent linked to an open task (a worker) cannot call `task_plan` or `agent_start`, even when it runs as an assistant conversation: it is told to do the work itself with its in-session subagents and to ask its supervisor (`report_to_supervisor`) if it needs another task. Coding agents never had those tools, apart from a task leader's restricted `task_plan` ("Task leaders" below); the main chat and leaders are not limited.
 - **In the clients** (#4331, #31269): **Directions** lists leaders in the manager's order, by direction name, with the tree's activity and needs-you indicators. A `directions` event refreshes the tree. On the web the chat header also shows the direction name; Rename changes the underlying conversation title (`useDirectionName`). **Pinned** lists ordinary chats separately. Pinning one does not add a direction to the tree or the Move to direction picker, and it does not change task supervision.
 - **Quiet by default** (#6595): a leader's patrol (定时巡检), supervision (督办) and relayed (`conversation_send`) rounds follow the main chat's folding and visibility rule (`docs/assistant/assistant.md` "Background rounds"), under the same `assistant.main_background_folded` switch. A completed final reply stays visible unless the round finished silent without a user-visible action. The owner can open quiet rounds to inspect the transcript. The hub's interject note (`prompts/assistant/interject.md`, title `插话`) never renders as an owner-bubble quote.
@@ -1243,13 +1242,11 @@ call; nothing is turned on for the owner without the tap.
 
 | Repeated answer | Counted from | Shown on | Always creates |
 | --- | --- | --- | --- |
-| **Start** on plan cards for tasks that change files in one repository (or, outside one, one directory) of one computer (the kind "Start These Directly" remembers) | Started plans made within the 14 days whose tasks carry `owner_started`; a dismissed plan starts the count again, and a plan the hub started without asking, or one its conversation withdrew (`task_plan_withdraw`), counts neither way | The next open plan with a task of that kind (`TaskPlan.suggestion`) | The `tasks.trust` entry, as "Start These Directly" does |
 | The go-ahead to `merge`, `push` or `deploy-test` in one directory of one computer: Yes to a plain confirmation ("Merge the PR now?"), or a decision's option that is the action itself ("Merge") | The to-do's decisions of source `card` (a question card the owner answered) and those of source `manual` that have an `owner_decided` work event (the option of a `needs_user` decision the owner chose; the event keeps the decision's `why_owner`); a No to the same confirmation starts the count again | The next `needs_user` decision that offers that go-ahead (`ask.suggestion` on `GET /api/v1/todos`), or the next such question a supervisor passes up (`interaction.suggestion`) | A standing authorization for that computer, directory and action, with the owner's answer as its `quote` (shown as `scope.quote`): the option they chose, after the question only when that is a plain confirmation ("Merge the PR now? → Yes"), never the free text an Agent or a supervisor wrote around a decision; a merge carries `ci_green` and `no_conflicts` |
 | A question a supervisor passed up (`ask_escalate` with a recommendation), answered with what it recommended | The card's decision and the `ask_escalated` work event, which keeps the card, its kind and the recommendation | The next question a supervisor passes up, while `agents.delegate` is off | Nothing: the suggestion names the setting `agents.delegate` for the app to open |
 
 - **Whose answers count**: only the owner's. A supervisor's answer, a standing authorization's, the delegate's and a
-  default taken at a deadline are decisions of source `agent` and count nothing. `owner_started` is set by the plan's
-  Start route alone; `task_plan` arguments cannot set it.
+  default taken at a deadline are decisions of source `agent` and count nothing.
 - **Never suggested**: `deploy-production`, `send`, `delete` and `spend`; a decision whose `why_owner` is
   `irreversible` or `visible_to_others` (the line is not shown on one, and the answer to one is not counted); a
   question whose text mentions force, production, release, deleting, sending or paying; tool permission cards and plan
@@ -1257,27 +1254,27 @@ call; nothing is turned on for the owner without the tap.
   (`POST /api/v1/todos/{id}/decisions`) is not an answer to a card and counts nothing. An Agent's question card has no
   `why_owner`: for it the list of actions and the words above are the whole check.
 - **The scope** of a go-ahead is the directory the task's plan named (the repository, whichever worktree its agent
-  got), else its agent's directory; a directory an existing standing authorization covers, or a kind already in
-  `tasks.trust`, is not suggested.
-- **Always is the owner's own approval**, as Start is: it is an app route for a device with the full-access role, and
+  got), else its agent's directory; a directory an existing standing authorization covers is not
+  suggested.
+- **Always is the owner's own approval**: it is an app route for a device with the full-access role, and
   no MCP tool reaches it, so a model or an Agent cannot make a rule this way. The manager counts again when the tap
   arrives and makes the rule only if the answers still earn it, so a made-up suggestion id makes nothing. The grant
   goes through the same checks and revision-checked store as every standing authorization.
-- **Where the rules are listed and removed**: where their kind already is, `GET` / `DELETE /api/v1/task-trust` and
-  `GET` / `DELETE /api/v1/assistant/standing-authorizations/{id}`. After Always the line also stays hidden for 30 days,
+- **Where the rules are listed and removed**: `GET` / `DELETE /api/v1/assistant/standing-authorizations/{id}`. After Always the line also stays hidden for 30 days,
   so removing the rule does not bring it straight back.
 - **Stored**: when each suggestion was last answered, in the setting `assistant.rule_suggestions`; no table of its own.
   The count is read at most every 30 seconds.
-- **A card already rung** keeps the suggestion it went out with (a plan and a to-do's decision are worded each time
-  they are read). When a suggestion is answered, the manager takes it off every pending card that carries it and
+- **A card already rung** keeps the suggestion it went out with (a to-do's decision is worded each time it is
+  read). When a suggestion is answered, the manager takes it off every pending card that carries it and
   sends those cards again, so the line is gone on every device.
 - **Drawn by**: the Apple apps (#5802's Apple part, `docs/apple/ios.md` "Suggested standing rule and held decisions"):
-  one line under the plan card, the to-do's decision and the question card, with what Always creates, Always and Not
+  one line under the to-do's decision and the question card, with what Always creates, Always and Not
   Now, and after Always where the rule is listed and removed. Apple lists them on the assistant's profile and in
   Settings (#7002), and Android lists them the same way (#9247); after Always, those apps say where that list is.
   Android draws the suggestion line too (#5802 "Rule suggestions, held
-  decisions, recommended setup and purpose descriptions"). No event is sent for a plan when its suggestion is
-  answered, so the Apple apps take the line off the plans they hold themselves (`TasksStore.ruleSuggestionSettled`).
+  decisions, recommended setup and purpose descriptions").
+- **Start on a plan card** was counted too, until tasks started without one ("Starting work"): the hub no longer sends
+  `TaskPlan.suggestion`, and an app that still knows the kind `plan_start` never receives it.
 - **Two taps on Always at once** make one rule: the grant is stored only if no standing authorization covers the
   directory and action yet, checked under the lock every change of the list takes; the second tap gets 404.
 
@@ -1942,66 +1939,33 @@ Table `task_plans`: `id`, `conversation`, `tasks` (JSON: each item's `title`, `n
 `state` (`open` / `started` / `dismissed`), `created_at`, `updated_at`. A task also carries its brief's fields (`goal`, `out_of_bounds`,
 `continues`, `continues_why`, `started_why`, and the hub's `brief`): "Briefs" above.
 
-- MCP tool `task_plan` (assistant only): accepts a task list. From the main conversation or a direction's lead, start directly unless an item has a request gate or an `owner_step`, or the track confirms every hand-off ("A supervisor's own plan starts at once" above). Elsewhere, start directly if every item is read-only, `user_requested` (with `assistant.start_requested_tasks` enabled; not in a direction's lead that a hand-over of the owner's quoted words was sent into, until the owner next writes there), covered by a `tasks.trust` entry (its directory or one above it), or, in a round the hub started for a scheduled task, covered by that scheduled task's own start grant ("A scheduled task's own start grant" below); otherwise save an `open` plan and emit chat activity.
+- MCP tool `task_plan` (assistant only): accepts a task list. The user's own conversations start it directly; a plan of the three kinds that still wait ("Starting work" above) is saved as `open`, with chat activity and a push.
   Return the plan ID and each task's state (text). Automatic dispatch is reported as queued, not as proof of an Agent start. An omitted or empty `machine_policy` is treated as fixed for launcher health, quota refusal and placement health (including old saved plans without the field); only explicit `flexible` performs ordinary rerouting. The policy survives storage, card edits and retry. Fixed tasks fail on their own target and can retry there after health recovery. Under `dynamic_slots: "on"` and `spill: "on_refusal"`, a newly saved plan whose policy is omitted can use the separate refusal-spill path, but explicit `fixed` and plans that already persist `fixed` (including pre-upgrade defaults) cannot; local-bound and other pinned work never spills.
 
   `assistant.admission` also accepts `dynamic_slots` (`off`, `shadow` by default, or `on`), `spill` (`off` by default or `on_refusal`, active only with dynamic slots on), and `repo_paths` (repository remote to computer id/name to absolute checkout path). Recommendation headroom exposes the resolved `free_slots` estimate. See `docs/server/launcher-health.md`, “Dynamic slots, spill and repository paths”, for path validation, matching and the full compatibility contract.
-- After a read-only inventory, the Assistant can propose requested cleanup with one Start card when the targets, scope
-  and effects are clear. The plan brief shows what the owner is approving. Every plan containing `owner_step: irreversible`
-  waits for the owner's Start, including in autonomous mode. A change to the work or its target needs a new plan and
-  Start. The dispatch instructs the Agent to check the approved scope before acting and report differences to its supervisor.
+- After a read-only inventory, the Assistant starts requested cleanup as its own writable task with `owner_step: irreversible`
+  when the targets, scope and effects are clear. Its Agent checks the scope again, then asks with the exact targets before
+  it deletes anything, in autonomous mode too ("Starting work" above).
 - `POST /api/v1/task-plans/{id}/start`: may include user-edited fields. Create a to-do per task (`origin`, `plan_id`), then start its Agent (`startSession` with `todo_id`). An owner API client can set `close_tab_on_accept: true` on a new task in `tasks` (see `docs/assistant/todos.md` "Close a task's tab after acceptance").
-  With `remember: true`, record this kind (`machine|<repository or folder>|read-or-edit`, "Start These Directly" above) in `tasks.trust`.
-  With `schedule_grant: true` on a plan a scheduled task's round made, add the same kind to that scheduled task's start grant (below).
-  Both options are ignored for plans with an irreversible step. `POST …/dismiss` closes an unstarted plan.
+  `remember` and `schedule_grant`, which older apps may send, are ignored. `POST …/dismiss` closes an unstarted plan.
 - MCP tool `task_plan_withdraw` (assistant only, #6739): the conversation that put up an `open` plan takes it down with a
   one-sentence `reason`: `dismissed` as `POST …/dismiss` leaves it (the apps are told), with a `task_plan_withdrawn`
   work event (plan, conversation, reason, task titles). Another conversation's plan, a plan not `open`, and an empty
-  reason are refused. A withdrawn plan is no answer of the owner's: the "Start These Directly" count and the setup
-  suggestions leave it out. The snapshot's plans waiting to start give each plan's id for it.
+  reason are refused. The snapshot's plans waiting to start give each plan's id for it.
 - A plan made in a round the hub started for a scheduled task names it: each task's `schedule` (its id) and `schedule_title`, the hub's alone (a tool call's or an edit's are dropped). Never in the health space.
 - `ultracode` (#12): the assistant sets it per task, as on `agent_start`, rather than writing the word into the prompt; the Agent starts with Claude Code's ultracode on (`session.start` `ultracode: true`). On start, `true` / `false` from the card overrides it and leaving it out keeps the assistant's choice.
 
 ### A scheduled task's own start grant
 
-A round the hub starts for a scheduled task (a routine, a follow-up, Run now) has no message from the owner, so a
-writable task it hands out used to wait on its card however much the owner wanted the schedule to do that work
-(#8045). The owner's consent to a schedule is now recorded on the schedule itself (`assistant/schedule/schedule_grant.go`):
+Until tasks started without a card, a writable task from a scheduled round waited for Start, and the owner could let one
+schedule start its kind by itself (#8045, `assistant/schedule/schedule_grant.go`). A round now starts what it plans like
+any other conversation of the owner's, whatever it read, so a grant decides nothing and none can be made. One given
+before is still kept on the schedule (`start_grant`), listed on its page with Remove
+(`DELETE /api/v1/assistant/tasks/{id}/start-grant`), and dropped when the schedule's prompt, target, space, `facts`,
+`report` or model changes. While it is there, the schedule keeps running each round in a new conversation without the
+live snapshot.
 
-- **Set**: only by the owner, on the card of one of that schedule's own rounds: "Let “<scheduled task>” start these by
-  itself" (`schedule_grant: true` on Start). Each writable task's kind, as "Start These Directly" names it (computer +
-  repository or folder + edit, resolved once admission fixed the folder that runs), is added to the task's
-  `start_grant`. No tool call (`schedule_routine`, `schedule_followup`, `task_plan`), no app body (`PUT` / `POST` on
-  the task) and no Start that is not the owner's sets or widens it, and it is not added to `tasks.trust`. The plan keeps
-  the schedule as its round had it (`schedule_basis`): a Start after the schedule changed grants nothing.
-- **Only for schedules that read nothing from outside**: a schedule whose runs get the briefing's facts (Inbox
-  matters), the north star's report or a saved state note (an earlier run wrote it), that runs into the conversation it
-  came from, or that is in the health space never offers or uses one.
-- **Only in a clean round**: a schedule with a grant starts each round in a new conversation of its own, under an id
-  the hub picks before it starts (Claude Code only: another agent picks its own id, so its rounds are never clean and
-  their cards don't offer a grant), and that conversation's context leaves out the live snapshot (Lark messages,
-  calendar, the Inbox matters followed, agents' lines: `Context`). The assistant's own instructions and memory in its
-  directory still load, as in every conversation of the assistant's. An automatic retry of a failed round goes on in
-  that round's conversation, not a clean one, so what it plans asks. `task_plan` there starts a writable task whose kind
-  the grant covers (as a remembered kind covers its folder tree) without the card only when the hub noted the round as
-  it sent it (in memory, so not after a hub restart), the turn began with that schedule's own prompt written after
-  that, and the whole conversation, as its machine reads it, is that prompt and the agent's own work with Persona's
-  own tools that read nothing from outside (`grantSafeTools`: planning, listing computers and repositories,
-  `notify_user`, Claude Code's `ToolSearch` and `TodoWrite`), ending with this `task_plan` call: the round's first
-  (a second one's answer names other work, which may come from outside). Mail, Inbox, web pages, shell commands,
-  files (the knowledge base included), agent transcripts, a relayed message or a picture keep the card, and so does
-  anything the hub cannot read or tell (a node that does not say the page is whole).
-- **`user_requested` in a round**: a round the hub started has no message of the owner's, so `task_plan` ignores
-  `user_requested` in a turn a scheduled task started, with or without a grant: while the hub has a round under way in
-  that conversation, or when its latest turn began with a scheduled prompt (after a hub restart too). An owner who
-  writes into that turn gets the card. A direction's lead that a hand-over of the owner's quoted words was sent into
-  ignores it the same way until the owner next writes there ("Across a relay": **Start in a lead after a hand-over**); the check
-  sits next to this one in `task_plan`.
-- **Everything else keeps the card**: other scheduled tasks' rounds, every turn the hub did not start for that
-  schedule, kinds outside the grant.
-- **Lifetime**: no expiry. It holds while the schedule's prompt, target (the computer and conversation its runs go
-  to), space, `facts` and `report` are the ones it was given under; editing any of them drops it, and so does deleting
-  the task. The scheduled task's page lists the kinds with Remove (`DELETE /api/v1/assistant/tasks/{id}/start-grant`).
+`task_plan` ignores `user_requested` in a turn a scheduled task started: such a round has no message of the owner's.
 
 ### Chat activity
 
@@ -2153,7 +2117,7 @@ Agents started manually in Agents have no to-do, or a to-do with empty `origin`,
 
 ## Decisions (2026-11-03)
 
-1. Auto-start boundaries follow the three tiers above; plan cards can remember "Start this kind directly next time."
+1. Tasks start without a card (2026-12-24, replacing the three tiers of 2026-11-03); "Starting work" above names what still asks.
 2. Tasks are to-dos; To-dos and the task board share one view.
 3. Main chat uses day sections; task progress stays out of the chat; previous-day task cards collapse to a line. Distant context belongs in compaction and the knowledge base. Side chats remain, with less prominent entry points.
 4. Watch and lock screen show only the dock and Needs you.

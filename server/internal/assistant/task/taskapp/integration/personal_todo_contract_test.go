@@ -59,15 +59,12 @@ func TestCoreTaskLifecycleAcrossModuleSwitches(test *testing.T) {
 			database, store := openTerminalTestDB(test)
 			hub := &cleanupTestHub{workspaceStartHub: newWorkspaceStartHub("/example/home", "/code/app")}
 			service := taskModuleService(test, store, hub, tc.enabled...)
-			path := proposeInventoryCleanup(test, service, inventoryCleanupPrompt)
+			out, err := planCleanup(test, service, "conv1", "irreversible", inventoryCleanupPrompt)
+			mustSeedSetting(test, err)
+			path := taskPlansPath + cleanupPlanID.FindString(out)
 			request[struct{}](test, service, http.MethodPost, path+"/start", "answer", nil, http.StatusForbidden)
-			card := request[struct{ Plan assistant.TaskPlan }](test, service, http.MethodGet, path, "full", nil, 200)
-			if card.Plan.State != "open" || card.Plan.Start == nil || card.Plan.Start.Reason != assistantwire.PlanStartReasonOwnerStep || hub.cleanupStarts() != 0 {
-				test.Fatal("the task did not wait for approval")
-			}
-			requireCleanupHTTP(test, service, http.MethodPost, path+"/start", nil)
 			var taskID string
-			waitWorkspaceCond(test, "approved task in the Assistant with its running session", func() bool {
+			waitWorkspaceCond(test, "task in the Assistant with its running session", func() bool {
 				id, failure, done, agents, found := findTodoByTitle(test, service, "Clean sample cache")
 				if failure != "" {
 					test.Fatal(failure)
@@ -93,7 +90,7 @@ func TestCoreTaskLifecycleAcrossModuleSwitches(test *testing.T) {
 				checkTask(assistantwire.CoreTaskPhaseWorking, assistantwire.TaskListCounts{Open: 1})
 				switchTaskModule(test, service, "task-workspace", assistantwire.ModuleSwitchStateEnabled, true, personal)
 			}
-			_, err := runToolJSON(test, service, "conv1", "task_review", map[string]any{"todo_id": taskID, "verdict": "cancelled", "note": "No longer needed"})
+			_, err = runToolJSON(test, service, "conv1", "task_review", map[string]any{"todo_id": taskID, "verdict": "cancelled", "note": "No longer needed"})
 			mustSeedSetting(test, err)
 			checkTask(assistantwire.CoreTaskPhaseCancelled, assistantwire.TaskListCounts{Closed: 1})
 			row, err := database.GetTodo(test.Context(), taskID)

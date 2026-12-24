@@ -8,7 +8,8 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 )
 
-// Every supervised task has a deadline. task_plan's due sets it (todo_create's forms); left out, a task on a to-do
+// Every supervised task has a deadline. task_plan's due sets it (todo_create's forms; one like "2h" counts from when the
+// task starts, however long its card waited); left out, a task on a to-do
 // that already has one keeps it, and any other gets one from its estimate when it starts: twice the estimate, within
 // [autoDueMin, autoDueMax], counted from the start. Past the deadline and still open, the stuck watch treats the task
 // as stuck (overdueStuckOf): it wakes the task's supervisor and, when nobody acts within stuckEscalateAfter, the main
@@ -41,9 +42,12 @@ func (s *Service) applyPlanTaskDue(ctx context.Context, todo Todo, t *PlanTask, 
 	var e db.TodoEdit
 	switch {
 	case t.DueSource == dueExplicit && t.Due != "":
-		if err := setToolDue(&e, t.Due, now, loc); err != nil {
+		if err := setToolDue(&e, t.Due, now.Truncate(time.Second), loc); err != nil {
 			s.logf("task %s: due: %v", todo.ID, err)
 			return todo
+		}
+		if e.DueAt != nil {
+			t.Due = e.DueAt.Format(time.RFC3339)
 		}
 	case todoDueString(todo) != "":
 		// Preserve the takeover-carried provenance; an auto deadline stays resettable.

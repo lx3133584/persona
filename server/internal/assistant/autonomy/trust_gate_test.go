@@ -560,33 +560,9 @@ func TestEvaluateAgentCardPermissionsPlanAndPhysicalBoundary(t *testing.T) {
 	}
 }
 
-func TestEvaluateTaskPlanParkWatchAndRoutineCheck(t *testing.T) {
+func TestEvaluateParkWatchAndRoutineCheck(t *testing.T) {
 	trustedLeader := EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "lead-1").WithRoles(false, true, false, false))
-	guidedLeader := EvaluateCaller(NewCallerContext(settings.OrchestrationGuided, "srv", "lead-1").WithRoles(false, true, false, false))
 	riskFn := func(cmd string) string { r, _ := ClassifyParkWatchCommand(cmd); return r }
-
-	// task_plan
-	if dec := EvaluateTaskPlan(trustedLeader, false, "", false); !dec.Allowed() || dec.ActionKind() != assistantwire.AutonomousActionTaskPlan {
-		t.Fatalf("trusted autonomous task_plan denied: %+v", dec)
-	}
-	if dec := EvaluateTaskPlan(guidedLeader, false, "", false); dec.Allowed() {
-		t.Fatal("guided task_plan must not get autonomous bypass")
-	}
-	if dec := EvaluateTaskPlan(trustedLeader, true, "", false); dec.Allowed() {
-		t.Fatal("confirmsOutbound privacy-space task_plan must remain gated")
-	}
-	if dec := EvaluateTaskPlan(trustedLeader, false, "outward", false); !dec.Allowed() || dec.Target() != "task_plan:outward" {
-		t.Fatalf("outward owner_step task_plan must be allowed under PR-3 autonomous: %+v", dec)
-	}
-	if dec := EvaluateTaskPlan(trustedLeader, false, "irreversible", false); dec.Allowed() {
-		t.Fatal("an irreversible plan needs the owner's Start even in autonomous mode")
-	}
-	if dec := EvaluateTaskPlan(trustedLeader, true, "outward", false); dec.Allowed() {
-		t.Fatal("privacy-space confirmsOutbound must still block outward owner_step task_plan")
-	}
-	if dec := EvaluateTaskPlan(trustedLeader, false, "", true); dec.Allowed() {
-		t.Fatal("request prerequisite gate must remain preserved")
-	}
 
 	// park_watch
 	if dec := EvaluateParkWatch(trustedLeader, "high", "srv", "gh pr checks 42 | grep pass"); !dec.Allowed() || dec.ActionKind() != assistantwire.AutonomousActionParkWatch {

@@ -189,12 +189,7 @@ func TestContinuationUnknownComputerDoesNotPermitReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Continuing from machine "unknown" onto "box" is a cross-machine handoff, so task_plan waits for owner Start.
-	planID := planIDRe.FindString(res)
-	if planID == "" || !strings.Contains(res, "nothing has started") {
-		t.Fatalf("expected cross-machine continuation card before Start, got: %q", res)
-	}
-	started, err := e.s.startPlan(ownerStart(context.Background()), planID, nil, false)
+	started, err := e.s.loadPlan(context.Background(), planIDRe.FindString(res))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -249,7 +244,7 @@ func TestReadonlyCodexContinuationBecomesWritableOnSameTodo(t *testing.T) {
 			if (todoNow(e.s, id).DoneAt != nil) != closed {
 				t.Fatal("planning reopened the to-do before Start")
 			}
-			plan, err := e.s.startPlan(ownerStart(ctx), planIDRe.FindString(res), nil, false)
+			plan, err := e.s.startPlan(ownerStart(ctx), planIDRe.FindString(res), nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -338,7 +333,7 @@ func TestContinuationAfterMainHandoverRetiresFormerConversationBinding(t *testin
 			}
 			original := planOf(t, e.s, "m1")
 			if original.State == planOpen {
-				started, startErr := e.s.startPlan(ctx, original.ID, nil, false)
+				started, startErr := e.s.startPlan(ctx, original.ID, nil)
 				if startErr != nil {
 					t.Fatal(startErr)
 				}
@@ -362,7 +357,7 @@ func TestContinuationAfterMainHandoverRetiresFormerConversationBinding(t *testin
 			}
 			plan := planOf(t, e.s, "m2")
 			if plan.State == planOpen {
-				started, startErr := e.s.startPlan(ctx, plan.ID, nil, false)
+				started, startErr := e.s.startPlan(ctx, plan.ID, nil)
 				if startErr != nil {
 					t.Fatal(startErr)
 				}
@@ -461,7 +456,7 @@ func failedWritableCodexContinuation(t *testing.T, e *threadEnv) (string, string
 		t.Fatal(err)
 	}
 	e.f.failStart = errors.New("replacement failed")
-	plan, err := e.s.startPlan(ownerStart(ctx), planIDRe.FindString(res), nil, false)
+	plan, err := e.s.startPlan(ownerStart(ctx), planIDRe.FindString(res), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -510,7 +505,7 @@ func TestLegacyContinuationCardRebindsAtStart(t *testing.T) {
 	if err := e.s.savePlan(ctx, plan); err != nil {
 		t.Fatal(err)
 	}
-	started, err := e.s.startPlan(ctx, plan.ID, nil, false)
+	started, err := e.s.startPlan(ctx, plan.ID, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

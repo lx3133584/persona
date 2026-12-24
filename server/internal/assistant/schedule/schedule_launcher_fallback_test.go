@@ -1,6 +1,7 @@
 package schedule
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -31,6 +33,7 @@ type fallbackHost struct {
 	fmu     sync.Mutex
 	starts  map[string]error
 	started []string // the launchers a conversation was started on, in order
+	modes   []string // the permission mode of each
 	asked   []string // tier@machine FallbackLaunchers was asked for
 	kept    []keptFallback
 	inboxed []keptFallback
@@ -89,7 +92,7 @@ func (h *fallbackHost) TitleFixed(string, string, time.Time, string) {}
 func (h *fallbackHost) StartTaskConversation(_ context.Context, _ Task, _ string, ex TaskExecution, _ string) (proto.Session, error) {
 	h.fmu.Lock()
 	defer h.fmu.Unlock()
-	h.started = append(h.started, ex.Launcher)
+	h.started, h.modes = append(h.started, ex.Launcher), append(h.modes, ex.PermissionMode)
 	if err := h.starts[ex.Launcher]; err != nil {
 		return proto.Session{}, err
 	}
@@ -263,6 +266,57 @@ func TestLauncherFallbackRoundGoesIntoANewConversationAndTheTaskKeepsItsOwn(t *t
 	got := c.sched.Tasks[0]
 	if got.SessionID != "chat-1" || got.RunSessionID != "own-1" || got.RunLauncher != "claude" {
 		t.Fatalf("task %+v: its own conversation and launcher must stay for the next runs", got)
+	}
+}
+
+// pickedStore has the owner's pick of a stricter mode in one conversation.
+type pickedStore struct {
+	platform.Store
+	session, mode string
+}
+
+func (s pickedStore) SessionModeChanges(_ context.Context, _, session string, _ int) ([]db.SessionModeChange, error) {
+	if session != s.session {
+		return nil, nil
+	}
+	return []db.SessionModeChange{{Kind: db.ModeChangeSet, ActorKind: "device", DeviceID: "phone", From: proto.ModeBypass, To: s.mode, Applied: db.ModeAppliedNow}}, nil
+}
+
+type pickedFallbackHost struct {
+	*fallbackHost
+	store platform.Store
+}
+
+func (h pickedFallbackHost) Store() platform.Store { return h.store }
+
+// ownPhone is a hub that knows the owner's phone.
+type ownPhone struct{}
+
+func (ownPhone) OwnerDevice(_ context.Context, credential string) (bool, error) {
+	return credential == "phone", nil
+}
+
+// The round on another launcher keeps the mode the owner picked in the conversation it stands in for.
+func TestLauncherFallbackRoundKeepsThePickedMode(t *testing.T) {
+	for _, bound := range []string{"", "chat-1"} {
+		_, h := newFallbackHarness(t, true, context.Background())
+		picked := cmp.Or(bound, "own-1")
+		c := NewWithFeatures(pickedFallbackHost{h, pickedStore{h.Store(), picked, proto.ModePlan}}, nil, nil, h.PushRoutine)
+		c.FollowPicksOn(ownPhone{})
+		c.sched.Loaded = true
+		now := time.Now().UTC()
+		task := fallbackTask(now)
+		task.SessionID = bound
+		c.sched.Tasks = []Task{task}
+		run := ScheduleRun{ID: "run_a", RefID: "job", MachineID: "mac", SessionID: picked, Status: RunFailed,
+			Execution: &TaskExecution{MachineID: "mac", Launcher: "claude"}}
+		c.sched.Runs = []ScheduleRun{run}
+		if reran, _ := c.fallBackOrEscalate(context.Background(), task, run, "mac", "usage limit", true); !reran {
+			t.Fatal("a usage-limited run should fall back")
+		}
+		if strings.Join(h.modes, ",") != proto.ModePlan {
+			t.Fatalf("the round for conversation %s started in %v, want %s", picked, h.modes, proto.ModePlan)
+		}
 	}
 }
 

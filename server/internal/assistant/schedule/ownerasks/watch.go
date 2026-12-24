@@ -1,4 +1,9 @@
-package schedule
+// Package ownerasks reads the owner's own words for what they asked a schedule or a watch rule to do, and says a watch
+// rule on the owner's card. It matches text the caller vouched for (VerifiedOwnerTurnTexts in the schedule package) and
+// decides nothing by itself.
+//
+//persona:layer library
+package ownerasks
 
 import (
 	"strconv"
@@ -14,7 +19,7 @@ import (
 var (
 	// ownerWatchCreateRe matches explicit watch/alert creation phrasing in Chinese,
 	// English, and Japanese. Matched only against hub-vouched text from the owner's
-	// current turn via schedule_consent.go's VerifiedOwnerTurnTexts.
+	// current turn via the schedule package's VerifiedOwnerTurnTexts.
 	ownerWatchCreateRe = lazyre.New(`(?i)` + strings.Join([]string{
 		// Chinese watch / alert / tell-me phrasing
 		`盯(?:一下|下|着|住|事|紧)?`, // i18n-ignore: matches owner's Chinese watch request
@@ -40,7 +45,7 @@ func OwnerTextRequestsWatchCreate(text string) bool {
 
 // OwnerTextRequestsWatchResume reports whether vouched owner turn text explicitly requests resuming a watch rule.
 func OwnerTextRequestsWatchResume(text, watchID, watchTitle string) bool {
-	if !OwnerRecurringEditActionRe.MatchString(text) {
+	if !recurringEditActionRe.MatchString(text) {
 		return false
 	}
 	if ownerWatchTargetRe.MatchString(text) || ownerWatchCreateRe.MatchString(text) {

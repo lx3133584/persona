@@ -126,8 +126,20 @@
   "consent_create": "定期タスク「{title}」を作成（{schedule}・{push}）",
   "consent_edit": "定期タスク「{title}」を変更（{schedule}・{push}）",
   "consent_promote": "「{title}」を定期タスクに変更（{schedule}・{push}）",
+  "consent_run": "「{title}」を今すぐ1回実行（{schedule}・{push}）",
   "consent_push_every": "毎回通知",
   "consent_push_asked": "必要なときだけ通知",
   "consent_prompt": "実行内容：{prompt}",
-  "consent_run_if": "事前チェックコマンド：{command}"
+  "consent_run_if": "事前チェックコマンド：{command}",
+  "consent_machine": "実行するコンピュータ：{machine}",
+  "consent_cwd": "作業フォルダ：{cwd}",
+  "consent_permission": "権限：{from} → {to}。実行中、確認なしで行う操作が増えます。",
+  "consent_permission_held": "権限：{mode}。新しいタスクより、確認なしで行う操作が多くなります。",
+  "consent_run_now": "許可するとすぐに1回実行します",
+  "mode_default": "毎回確認",
+  "mode_acceptEdits": "編集を自動承認",
+  "mode_plan": "計画モード",
+  "mode_auto": "自動レビュー",
+  "mode_bypassPermissions": "フルアクセス",
+  "mode_unknown": "不明"
 }

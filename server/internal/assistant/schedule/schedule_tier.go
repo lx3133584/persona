@@ -96,19 +96,20 @@ func scheduleToolTier(tier, launcher, model, effort *string) (*string, error) {
 	return &name, nil
 }
 
-// saveToolTier validates and commits a tier and the cleared model record together. The caller
-// has released the schedule lock; the commit rechecks the task and binding against this snapshot.
-func (c *Component) saveToolTier(ctx context.Context, before *Task, task Task) error {
-	raw := map[string]json.RawMessage{"tier": jsonStringOrNull(&task.Tier)}
+// saveToolExecution validates where a tool has a task run, and on what (raw, by a task body's names), on that computer,
+// and commits it with the rest of task. The caller has released the schedule lock; the commit rechecks the task and
+// binding against this snapshot, and asks stands of the task as it is by then. With check it only validates.
+func (c *Component) saveToolExecution(ctx context.Context, before *Task, task Task, raw map[string]json.RawMessage, check bool, stands ...func(Task) error) error {
 	var old Task
 	if before != nil {
 		old = *before
 	}
-	task.Tier = old.Tier
+	task.Tier, task.ExecutionMachineID, task.Cwd = old.Tier, old.ExecutionMachineID, old.Cwd
 	edit, err := c.prepareTaskExecutionEdit(ctx, old, &task, raw)
-	if err != nil {
+	if err != nil || check {
 		return err
 	}
+	edit.stands = stands
 	return c.commitTaskExecutionEdit(ctx, before, task, edit)
 }
 

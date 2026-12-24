@@ -15,7 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/externalbinding/externalbindingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/externalsourcestore"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
-	"github.com/nwverse/persona/server/internal/assistant/schedule"
+	"github.com/nwverse/persona/server/internal/assistant/schedule/ownerasks"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -234,7 +234,7 @@ func (c *Component) createExternalWatchTool(ctx context.Context, call w.ToolCall
 		return string(raw), err
 	}
 	autoReply := normalized.AckText != ""
-	summary := schedule.ExternalWatchApprovalSummary(l, false, inboxview.WatchApprovalSourceLabel(l, normalized.ExternalRef), normalized)
+	summary := ownerasks.ExternalWatchApprovalSummary(l, false, inboxview.WatchApprovalSourceLabel(l, normalized.ExternalRef), normalized)
 	if !autoReply {
 		if cardpolicy.InternalWatchEligible(c.host.InternalFleetAutonomyCallerOK(ctx, call.MachineID, call.SessionID), space, normalized.Space, string(normalized.OnMatch)) {
 			var out string
@@ -339,7 +339,7 @@ func (c *Component) resumeExternalWatchTool(ctx context.Context, call w.ToolCall
 	}
 	autoReply := existing.AckText != ""
 	l := c.host.Lang(ctx)
-	summary := schedule.ExternalWatchApprovalSummary(l, true, inboxview.WatchApprovalSourceLabel(l, existing.ExternalRef), existing.ExternalWatchInput)
+	summary := ownerasks.ExternalWatchApprovalSummary(l, true, inboxview.WatchApprovalSourceLabel(l, existing.ExternalRef), existing.ExternalWatchInput)
 	if !autoReply {
 		if cardpolicy.InternalWatchEligible(c.host.InternalFleetAutonomyCallerOK(ctx, call.MachineID, call.SessionID), space, existing.Space, string(existing.OnMatch)) {
 			var out string

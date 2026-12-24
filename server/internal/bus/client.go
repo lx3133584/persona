@@ -460,6 +460,9 @@ type DeviceCredential struct {
 // CredentialStatus is the hub's answer about a device credential.
 type CredentialStatus struct {
 	Revoked bool `json:"revoked"`
+	// OwnerDevice: it is one of the owner's own devices, with full rights, also after it was signed out. A credential
+	// made for something else has none of it, and a hub from before the field says nothing.
+	OwnerDevice bool `json:"owner_device,omitempty"`
 }
 
 // CredentialRevoked checks the hub before a manager sends a queued message with device provenance.
@@ -469,4 +472,11 @@ func CredentialRevoked(ctx context.Context, call func(context.Context, string, a
 	var status CredentialStatus
 	err := call(ctx, MethodCredentialRevoked, DeviceCredential{ID: id}, &status)
 	return status.Revoked, err
+}
+
+// OwnerDevice asks the hub whether a credential is one of the owner's own devices. ctx bounds the wait.
+func OwnerDevice(ctx context.Context, call func(context.Context, string, any, any) error, id string) (bool, error) {
+	var status CredentialStatus
+	err := call(ctx, MethodCredentialRevoked, DeviceCredential{ID: id}, &status)
+	return err == nil && status.OwnerDevice, err
 }

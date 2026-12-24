@@ -39,23 +39,16 @@ func (h *Hub) busCredentialRevoked(ctx context.Context, c *busConn, raw json.Raw
 	if err := json.Unmarshal(raw, &p); err != nil || p.ID == "" {
 		return nil, &rpc.Error{Code: "bad_request", Message: "credential_id is required"}
 	}
-	if h.isDeviceRevoked(p.ID) {
-		return bus.CredentialStatus{Revoked: true}, nil
+	signedOut := h.isDeviceRevoked(p.ID)
+	var tokens []db.DeviceToken
+	err := errors.New("no database")
+	if h.store != nil {
+		tokens, err = h.store.DeviceTokens(ctx)
 	}
-	if h.store == nil {
-		return nil, errors.New("no database")
-	}
-	tokens, err := h.store.DeviceTokens(ctx)
-	if err != nil {
+	if err != nil && !signedOut {
 		return nil, err
 	}
-	for _, token := range tokens {
-		if token.ID == p.ID {
-			expired := token.ExpiresAt != nil && !time.Now().Before(*token.ExpiresAt)
-			return bus.CredentialStatus{Revoked: token.RevokedAt != nil || expired}, nil
-		}
-	}
-	return bus.CredentialStatus{Revoked: true}, nil
+	return httpauth.CredentialStatus(tokens, p.ID, signedOut), nil
 }
 
 // One credential per device (docs/protocol/protocol.md "Authentication"). The pairing token in hub.json still opens everything (the CLI,

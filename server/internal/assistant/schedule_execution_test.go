@@ -958,17 +958,18 @@ func TestTaskExecutionHealthCanClearDirectoryAndKeepExecutionChoices(t *testing.
 	}
 }
 
-// Cwd is not a schedule-tool option. A forged extra field cannot move a health task out of its space, and model
-// choices already supported by those tools continue to work through the real task and start paths.
+// A schedule tool's cwd cannot move a health task out of its space (refused, nothing saved); its model choices work.
 func TestTaskExecutionHealthToolCreationKeepsSpaceDirectory(t *testing.T) {
 	s, f, prepared := healthExecutionService(t)
 	attestScheduleOwner(t, s, "server", "sleep-000-0000")
 	for _, tool := range []struct{ name, args string }{
-		{"schedule_followup", `{"at":"1h","prompt":"Check the summary","new_conversation":true,"launcher":"codex","model":"test-model","effort":"low","cwd":"/work/project"}`},
-		{"schedule_routine", `{"title":"Health check","prompt":"Check the summary","time":"09:00","launcher":"codex","model":"test-model","effort":"low","cwd":"/work/project","user_requested":true}`},
+		{"schedule_followup", `{"at":"1h","prompt":"Check the summary","new_conversation":true,"launcher":"codex","model":"test-model","effort":"low"`},
+		{"schedule_routine", `{"title":"Health check","prompt":"Check the summary","time":"09:00","launcher":"codex","model":"test-model","effort":"low","user_requested":true`},
 	} {
-		if out, failed := spaceTool(t, s, "sleep-000-0000", tool.name, tool.args); failed {
-			t.Fatalf("%s: %s", tool.name, out)
+		for _, end := range []string{`,"cwd":"/work/project"}`, "}"} {
+			if out, failed := spaceTool(t, s, "sleep-000-0000", tool.name, tool.args+end); failed != (end != "}") {
+				t.Fatalf("%s %s: %s", tool.name, end, out)
+			}
 		}
 	}
 	sc := s.schedule().LoadSchedule(context.Background())
@@ -984,8 +985,7 @@ func TestTaskExecutionHealthToolCreationKeepsSpaceDirectory(t *testing.T) {
 		if task.Cwd != "" || task.SessionID != "" {
 			t.Fatalf("tool retained an arbitrary execution directory: %+v", task)
 		}
-		manual := task.Repeat != schedule.RepeatOnce
-		if _, err := s.schedule().RunTask(task, time.Now(), time.Now(), manual, false); err != nil {
+		if _, err := s.schedule().RunTask(task, time.Now(), time.Now(), task.Repeat != schedule.RepeatOnce, false); err != nil {
 			t.Fatal(err)
 		}
 		p := f.lastSend(t)

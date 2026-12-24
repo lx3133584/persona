@@ -56,6 +56,9 @@ func (c *Component) runTaskOnce(t Task, due, now time.Time, manual, retried bool
 	if fallback != nil {
 		// A launcher fallback rerun goes into a new conversation for this round, with no grant: the task's own
 		// conversation, launcher and grant stay for its next runs (schedule_launcher_fallback.go).
+		if err == nil {
+			t.PermissionPick, err = c.pickedMode(ctx, t)
+		}
 		t.SessionID, t.RunMachineID, t.RunSessionID, t.RunLauncher, t.RunGrantBasis = "", "", "", "", ""
 		run.fallbackFrom = fallbackFrom
 	}

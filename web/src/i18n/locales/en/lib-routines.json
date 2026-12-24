@@ -42,6 +42,7 @@
   "status_failed": "Failed",
   "status_skipped": "Skipped",
   "status_ran": "Ran",
+  "mode_ask": "Ask every time",
   "bypass_detail": "Never asks. Risky",
   "effort": "Effort {effort}",
   "error_title": "Add a title",

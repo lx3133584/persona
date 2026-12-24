@@ -72,8 +72,8 @@ func (s *tokenStore) TouchDeviceToken(context.Context, string) error { return ni
 func TestDeviceRevocationReachesEveryManager(t *testing.T) {
 	h := newTestHub(t)
 	h.store = &tokenStore{rows: map[string]db.DeviceToken{
-		"first": {ID: "dev_first"},
-		"other": {ID: "dev_other"},
+		"first": {ID: "dev_first", Kind: "web", Role: roleFull},
+		"other": {ID: "dev_other", Role: roleScoped},
 	}, rev: map[string]bool{}}
 	h.bus.idents = &memIdents{}
 	mux := http.NewServeMux()
@@ -121,9 +121,9 @@ func TestDeviceRevocationReachesEveryManager(t *testing.T) {
 	freshSrv := httptest.NewServer(freshMux)
 	t.Cleanup(freshSrv.Close)
 	m := connectGuardManager(t, fresh, freshSrv.URL, "assistant", func(string, json.RawMessage) (any, error) { return map[string]any{}, nil })
-	for credential, want := range map[string]bool{"dev_first": true, "dev_other": false} {
+	for credential, want := range map[string]bus.CredentialStatus{"dev_first": {Revoked: true, OwnerDevice: true}, "dev_other": {}} {
 		var status bus.CredentialStatus
-		if err := m.call(t, bus.MethodCredentialRevoked, bus.DeviceCredential{ID: credential}, &status); err != nil || status.Revoked != want {
+		if err := m.call(t, bus.MethodCredentialRevoked, bus.DeviceCredential{ID: credential}, &status); err != nil || status != want {
 			t.Fatalf("status for %s: %+v, %v", credential, status, err)
 		}
 	}

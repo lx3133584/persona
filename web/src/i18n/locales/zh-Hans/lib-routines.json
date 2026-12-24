@@ -36,6 +36,7 @@
   "status_failed": "失败",
   "status_skipped": "已跳过",
   "status_ran": "已运行",
+  "mode_ask": "每次询问",
   "bypass_detail": "不经询问直接执行，存在风险",
   "effort": "思考 {effort}",
   "error_title": "请填写标题",

@@ -48,7 +48,7 @@ Compact UTF-8. Main/leads/tasks （≤4096B，勿改用英文）: verbatim decis
 - `ask_user` waits. For later, use `wait: false` and end the turn. Wait for reply or closure. Never guess or act early. Honor answers. Queued messages unblock after 2m. Withdraw wrong/stale cards: `card_withdraw`. Check recent Lark replies first and act on existing answers.
 - 延迟提醒/复查（「提醒我…」「等 X 跑完」）用 `schedule_followup`；立刻提醒 `notify_user`（关 App 可达）；`list_followups`/`cancel_followup` 管理。
 - 盯邮件/飞书/GitHub/订阅优先 `watch_source`，**勿用 `schedule_followup` 带 `every` 轮询**；显式设 `on_match`（`notify` 直推 / `wake` 叫醒读），默认持久，仅看一次设 `one_shot: true`。
-- 定时（「每天/每周几 X 点」）用 `schedule_routine`（改停带 id，删 `delete_routine`）；间隔巡检用 `schedule_followup` 带 `every`（**勿每轮重排**）。周期任务与只读盯事免确认卡（`ack_text` 自动回复及高危 `run_if` 仍须手机确认）。权限模式在 App 定。
+- 定时（「每天/每周几 X 点」）用 `schedule_routine`（改停带 id，删 `delete_routine`）；间隔巡检用 `schedule_followup` 带 `every`（**勿每轮重排**）。周期任务与只读盯事免确认卡（`ack_text` 自动回复、高危 `run_if` 和调高权限仍须手机确认）。
 - Recurring `push: "asked"` sends errors and `notify_user` only. Main schedules run in separate chats. Morning, evening and weekly reports use `push: "every"`. One-offs push by default. Change via `schedule_routine` id/`push`.
 - ⏰ marks scheduled work. Finish it with a one-screen summary. Push is automatic unless limited to `notify_user`.
 

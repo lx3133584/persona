@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/schedule/runsettings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -49,6 +50,7 @@ type TaskExecution struct {
 	// directory, where the conversation starts and resumes; this is only a working-directory convention for prompts.
 	SpaceTargetWorkdir string `json:"space_target_workdir,omitempty"`
 	PermissionMode     string `json:"permission_mode,omitempty"`
+	PermissionPick     string `json:"-"`                             // the owner's pick PermissionMode takes into account, for a new conversation to keep
 	BindingFingerprint string `json:"binding_fingerprint,omitempty"` // independent of node discovery
 	Fingerprint        string `json:"fingerprint,omitempty"`         // includes the observed launcher identity
 	LegacyCompatible   bool   `json:"legacy_compatible,omitempty"`   // the conversation was admitted with inherited, ordinary execution
@@ -201,7 +203,12 @@ func (c *Component) taskExecutionOn(ctx context.Context, t Task, machine string,
 		}
 	}
 	ex.Launcher, ex.Model, ex.Effort = strings.TrimPrefix(b.Provider, "launcher."), b.Model, b.Effort
-	ex.PermissionMode = cmp.Or(t.PermissionMode, b.PermissionMode, c.host.DefaultPermissionMode(ctx), "bypassPermissions")
+	picked, err := c.pickedMode(ctx, t, validate)
+	if err != nil {
+		return ex, err
+	}
+	ex.PermissionPick = picked
+	ex.PermissionMode = runsettings.Effective(t.PermissionMode, t.PermissionLimit, picked, b.PermissionMode, c.host.DefaultPermissionMode(ctx))
 	ex.BindingFingerprint, ex.Fingerprint = c.taskExecutionFingerprints(ctx, machine, b)
 	if !validate {
 		ex.Agent = c.host.Models().LauncherAgent(models.WithUnhidden(ctx, ex.Launcher), machine, ex.Launcher)
@@ -285,6 +292,7 @@ func (c *Component) taskExecutionOn(ctx context.Context, t Task, machine string,
 type taskExecutionEdit struct {
 	revision int64
 	record   *models.ModelRecord
+	stands   []func(Task) error // what else must hold of the task as the edit is written
 }
 
 // prepareTaskExecutionEdit reads the model revision that the node checks will validate against.
@@ -339,7 +347,7 @@ func (c *Component) patchTaskExecution(ctx context.Context, t *Task, raw map[str
 				}
 				text = models.LauncherProvider(text)
 			}
-			*dst = jsonStringOrNull(&text)
+			*dst = runsettings.PatchField(&text)
 			changed = true
 		}
 	}
@@ -523,7 +531,7 @@ var errTaskEditGone = i18n.Err("assistant-schedule.gone")
 
 // taskEditConfig keeps the fields that identify the edit's validated configuration and authorization.
 func taskEditConfig(t Task) Task {
-	t.RunMachineID, t.RunSessionID, t.RunLauncher, t.RunExecution = "", "", "", nil
+	t.RunMachineID, t.RunSessionID, t.RunLauncher, t.RunExecution, t.PermissionPick = "", "", "", nil, ""
 	t.LastRun, t.StatusRun = time.Time{}, time.Time{}
 	t.LastPhase, t.LastPhaseAt = "", time.Time{}
 	t.LastSessionID, t.LastStatus, t.LastError = "", "", ""
@@ -572,6 +580,9 @@ func MergeTaskEditRuntime(task *Task, before, current Task) error {
 	if before.Visitor == task.Visitor { // else a conversation not the owner's changed it, which let go of them (markNotOwner)
 		task.RunMachineID, task.RunSessionID = current.RunMachineID, current.RunSessionID
 		task.RunLauncher, task.RunExecution = current.RunLauncher, current.RunExecution
+		if task.PermissionPick == before.PermissionPick {
+			task.PermissionPick = current.PermissionPick
+		}
 	}
 	task.LastRun, task.StatusRun = current.LastRun, current.StatusRun
 	task.LastPhase, task.LastPhaseAt = current.LastPhase, time.Time{}
@@ -615,6 +626,11 @@ func (c *Component) commitTaskExecutionEdit(ctx context.Context, before *Task, t
 		return models.ErrModelConflict
 	}
 	if before != nil {
+		for _, stands := range edit.stands {
+			if err := stands(sc.Tasks[i]); err != nil {
+				return err
+			}
+		}
 		if err := MergeTaskEditRuntime(&task, *before, sc.Tasks[i]); err != nil {
 			return err
 		}
@@ -706,6 +722,7 @@ func compatibleTaskExecution(old, next TaskExecution) bool {
 	old.LegacyCompatible, next.LegacyCompatible = false, false
 	// Permission changes can be applied to a compatible session; the agent, directory and model identity cannot.
 	old.PermissionMode, next.PermissionMode = "", ""
+	old.PermissionPick, next.PermissionPick = "", ""
 	return old == next
 }
 

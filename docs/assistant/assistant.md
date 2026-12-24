@@ -2000,6 +2000,50 @@ The web advertises this editor through the `task_execution` feature and shows ru
 entry. Native clients can continue editing legacy fields without clearing execution choices; their task-specific
 execution controls are not added here. Acceptance uses isolated RPC/CLI and browser fixtures, with no real model call.
 
+### Which permission a run has
+
+A run's permission mode is the first of these that is set (`assistant/schedule/runsettings`):
+
+1. the task's own `permission_mode`;
+2. the mode the owner last picked in the task's own conversation, from its permission menu. It is read from the
+   conversation's recorded mode changes (`session_mode_changes`), across a move to another launcher or computer, and kept
+   in the task's `permission_pick` when the task starts another conversation. Every run names its mode to the computer,
+   so without this step a run would put a conversation the owner had made stricter back on the default. A task with
+   `fresh_each_run` has no such conversation;
+3. the tier's or the model settings' mode, then `default_permission_mode`, then `bypassPermissions`.
+
+Only a change that can be told to be the owner's own pick counts for step 2, stricter or wider: a `set` made on a device
+(`actor_kind` `device` with its `device_id`) that says how it took effect (`applied`), once the hub confirms that the
+credential is one of the owner's own devices with full rights (`credential.is_revoked` answers `owner_device`,
+[protocol.md](../protocol/protocol.md)), also one signed out since. A credential made for something else that may change
+modes leaves the same record, so the record alone does not settle it. Not followed are therefore such a credential, one
+the hub does not know, an extension, the assistant, the hub's own token (an app from before device credentials), and a
+change without `applied` (an approved plan on its way out of plan mode, or an older node). The hub is asked before the run
+starts and has two seconds in all; with no answer, or a hub from before the field, the run goes as the task is set. What
+the hub confirmed is not asked again until the manager restarts. The manager's log says why a change was not followed.
+A pick that waits for the conversation to restart (`applied` `restart`) counts once the computer reports that restart
+done (`restart_done`). Until then the pick before it stands, or the task's settings when there is none; so it stays when
+the restart was called off or failed, or the computer forgot it and nothing more is said.
+
+An Agent sets where and how a task runs with the schedule tools' `machine` (id or name), `cwd` and `permission_mode`, and
+runs it once with `run_now`; the computer and folder are checked while the call waits, and a wrong one changes nothing.
+When a call would let the runs do more without asking than they may now (for a new task: than one that names nothing), the
+owner has to allow it on their phone. What counts is the mode the runs would really go in with what the call writes, so it
+also covers clearing the task's own mode, another tier, launcher or computer, and `fresh_each_run` leaving a pick behind,
+while a mode the task already has, given back beside another change, asks nobody. The owner's pick is checked once more as
+the call is written: when it changed since, nothing is written.
+
+`run_now` of a task whose runs may already do more than those of a new task that names nothing also needs the owner, each
+time, whatever allowed it and also when the call changes nothing else; any other task runs at once. That card allows the
+one run: a mode the call sets with it stays a limit (below), unless the card also says what permission changes. When the
+settings move while the card waits, so that what the call writes would by then let the later runs do more, the card no
+longer covers it: nothing is saved or started, and the call made again asks about that change. **Run now** in the apps and
+the runs at the task's own times ask nobody.
+
+No setting, autonomy policy or `user_requested` skips these cards, and nobody else can answer them. A mode at most as wide
+is set without a card and marked `permission_limit`: it narrows what the runs follow and never widens it, so a stricter
+pick the owner makes later still holds.
+
 ### Files and skills in scheduled prompts
 
 In the Web task editor, type `@` to choose a file or skill, or `/` to choose a skill or reusable prompt.
@@ -2119,11 +2163,11 @@ Creating or editing recurring schedules (`schedule_followup` with `every`/`cron`
 creating or resuming read-only external watch rules (`watch_source` without `ack_text`) apply directly without a phone confirmation
 card; when the owner's current verified turn explicitly requested creating or updating that routine, `push: "every"` records the notice
 grant automatically, whereas unrequested or unattended writes save without minting that low-distraction exemption. High-risk `run_if`
-shell commands, cross-space edits, non-owner/outward conversations (`requestrole.NotOwner`), and `watch_source` rules with `ack_text`
-auto-replies still require owner approval.
+shell commands, a wider permission ("Which permission a run has"), cross-space edits, non-owner/outward conversations
+(`requestrole.NotOwner`), and `watch_source` rules with `ack_text` auto-replies still require owner approval.
 
-Each task can separately set **launcher (model), permission mode, effort** (empty = assistant default, unchanged), editable only in the App, not assistant tools
-(no self-escalation). `bypassPermissions` requires startup `--permission-mode` (control requests can't switch): node doesn't use a spare on new startup,
+Each task can separately set **launcher (model), permission mode, effort** (empty = the assistant's settings; the permission mode first follows its conversation, "Which permission a run has"), in the App or with the schedule tools
+(no self-escalation: a wider mode needs the owner's card). `bypassPermissions` requires startup `--permission-mode` (control requests can't switch): node doesn't use a spare on new startup,
 and restarts existing processes in another mode (`node/assistant.go`). Persona's mode-menu "Allow Everything" works likewise (#2416):
 stop idle processes immediately, resume next message; busy processes wait until the turn ends. App mode persists in hub session state over old transcript values. "Allow Everything" first confirms, then marks the picker red with consequences.
 Tasks continuing original chats (`session_id`) also switch those chats to these settings.
@@ -3847,7 +3891,7 @@ or plan. It preserves the transcript and refuses other busy states. Normal archi
 
 ### Assistant permission defaults
 
-Non-guest assistant conversations start in `bypassPermissions` when the manager has no configured default. Main chats, leader conversations and the assistant's own scheduled-task chats use this default; ordinary Agents dispatched with `task_plan` keep their existing task permission selection. `default_permission_mode` in the manager settings overrides it for new conversations and stopped Claude Code resumes without an explicit conversation choice. A conversation or task with an explicit mode keeps that choice, a live process is not interrupted by a default change, non-Claude launchers retain their legacy resume precedence, and guest tool restrictions remain unchanged. Resumed turns with no persisted selection also use bypass, including `schedule_routine` and `schedule_followup` turns.
+Non-guest assistant conversations start in `bypassPermissions` when the manager has no configured default. Main chats, leader conversations and the assistant's own scheduled-task chats use this default (a scheduled task's own conversation first keeps what the owner picked in it, "Which permission a run has"); ordinary Agents dispatched with `task_plan` keep their existing task permission selection. `default_permission_mode` in the manager settings overrides it for new conversations and stopped Claude Code resumes without an explicit conversation choice. A conversation or task with an explicit mode keeps that choice, a live process is not interrupted by a default change, non-Claude launchers retain their legacy resume precedence, and guest tool restrictions remain unchanged. Resumed turns with no persisted selection also use bypass, including `schedule_routine` and `schedule_followup` turns.
 
 The command gate honors bypass for classified reads and ordinary writes without creating a tool permission card or persisting an Always grant. It still confirms outbound sends as the user (messages, replies, comments and mail), deletion and writes it cannot classify. It extracts individual calls from compound commands when possible; all must be classified as reads or ordinary writes to bypass confirmation. Proxy-authenticated writes must be standalone, parseable calls so credentials remain isolated. The sent-as-user ledger records `let_through.kind: "permission_mode"` for a proxied call allowed by bypass. Credential guards, explicit deny rules and the health space's separate confirmation rules still apply. Ordinary Agent sessions retain their existing permission behavior.
 

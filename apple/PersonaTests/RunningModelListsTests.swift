@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Persona
 import PersonaWire
@@ -86,4 +87,217 @@ import PersonaWire
         // A session that can't switch (Codex) has no list.
         #expect(lists.models(key, try session(#","agent":"codex""#)) == nil)
     }
+
+    /// A chat that stays open: its hub's answers one after another (nil: the hub is away), and the clock.
+    @MainActor private final class OpenChat {
+        private let hub = FakeHub(), path = "/api/v1/machines/box/launchers/claude/models"
+        private let key = SessionKey(machineID: "box", sessionID: "s1"), session: Session
+        private var answers: [String?], now = Date.now
+        private let opened: Date
+        private(set) var lists: RunningModelLists!
+
+        init(_ session: Session, _ answers: [String?]) {
+            self.session = session
+            self.answers = answers
+            opened = now
+            lists = RunningModelLists(deps: .init(api: { [hub] _ in hub.client }, now: { [unowned self] in now }))
+            hub.on("GET", path) { [unowned self] _ in
+                guard let extra = self.answers.removeFirst() else { throw APIError(status: 503, message: "away") }
+                return Data(#"{"agent":"claude","models":[{"id":"default","name":"Default","default":true},{"id":"claude-fable-5-2","name":"Fable 5.2"}]\#(extra)}"#.utf8)
+            }
+        }
+
+        var asked: Int { hub.sent("GET", path).count }
+
+        /// Why Fable can't be picked, `after` seconds into the chat.
+        func why(_ after: TimeInterval) async -> String? {
+            now = opened.addingTimeInterval(after)
+            await lists.load(key, session)
+            return PromptItems.unavailable("claude-fable-5-2", list: lists.models(key, session))
+        }
+    }
+
+    /// The hub's word is asked for again while the chat is open: a used-up model whose quota is back can be picked.
+    @Test func aUsedUpModelCanBePickedOnceTheHubSaysSo() async throws {
+        let usedUp = #","unavailable_models":{"claude-fable-5-2":null}"#
+        let chat = OpenChat(try session(), [usedUp, usedUp, ""])
+        #expect(await chat.why(0) != nil)
+        #expect(await chat.why(59) != nil)
+        #expect(chat.asked == 1)
+        #expect(await chat.why(61) != nil, "the hub still says it is used up")
+        #expect(await chat.why(122) == nil, "the hub no longer does")
+        #expect(chat.asked == 3)
+    }
+
+    /// An estimate that has passed is not the hub's word: it is still waiting for a check.
+    @Test func anEstimatedResetThatPassedFreesNothing() async throws {
+        let past = #","unavailable_models":{"claude-fable-5-2":"2020-01-01T00:00:00Z"}"#
+        let chat = OpenChat(try session(), [past, past])
+        #expect(await chat.why(0) != nil)
+        #expect(await chat.why(61) != nil)
+    }
+
+    /// A hub that can't be asked: its last word holds over one missed read, then holds nothing back. The rows stay.
+    @Test func anOldWordKeepsNoModelBack() async throws {
+        let chat = OpenChat(try session(), [#","pending_quota_models":["claude-fable-5-2"]"#, nil, nil])
+        #expect(await chat.why(0) != nil)
+        #expect(await chat.why(61) != nil)
+        #expect(await chat.why(91) == nil)
+        #expect(chat.lists.lists.values.first?.map(\.id) == ["default", "claude-fable-5-2"])
+        #expect(chat.lists.lists.values.first?.allSatisfy { $0.quotaLimit == nil } == true, "a menu on screen is drawn again")
+    }
+
+    /// Reads of one list that are out at once, answered in any order.
+    @MainActor private final class SlowReads {
+        let held = HeldHub("GET", "/api/v1/machines/box/launchers/claude/models")
+        /// What stays the same as long as the hub does (`AppModel.link`).
+        var link = NSObject()
+        private let key = SessionKey(machineID: "box", sessionID: "s1"), session: Session
+        private var now = Date.now
+        private let opened: Date
+        private(set) var lists: RunningModelLists!
+
+        init(_ session: Session) {
+            self.session = session
+            opened = now
+            lists = RunningModelLists(deps: .init(api: { [held] _ in held.hub.client }, now: { [unowned self] in now }, link: { [unowned self] _ in link }))
+        }
+
+        /// Reads the list `after` seconds into the chat.
+        func read(_ after: TimeInterval) -> Task<Void, Never> {
+            now = opened.addingTimeInterval(after)
+            return Task { await lists.load(key, session) }
+        }
+
+        func answer(_ i: Int, _ said: Said) { held.answer(i, said.json) }
+
+        var rows: [String]? { lists.models(key, session)?.map(\.id) }
+        var usedUp: Bool { PromptItems.unavailable("claude-fable-5-2", list: lists.models(key, session)) != nil }
+    }
+
+    /// What the hub says of Fable.
+    enum Said {
+        case usedUp, runs, nothing
+
+        var json: String? {
+            guard self != .nothing else { return nil }
+            let mark = self == .usedUp ? #","unavailable_models":{"claude-fable-5-2":null}"# : ""
+            return #"{"agent":"claude","models":[{"id":"default","name":"Default","default":true},{"id":"claude-fable-5-2","name":"Fable 5.2"}]\#(mark)}"#
+        }
+    }
+
+    /// A chat asks again after a minute, an answer can take longer: the read asked last counts, whatever the earlier one
+    /// brings after it, a failure too.
+    @Test(arguments: [(Said.runs, Said.usedUp), (.runs, .nothing), (.usedUp, .runs), (.usedUp, .nothing)])
+    func anEarlierReadChangesNothingOnceALaterOneIsAsked(later: Said, earlier: Said) async throws {
+        let chat = SlowReads(try session())
+        let first = chat.read(0)
+        #expect(await chat.held.asked(1))
+        let second = chat.read(61)
+        #expect(await chat.held.asked(2))
+        chat.answer(1, later)
+        await second.value
+        #expect(chat.usedUp == (later == .usedUp))
+        chat.answer(0, earlier)
+        await first.value
+        #expect(chat.usedUp == (later == .usedUp) && chat.rows == ["default", "claude-fable-5-2"])
+        // Nor does it make the later one's answer be asked for again before its minute is over.
+        let third = chat.read(62)
+        #expect(await chat.held.asked(3, within: .milliseconds(100)) == false)
+        if await chat.held.asked(3, within: .zero) { chat.answer(2, later) }
+        await third.value
+    }
+
+    /// An earlier read that ends while the later one is still out leaves the asking to it, too.
+    @Test func theLaterReadIsStillWaitedFor() async throws {
+        let chat = SlowReads(try session())
+        let first = chat.read(0)
+        #expect(await chat.held.asked(1))
+        let second = chat.read(61)
+        #expect(await chat.held.asked(2))
+        chat.answer(0, .usedUp)
+        await first.value
+        #expect(chat.rows == nil)
+        chat.answer(1, .runs)
+        await second.value
+        #expect(chat.rows == ["default", "claude-fable-5-2"] && !chat.usedUp)
+    }
+
+    /// The chat was left, or covered, and the answer comes all the same: nothing is written, and the next chat asks at once.
+    @Test func aReadNobodyWaitsForWritesNothing() async throws {
+        let chat = SlowReads(try session())
+        let left = chat.read(0)
+        #expect(await chat.held.asked(1))
+        left.cancel()
+        chat.answer(0, .usedUp)
+        await left.value
+        #expect(chat.rows == nil)
+        let next = chat.read(1)
+        #expect(await chat.held.asked(2))
+        chat.answer(1, .runs)
+        await next.value
+        #expect(chat.rows == ["default", "claude-fable-5-2"] && !chat.usedUp)
+    }
+
+    /// Paired anew while the read was out: that answer was the last hub's.
+    @Test func theLastHubsAnswerIsNotTheNewOnes() async throws {
+        let chat = SlowReads(try session())
+        let before = chat.read(0)
+        #expect(await chat.held.asked(1))
+        chat.link = NSObject()
+        chat.answer(0, .usedUp)
+        await before.value
+        #expect(chat.rows == nil)
+        let next = chat.read(1)
+        #expect(await chat.held.asked(2))
+        chat.answer(1, .runs)
+        await next.value
+        #expect(chat.rows == ["default", "claude-fable-5-2"] && !chat.usedUp)
+    }
+
+    #if os(iOS)
+    /// More or a pin over the phone's Agents page, which stays the picked one: the chat under it asks nothing and gives
+    /// up what was out; back at the chat it asks at once.
+    @Test func aCoveredChatAsksNothingUntilItIsBack() async throws {
+        let hub = FakeHub(), path = "/api/v1/machines/box/launchers/claude/models"
+        var givenUp = 0
+        hub.onAsync("GET", path) { _ in
+            do { try await Task.sleep(for: .seconds(60)) } catch { givenUp += 1 }
+            throw CancellationError()
+        }
+        func settles(_ what: () -> Bool) async -> Bool {
+            for _ in 0..<150 where !what() { try? await Task.sleep(for: .milliseconds(20)) }
+            return what()
+        }
+        let asked = { hub.sent("GET", path).count }
+        let shell = ShellState(page: 1)
+        let chat = Color.clear
+            .modifier(RunningModelsKeptFresh(key: SessionKey(machineID: "box", sessionID: "s1"), session: try session(),
+                                             lists: RunningModelLists(deps: .init(api: { _ in hub.client }))))
+            .modifier(ShellPageSlide(shell: shell, index: 1))
+            .environment(\.scenePhase, .active)
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: chat)
+        window.isHidden = false
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+        #expect(await settles { asked() == 1 })
+
+        shell.showMore()
+        #expect(await settles { givenUp == 1 }, "the read that was out went on under More")
+        try await Task.sleep(for: .milliseconds(1500)) // the wait for the next one is at least a second
+        #expect(asked() == 1)
+        shell.leaveMore()
+        #expect(await settles { asked() == 2 }, "back at the chat it was not asked again")
+
+        shell.pinShown = "example"
+        #expect(await settles { givenUp == 2 }, "the read that was out went on under a pin")
+        #expect(asked() == 2)
+        shell.pinShown = nil
+        #expect(await settles { asked() == 3 })
+    }
+    #endif
 }

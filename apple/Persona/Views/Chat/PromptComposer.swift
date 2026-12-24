@@ -316,9 +316,14 @@ enum PromptItems {
     /// model it runs when the menu doesn't name it, by its ID (the one ticked; a menu row has no room for a second line
     /// saying it).
     static func runningModels(_ model: String?, list: [AgentModel]? = nil) -> [PromptModel] {
-        let rows = list.flatMap { $0.isEmpty ? nil : $0.map { PromptModel(id: $0.id, name: menuName($0), tag: $0.detail ?? "") } }
+        let rows = list.flatMap { $0.isEmpty ? nil : $0.map { PromptModel(id: $0.id, name: menuName($0), tag: $0.quotaLimit?.reason() ?? $0.detail ?? "") } }
         return (rows ?? claudeModels)
             + (unlistedModel(model, list: list).map { [PromptModel(id: $0, name: $0, tag: String(localized: "Current"))] } ?? [])
+    }
+
+    /// Why a row of the menu can't be switched to now (its quota is used up); nil: it can.
+    static func unavailable(_ id: String, list: [AgentModel]?) -> String? {
+        list?.first { $0.id == id }?.quotaLimit?.reason()
     }
 
     /// A list row's name in a running session's menu: an alias says the version it stands for ("Opus" → "Opus 5.5",
@@ -338,7 +343,7 @@ enum PromptItems {
 
     /// What picking a row of a running Claude Code session's model menu does where the pick is typed as `/model`
     /// (the shell composer's, BeautifulUI's): "Other Model…" opens the field (its ID goes through POST …/modes, #1644),
-    /// the model it runs already does nothing, another row sends `/model <alias>`.
+    /// the model it runs already and one whose quota is used up do nothing, another row sends `/model <alias>`.
     enum ModelPick: Equatable {
         case typeID
         case keep
@@ -347,7 +352,7 @@ enum PromptItems {
 
     static func modelPick(_ picked: String, running model: String?, list: [AgentModel]? = nil) -> ModelPick {
         if picked == otherModel.id { return .typeID }
-        if picked == runningModelID(model, list: list) { return .keep }
+        if picked == runningModelID(model, list: list) || unavailable(picked, list: list) != nil { return .keep }
         return .send("/model \(picked)")
     }
 

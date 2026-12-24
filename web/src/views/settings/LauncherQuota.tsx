@@ -1,6 +1,7 @@
 // "Quota" in a launcher's detail (docs/integrations/launchers.md "Quota", iOS LauncherQuotaSection): what its key may still spend at its
 // gateway, titled with the gateway's name the hub sends — a budget on the key, each account / provider with its
-// windows, the key's own use. Read once when the dialog opens (the hub keeps an answer a minute); ↻ reads again.
+// windows, the key's own use. Beside the title, the window closest to its end, the one iOS's Settings card shows (the hub
+// picks it: `tightest`). Read once when the dialog opens (the hub keeps an answer a minute); ↻ reads again.
 import { useEffect, useState } from "react";
 import { t } from "../../i18n";
 import { api, enc, errorText, pastHub } from "../../lib/api";
@@ -9,6 +10,8 @@ import { gatewayName, poolTrouble, quotaAmount, quotaFooter, quotaPercent, quota
 import { useStore } from "../../lib/store";
 import { cx, IconButton, Spinner } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
+
+const TIGHTEST_INK: Record<string, string> = { caution: "text-orange", danger: "text-red" };
 
 export function LauncherQuota({ name }: { name: string }) {
   const machines = useStore((s) => s.machines);
@@ -37,6 +40,11 @@ export function LauncherQuota({ name }: { name: string }) {
     <div data-testid="launcher-quota">
       <div className="mb-1 flex min-h-6 items-center gap-2">
         <span className="min-w-0 flex-1 truncate text-[11.5px] font-medium text-ink-3">{q ? t("settings-launcherquota.title_gateway", { gateway: gatewayName(q) }) : t("settings-launcherquota.title")}</span>
+        {answer?.tightest && (
+          <span data-testid="launcher-quota-tightest" className={cx("shrink-0 whitespace-nowrap text-submeta tabular-nums", TIGHTEST_INK[answer.tightest.level] ?? "text-ink-2")}>
+            {answer.tightest.label} · {quotaAmount(answer.tightest)}
+          </span>
+        )}
         {answer?.unsupported !== true && (
           <span className="-my-1 flex size-6 items-center justify-center">
             {loading && answer ? <Spinner /> : <IconButton icon="retry" label={t("settings-launcherquota.refresh")} size={24} iconSize={13} disabled={loading} onClick={() => setTick((n) => n + 1)} />}

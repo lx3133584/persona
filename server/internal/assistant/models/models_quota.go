@@ -1,6 +1,7 @@
 package models
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/quota"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -141,6 +143,38 @@ func (c *Component) LauncherQuotaRoutes() {
 		} else {
 			out["quota"] = e.report
 		}
+		// The one window a place with a single number shows, picked here so every app shows the same (quota.Shown).
+		weekly, tightest := c.launcherQuotaShown(ctx, r.PathValue("name"), e)
+		if weekly != nil {
+			out["weekly"] = weekly
+		}
+		if tightest != nil {
+			out["tightest"] = tightest
+		}
 		apierr.WriteJSON(w, out)
 	})
+}
+
+// launcherSubscriptions is the device layer's subscription account behind a launcher (devices.LauncherSubscription).
+type launcherSubscriptions interface {
+	LauncherSubscription(ctx context.Context, machine, launcher, provider string) (proto.UsageAccount, bool)
+}
+
+// launcherQuotaShown is what e's report shows beside the launcher (its weekly window) and in Settings (its tightest).
+// A launcher with no gateway runs on the subscription of the computer it was asked for: its weekly window is that
+// account's, or nothing when that is not one account.
+func (c *Component) launcherQuotaShown(ctx context.Context, name string, e quotaEntry) (weekly, tightest *quota.Shown) {
+	if e.Cause == nil {
+		return e.report.Weekly(), e.report.Tightest()
+	}
+	read, ok := c.host.PhysicalDeviceLayer().(launcherSubscriptions)
+	if !ok || e.machine == "" || c.launcherBaseURL(ctx, e.machine, name) != "" {
+		return nil, nil
+	}
+	provider := cmp.Or(c.LauncherProvider(ctx, e.machine, name), name)
+	account, ok := read.LauncherSubscription(ctx, e.machine, name, provider)
+	if !ok {
+		return nil, nil
+	}
+	return quota.OfSubscription(account).Weekly(), nil
 }

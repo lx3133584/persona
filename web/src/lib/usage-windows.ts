@@ -102,6 +102,8 @@ export interface UsageWindow {
   protect_percent?: number;
   /** Optional server-derived board metadata for quota board views; older hubs omit it. */
   board?: UsageBoardWindow;
+  /** The hub's pick of the account's one window to look at (`tightestRemaining`); an older hub marks none. */
+  tightest?: boolean;
 }
 /** UsageAccount.use: "active" (an agent works on it, on `active_on`), "standby" (signed in and waiting) or "cooling"
  *  (every quota it has is used up until `cooling_until`, which is also set on an active account whose quota ran out). */
@@ -204,6 +206,8 @@ export interface TightestWindow {
   reserve: number;
   headroom: number;
   paused: boolean;
+  /** The window these are of: its label and reset go with the number. None on an account without windows. */
+  window?: UsageWindow;
 }
 
 function windowTightness(w: UsageWindow): TightestWindow {
@@ -212,7 +216,7 @@ function windowTightness(w: UsageWindow): TightestWindow {
   const reserve = rawReserve ?? 0;
   const headroom = roundPct(remaining - reserve);
   const paused = rawReserve !== null && headroom <= 0;
-  return { remaining, reserve, headroom, paused };
+  return { remaining, reserve, headroom, paused, window: w };
 }
 
 function tightestOf(windows: readonly UsageWindow[]): TightestWindow {
@@ -232,9 +236,13 @@ function tightestOf(windows: readonly UsageWindow[]): TightestWindow {
 /** Most constrained window of an account by headroom `h = r - R` (smallest first, then smallest `r`).
  *  Per-model windows do not override plan windows while plan windows exist. When an account has only
  *  per-model pools (no plan windows), each pool is constrained by its own tightest window and the account
- *  takes the pool with the most headroom so one exhausted model pool does not hide healthy sibling pools. */
+ *  takes the pool with the most headroom so one exhausted model pool does not hide healthy sibling pools.
+ *  The hub picks the window (`tightest`, docs/server/usage-windows.md "The window to look at"); the rule here is for an
+ *  older hub, and for the time between two answers once that window has started over. */
 export function tightestRemaining(a: Pick<UsageAccount, "windows">): TightestWindow {
   if (!a.windows.length) return { remaining: 100, reserve: 0, headroom: 100, paused: false };
+  const told = a.windows.find((w) => w.tightest);
+  if (told) return windowTightness(told);
   const plan = a.windows.filter((w) => !w.model?.trim());
   if (plan.length) return tightestOf(plan);
   const byModel = new Map<string, UsageWindow[]>();
@@ -332,21 +340,21 @@ export function canAliasUsageAccount(a: UsageAccount): boolean {
   return Boolean(a.id) && canonicalUsageProvider(a.provider) === "codex" && a.reading_source !== "rollout";
 }
 
-/** The sidebar takes the two accounts with lowest headroom `h = r - R`, with stale accounts last. Rank whole
- *  percentages as displayed so sub-percent jitter keeps the same order. Balance accounts have their own rows. */
+/** The order accounts are shown in wherever the tightest comes first: lowest headroom `h = r - R`, out-of-date readings
+ *  after every current one. Ranks whole percentages as displayed so sub-percent jitter keeps the same order. */
+export function byTightest(a: UsageAccount, b: UsageAccount): number {
+  const ta = tightestRemaining(a);
+  const tb = tightestRemaining(b);
+  return Number(!!a.stale) - Number(!!b.stale)
+    || Math.round(ta.headroom) - Math.round(tb.headroom)
+    || Math.round(ta.remaining) - Math.round(tb.remaining)
+    || canonicalUsageProvider(a.provider).localeCompare(canonicalUsageProvider(b.provider))
+    || a.id.localeCompare(b.id);
+}
+
+/** The accounts with a window, `byTightest`: the sidebar takes two. Balance accounts have their own rows. */
 export function topAccounts(accounts: UsageAccount[], n = 2): UsageAccount[] {
-  return accounts
-    .filter((a) => !isBalanceAccount(a) && a.windows.length > 0)
-    .sort((a, b) => {
-      const ta = tightestRemaining(a);
-      const tb = tightestRemaining(b);
-      return Number(!!a.stale) - Number(!!b.stale)
-        || Math.round(ta.headroom) - Math.round(tb.headroom)
-        || Math.round(ta.remaining) - Math.round(tb.remaining)
-        || canonicalUsageProvider(a.provider).localeCompare(canonicalUsageProvider(b.provider))
-        || a.id.localeCompare(b.id);
-    })
-    .slice(0, n);
+  return accounts.filter((a) => !isBalanceAccount(a) && a.windows.length > 0).sort(byTightest).slice(0, n);
 }
 
 /** Browser-local storage key for user-pinned sidebar usage account/window IDs (#12418, #13870, display-only). */

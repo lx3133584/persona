@@ -8,14 +8,17 @@ import Foundation
 public nonisolated struct UsageProviderGroup: Hashable, Sendable, Identifiable {
     public var provider: String
     public var accounts: [UsageAccount]
-    /// The newest sample of the group, for the card's "updated" line.
+    /// The numbers of saved sessions (`UsageAccount.isHistoricalReading`), apart from the accounts and not counted.
+    public var historical: [UsageAccount]
+    /// The newest sample of the group's accounts, for the card's "updated" line.
     public var sampledAt: Date?
 
     public var id: String { provider }
 
-    public init(provider: String, accounts: [UsageAccount], sampledAt: Date?) {
+    public init(provider: String, accounts: [UsageAccount], historical: [UsageAccount] = [], sampledAt: Date?) {
         self.provider = provider
         self.accounts = accounts
+        self.historical = historical
         self.sampledAt = sampledAt
     }
 }
@@ -102,7 +105,9 @@ extension UsageWindows {
         }
         return order.map { p in
             let list = byProvider[p] ?? []
-            return UsageProviderGroup(provider: p, accounts: sortedByWeekReset(list), sampledAt: list.compactMap(\.sampledAt).max())
+            let counted = list.filter { !$0.isHistoricalReading }
+            return UsageProviderGroup(provider: p, accounts: sortedByWeekReset(counted), historical: list.filter(\.isHistoricalReading),
+                                      sampledAt: counted.compactMap(\.sampledAt).max())
         }
     }
 
@@ -112,12 +117,13 @@ extension UsageWindows {
         return accounts.map { $0.provider.lowercased() }.filter { seen.insert($0).inserted }
     }
 
-    /// How long is left, short, for the timeline's bar ends: "45m", "1.5h", "2d 2h" (whole days without the hours).
+    /// How long is left, short, for the timeline's bar ends: "45m", "1.5h", "2d 2h" (whole days without the hours). Always
+    /// cut, never rounded up: from a day on it says the same days and hours as `resetLabel` in the rows above it.
     public static func shortDuration(_ secs: TimeInterval) -> String {
         let mins = Int((max(0, secs) / 60).rounded(.up))
         if mins < 60 { return String(localized: "usage.duration.minutes", defaultValue: "\(mins)m", comment: "Time left on the usage timeline: minutes") }
         if mins < 24 * 60 {
-            let hours = (Double(mins) / 60 * 10).rounded() / 10
+            let hours = Double(mins / 6) / 10
             let text = hours == hours.rounded() ? String(Int(hours)) : String(hours)
             return String(localized: "usage.duration.hours", defaultValue: "\(text)h", comment: "Time left on the usage timeline: hours, one decimal at most")
         }

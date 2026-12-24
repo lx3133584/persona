@@ -481,6 +481,9 @@ struct SidebarLook: Equatable {
     var calendar: Calendar
     var timeZone: TimeZone
     var tabIsActive: Bool
+    /// Not a look: the hosted sidebar is in no scene of its own and would stay `.background`, where work for the page in
+    /// front (`tabActiveTask`: the quotas at its foot, the rows' warming) never runs.
+    var scenePhase: ScenePhase
     var shellRailEdge: HorizontalEdge?
     var splitSideBars: Bool
     var splitDetail: SplitDetail?
@@ -526,6 +529,7 @@ struct SidebarLook: Equatable {
         calendar = env.calendar
         timeZone = env.timeZone
         tabIsActive = env.tabIsActive
+        scenePhase = env.scenePhase
         shellRailEdge = env.shellRailEdge
         splitSideBars = env.splitSideBars
         splitDetail = env.splitDetail
@@ -583,6 +587,7 @@ struct SidebarEnvironment: ViewModifier {
             .environment(\.calendar, env.calendar)
             .environment(\.timeZone, env.timeZone)
             .environment(\.tabIsActive, env.tabIsActive)
+            .environment(\.scenePhase, env.scenePhase)
         let split = base
             .environment(\.unifiedSidebar, env.unifiedSidebar)
             .environment(\.unifiedPath, env.unifiedPath)

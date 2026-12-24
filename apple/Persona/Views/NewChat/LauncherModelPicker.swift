@@ -71,6 +71,22 @@ nonisolated struct LauncherModelChoice: Equatable {
     }
     var selected: AgentModel? { picked.isEmpty ? nil : listed(picked) }
 
+    /// Why what is picked can't run now (its quota is used up), by the list's own row for it, however the ID got there:
+    /// listed, typed (now or before), suggested, or behind Default (""). Nil: it can, or the list doesn't have it.
+    func quotaLimit(_ id: String) -> ModelQuotaLimit? {
+        if id.isEmpty { return configured.isEmpty ? defaultModel?.quotaLimit : quotaLimit(configured) }
+        if let row = listed(id) { return row.quotaLimit }
+        // Typed in other letters, or as the model an alias runs: the web's search finds the rows for it too, and offers
+        // the ID itself only where there is none (`matchesQuery`). One of them that can run is another name for it.
+        let rows = list.models.filter { row in
+            ([row.id, row.resolved ?? ""] + (row.aliases ?? [])).contains { $0.caseInsensitiveCompare(id) == .orderedSame }
+        }
+        return rows.contains { $0.quotaLimit == nil } ? nil : rows.first?.quotaLimit
+    }
+    /// Why a start can't pick it; a setting for later still can.
+    func startLimit(_ id: String) -> ModelQuotaLimit? { startLauncher == nil ? nil : quotaLimit(id) }
+    func blocks(_ id: String) -> Bool { startLimit(id) != nil }
+
     /// The `model` a start sends: nil for follow-default (`picked == ""`); any explicitly picked concrete model (including
     /// the launcher's current default) sends its concrete ID; a typed ID the list lacks goes as it is when the agent takes
     /// one. Claude Code's synthetic `default` placeholder collapses to nil unless overriding Model Settings or chosen by a
@@ -296,7 +312,9 @@ struct LauncherModelPicker: View {
                             Label(String(localized: "Use “\(suggestion)”"), systemImage: Theme.Icon.done)
                                 .lineLimit(1)
                         }
+                        .disabled(choice.blocks(suggestion))
                         .accessibilityIdentifier("newChat.model.suggestion")
+                        if let limit = choice.quotaLimit(suggestion) { ModelQuotaLimitLine(limit: limit) }
                     }
                 }
             } else if shown.isEmpty && !query.isEmpty {
@@ -332,13 +350,14 @@ struct LauncherModelPicker: View {
             picked = id
             dismiss()
         }) {
-            TypedModelSheet(initial: choice.unlisted ?? "", note: choice.typedStartNote) { id in
+            TypedModelSheet(initial: choice.unlisted ?? "", note: choice.typedStartNote, limit: choice.startLimit) { id in
                 typedPick = id
             }
         }
     }
 
-    /// `mono`: a model ID typed by hand, drawn as the field and the other lists draw one.
+    /// `mono`: a model ID typed by hand, drawn as the field and the other lists draw one. Every row says when its model is
+    /// used up, and by the same rule can't be picked then (`LauncherModelChoice.blocks`).
     private func row(title: String, detail: String?, description: String?, id: String, badge: String? = nil, mono: Bool = false) -> some View {
         let second = launcherModelRowDetail(owner: owner, detail: detail)
         let isSelected = id == picked || (!id.isEmpty && id == choice.selected?.id)
@@ -363,6 +382,7 @@ struct LauncherModelPicker: View {
                     if let description, !description.isEmpty {
                         Text(description).font(Theme.Font.label).foregroundStyle(.tertiary).lineLimit(2)
                     }
+                    if let limit = choice.quotaLimit(id) { ModelQuotaLimitLine(limit: limit) }
                 }
                 Spacer(minLength: Theme.Space.s)
                 if isSelected {
@@ -371,10 +391,11 @@ struct LauncherModelPicker: View {
             }
             .contentShape(.rect)
         }
+        .disabled(choice.blocks(id))
         .accessibilityIdentifier("newChat.model.\(id.isEmpty ? "default" : id)")
     }
 
-    /// An ID typed before: picked like the others; swiped (or right-clicked on a Mac) it can be forgotten.
+    /// An ID typed before: picked like the others; swiped (or right-clicked on a Mac) it can be forgotten, used up or not.
     @ViewBuilder private func rememberedRow(_ m: AgentModel) -> some View {
         let r = row(title: m.displayName, detail: m.id != m.displayName ? m.id : nil, description: nil, id: m.id, mono: true)
         if let forget {
@@ -388,6 +409,17 @@ struct LauncherModelPicker: View {
         } else {
             r
         }
+    }
+}
+
+/// Why a model can't be picked now, in a line under it, as a grayed-out launcher says it (`LauncherBlockLine`).
+struct ModelQuotaLimitLine: View {
+    var limit: ModelQuotaLimit
+
+    var body: some View {
+        Text(limit.reason()).font(Theme.Font.label).foregroundStyle(Theme.cautionText)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("model.quotaLimit")
     }
 }
 
@@ -420,6 +452,8 @@ struct TypedModelSheet: View {
     var initial = ""
     /// Under the rule: what using it does here.
     var note: String? = nil
+    /// Why an ID can't be used here now though it is one: New Agent's list knows it as used up.
+    var limit: (String) -> ModelQuotaLimit? = { _ in nil }
     var use: (String) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var text = ""
@@ -429,7 +463,7 @@ struct TypedModelSheet: View {
     private var id: String { ModelID.cleaned(text) }
     /// Why the field's ID can't be used; nil while empty (the rule is shown instead) or fine.
     private var problem: String? { id.isEmpty ? nil : ModelID.problem(id)?.text }
-    private var canUse: Bool { !id.isEmpty && problem == nil && models.list?.locked == nil }
+    private var canUse: Bool { !id.isEmpty && problem == nil && limit(id) == nil && models.list?.locked == nil }
     private var catalogSource: String {
         guard let machine, let launcher else { return "" }
         let api = app.api(machine.group)
@@ -455,6 +489,8 @@ struct TypedModelSheet: View {
                         Label(problem, systemImage: Theme.Icon.error)
                             .foregroundStyle(Theme.cautionText)
                             .accessibilityIdentifier("typedModel.problem")
+                    } else if let limit = limit(id) {
+                        ModelQuotaLimitLine(limit: limit)
                     } else {
                         Text([ModelID.rule, note].compactMap { $0 }.joined(separator: "\n"))
                             .accessibilityIdentifier("typedModel.rule")

@@ -16,6 +16,9 @@ import SwiftUI
 extension EnvironmentValues {
     /// Whether this view's tab is the one picked (`TabActivityScope`). True outside any tab.
     @Entry var tabIsActive = true
+    /// Whether another place of the phone's shell is shown instead of this view's page: another page, or More or a pin,
+    /// under which `tabIsActive` stays true (`ShellPageSlide`, `ShellSystemTabs`). For work nobody would see then.
+    @Entry var tabIsCovered = false
 }
 
 /// Set on each tab's content in the platform TabView: whether it is in front (`tabIsActive`).

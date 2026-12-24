@@ -2,13 +2,22 @@ import SwiftUI
 import PersonaWire
 
 #if os(iOS)
-/// A single quota window for the current assistant's launcher, using the same report as the details page.
+/// A single quota window for the current assistant's launcher, using the same report as the details page: the one closest
+/// to its end, which the hub picks (`LauncherQuotaAnswer.tightest`; an older one leaves it to the rule here).
 nonisolated struct LauncherQuotaSummary: Equatable, Sendable {
     let gateway: String
     let window: LauncherQuota.Window
+    /// The hub's number and level for it, said as they are; nil from an older hub.
+    var shown: LauncherQuota.Shown?
 
     init?(_ answer: LauncherQuotaAnswer) {
         guard answer.unsupported != true, let quota = answer.quota else { return nil }
+        gateway = quota.gatewayName
+        if let tightest = answer.tightest {
+            window = tightest.window
+            shown = tightest
+            return
+        }
         let poolWindows = (quota.pools ?? []).flatMap { pool in
             (pool.windows ?? []) + (pool.models ?? []).flatMap(\.windows)
         }
@@ -17,7 +26,6 @@ nonisolated struct LauncherQuotaSummary: Equatable, Sendable {
             guard let ratio = window.usedRatio else { return false }
             return ratio.isFinite && ratio >= 0
         }).max(by: { ($0.usedRatio ?? 0) < ($1.usedRatio ?? 0) }) else { return nil }
-        self.gateway = quota.gatewayName
         self.window = window
     }
 
@@ -52,7 +60,7 @@ struct LauncherQuotaSettingsCard: View {
                 Text("Quota · \(summary.gateway)")
                     .font(Theme.Font.labelStrong)
                     .lineLimit(1)
-                QuotaWindowRow(window: summary.window, showsReset: false)
+                QuotaWindowRow(window: summary.window, shown: summary.shown, showsReset: false)
             }
             .padding(.vertical, Theme.Space.xs)
         }
@@ -189,21 +197,32 @@ struct QuotaPoolRow: View {
 /// One window: its name, how much is used (of what), a bar, when it resets.
 struct QuotaWindowRow: View {
     var window: LauncherQuota.Window
+    /// The hub's number and level for the window, where it picked it: never worked out again here.
+    var shown: LauncherQuota.Shown?
     var showsReset = true
+
+    /// How much is used (0…1), for the bar; nil: not known.
+    var used: Double? {
+        if let shown { return Double(100 - shown.remainingPercent) / 100 }
+        return window.usedRatio.flatMap { $0.isFinite ? $0 : nil }
+    }
+    var amount: String { QuotaText.amount(window, usedPercent: shown.map { 100 - $0.remainingPercent }) }
+    /// "calm", "caution" or "danger".
+    var level: String { shown?.level ?? QuotaText.level(used ?? 0, exhausted: window.exhausted == true) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.xs) {
             HStack(spacing: Theme.Space.sm) {
                 Text(window.label).font(Theme.Font.caption).lineLimit(1)
                 Spacer(minLength: Theme.Space.s)
-                Text(QuotaText.amount(window)).font(Theme.Font.caption.monospacedDigit())
+                Text(amount).font(Theme.Font.caption.monospacedDigit())
                     .foregroundStyle(window.exhausted == true ? Theme.danger : Color.secondary).lineLimit(1)
             }
-            if let r = window.usedRatio, r.isFinite {
-                ProgressView(value: min(max(r, 0), 1))
-                    .tint(QuotaText.tint(r, exhausted: window.exhausted == true))
+            if let used {
+                ProgressView(value: min(max(used, 0), 1))
+                    .tint(QuotaText.tint(level))
                     .accessibilityLabel(Text(window.label))
-                    .accessibilityValue(Text(QuotaText.percentUsed(r) ?? QuotaText.amount(window)))
+                    .accessibilityValue(Text(QuotaText.percentUsed(used) ?? amount))
             }
             if showsReset, let reset = window.resetsAt {
                 Text(QuotaText.reset(reset)).font(Theme.Font.label).foregroundStyle(.tertiary).lineLimit(1)
@@ -212,17 +231,35 @@ struct QuotaWindowRow: View {
     }
 }
 
+/// What a launcher has left of its week, beside it in New Agent's list (the web's launcher rail).
+struct LauncherWeeklyQuotaLabel: View {
+    var weekly: LauncherQuota.Shown
+
+    var body: some View {
+        let left = UsageWindows.shownText(remaining: Double(weekly.remainingPercent), scale: .remaining)
+        Text(verbatim: "\(weekly.window.label) · \(left)")
+            .font(Theme.Font.label.monospacedDigit())
+            .foregroundStyle(weekly.level == "danger" ? Theme.danger : weekly.level == "caution" ? Theme.cautionText : Color.secondary)
+            .lineLimit(1).fixedSize()
+            .accessibilityIdentifier("launcher.weeklyQuota")
+    }
+}
+
 /// How quota numbers read.
 enum QuotaText {
-    static func tint(_ ratio: Double, exhausted: Bool) -> Color {
-        if exhausted || ratio >= 0.9 { return Theme.danger }
-        if ratio >= 0.7 { return Theme.caution }
-        return Theme.accent
+    /// A window's level where the hub says none.
+    static func level(_ ratio: Double, exhausted: Bool) -> String {
+        if exhausted || ratio >= 0.9 { return "danger" }
+        return ratio >= 0.7 ? "caution" : "calm"
     }
 
-    /// "64% used", "6401 / 10000", "$2,100 / $3,000", "Used up".
-    static func amount(_ w: LauncherQuota.Window) -> String {
-        if w.exhausted == true && (w.usedRatio ?? 1) >= 1 { return String(localized: "Used up") }
+    static func tint(_ level: String) -> Color {
+        level == "danger" ? Theme.danger : level == "caution" ? Theme.caution : Theme.accent
+    }
+
+    /// "64% used", "6401 / 10000", "$2,100 / $3,000", "Used up". `usedPercent`: the hub's own number for the window.
+    static func amount(_ w: LauncherQuota.Window, usedPercent: Int? = nil) -> String {
+        if w.exhausted == true && (usedPercent == 100 || (w.usedRatio ?? 1) >= 1) { return String(localized: "Used up") }
         switch w.unit {
         case "usd":
             if let u = w.used, let l = w.limit { return "$\(money(u)) / $\(money(l))" }
@@ -234,13 +271,15 @@ enum QuotaText {
             if let u = w.used, let l = w.limit { return "\(count(u)) / \(count(l))" }
         default: break
         }
+        if let usedPercent { return percentUsed(usedPercent) }
         return w.usedRatio.flatMap(percentUsed) ?? "—"
     }
 
     static func percentUsed(_ ratio: Double) -> String? {
-        guard let percent = Int(exactly: (ratio * 100).rounded()) else { return nil }
-        return String(localized: "\(percent)% used")
+        Int(exactly: (ratio * 100).rounded()).map(percentUsed)
     }
+
+    static func percentUsed(_ percent: Int) -> String { String(localized: "\(percent)% used") }
 
     static func usage(_ u: LauncherQuota.Usage) -> String {
         var s = String(localized: "\(count(Double(u.requests))) requests · \(count(Double(u.tokens))) tokens")

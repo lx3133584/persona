@@ -593,7 +593,13 @@ struct SessionModeBar: View {
                         // A typed model (#1644) is a row of its own, by its ID: no alias is ticked for it.
                         Picker("Model [Assistant View c98e11]", selection: Binding(get: { PromptItems.runningModelID(session?.shownModel, list: list) }, set: { id in change(model: id) })) {
                             ForEach(PromptItems.runningModels(session?.shownModel, list: list), id: \.id) { m in
-                                Text(m.name).tag(m.id)
+                                let why = PromptItems.unavailable(m.id, list: list)
+                                VStack {
+                                    Text(m.name)
+                                    if let why { Text(why) }
+                                }
+                                .tag(m.id)
+                                .selectionDisabled(why != nil)
                             }
                         }
                         .pickerStyle(.inline)
@@ -876,7 +882,9 @@ struct SessionModesMenu: View, Equatable {
                         }
                     }) {
                         Text(m.name)
+                        if let why = PromptItems.unavailable(m.id, list: list) { Text(why) }
                     }
+                    .disabled(PromptItems.unavailable(m.id, list: list) != nil)
                 }
             } else if let assistantPick {
                 // The current Assistant conversation (#6542): this row opens its own model sheet (#5033).

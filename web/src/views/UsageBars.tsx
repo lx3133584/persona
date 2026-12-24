@@ -241,14 +241,7 @@ export function UsageBars({ accounts, unconnected = EMPTY_UNCONNECTED, now = Dat
       } else {
         const a = primary.account;
         const w = primary.kind === "window" ? primary.window : undefined;
-        const tightestWin = w ?? (a.windows.length > 0
-          ? a.windows.reduce((best, cur) => {
-              const curHeadroom = remainingPercent(cur.used_percent) - (protectReserve(cur.protect_percent) ?? 0);
-              const bestHeadroom = remainingPercent(best.used_percent) - (protectReserve(best.protect_percent) ?? 0);
-              return curHeadroom < bestHeadroom ? cur : best;
-            })
-          : undefined);
-        const { remaining, reserve } = w ? { remaining: remainingPercent(w.used_percent), reserve: protectReserve(w.protect_percent) ?? 0 } : tightestRemaining(a);
+        const { remaining, reserve, window: tightestWin } = w ? { remaining: remainingPercent(w.used_percent), reserve: protectReserve(w.protect_percent) ?? 0, window: w } : tightestRemaining(a);
         const used = w ? usedPercent(w.used_percent) : usedPercent(100 - remaining);
         const displayValue = percentScale === "used" ? used : remaining;
         const tone = remainingTone(remaining, reserve);

@@ -66,11 +66,11 @@ struct UsageWindowsTests {
         cal.locale = Locale(identifier: "en_US_POSIX")
         // now is 2026-10-26 07:33:20 UTC.
         #expect(UsageWindows.resetLabel(now.addingTimeInterval(-1), now: now, calendar: cal) == "即将重置")
-        #expect(UsageWindows.resetLabel(now.addingTimeInterval(44 * 60 + 10), now: now, calendar: cal) == "45m 后重置")
+        #expect(UsageWindows.resetLabel(now.addingTimeInterval(44 * 60 + 10), now: now, calendar: cal) == "45 分钟后重置")
         // Typed in steps outside #expect: Xcode 26.0's Swift spends seconds on literal chains that mix * into + (#34374).
         let twoDays: TimeInterval = 2 * 86400, threeHours: TimeInterval = 3 * 3600
         let twoDaysThreeHours: TimeInterval = twoDays + threeHours + 30
-        #expect(UsageWindows.resetLabel(now.addingTimeInterval(twoDaysThreeHours), now: now, calendar: cal) == "2d 3h 后重置")
+        #expect(UsageWindows.resetLabel(now.addingTimeInterval(twoDaysThreeHours), now: now, calendar: cal) == "2 天 3 小时后重置")
         let today = UsageWindows.resetLabel(now.addingTimeInterval(3 * 3600), now: now, calendar: cal)
         #expect(today.hasSuffix(" 重置") && !today.contains("后") && today.contains("10:33"))
         #expect(UsageWindows.resetLabel(nil, now: now, calendar: cal) == "")

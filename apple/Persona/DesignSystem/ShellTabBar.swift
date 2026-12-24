@@ -95,14 +95,15 @@ struct ShellSystemTabs: View {
 
     var body: some View {
         let pins = TabPins.shown(model: model)
+        let front = ShellTabChoice(shell)
         TabView(selection: Binding(get: { ShellTabChoice(shell) }, set: { $0.apply(to: shell) })) {
             Tab(ShellTabBar.title(.assistant), systemImage: ShellTabBar.symbol(.assistant), value: ShellTabChoice.page(0)) {
                 // The front door: the bar stays under its composer (#27743).
-                AssistantView()
+                AssistantView().environment(\.tabIsCovered, front != .page(0))
             }
             .badge(model.badges.assistant ?? 0)
             Tab(ShellTabBar.title(.agents), systemImage: ShellTabBar.symbol(.agents), value: ShellTabChoice.page(1)) {
-                ChatsView()
+                ChatsView().environment(\.tabIsCovered, front != .page(1))
             }
             .badge(model.agentsWaiting ?? 0)
             if showsMessages {

@@ -28,6 +28,8 @@ private extension EnvironmentValues {
         @ObservationIgnored var legibility: LegibilityWeight?
         @ObservationIgnored var isEnabled: Bool?
         @ObservationIgnored var tabIsActive: Bool?
+        @ObservationIgnored var scenePhase: ScenePhase?
+        @ObservationIgnored var frontTasks = 0
         @ObservationIgnored var railEdge: HorizontalEdge?
         @ObservationIgnored var splitSideBars: Bool?
         @ObservationIgnored var splitDetail: SplitDetail?
@@ -45,6 +47,7 @@ private extension EnvironmentValues {
         var legibilityWeight: LegibilityWeight? = nil
         var enabled = true
         var active = true
+        var phase = ScenePhase.active
         var edge: HorizontalEdge? = nil
         var sideBars = false
         var detail: SplitDetail? = nil
@@ -65,6 +68,7 @@ private extension EnvironmentValues {
         @Environment(\.legibilityWeight) private var legibility
         @Environment(\.isEnabled) private var isEnabled
         @Environment(\.tabIsActive) private var tabIsActive
+        @Environment(\.scenePhase) private var scenePhase
         @Environment(\.shellRailEdge) private var railEdge
         @Environment(\.splitSideBars) private var splitSideBars
         @Environment(\.splitDetail) private var splitDetail
@@ -83,6 +87,7 @@ private extension EnvironmentValues {
                 seen.legibility = legibility
                 seen.isEnabled = isEnabled
                 seen.tabIsActive = tabIsActive
+                seen.scenePhase = scenePhase
                 seen.railEdge = railEdge
                 seen.splitSideBars = splitSideBars
                 seen.splitDetail = splitDetail
@@ -90,7 +95,7 @@ private extension EnvironmentValues {
                 seen.nonAllowlistedProbe = nonAllowlistedProbe
                 seen.sidebarKeySeen = keyTag
             }()
-            Color.clear
+            Color.clear.tabActiveTask { seen.frontTasks += 1 }
         }
     }
 
@@ -116,6 +121,7 @@ private extension EnvironmentValues {
             .environment(\.legibilityWeight, seen.legibilityWeight)
             .disabled(!seen.enabled)
             .environment(\.tabIsActive, seen.active)
+            .environment(\.scenePhase, seen.phase)
             .environment(\.shellRailEdge, seen.edge)
             .environment(\.splitSideBars, seen.sideBars)
             .environment(\.splitDetail, seen.detail)
@@ -193,6 +199,7 @@ private extension EnvironmentValues {
         sourceEnv.layoutDirection = .rightToLeft
         sourceEnv.legibilityWeight = .bold
         sourceEnv.tabIsActive = false
+        sourceEnv.scenePhase = .inactive
         sourceEnv.shellRailEdge = .trailing
         sourceEnv.splitSideBars = true
         sourceEnv.splitDetail = SplitDetail(isFirstPage: true, listHidden: true, drawer: true)
@@ -215,6 +222,7 @@ private extension EnvironmentValues {
         #expect(seen.layoutDirection == .rightToLeft)
         #expect(seen.legibility == .bold)
         #expect(seen.tabIsActive == false)
+        #expect(seen.scenePhase == .inactive)
         #expect(seen.railEdge == .trailing)
         #expect(seen.splitSideBars == true)
         #expect(seen.splitDetail == SplitDetail(isFirstPage: true, listHidden: true, drawer: true))
@@ -251,6 +259,8 @@ private extension EnvironmentValues {
         #expect(seen.layoutDirection == .leftToRight)
         #expect(seen.isEnabled == true)
         #expect(seen.tabIsActive == true)
+        #expect(seen.scenePhase == .active)
+        #expect(seen.frontTasks == 1, "work for the page in front runs in the drawer, as the quotas at its foot need")
         #expect(seen.railEdge == nil)
         #expect(seen.splitSideBars == false)
         #expect(seen.shellIdentity == ObjectIdentifier(shell))
@@ -277,6 +287,7 @@ private extension EnvironmentValues {
         seen.legibilityWeight = .bold
         seen.enabled = false
         seen.active = false
+        seen.phase = .inactive
         seen.edge = .trailing
         seen.sideBars = true
         seen.detail = SplitDetail(isFirstPage: true, listHidden: true, drawer: true)
@@ -292,6 +303,7 @@ private extension EnvironmentValues {
         #expect(seen.legibility == .bold)
         #expect(seen.isEnabled == false)
         #expect(seen.tabIsActive == false)
+        #expect(seen.scenePhase == .inactive)
         #expect(seen.railEdge == .trailing)
         #expect(seen.splitSideBars == true)
         #expect(seen.splitDetail == SplitDetail(isFirstPage: true, listHidden: true, drawer: true))

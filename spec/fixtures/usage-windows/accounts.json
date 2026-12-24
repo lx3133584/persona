@@ -1,0 +1,205 @@
+{
+  "version": 1,
+  "now": "2026-12-23T06:00:00Z",
+  "scenes": [
+    {
+      "name": "two model pools: the one with room is the account's",
+      "accounts": [
+        {
+          "id": "pools", "provider": "antigravity", "name": "Example pools", "sampled_at": "2026-12-23T05:59:00Z", "sources": ["Example gateway"],
+          "windows": [
+            { "label": "5h", "window_minutes": 300, "used_percent": 100, "resets_at": "2026-12-23T08:00:00Z", "model": "Gemini" },
+            { "label": "5h", "window_minutes": 300, "used_percent": 85, "resets_at": "2026-12-23T09:00:00Z", "model": "Claude/GPT" }
+          ]
+        }
+      ],
+      "tightest": { "pools": { "window": 1, "left": "15%", "resets_at": "2026-12-23T09:00:00Z" } },
+      "sidebar": [{ "account": "pools", "left": "15%" }],
+      "resources": ["pools"],
+      "overview": { "account": "pools", "left": "15%", "resets_at": "2026-12-23T09:00:00Z" },
+      "cards": [{ "provider": "antigravity", "accounts": ["pools"], "historical": [] }]
+    },
+    {
+      "name": "a protection line counts: 30% left above a line at 25% is tighter than 10% left without one",
+      "accounts": [
+        {
+          "id": "line", "provider": "claude", "name": "Example line", "sampled_at": "2026-12-23T05:59:00Z", "sources": ["Example gateway"],
+          "windows": [
+            { "label": "5h", "window_minutes": 300, "used_percent": 70, "protect_percent": 75, "resets_at": "2026-12-23T08:00:00Z" },
+            { "label": "7d", "window_minutes": 10080, "used_percent": 90, "resets_at": "2026-12-26T06:00:00Z" }
+          ]
+        },
+        {
+          "id": "paused", "provider": "codex", "name": "Example paused", "sampled_at": "2026-12-23T05:59:00Z", "sources": ["Example gateway"],
+          "windows": [{ "label": "7d", "window_minutes": 10080, "used_percent": 62, "protect_percent": 60, "resets_at": "2026-12-26T06:00:00Z" }]
+        },
+        {
+          "id": "at80", "provider": "claude", "name": "Example at 80", "sampled_at": "2026-12-23T05:59:00Z", "sources": ["Example gateway"],
+          "windows": [{ "label": "5h", "window_minutes": 300, "used_percent": 80, "resets_at": "2026-12-23T08:00:00Z" }]
+        }
+      ],
+      "tightest": {
+        "line": { "window": 0, "left": "30%", "tone": "caution", "resets_at": "2026-12-23T08:00:00Z" },
+        "paused": { "window": 0, "left": "38%", "tone": "danger", "paused": true, "resets_at": "2026-12-26T06:00:00Z" },
+        "at80": { "window": 0, "left": "20%", "tone": "calm", "resets_at": "2026-12-23T08:00:00Z" }
+      },
+      "sidebar": [{ "account": "paused", "left": "38%" }, { "account": "line", "left": "30%" }],
+      "resources": ["paused", "line", "at80"],
+      "overview": { "account": "paused", "left": "38%", "resets_at": "2026-12-26T06:00:00Z" },
+      "cards": [
+        { "provider": "claude", "accounts": ["line", "at80"], "historical": [] },
+        { "provider": "codex", "accounts": ["paused"], "historical": [] }
+      ]
+    },
+    {
+      "name": "the reset is the tightest window's, not the soonest",
+      "accounts": [
+        {
+          "id": "week", "provider": "claude", "name": "Example week", "sampled_at": "2026-12-23T05:59:00Z", "sources": ["Example gateway"],
+          "windows": [
+            { "label": "5h", "window_minutes": 300, "used_percent": 10, "resets_at": "2026-12-23T07:00:00Z" },
+            { "label": "7d", "window_minutes": 10080, "used_percent": 97, "resets_at": "2026-12-26T06:00:00Z" }
+          ]
+        }
+      ],
+      "tightest": { "week": { "window": 1, "left": "3%", "tone": "danger", "resets_at": "2026-12-26T06:00:00Z" } },
+      "sidebar": [{ "account": "week", "left": "3%" }],
+      "resources": ["week"],
+      "overview": { "account": "week", "left": "3%", "resets_at": "2026-12-26T06:00:00Z" },
+      "cards": [{ "provider": "claude", "accounts": ["week"], "historical": [] }]
+    },
+    {
+      "name": "accounts without a running window stay: a balance, a note, a board seat just past its reset",
+      "accounts": [
+        {
+          "id": "empty", "provider": "deepseek", "name": "Example prepaid", "sampled_at": "2026-12-23T05:59:00Z",
+          "windows": [], "balance": { "amount": "0.00", "currency": "CNY" }
+        },
+        {
+          "id": "funded", "provider": "deepseek", "name": "Example funded", "sampled_at": "2026-12-23T05:59:00Z",
+          "windows": [], "balance": { "amount": "12.34", "currency": "CNY" }
+        },
+        {
+          "id": "note", "provider": "claude", "name": "Example signed out", "sampled_at": "2026-12-23T05:59:00Z", "sources": ["Example gateway"],
+          "windows": [], "notice": "Sign in again"
+        },
+        {
+          "id": "seat", "provider": "codex", "name": "Example seat", "sampled_at": "2026-12-23T05:59:00Z", "sources": ["Example gateway"],
+          "windows": [{ "label": "5h", "window_minutes": 300, "used_percent": 100, "resets_at": "2026-12-23T05:58:00Z" }],
+          "board": { "seat_state": "five_exhausted" }
+        },
+        {
+          "id": "over", "provider": "claude", "name": "Example past reset", "sampled_at": "2026-12-23T05:59:00Z", "sources": ["Example gateway"],
+          "windows": [
+            { "label": "5h", "window_minutes": 300, "used_percent": 100, "resets_at": "2026-12-23T05:58:00Z" },
+            { "label": "7d", "window_minutes": 10080, "used_percent": 30, "resets_at": "2026-12-26T06:00:00Z" }
+          ]
+        }
+      ],
+      "tightest": {
+        "empty": null,
+        "funded": null,
+        "note": null,
+        "seat": null,
+        "over": { "window": 1, "left": "70%", "tone": "calm", "resets_at": "2026-12-26T06:00:00Z" }
+      },
+      "sidebar": [{ "account": "empty", "balance": "CNY 0.00" }, { "account": "note", "text": "Sign in again" }],
+      "resources": ["seat", "over", "note", "empty", "funded"],
+      "overview": { "account": "over", "left": "70%", "resets_at": "2026-12-26T06:00:00Z" },
+      "cards": [
+        { "provider": "codex", "accounts": ["seat"], "historical": [] },
+        { "provider": "deepseek", "accounts": ["funded", "empty"], "historical": [] },
+        { "provider": "claude", "accounts": ["over", "note"], "historical": [] }
+      ],
+      "shown": {
+        "seat": { "5h": "0%" },
+        "over": { "7d": "70%" }
+      }
+    },
+    {
+      "name": "an out-of-date reading comes last, however little it had left",
+      "accounts": [
+        {
+          "id": "old", "provider": "claude", "name": "Example old", "sampled_at": "2026-12-23T03:00:00Z", "stale": true, "sources": ["Example gateway"],
+          "windows": [{ "label": "7d", "window_minutes": 10080, "used_percent": 95, "resets_at": "2026-12-26T06:00:00Z" }]
+        },
+        {
+          "id": "aged", "provider": "claude", "name": "Example aged", "sampled_at": "2026-12-23T05:20:00Z", "stale_at": "2026-12-23T05:50:00Z", "sources": ["Example gateway"],
+          "windows": [{ "label": "7d", "window_minutes": 10080, "used_percent": 93, "resets_at": "2026-12-25T06:00:00Z" }]
+        },
+        {
+          "id": "current", "provider": "claude", "name": "Example current", "sampled_at": "2026-12-23T05:59:00Z", "sources": ["Example gateway"],
+          "windows": [{ "label": "7d", "window_minutes": 10080, "used_percent": 90, "resets_at": "2026-12-24T06:00:00Z" }]
+        }
+      ],
+      "tightest": {
+        "old": { "window": 0, "left": "5%", "resets_at": "2026-12-26T06:00:00Z" },
+        "aged": { "window": 0, "left": "7%", "resets_at": "2026-12-25T06:00:00Z" },
+        "current": { "window": 0, "left": "10%", "resets_at": "2026-12-24T06:00:00Z" }
+      },
+      "sidebar": [{ "account": "current", "left": "10%" }, { "account": "old", "left": "5%" }],
+      "resources": ["current", "old", "aged"],
+      "overview": { "account": "current", "left": "10%", "resets_at": "2026-12-24T06:00:00Z" },
+      "cards": [{ "provider": "claude", "accounts": ["current", "aged", "old"], "historical": [] }]
+    },
+    {
+      "name": "a number read from an old Codex session is not one of the accounts",
+      "accounts": [
+        {
+          "id": "team", "provider": "codex", "name": "Example Team", "sampled_at": "2026-12-23T05:59:00Z", "local": true, "machines": ["Example desk"],
+          "windows": [{ "label": "7d", "window_minutes": 10080, "used_percent": 20, "resets_at": "2026-12-26T06:00:00Z" }]
+        },
+        {
+          "id": "session", "provider": "codex", "name": "Codex", "sampled_at": "2026-12-22T06:00:00Z", "stale": true, "reading_source": "rollout", "local": true, "machines": ["Example desk"],
+          "windows": [{ "label": "7d", "window_minutes": 10080, "used_percent": 97, "resets_at": "2026-12-25T06:00:00Z" }]
+        }
+      ],
+      "tightest": {
+        "team": { "window": 0, "left": "80%", "tone": "calm", "resets_at": "2026-12-26T06:00:00Z" },
+        "session": { "window": 0, "left": "3%", "resets_at": "2026-12-25T06:00:00Z" }
+      },
+      "sidebar": [],
+      "resources": ["team", "session"],
+      "overview": { "account": "team", "left": "80%", "resets_at": "2026-12-26T06:00:00Z" },
+      "cards": [{ "provider": "codex", "accounts": ["team"], "historical": ["session"] }]
+    },
+    {
+      "name": "an account to sign in to again does not hide a saved session's numbers, which are still none of the accounts",
+      "accounts": [
+        {
+          "id": "calm", "provider": "claude", "name": "Example calm", "sampled_at": "2026-12-23T05:59:00Z", "local": true, "machines": ["Example desk"],
+          "windows": [{ "label": "7d", "window_minutes": 10080, "used_percent": 20, "resets_at": "2026-12-26T06:00:00Z" }]
+        },
+        {
+          "id": "note", "provider": "codex", "name": "Example note", "sampled_at": "2026-12-23T05:59:00Z", "sources": ["Example gateway"],
+          "windows": [], "notice": "Sign in again"
+        },
+        {
+          "id": "session", "provider": "codex", "name": "Codex", "sampled_at": "2026-12-22T06:00:00Z", "stale": true, "reading_source": "rollout", "local": true, "machines": ["Example desk"],
+          "windows": [{ "label": "7d", "window_minutes": 10080, "used_percent": 97, "resets_at": "2026-12-25T06:00:00Z" }]
+        }
+      ],
+      "tightest": {
+        "calm": { "window": 0, "left": "80%", "tone": "calm", "resets_at": "2026-12-26T06:00:00Z" },
+        "note": null,
+        "session": { "window": 0, "left": "3%", "resets_at": "2026-12-25T06:00:00Z" }
+      },
+      "sidebar": [{ "account": "note", "text": "Sign in again" }, { "account": "session", "text": "historical" }],
+      "resources": ["calm", "note", "session"],
+      "overview": { "account": "calm", "left": "80%", "resets_at": "2026-12-26T06:00:00Z" },
+      "cards": [
+        { "provider": "claude", "accounts": ["calm"], "historical": [] },
+        { "provider": "codex", "accounts": ["note"], "historical": ["session"] }
+      ]
+    }
+  ],
+  "resets": [
+    { "now": "2026-12-23T20:00:00", "at": "2026-12-23T20:45:00", "zh-Hans": "45 分钟后重置", "timeline": [45] },
+    { "now": "2026-12-23T09:00:00", "at": "2026-12-23T13:05:00", "zh-Hans": "13:05 重置", "timeline": [4] },
+    { "now": "2026-12-23T20:00:00", "at": "2026-12-24T00:54:00", "zh-Hans": "4 小时后重置", "timeline": [4.9] },
+    { "now": "2026-12-23T20:00:00", "at": "2026-12-24T19:58:00", "zh-Hans": "23 小时后重置", "timeline": [23.9] },
+    { "now": "2026-12-23T20:00:00", "at": "2026-12-25T02:36:00", "zh-Hans": "1 天 6 小时后重置", "timeline": [1, 6] },
+    { "now": "2026-12-23T20:00:00", "at": "2026-12-28T20:00:00", "zh-Hans": "5 天后重置", "timeline": [5] },
+    { "now": "2026-12-23T20:00:00", "at": "2026-12-23T19:59:00", "zh-Hans": "即将重置", "timeline": [] }
+  ]
+}

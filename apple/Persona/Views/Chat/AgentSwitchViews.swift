@@ -443,9 +443,10 @@ struct AgentEngineSwitchSheet: View {
                         selectedModelID = row.id
                         inlineError = nil
                     } label: {
-                        modelRow(title: row.name, detail: row.description, selected: !useCustomModel && selectedModelID == row.id)
+                        modelRow(title: row.name, detail: row.description, selected: !useCustomModel && selectedModelID == row.id, limit: row.quotaLimit)
                     }
                     .buttonStyle(.plain)
+                    .disabled(row.quotaLimit != nil)
                     .accessibilityIdentifier("agentSwitch.model.\(row.id)")
                 }
             }
@@ -478,7 +479,7 @@ struct AgentEngineSwitchSheet: View {
         }
     }
 
-    private func modelRow(title: String, detail: String?, selected: Bool) -> some View {
+    private func modelRow(title: String, detail: String?, selected: Bool, limit: ModelQuotaLimit? = nil) -> some View {
         HStack(spacing: Theme.Space.m) {
             VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                 Text(title)
@@ -491,6 +492,7 @@ struct AgentEngineSwitchSheet: View {
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                 }
+                if let limit { ModelQuotaLimitLine(limit: limit) }
             }
             Spacer(minLength: Theme.Space.s)
             if selected {

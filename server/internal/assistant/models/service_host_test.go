@@ -69,8 +69,9 @@ type serviceHost struct {
 	devicesFull  bool
 	devicesOther []string
 	// devs is Service.devs (nil: no device layer, as the root's tests' Service has); refs is Service.refs.
-	devs DeviceLayer
-	refs LauncherSecrets
+	devs     DeviceLayer
+	physical DeviceLayer // what PhysicalDeviceLayer answers when a test sets it apart from devs
+	refs     LauncherSecrets
 	// The nodes: launchers.list's answer (nil: the list fails), a machine's own list over it, launchers.models' by
 	// launcher, what launchers.managed gave each machine, the calls made, and answers a test gives by method.
 	launcherList []proto.Launcher
@@ -620,7 +621,12 @@ func (h *serviceHost) DeviceLayer() DeviceLayer {
 	return h.devs
 }
 
-func (h *serviceHost) PhysicalDeviceLayer() DeviceLayer { return h.DeviceLayer() }
+func (h *serviceHost) PhysicalDeviceLayer() DeviceLayer {
+	if h.physical != nil {
+		return h.physical
+	}
+	return h.DeviceLayer()
+}
 
 func (h *serviceHost) FleetOn() bool { return h.DeviceLayer() != nil }
 

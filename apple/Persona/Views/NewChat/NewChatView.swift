@@ -810,7 +810,7 @@ struct NewChatView: View {
             .task(id: SpacePreset.repositoryLookupKey(machineID: machineID, cwd: cwd, online: machine?.online == true,
                                                       destination: targetPreset)) { await loadRepo() }
             .sheet(isPresented: $typingModel) {
-                TypedModelSheet(initial: pickedModel, note: startModelChoice.typedStartNote) { id in
+                TypedModelSheet(initial: pickedModel, note: startModelChoice.typedStartNote, limit: startModelChoice.startLimit) { id in
                     modelByHand.wrappedValue = id
                 }
             }
@@ -984,7 +984,7 @@ struct NewChatView: View {
     }
 
     private var launcherPicker: some View {
-        LauncherPicker(launchers: launchers, selection: launcherByHand, allowDefault: unifiedModels, defaultLabel: defaultLabel,
+        LauncherPicker(launchers: launchers, selection: launcherByHand, machine: ref, allowDefault: unifiedModels, defaultLabel: defaultLabel,
                        defaultBlock: unifiedModels ? launchers.first(where: { $0.name == defaultLauncher })?.block : nil,
                        // The provider wizard saves to the hub-level group: on another group's computer it would land elsewhere.
                        addsProvider: ref.group == (model.hub?.group ?? ""),
@@ -1586,6 +1586,8 @@ struct LauncherPicker: View {
     @Environment(AppModel.self) private var app
     var launchers: [Launcher]
     @Binding var selection: String
+    /// The computer the launchers are of, whose quotas stand beside them.
+    var machine: MachineRef
     var allowDefault = false
     /// The first row's words: 「默认：…」 (what runs with no pick).
     var defaultLabel = String(localized: "Use Model Configuration")
@@ -1609,6 +1611,8 @@ struct LauncherPicker: View {
     @State private var help: Launcher?
     /// Try Anyway in the help: picked once the help has closed, then the list closes too.
     @State private var pickAfterHelp: String?
+    /// What each launcher has left of its week, by its name, as the hub answers.
+    @State private var weekly: [String: LauncherQuota.Shown] = [:]
 
     var body: some View {
         List {
@@ -1657,6 +1661,7 @@ struct LauncherPicker: View {
                                 chips(l, look: .neutral)
                             }
                             Spacer()
+                            if let left = weekly[l.name] { LauncherWeeklyQuotaLabel(weekly: left) }
                             if l.name == selection { ThemedIcon(Theme.Icon.done).foregroundStyle(Theme.accent).fontWeight(.semibold) }
                         }
                     }
@@ -1687,6 +1692,7 @@ struct LauncherPicker: View {
         .task(id: profiles?.machine) {
             if launchers.contains(where: { AgyAccountChoice.matches($0.name) }) { await profiles?.load(app) }
         }
+        .task(id: launchers.map(\.name)) { await loadWeekly() }
         .sheet(isPresented: $choosingAccount, onDismiss: {
             guard let choice = pendingAccount else { return }
             pendingAccount = nil
@@ -1726,6 +1732,19 @@ struct LauncherPicker: View {
         #endif
     }
 
+    /// Asks for every launcher's quota at once, each shown as it comes; one without an answer shows none. Antigravity's
+    /// accounts have numbers of their own (`AgyAccountPicker`).
+    private func loadWeekly() async {
+        guard let api = app.api(machine.group) else { return }
+        let machine = machine.id
+        await withTaskGroup(of: (String, LauncherQuota.Shown?).self) { group in
+            for name in launchers.map(\.name) where !AgyAccountChoice.matches(name) {
+                group.addTask { (name, try? await api.launcherQuota(name, machine: machine).weekly) }
+            }
+            for await (name, left) in group where left != nil { weekly[name] = left }
+        }
+    }
+
     /// Grayed out: the name dimmed, why under it, and a tap opens how to fix it.
     private func blockedRow(_ l: Launcher, _ block: LauncherBlock) -> some View {
         Button {
@@ -1740,6 +1759,7 @@ struct LauncherPicker: View {
                     LauncherBlockLine(block: block)
                 }
                 Spacer()
+                if let left = weekly[l.name] { LauncherWeeklyQuotaLabel(weekly: left) }
                 if l.name == selection { ThemedIcon(Theme.Icon.done).foregroundStyle(Color.secondary).fontWeight(.semibold) }
                 ThemedIcon(Theme.Icon.info).foregroundStyle(Color.secondary)
             }

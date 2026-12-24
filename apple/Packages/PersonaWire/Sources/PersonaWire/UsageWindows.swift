@@ -15,15 +15,18 @@ public nonisolated struct UsageWindow: Decodable, Hashable, Sendable {
     /// The protection line of this window (0...100, #13173): once use reaches it the account is no longer given work.
     /// Per account and per window; nil when the hub does not say (an older hub).
     public var protectPercent: Double?
+    /// The hub's pick of the account's one window to look at (`UsageWindows.tightestWindow`); an older hub marks none.
+    public var tightest: Bool
 
     public enum CodingKeys: String, CodingKey {
-        case label, model
+        case label, model, tightest
         case windowMinutes = "window_minutes", usedPercent = "used_percent", resetsAt = "resets_at"
         case protectPercent = "protect_percent"
     }
 
-    public init(label: String, windowMinutes: Int, usedPercent: Double, resetsAt: Date?, model: String? = nil, protectPercent: Double? = nil) {
+    public init(label: String, windowMinutes: Int, usedPercent: Double, resetsAt: Date?, model: String? = nil, protectPercent: Double? = nil, tightest: Bool = false) {
         self.protectPercent = protectPercent
+        self.tightest = tightest
         self.label = label
         self.windowMinutes = windowMinutes
         self.usedPercent = usedPercent
@@ -40,10 +43,38 @@ public nonisolated struct UsageWindow: Decodable, Hashable, Sendable {
         let m = try c.decodeIfPresent(String.self, forKey: .model)?.trimmingCharacters(in: .whitespaces)
         model = m?.isEmpty == false ? m : nil
         protectPercent = (try? c.decodeIfPresent(Double.self, forKey: .protectPercent)).flatMap { $0 }.flatMap { (0...100).contains($0) ? $0 : nil }
+        tightest = (try? c.decodeIfPresent(Bool.self, forKey: .tightest)) ?? false
     }
 
     /// Unique within an account (the same length may come twice: the plan's and one model's).
     public var key: String { "\(label):\(windowMinutes):\(model ?? "")" }
+}
+
+/// What a prepaid account has left, in its provider's own amount and currency (#11825): never a percentage.
+public nonisolated struct UsageBalance: Decodable, Hashable, Sendable {
+    public var amount: String
+    public var currency: String
+
+    public init(amount: String, currency: String) {
+        self.amount = amount
+        self.currency = currency
+    }
+
+    /// "CNY 12.34".
+    public var text: String { [currency, amount].filter { !$0.isEmpty }.joined(separator: " ") }
+}
+
+/// An account on a gateway's quota board: the gateway's latest snapshot of it, kept with its age until the gateway drops it.
+public nonisolated struct UsageBoardSeat: Decodable, Hashable, Sendable {
+    public var isStale: Bool
+
+    public init(isStale: Bool = false) { self.isStale = isStale }
+
+    enum CodingKeys: String, CodingKey { case isStale = "is_stale" }
+
+    public init(from decoder: Decoder) throws {
+        isStale = (try? decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(Bool.self, forKey: .isStale)) ?? false
+    }
 }
 
 public nonisolated struct UsageAccount: Decodable, Hashable, Sendable, Identifiable {
@@ -66,9 +97,18 @@ public nonisolated struct UsageAccount: Decodable, Hashable, Sendable, Identifia
     /// Why a gateway's numbers are old: "error" (it could not read this account just now) or, when its own last read
     /// failed, "rejected" (the key was turned away), "unreachable" or "failed" (docs/server/usage-windows.md).
     public var problem: String?
+    /// The prepaid amount left, from a provider that reports one instead of windows.
+    public var balance: UsageBalance?
+    /// A usage extension's own lines: what the account is doing, and why it has no numbers ("Sign in again").
+    public var headline: String?
+    public var notice: String?
+    public var board: UsageBoardSeat?
+    /// "rollout": read from a saved Codex session, not from the account itself.
+    public var readingSource: String?
 
     public enum CodingKeys: String, CodingKey {
-        case id, provider, name, plan, windows, stale, local, sources, machines, problem
+        case id, provider, name, plan, windows, stale, local, sources, machines, problem, balance, headline, notice, board
+        case readingSource = "reading_source"
         case sampledAt = "sampled_at"
         case staleAt = "stale_at"
         case machineLaunchers = "machine_launchers"
@@ -76,7 +116,8 @@ public nonisolated struct UsageAccount: Decodable, Hashable, Sendable, Identifia
 
     public init(id: String, provider: String, name: String, plan: String? = nil, windows: [UsageWindow], sampledAt: Date?,
          stale: Bool = false, staleAt: Date? = nil, local: Bool = false, sources: [String] = [], machines: [String] = [],
-         machineLaunchers: [String: [String]] = [:], problem: String? = nil) {
+         machineLaunchers: [String: [String]] = [:], problem: String? = nil, balance: UsageBalance? = nil,
+         headline: String? = nil, notice: String? = nil, board: UsageBoardSeat? = nil, readingSource: String? = nil) {
         self.id = id
         self.provider = provider
         self.name = name
@@ -90,6 +131,11 @@ public nonisolated struct UsageAccount: Decodable, Hashable, Sendable, Identifia
         self.machines = machines
         self.machineLaunchers = machineLaunchers
         self.problem = problem
+        self.balance = balance
+        self.headline = headline
+        self.notice = notice
+        self.board = board
+        self.readingSource = readingSource
     }
 
     public init(from decoder: Decoder) throws {
@@ -107,6 +153,30 @@ public nonisolated struct UsageAccount: Decodable, Hashable, Sendable, Identifia
         machines = try c.decodeIfPresent([String].self, forKey: .machines) ?? []
         machineLaunchers = try c.decodeIfPresent([String: [String]].self, forKey: .machineLaunchers) ?? [:]
         problem = try c.decodeIfPresent(String.self, forKey: .problem)
+        func line(_ key: CodingKeys) throws -> String? {
+            let text = try c.decodeIfPresent(String.self, forKey: key)?.trimmingCharacters(in: .whitespacesAndNewlines)
+            return text?.isEmpty == false ? text : nil
+        }
+        balance = try? c.decodeIfPresent(UsageBalance.self, forKey: .balance)
+        headline = try line(.headline)
+        notice = try line(.notice)
+        board = try? c.decodeIfPresent(UsageBoardSeat.self, forKey: .board)
+        readingSource = try c.decodeIfPresent(String.self, forKey: .readingSource)
+    }
+
+    /// A prepaid account: it has a balance, or is a DeepSeek account whose first read failed (#11825).
+    public var isBalance: Bool { balance != nil || provider == "deepseek" && windows.isEmpty }
+
+    /// Its own words for why there is nothing to draw, the explanation before the headline.
+    public var line: String? { notice ?? headline }
+
+    /// Its source says something is wrong with it.
+    var hasProblem: Bool { problem?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false }
+
+    /// Numbers of a saved Codex session, with no newer reading (the web's `isHistoricalCodexReading`): they may be of
+    /// any account, so they are listed apart and are none of the accounts counted.
+    public var isHistoricalReading: Bool {
+        readingSource == "rollout" && stale && UsageWindows.canonicalProvider(provider) == "codex"
     }
 }
 
@@ -191,7 +261,8 @@ public nonisolated enum UsageWindows {
         }
         let hours = mins / 60
         let d = hours / 24
-        return d > 0 ? String(localized: "resets in \(d)d \(hours % 24)h") : String(localized: "resets in \(hours)h")
+        if d == 0 { return String(localized: "resets in \(hours)h") }
+        return hours % 24 == 0 ? String(localized: "resets in \(d)d") : String(localized: "resets in \(d)d \(hours % 24)h")
     }
 
     /// How long ago a sample was taken ("12 s ago"), coarser past a minute; "" without a time.
@@ -215,17 +286,45 @@ public nonisolated enum UsageWindows {
         return age.isEmpty ? String(localized: "Outdated [Usage Windows 2fe0e3]") : String(localized: "Outdated · \(age)")
     }
 
-    /// The accounts worth showing: samples within three days, windows that have not reset, accounts that still have one;
-    /// each stale once its `staleAt` has passed, however long ago the hub said it (#1905: a group whose refresh fails
-    /// keeps its last answer, and that answer's own stale mark was the hub's at that moment).
+    /// The accounts a window can be drawn of: samples within three days, windows that have not reset, accounts that
+    /// still have one; each stale once its `staleAt` has passed, however long ago the hub said it (#1905: a group whose
+    /// refresh fails keeps its last answer, and that answer's own stale mark was the hub's at that moment).
     public static func live(_ accounts: [UsageAccount], now: Date = .now) -> [UsageAccount] {
+        accounts.compactMap { current($0, now: now) }.filter { !$0.windows.isEmpty }
+    }
+
+    /// The accounts worth listing: `live`, and those that say something without a window: a balance, a line of their own,
+    /// a seat on a board (the web's `liveAccounts`).
+    public static func listed(_ accounts: [UsageAccount], now: Date = .now) -> [UsageAccount] {
         accounts.compactMap { a in
-            if let t = a.sampledAt, t.isMeaningful, now.timeIntervalSince(t) > sampleMaxAge { return nil }
-            var a = a
-            a.windows = a.windows.filter { $0.resetsAt.map { $0 > now } ?? true }
-            if let at = a.staleAt, now >= at { a.stale = true }
-            return a.windows.isEmpty ? nil : a
+            guard let kept = current(a, now: now) else { return nil }
+            return !kept.windows.isEmpty || a.isBalance || a.line != nil || a.board != nil ? kept : nil
         }
+    }
+
+    /// The accounts the quota pages list (the web's `quotaDisplayAccounts`): a board's seats first and as the board has
+    /// them, a window just past its reset too, since the gateway may not have read it again yet; then `listed`.
+    public static func displayed(_ accounts: [UsageAccount], now: Date = .now) -> [UsageAccount] {
+        let seats = accounts.filter { $0.board != nil }.map { a in
+            var a = a
+            if a.board?.isStale == true || a.staleAt.map({ now >= $0 }) == true { a.stale = true }
+            return a
+        }
+        return seats + listed(accounts.filter { $0.board == nil }, now: now)
+    }
+
+    private static func current(_ account: UsageAccount, now: Date) -> UsageAccount? {
+        if let t = account.sampledAt, t.isMeaningful, now.timeIntervalSince(t) > sampleMaxAge { return nil }
+        var a = account
+        a.windows = a.windows.filter { $0.resetsAt.map { $0 > now } ?? true }
+        if let at = a.staleAt, now >= at { a.stale = true }
+        return a
+    }
+
+    /// A provider's one name (the web's `canonicalUsageProvider`): Antigravity's readings come as "agy" too.
+    public static func canonicalProvider(_ provider: String) -> String {
+        let id = provider.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return id == "agy" ? "antigravity" : id
     }
 
     /// The room above protection for this window, on the used-percentage scale: `protect - used`, or `100 - used` when
@@ -267,10 +366,13 @@ public nonisolated enum UsageWindows {
         }
     }
 
-    /// Plan windows take precedence. Within a pool, ties on equal headroom select the smaller remaining percentage and
-    /// then paused over unpaused; across per-model pools the least-constrained pool wins by the reverse tie-break
-    /// (matching `tightestRemaining` in `web/src/lib/usage-windows.ts`).
+    /// The one window that limits the account: the hub's pick (docs/server/usage-windows.md "The window to look at"), so
+    /// every app shows the same number and reset. The rule here is for an older hub, and for the time between two answers
+    /// once that window has started over: plan windows take precedence; within a pool, ties on equal headroom select the
+    /// smaller remaining percentage and then paused over unpaused; across per-model pools the least-constrained pool wins
+    /// by the reverse tie-break (matching `tightestRemaining` in `web/src/lib/usage-windows.ts`).
     public static func tightestWindow(_ a: UsageAccount) -> UsageWindow? {
+        if let told = a.windows.first(where: \.tightest) { return told }
         var pools: [String: (index: Int, tightness: WindowTightness)] = [:]
         for (index, window) in a.windows.enumerated() {
             let pool = (window.model ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
@@ -287,12 +389,47 @@ public nonisolated enum UsageWindows {
         return best.map { a.windows[$0.index] }
     }
 
-    /// Whether the sidebar should surface this account: one of its plan windows (or only a model's when there is no
-    /// plan window) has less than the existing calm band left, or its source is degraded. Problem precedence matches the
-    /// web: an unreadable or unreachable source is worth surfacing even while the last saved numbers look calm.
+    /// Whether the sidebar should surface this account (the web's `sidebarUsageAccountNeedsAttention`): its tightest
+    /// window has less than the calm band left, its balance is spent or unread, it has something of its own to say, or
+    /// its source is degraded: an unreadable source is worth surfacing even while the last saved numbers look calm.
     public static func needsAttention(_ a: UsageAccount) -> Bool {
-        if let problem = a.problem?.trimmingCharacters(in: .whitespacesAndNewlines), !problem.isEmpty { return true }
+        if a.hasProblem || a.line != nil { return true }
+        if a.isBalance { return a.balance.flatMap { Double($0.amount) }.map { !$0.isFinite || $0 <= 0 } ?? true }
         return headroom(a) < remainingOKHeadroom
+    }
+
+    /// One entry at the sidebar's foot.
+    public enum SidebarItem: Hashable, Sendable, Identifiable {
+        case window(UsageAccount, UsageWindow)
+        case balance(UsageAccount)
+        case line(UsageAccount, String)
+        /// A saved session's numbers, where no account has one to show.
+        case historical(UsageAccount)
+
+        public var account: UsageAccount {
+            switch self {
+            case .window(let a, _), .balance(let a), .line(let a, _), .historical(let a): a
+            }
+        }
+
+        public var id: String { account.id }
+    }
+
+    /// What the sidebar's foot says, only what needs a look (the web's `selectSidebarUsageItems` and its notices): the two
+    /// tightest accounts, the balances, then two accounts with only a line of their own.
+    public static func sidebar(_ accounts: [UsageAccount], now: Date = .now) -> [SidebarItem] {
+        let all = listed(accounts, now: now)
+        let counted = all.filter { !$0.isHistoricalReading }
+        let wanted = counted.filter(needsAttention)
+        let windows = top(wanted).compactMap { a in tightestWindow(a).map { SidebarItem.window(a, $0) } }
+        let balances = wanted.filter(\.isBalance).map(SidebarItem.balance)
+        let lines = wanted.filter { !$0.isBalance && $0.windows.isEmpty }.compactMap { a in a.line.map { SidebarItem.line(a, $0) } }
+        // A saved session's numbers fill in where no account has one to show, beside what has to be said; they are no
+        // reason to take the room from accounts that are all calm (the web's `UsageBars`, `sidebarUsageNeedsAttention`).
+        let said = all.contains { $0.line != nil || $0.hasProblem }
+        let known = counted.contains { !$0.windows.isEmpty || $0.isBalance }
+        let saved = windows.isEmpty && balances.isEmpty && (said || !known) ? all.first(where: \.isHistoricalReading) : nil
+        return windows + balances + lines.prefix(2) + (saved.map { [.historical($0)] } ?? [])
     }
 
     public enum Tone: Equatable, Sendable { case calm, caution, danger }
@@ -376,14 +513,24 @@ public nonisolated enum UsageWindows {
                      paused: WindowTightness(w).paused, stale: stale)
     }
 
-    /// Accounts ordered with the tightest remaining headroom first, preserving original order on ties.
+    /// The order wherever the tightest account comes first (the web's `byTightest`): the least headroom first,
+    /// out-of-date readings after every current one. It ranks whole percentages, as they are shown, so jitter under one
+    /// percent keeps the order.
     public static func sortedByTightest(_ accounts: [UsageAccount]) -> [UsageAccount] {
-        accounts.enumerated()
-            .sorted { l, r in
-                let (hl, hr) = (headroom(l.element), headroom(r.element))
-                return hl != hr ? hl < hr : l.offset < r.offset
-            }
-            .map(\.element)
+        func whole(_ p: Double) -> Double { (p + 0.5).rounded(.down) }
+        return accounts.map { a in
+            let window = tightestWindow(a)
+            return (account: a, headroom: whole(window.map { headroom($0) } ?? 100),
+                    remaining: whole(window.map { remainingPercent($0.usedPercent) } ?? 100), provider: canonicalProvider(a.provider))
+        }
+        .sorted { l, r in
+            if l.account.stale != r.account.stale { return !l.account.stale }
+            if l.headroom != r.headroom { return l.headroom < r.headroom }
+            if l.remaining != r.remaining { return l.remaining < r.remaining }
+            if l.provider != r.provider { return l.provider < r.provider }
+            return l.account.id < r.account.id
+        }
+        .map(\.account)
     }
 
     /// Where an account was seen, for people: the computers that read it by name (an older hub only says "a computer"),
@@ -403,7 +550,8 @@ public nonisolated enum UsageWindows {
     /// What the gateway could not do, in words; "" when nothing went wrong or the hub sends a reason this build doesn't
     /// know. A key the gateway turned away says where to fix it: it is not a network problem (#1902).
     public static func problemText(_ a: UsageAccount) -> String {
-        switch a.problem {
+        if a.isBalance { return balanceProblemText(a) }
+        return switch a.problem {
         case "rejected": String(localized: "The gateway turned the key away; update it in Admin → Usage sources. Showing the last numbers")
         case "unreachable": String(localized: "Can't reach the gateway right now; showing the last numbers")
         case "failed": String(localized: "Couldn't read the gateway; showing the last numbers")
@@ -412,17 +560,22 @@ public nonisolated enum UsageWindows {
         }
     }
 
-    /// The accounts the bars are drawn for: the `n` with the least protection-relative headroom, stale ones last. Stable
-    /// for equal ones.
+    /// Why a balance could not be read, and whether the amount shown is an earlier one (the web's `balanceProblemText`).
+    private static func balanceProblemText(_ a: UsageAccount) -> String {
+        let kept = a.balance != nil
+        return switch a.problem {
+        case "rejected": kept
+            ? String(localized: "DeepSeek turned the key away; update it in Settings › Model providers. This is the last known balance")
+            : String(localized: "DeepSeek turned the key away; update it in Settings › Model providers")
+        case "unreachable": kept ? String(localized: "Couldn't reach DeepSeek; this is the last known balance") : String(localized: "Couldn't reach DeepSeek")
+        case nil, "": ""
+        default: kept ? String(localized: "Couldn't read the balance; this is the last known amount") : String(localized: "Couldn't read the balance")
+        }
+    }
+
+    /// The accounts the bars are drawn for: the first `n` with a window, `sortedByTightest`. A balance is no bar.
     public static func top(_ accounts: [UsageAccount], n: Int = 2) -> [UsageAccount] {
-        accounts.enumerated()
-            .sorted { l, r in
-                if l.element.stale != r.element.stale { return !l.element.stale }
-                let (hl, hr) = (headroom(l.element), headroom(r.element))
-                return hl != hr ? hl < hr : l.offset < r.offset
-            }
-            .prefix(n)
-            .map(\.element)
+        Array(sortedByTightest(accounts.filter { !$0.isBalance && !$0.windows.isEmpty }).prefix(n))
     }
 
     public static func isWarn(_ percent: Double) -> Bool { percent >= warnPercent }

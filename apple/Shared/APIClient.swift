@@ -1507,13 +1507,34 @@ nonisolated struct APIClient: Sendable {
         return try await get("/api/v1/metrics", as: R.self).machines
     }
     /// The subscription accounts and their rate-limit windows (docs/server/usage-windows.md); [] from a hub before them (404).
-    func usageWindows() async throws -> [UsageAccount] {
-        struct R: Decodable { var accounts: [UsageAccount]? }
-        do {
-            return try await get("/api/v1/usage/windows", as: R.self).accounts ?? []
-        } catch let e as APIError where e.status == 404 {
-            return []
+    func usageWindows() async throws -> [UsageAccount] { try await usageWindowsAnswer().accounts }
+
+    nonisolated struct UsageWindowsAnswer: Decodable, Sendable {
+        var accounts: [UsageAccount] = []
+        /// The hub answers Refresh now (`refreshUsageWindows`); an older one says nothing.
+        var canRefresh = false
+
+        enum CodingKeys: String, CodingKey { case accounts; case canRefresh = "can_refresh" }
+
+        init() {}
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            accounts = try c.decodeIfPresent([UsageAccount].self, forKey: .accounts) ?? []
+            canRefresh = try c.decodeIfPresent(Bool.self, forKey: .canRefresh) ?? false
         }
+    }
+
+    func usageWindowsAnswer() async throws -> UsageWindowsAnswer {
+        do {
+            return try await get("/api/v1/usage/windows", as: UsageWindowsAnswer.self)
+        } catch let e as APIError where e.status == 404 {
+            return UsageWindowsAnswer()
+        }
+    }
+
+    /// Refresh now: every online computer and gateway is read again before the hub answers, so it may take a minute or two.
+    func refreshUsageWindows() async throws -> [UsageAccount] {
+        try JSON.decoder.decode(UsageWindowsAnswer.self, from: try await request("POST", "/api/v1/usage/windows/refresh", timeout: 120)).accounts
     }
     func machineMetrics(_ machine: String, range: MetricRange) async throws -> MachineMetrics {
         nonisolated struct R: Decodable, Sendable { var metrics: MachineMetrics }

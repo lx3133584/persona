@@ -20,7 +20,7 @@ import {
   remainingTone,
   resetLabel,
   sampleAge,
-  tightestRemaining,
+  byTightest,
   useUsageBoardMeta,
   useUsageWindows,
   windowMinutes,
@@ -433,7 +433,7 @@ function ComputersCard({ machines, metrics, onSection, onMachine }: { machines: 
 // ---------- Subscription quotas ----------
 
 /** The accounts with windows, a balance, or a line from a usage extension (a headline, a notice saying why there is
- *  nothing to draw), as the quota popover has them, the tightest first. */
+ *  nothing to draw), as the quota popover has them, the tightest first and out-of-date readings last. */
 function useQuotaAccounts(): UsageAccount[] {
   const stored = useUsageWindows();
   const [now, setNow] = useState(() => Date.now());
@@ -445,7 +445,7 @@ function useQuotaAccounts(): UsageAccount[] {
     () =>
       quotaDisplayAccounts(stored, now)
         .filter((a) => a.windows.length > 0 || isBalanceAccount(a) || Boolean(a.headline?.trim() || a.notice?.trim() || a.board))
-        .sort((a, b) => tightestRemaining(a).headroom - tightestRemaining(b).headroom),
+        .sort(byTightest),
     [stored, now],
   );
 }

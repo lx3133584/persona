@@ -2170,13 +2170,14 @@ func usageMachineLaunchers(readings []proto.UsageAccount) map[string][]string {
 	return byMachine
 }
 
-func publicUsageAccounts(accounts []proto.UsageAccount) []proto.UsageAccount {
+func publicUsageAccounts(accounts []proto.UsageAccount, now time.Time) []proto.UsageAccount {
 	if len(accounts) == 0 {
 		return accounts
 	}
 	out := slices.Clone(accounts)
 	for i := range out {
 		out[i].MachineLaunchers = usageMachineLaunchers(out[i].LocalReadings)
+		out[i].Windows = markTightest(out[i].Windows, now)
 		if out[i].ReadingSource == proto.UsageReadingLocalFile {
 			out[i].ReadingSource = "" // The file source marker is only used by the node and manager.
 		}
@@ -2192,7 +2193,7 @@ func usageWindowsAnswer(accounts []proto.UsageAccount, hidden []string, now time
 		accounts = []proto.UsageAccount{}
 	}
 	// can_refresh announces Refresh now (POST /api/v1/usage/windows/refresh): a manager from before it says nothing.
-	out := map[string]any{"accounts": publicUsageAccounts(reconcileAntigravityUsage(accounts, now)), "checked_at": now.UTC(), "can_refresh": true}
+	out := map[string]any{"accounts": publicUsageAccounts(reconcileAntigravityUsage(accounts, now), now), "checked_at": now.UTC(), "can_refresh": true}
 	if len(hidden) > 0 {
 		out["hidden_providers"] = hidden
 	}

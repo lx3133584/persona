@@ -296,6 +296,7 @@ struct ShellPageSlide: ViewModifier {
             // tells its polling and read reports to stop (docs/apple/ios.md「Foreground-only work」). The page in front, so a drag
             // that does not settle on the other page does not restart them.
             .environment(\.tabIsActive, index == shell.page)
+            .environment(\.tabIsCovered, covered)
             .offset(x: offset)
             .opacity(opacity)
             .allowsHitTesting(inReach)

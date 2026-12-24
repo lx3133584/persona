@@ -1,0 +1,153 @@
+{
+  "version": 1,
+  "now": "2026-12-23T06:00:00Z",
+  "reports": [
+    {
+      "name": "the week for choosing a launcher, the window closest to its end for Settings",
+      "report": {
+        "gateway": "example", "checked_at": "2026-12-23T05:59:00Z",
+        "pools": [
+          {
+            "name": "Example pool", "state": "available",
+            "windows": [
+              { "label": "7d", "used_ratio": 0.4, "resets_at": "2026-12-26T06:00:00Z" },
+              { "label": "5h", "used_ratio": 0.95, "resets_at": "2026-12-23T08:00:00Z" }
+            ]
+          }
+        ]
+      },
+      "weekly": { "label": "7d", "remaining_percent": 60, "level": "calm" },
+      "tightest": { "label": "5h", "remaining_percent": 5, "level": "danger" },
+      "zh-Hans": "已用 95%"
+    },
+    {
+      "name": "the tighter of two weeks, by amounts when no ratio is given",
+      "report": {
+        "gateway": "example", "checked_at": "2026-12-23T05:59:00Z",
+        "budget": [{ "label": "Week", "used": 15, "limit": 20, "unit": "usd", "resets_at": "2026-12-26T06:00:00Z" }],
+        "pools": [{ "name": "Example pool", "state": "available", "windows": [{ "label": "1w", "used_ratio": 0.2 }] }]
+      },
+      "weekly": { "label": "Week", "remaining_percent": 25, "level": "caution" },
+      "tightest": { "label": "Week", "remaining_percent": 25, "level": "caution" },
+      "zh-Hans": "$15.00 / $20.00"
+    },
+    {
+      "name": "used up wins over any ratio, and a model's own window counts in Settings only",
+      "report": {
+        "gateway": "example", "checked_at": "2026-12-23T05:59:00Z",
+        "pools": [
+          {
+            "name": "Example pool", "state": "available",
+            "windows": [{ "label": "7d", "used_ratio": 0.5 }, { "label": "5h", "used_ratio": 0.99 }],
+            "models": [{ "model": "example-model", "windows": [{ "label": "7d", "exhausted": true }] }]
+          }
+        ]
+      },
+      "weekly": { "label": "7d", "remaining_percent": 50, "level": "calm" },
+      "tightest": { "label": "7d", "remaining_percent": 0, "level": "danger" },
+      "zh-Hans": "已用完"
+    },
+    {
+      "name": "no week: nothing beside the launcher",
+      "report": {
+        "gateway": "example", "checked_at": "2026-12-23T05:59:00Z",
+        "budget": [{ "label": "30d", "used_ratio": 0.7 }, { "label": "7d" }]
+      },
+      "weekly": null,
+      "tightest": { "label": "30d", "remaining_percent": 30, "level": "caution" },
+      "zh-Hans": "已用 70%"
+    },
+    {
+      "name": "amounts of no named unit, 69.9% used: the hub's number and its level, not a level worked out from the rounded number",
+      "report": {
+        "gateway": "example", "checked_at": "2026-12-23T05:59:00Z",
+        "budget": [{ "label": "30d", "used": 699, "limit": 1000 }]
+      },
+      "weekly": null,
+      "tightest": { "label": "30d", "remaining_percent": 30, "level": "calm" },
+      "zh-Hans": "已用 70%"
+    },
+    {
+      "name": "89.9% used by amounts of no named unit is not at its end yet",
+      "report": {
+        "gateway": "example", "checked_at": "2026-12-23T05:59:00Z",
+        "budget": [{ "label": "7d", "used": 899, "limit": 1000 }]
+      },
+      "weekly": { "label": "7d", "remaining_percent": 10, "level": "caution" },
+      "tightest": { "label": "7d", "remaining_percent": 10, "level": "caution" },
+      "zh-Hans": "已用 90%"
+    }
+  ],
+  "machine": { "id": "example-desk", "name": "Example desk" },
+  "accounts": [
+    {
+      "id": "seat", "provider": "claude", "name": "Example seat", "sampled_at": "2026-12-23T05:59:00Z", "local": true, "machines": ["Example desk"],
+      "windows": [
+        { "label": "5h", "window_minutes": 300, "used_percent": 92, "resets_at": "2026-12-23T08:00:00Z" },
+        { "label": "7d", "window_minutes": 10080, "used_percent": 72, "resets_at": "2026-12-26T06:00:00Z" },
+        { "label": "7d", "window_minutes": 10080, "used_percent": 100, "resets_at": "2026-12-26T06:00:00Z", "model": "Example model" }
+      ]
+    },
+    {
+      "id": "one", "provider": "codex", "name": "Example one", "sampled_at": "2026-12-23T05:59:00Z", "local": true, "machines": ["Example desk"],
+      "machine_launchers": { "example-desk": ["codex-one"] },
+      "windows": [{ "label": "7d", "window_minutes": 10080, "used_percent": 91, "resets_at": "2026-12-26T06:00:00Z" }]
+    },
+    {
+      "id": "two", "provider": "codex", "name": "Example two", "sampled_at": "2026-12-23T05:59:00Z", "local": true, "machines": ["Example desk"],
+      "machine_launchers": { "example-desk": ["codex-two"] },
+      "windows": [{ "label": "7d", "window_minutes": 10080, "used_percent": 35, "resets_at": "2026-12-26T06:00:00Z" }]
+    },
+    {
+      "id": "pools", "provider": "antigravity", "name": "Example pools", "sampled_at": "2026-12-23T05:59:00Z", "local": true, "machines": ["Example desk"],
+      "windows": [
+        { "label": "7d", "window_minutes": 10080, "used_percent": 100, "resets_at": "2026-12-26T06:00:00Z", "model": "Gemini" },
+        { "label": "7d", "window_minutes": 10080, "used_percent": 45, "resets_at": "2026-12-26T06:00:00Z", "model": "Claude/GPT" }
+      ]
+    },
+    {
+      "id": "elsewhere", "provider": "claude", "name": "Example elsewhere", "sampled_at": "2026-12-23T05:59:00Z", "local": true, "machines": ["Example laptop"],
+      "windows": [{ "label": "7d", "window_minutes": 10080, "used_percent": 10, "resets_at": "2026-12-26T06:00:00Z" }]
+    }
+  ],
+  "subscriptions": [
+    { "launcher": "claude", "provider": "claude", "weekly": { "label": "7d", "remaining_percent": 28, "level": "caution" } },
+    { "launcher": "codex-one", "provider": "codex", "weekly": { "label": "7d", "remaining_percent": 9, "level": "danger" } },
+    { "launcher": "codex-two", "provider": "codex", "weekly": { "label": "7d", "remaining_percent": 65, "level": "calm" } },
+    { "launcher": "codex", "provider": "codex", "weekly": null },
+    { "launcher": "agy", "provider": "agy", "weekly": { "label": "7d", "remaining_percent": 55, "level": "calm" } },
+    { "launcher": "grok", "provider": "xai", "weekly": null }
+  ],
+  "models": {
+    "now": "2026-12-23T20:00:00",
+    "list": {
+      "models": [
+        { "id": "open" },
+        { "id": "used-up" },
+        { "id": "used-up-unknown" },
+        { "id": "past-reset" },
+        { "id": "pending" },
+        { "id": "alias", "resolved": "used-up" }
+      ],
+      "unavailable_models": { "used-up": "2027-01-01T08:00:00", "used-up-unknown": null, "past-reset": "2026-12-23T19:00:00", "pending": "2027-01-01T08:00:00" },
+      "pending_quota_models": ["pending"]
+    },
+    "zh-Hans": {
+      "used-up": "额度已用尽 · 预计1/1 08:00 重置",
+      "used-up-unknown": "额度已用尽",
+      "past-reset": "已过预计重置时间，额度是否恢复待核实",
+      "pending": "额度待复查",
+      "alias": "额度已用尽 · 预计1/1 08:00 重置"
+    },
+    "typed": {
+      "open": true,
+      "never-seen": true,
+      "used-up": false,
+      "USED-UP": false,
+      "used-up-unknown": false,
+      "past-reset": false,
+      "Pending": false,
+      "alias": false
+    }
+  }
+}

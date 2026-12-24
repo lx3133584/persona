@@ -337,9 +337,10 @@ struct SidebarNeedsJump: View {
     }
 }
 
-/// The subscription usage at the foot (the web sidebar's, #2432), only while an account has left the calm headroom band:
-/// the two tightest of those (`UsageWindows.top`), each its name, what its tightest window has left (or has used, as the
-/// quota cards' switch says) and a bar. Below it nothing takes the room. A tap opens Machines, whose Subscription Usage card has every window.
+/// The subscription usage at the foot (the web sidebar's, #2432), only what needs a look (`UsageWindows.sidebar`): the two
+/// tightest accounts out of the calm headroom band, each its name, what its tightest window has left (or has used, as the
+/// quota cards' switch says) and a bar; a balance that is spent; an account with only something to say ("Sign in again").
+/// Otherwise nothing takes the room. A tap opens Machines, whose Subscription Usage card has every account.
 struct SidebarUsageStrip: View {
     @Environment(AppModel.self) private var model
     /// Not `openMachines`: a stored property's name stays in the Release binary, and that is a DEBUG launch switch (#8306).
@@ -347,36 +348,20 @@ struct SidebarUsageStrip: View {
     private let store = UsageWindowsStore.shared
 
     var body: some View {
-        let accounts = UsageWindows.top(UsageWindows.live(store.accounts).filter(UsageWindows.needsAttention))
+        let items = UsageWindows.sidebar(store.accounts)
         VStack(spacing: 0) {
             // Always in the column, so the numbers are asked for before there are any (a task on nothing never runs).
             Color.clear.frame(height: Theme.Size.nonvisualProbe)
-                .tabActiveTask(id: model.groupIDs.joined(separator: ",")) { await store.keepFresh(model) }
-            if !accounts.isEmpty {
+                // As often as the web's sidebar asks.
+                .tabActiveTask(id: model.groupIDs.joined(separator: ",")) { await store.keepFresh(model, maxAge: 60) }
+            if !items.isEmpty {
+                let bars = items.filter(\.isBar), rest = items.filter { !$0.isBar }
                 Button(action: onOpenMachines) {
-                    HStack(spacing: Theme.Space.l) {
-                        ForEach(accounts) { a in
-                            let scale = UsagePercentScaleChoice.shared.scale
-                            let window = UsageWindows.tightestWindow(a)
-                            let share = window.map { UsageWindows.shownText($0, scale: scale) } ?? ""
-                            VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                                HStack(spacing: Theme.Space.xs) {
-                                    Text(a.name).lineLimit(1)
-                                    Spacer(minLength: Theme.Space.xs)
-                                    Text(share).monospacedDigit().lineLimit(1).fixedSize()
-                                }
-                                .font(Theme.Font.label)
-                                .foregroundStyle(.secondary)
-                                if let window {
-                                    // No protection line on a strip this small, as on the web's rings.
-                                    UsageMeter(meter: UsageWindows.meter(window, scale: scale).bare)
-                                }
-                            }
-                            .opacity(a.stale ? 0.6 : 1) // an old reading is no live warning, as on the web's rings
-                            .accessibilityElement(children: .ignore)
-                            .accessibilityLabel((a.stale ? [a.name, share, UsageWindows.ageLabel(a, now: .now)] : [a.name, share])
-                                .joined(separator: String(localized: ", ", comment: "Separator between parts of an accessibility label")))
+                    VStack(alignment: .leading, spacing: Theme.Space.s) {
+                        if !bars.isEmpty {
+                            HStack(spacing: Theme.Space.l) { ForEach(bars) { SidebarUsageEntry(item: $0) } }
                         }
+                        ForEach(rest) { SidebarUsageEntry(item: $0) }
                     }
                     .padding(.horizontal, Theme.Space.xl)
                     .padding(.top, Theme.Space.s)
@@ -388,6 +373,49 @@ struct SidebarUsageStrip: View {
             }
         }
     }
+}
+
+/// One account at the sidebar's foot: its name and, in its words, what it has left, with a bar for a window.
+struct SidebarUsageEntry: View {
+    var item: UsageWindows.SidebarItem
+
+    var body: some View {
+        let a = item.account
+        let scale = UsagePercentScaleChoice.shared.scale
+        let words = Self.words(item, scale: scale)
+        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+            HStack(spacing: Theme.Space.xs) {
+                Text(words.name).lineLimit(1)
+                Spacer(minLength: Theme.Space.xs)
+                Text(words.says).monospacedDigit().lineLimit(1).fixedSize(horizontal: item.isBar, vertical: false)
+                    .foregroundStyle(words.warns && !a.stale ? Theme.cautionText : Color.secondary)
+            }
+            .font(Theme.Font.label)
+            .foregroundStyle(.secondary)
+            if case .window(_, let window) = item {
+                // No protection line on a strip this small, as on the web's rings.
+                UsageMeter(meter: UsageWindows.meter(window, scale: scale).bare)
+            }
+        }
+        .opacity(a.stale ? 0.6 : 1) // an old reading is no live warning, as on the web's rings
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(([words.name, words.says] + (a.stale ? [UsageWindows.ageLabel(a, now: .now)] : []))
+            .joined(separator: String(localized: ", ", comment: "Separator between parts of an accessibility label")))
+    }
+
+    /// `warns`: in the warning's ink, as a spent balance and a line of its own have no bar to say so.
+    static func words(_ item: UsageWindows.SidebarItem, scale: UsageWindows.PercentScale) -> (name: String, says: String, warns: Bool) {
+        switch item {
+        case .window(let a, let window): (a.name, UsageWindows.shownText(window, scale: scale), false)
+        case .balance(let a): (a.name, a.balance?.text ?? "—", UsageBalanceRow.spent(a.balance))
+        case .line(let a, let line): (a.name, line, true)
+        case .historical(let a): (String(localized: "Last local Codex reading"), UsageWindows.sampleAge(a.sampledAt), false)
+        }
+    }
+}
+
+private extension UsageWindows.SidebarItem {
+    var isBar: Bool { if case .window = self { true } else { false } }
 }
 #endif
 

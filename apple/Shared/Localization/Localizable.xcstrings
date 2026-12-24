@@ -40737,6 +40737,29 @@
         }
       }
     },
+    "Balance unavailable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Balance unavailable"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "残高不明"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法读取余额"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Balanced": {
       "localizations": {
         "en": {
@@ -70648,6 +70671,52 @@
       },
       "extractionState": "manual"
     },
+    "Couldn't reach DeepSeek": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't reach DeepSeek"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DeepSeek に接続できません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时无法连接 DeepSeek"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Couldn't reach DeepSeek; this is the last known balance": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't reach DeepSeek; this is the last known balance"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DeepSeek に接続できません。前回の残高を表示しています"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时无法连接 DeepSeek，当前显示的是上次获取的余额。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Couldn't reach the hub. Check the connection and retry.": {
       "extractionState": "manual",
       "localizations": {
@@ -71082,6 +71151,52 @@
           "stringUnit": {
             "state": "translated",
             "value": "无法读取附件，请重新选择"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Couldn't read the balance": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't read the balance"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "残高を読み取れませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "读取余额失败"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Couldn't read the balance; this is the last known amount": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't read the balance; this is the last known amount"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "残高を読み取れませんでした。前回の金額を表示しています"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "读取余额失败，当前显示的是上次获取的金额。"
           }
         }
       },
@@ -71657,6 +71772,29 @@
           }
         }
       }
+    },
+    "Couldn't refresh. Showing the last numbers.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't refresh. Showing the last numbers."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新できませんでした。前回の数値を表示しています。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "刷新失败，仍显示上次的额度"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Couldn't remove computer: %@": {
       "localizations": {
@@ -77823,6 +77961,52 @@
           "stringUnit": {
             "state": "translated",
             "value": "缩小字号"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "DeepSeek turned the key away; update it in Settings › Model providers": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DeepSeek turned the key away; update it in Settings › Model providers"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DeepSeek がキーを拒否しました。設定 → モデルプロバイダーで更新してください"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DeepSeek 拒绝了当前 Key，请前往「设置 › 模型供应商」更新。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "DeepSeek turned the key away; update it in Settings › Model providers. This is the last known balance": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DeepSeek turned the key away; update it in Settings › Model providers. This is the last known balance"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DeepSeek がキーを拒否しました。設定 → モデルプロバイダーで更新してください。前回の残高を表示しています"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "DeepSeek 拒绝了当前 Key，请前往「设置 › 模型供应商」更新。当前显示的是上次获取的余额。"
           }
         }
       },
@@ -92327,6 +92511,29 @@
           }
         }
       }
+    },
+    "Estimated quota reset passed. Awaiting confirmation.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estimated quota reset passed. Awaiting confirmation."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リセット予定時刻を過ぎました。回復は未確認です。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已过预计重置时间，额度是否恢复待核实"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Evening": {
       "extractionState": "manual",
@@ -120302,6 +120509,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "最近一条实时消息"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Last local Codex reading": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last local Codex reading"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex の前回のローカル記録"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Codex 上次的本地读数"
           }
         }
       },
@@ -149460,6 +149690,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "没有网络，刚才的操作没有生效"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "No newer live reading is available. These values were saved in a local session.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No newer live reading is available. These values were saved in a local session."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新しい使用量を取得できていないため、ローカルセッションに保存された値を表示しています。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无更新的实时读数，以下数值来自本地保存的会话记录。"
           }
         }
       },
@@ -180206,6 +180459,29 @@
       },
       "extractionState": "manual"
     },
+    "Prepaid balance": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Prepaid balance"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プリペイド残高"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "预付余额"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Prepare a message for you to send yourself": {
       "extractionState": "manual",
       "localizations": {
@@ -182162,6 +182438,53 @@
           "stringUnit": {
             "state": "translated",
             "value": "额度显示方式"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Quota exhausted": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quota exhausted"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "利用枠を使い切りました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "额度已用尽"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Quota exhausted · Estimated: resets %@": {
+      "comment": "Beside a model that can't be picked: when its quota should be back, a date and time",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quota exhausted · Estimated: resets %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "利用枠を使い切りました · 予定：%1$@にリセット"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "额度已用尽 · 预计%1$@ 重置"
           }
         }
       },
@@ -184628,6 +184951,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "额度"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Quota check pending": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quota check pending"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "利用枠の再確認待ち"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "额度待复查"
           }
         }
       },
@@ -195248,6 +195594,29 @@
           }
         }
       }
+    },
+    "resets in %lldd": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "resets in %1$lldd"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld日後にリセット"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld 天后重置"
+          }
+        }
+      },
+      "extractionState": "manual"
     },
     "Resize the list": {
       "extractionState": "manual",
@@ -293595,7 +293964,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$lldd %2$lldh 后重置"
+            "value": "%1$lld 天 %2$lld 小时后重置"
           }
         },
         "en": {
@@ -293630,7 +293999,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$lldh 后重置"
+            "value": "%1$lld 小时后重置"
           }
         }
       },
@@ -293653,7 +294022,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$lldm 后重置"
+            "value": "%1$lld 分钟后重置"
           }
         }
       },

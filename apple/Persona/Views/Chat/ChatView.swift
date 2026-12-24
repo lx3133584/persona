@@ -983,10 +983,7 @@ struct ChatView: View {
             guard entered, takeMessageJump() else { return }
             landEntry(currentLines())
         }
-        // The launcher's list behind this session's model menus (#3754): read once it can switch, kept for a while.
-        .task(id: "\(SessionModes.switchesModel(session))|\(SessionModes.launcher(session))") {
-            await RunningModelLists.shared.load(key, session)
-        }
+        .modifier(RunningModelsKeptFresh(key: key, session: session))
         // A refused send's Open Terminal: a dialog holds this session's terminal (#3752).
         .onChange(of: model.terminalAsk) { _, ask in
             guard let ask, ask == key else { return }
@@ -7502,6 +7499,22 @@ struct ChatView: View {
                     HStack { Base64Image(payload: p).scaledFrame(maxWidth: Theme.Size.box240) }
                 }
             }
+        }
+    }
+}
+
+/// The launcher's list behind a session's model menus (#3754): read once the session can switch, and again while its chat
+/// is in front, as which of them are used up changes. Not while the phone shows More or a pin over the chat, whose page
+/// stays the picked one then (`tabIsCovered`); back at the chat it goes on.
+struct RunningModelsKeptFresh: ViewModifier {
+    let key: SessionKey
+    let session: Session?
+    var lists = RunningModelLists.shared
+    @Environment(\.tabIsCovered) private var covered
+
+    func body(content: Content) -> some View {
+        content.tabActiveTask(id: "\(covered)|\(SessionModes.switchesModel(session))|\(SessionModes.launcher(session))") {
+            if !covered { await lists.keepFresh(key, session) }
         }
     }
 }

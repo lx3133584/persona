@@ -1,4 +1,5 @@
 import Foundation
+import Testing
 @testable import Persona
 
 /// A hub in memory for unit tests: canned JSON by "METHOD path", every request recorded. Hand its `transport` to an
@@ -64,5 +65,33 @@ final class FakeHub: @unchecked Sendable {
         if let asyncRoute { return try await asyncRoute(req) }
         guard let route else { throw APIError(status: 404, message: "FakeHub: no route for \(req.method) \(req.path)") }
         return try route(req)
+    }
+}
+
+/// A hub whose answers to one request wait until the test gives them: in any order, and also to a read cancelled
+/// meanwhile, as one that was already on its way comes.
+@MainActor final class HeldHub {
+    let hub: FakeHub
+    private var out: [CheckedContinuation<Data, any Error>] = []
+
+    init(_ method: String, _ path: String, url: String = "https://fake.invalid") {
+        hub = FakeHub(url: url)
+        hub.onAsync(method, path) { [unowned self] _ in try await withCheckedThrowingContinuation { self.out.append($0) } }
+    }
+
+    /// Whether `count` requests have come, within a while.
+    func asked(_ count: Int, within limit: Duration = .seconds(5)) async -> Bool {
+        let end = ContinuousClock.now + limit
+        while out.count < count, ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(2)) }
+        return out.count >= count
+    }
+
+    /// Answers the request that came as number `i` (from 0); nil fails it.
+    func answer(_ i: Int, _ json: String?) {
+        guard out.indices.contains(i) else {
+            Issue.record("request \(i) never came")
+            return
+        }
+        out[i].resume(with: json.map { .success(Data($0.utf8)) } ?? .failure(APIError(status: 503, message: "away")))
     }
 }

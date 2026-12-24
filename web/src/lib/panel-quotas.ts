@@ -266,7 +266,8 @@ export function usePanelQuotas(
         launcherName: id,
         ...(model ? { model } : {}),
       });
-      if (local) out[id] = local;
+      // The week is the hub's where it says one, as iOS shows; the windows it is of are read here.
+      if (local) out[id] = { ...local, weekly: out[id]?.weekly };
     }
     return out;
   }, [fetched, usage, providers, launchers, machineName, mid, activeKey]);

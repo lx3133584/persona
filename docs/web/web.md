@@ -3491,7 +3491,7 @@ selector; where Persona's earlier rules differ, Cindy's wins, built from Persona
   Opening the panel reads them immediately.
 - **Quota and prices** (#5056): the opening also reads each launcher's existing `GET /launchers/{name}/quota?machine=<mid>`
   answer without `refresh=1`, so the hub's one-minute cache absorbs repeated openings and an unsupported gateway draws
-  nothing. A launcher summary shows the tightest weekly window's remaining percentage and bar and the reset
+  nothing. A launcher summary shows the weekly window the hub picks (`weekly`), its remaining percentage and bar and the reset
   time in its tooltip (warning at ≤ 30% left, critical at ≤ 10% or exhausted, matching `quotaTone`). An exact built-in
   catalog entry's global, standard USD reference price (without an input-size tier), or for a model the catalog has
   no price for OpenRouter's list price at its default tier (#25200,

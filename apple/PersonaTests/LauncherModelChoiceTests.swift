@@ -1,7 +1,11 @@
 import Foundation
+import SwiftUI
 import Testing
 @testable import Persona
 import PersonaWire
+#if canImport(UIKit)
+import UIKit
+#endif
 
 /// New Agent's model: the launcher's list as the hub sends it and what a start sends (docs/assistant/model-config.md「Choosing a model for a new Agent」).
 @MainActor struct LauncherModelChoiceTests {
@@ -478,4 +482,141 @@ import PersonaWire
         #expect(ModelConfigurationModel.filteredEffortLevels(for: "gpt-5.3-codex", in: cursorList, resolved: nil, currentEffort: nil) == ["minimal", "low", "medium", "high", "xhigh"])
         #expect(ModelConfigurationModel.filteredEffortLevels(for: "auto", in: cursorList, resolved: nil, currentEffort: nil) == [])
     }
+
+    private var partlyUsedUp: LauncherModels {
+        get throws {
+            try list("""
+            {"agent":"claude","models":[
+              {"id":"default","name":"Default","resolved":"example-open","default":true},
+              {"id":"example-open","name":"Example open"},{"id":"example-used","name":"Example used","aliases":["example-old-name"]},
+              {"id":"typed-used","name":"typed-used","custom":true},{"id":"typed-open","name":"typed-open","custom":true}
+            ],"unavailable_models":{"example-used":null,"typed-used":null}}
+            """)
+        }
+    }
+
+    /// One rule for every way a model gets on New Agent's page: listed, typed before, by an older name, behind Default.
+    @Test func aUsedUpModelCannotBeStartedHoweverItGotThere() throws {
+        var choice = LauncherModelChoice(list: try partlyUsedUp, startLauncher: Launcher(name: "claude"))
+        #expect(["example-used", "typed-used", "example-old-name"].allSatisfy(choice.blocks))
+        #expect(["", "example-open", "typed-open", "typed-just-now"].allSatisfy { !choice.blocks($0) && choice.quotaLimit($0) == nil })
+        choice.configured = "example-used"
+        #expect(choice.blocks(""), "Default runs Model Settings' model")
+        // A setting for later can still be one, and says so.
+        choice.startLauncher = nil
+        #expect(!choice.blocks("typed-used") && choice.quotaLimit("typed-used") != nil)
+    }
+
+    /// Typed in other letters, or as the model an alias runs, it is the listed one still; where one of the rows it names
+    /// can run, so can it. What the list doesn't have is the launcher's to judge.
+    @Test func aUsedUpModelIsKnownByItsOtherNames() throws {
+        let known = try list("""
+            {"agent":"claude","models":[
+              {"id":"alias","name":"Alias","resolved":"example-long-name"},{"id":"example-used","name":"Example used","aliases":["example-old-name"]},
+              {"id":"one","name":"One","resolved":"shared"},{"id":"two","name":"Two","resolved":"shared"}
+            ],"unavailable_models":{"alias":null,"example-used":null,"one":null}}
+            """)
+        var choice = LauncherModelChoice(list: known, startLauncher: Launcher(name: "claude"))
+        #expect(["example-long-name", "Example-Used", "EXAMPLE-OLD-NAME", "ALIAS"].allSatisfy(choice.blocks))
+        #expect(["shared", "example", "example-used-2", "never/seen"].allSatisfy { !choice.blocks($0) && choice.startLimit($0) == nil })
+        choice.configured = "example-long-name"
+        #expect(choice.blocks(""), "Default runs Model Settings' model by the same rule")
+    }
+
+    #if os(iOS)
+    /// A page of New Agent's in a window of its own, and its elements by accessibility ID.
+    @MainActor private final class Shown {
+        let window: UIWindow
+        private let automation: @convention(c) (Int32) -> Void
+
+        init(_ page: some View) throws {
+            let handle = try #require(dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW))
+            automation = unsafeBitCast(try #require(dlsym(handle, "_AXSSetAutomationEnabled")), to: (@convention(c) (Int32) -> Void).self)
+            automation(1)
+            window = UIWindow(windowScene: try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first))
+            window.frame = UIScreen.main.bounds
+            window.rootViewController = UIHostingController(rootView: page.environment(AppModel.shared))
+            window.isHidden = false
+            window.layoutIfNeeded()
+        }
+
+        func close() {
+            window.isHidden = true
+            window.rootViewController = nil
+            automation(0)
+        }
+
+        /// The elements with these IDs once they are all there, or the ones that came.
+        func elements(_ ids: [String]) async -> [String: RuntimeCLI.Element] {
+            var found: [String: RuntimeCLI.Element] = [:]
+            for _ in 0..<60 where found.count < ids.count {
+                try? await Task.sleep(for: .milliseconds(100))
+                for e in RuntimeCLI.elements(matching: [:]) where ids.contains(e.id) && RuntimeCLI.view(of: e.object)?.window === window { found[e.id] = e }
+            }
+            return found
+        }
+
+        /// Whether `text` is on the page.
+        func says(_ text: String) -> Bool {
+            RuntimeCLI.elements(matching: [:]).contains { $0.label.contains(text) && RuntimeCLI.view(of: $0.object)?.window === window }
+        }
+
+        func field<Field: UIView>(_ type: Field.Type) -> Field? {
+            func first(_ view: UIView) -> Field? { view as? Field ?? view.subviews.lazy.compactMap(first).first }
+            return first(window)
+        }
+    }
+
+    private var why: String { ModelQuotaLimit.usedUp(until: nil).reason() }
+
+    /// The page as drawn: a used-up model typed before is off like a listed one and says why.
+    @Test func aUsedUpModelTypedBeforeIsOffLikeAListedOne() async throws {
+        let choice = LauncherModelChoice(list: try partlyUsedUp, startLauncher: Launcher(name: "claude"))
+        let page = try Shown(NavigationStack {
+            LauncherModelPicker(choice: choice, picked: .constant(""), refresh: {}, offersTyping: true, forget: { _ in })
+        })
+        defer { page.close() }
+        let ids = ["example-open", "example-used", "typed-used", "typed-open"].map { "newChat.model.\($0)" }
+        let rows = await page.elements(ids)
+        #expect(rows.count == ids.count)
+        let off = rows.filter { $0.value.traits.contains(.notEnabled) }.keys
+        #expect(Set(off) == ["newChat.model.example-used", "newChat.model.typed-used"])
+        #expect(rows.filter { $0.value.label.contains(why) }.keys.sorted() == off.sorted())
+    }
+
+    /// The ID the search suggests for a name typed with spaces: off and saying why while it is used up, unless it is a
+    /// setting for later.
+    @Test(arguments: [("Example Used", true, true), ("Never Seen", true, false), ("Example Used", false, false)])
+    func aSuggestedModelIsOffWhileItIsUsedUp(words: String, starts: Bool, off: Bool) async throws {
+        var known = try partlyUsedUp
+        known.models = known.models.map { var m = $0; if m.id == "example-used" { m.name = "Other words" }; return m } // else the search finds its row
+        let choice = LauncherModelChoice(list: known, startLauncher: starts ? Launcher(name: "claude") : nil)
+        let page = try Shown(NavigationStack {
+            LauncherModelPicker(choice: choice, picked: .constant(""), refresh: {}, allowsCustom: !starts, offersTyping: starts)
+        })
+        defer { page.close() }
+        #expect(choice.suggestedCustomID(words) == words.lowercased().replacing(" ", with: "-"))
+        var field: UISearchTextField?
+        for _ in 0..<60 where field == nil {
+            try? await Task.sleep(for: .milliseconds(100))
+            field = page.field(UISearchTextField.self)
+        }
+        try #require(field).insertText(words)
+        let id = "newChat.model.suggestion"
+        let row = try #require(await page.elements([id])[id])
+        #expect(row.traits.contains(.notEnabled) == off)
+        #expect(page.says(why) == (words == "Example Used"))
+    }
+
+    /// Other Model…: Use is off and the field says why for an ID the list has as used up; one it lacks is used.
+    @Test(arguments: [("example-used", true), ("Example-Old-Name", true), ("never/seen", false)])
+    func aUsedUpModelCannotBeTypedIn(id: String, off: Bool) async throws {
+        let choice = LauncherModelChoice(list: try partlyUsedUp, startLauncher: Launcher(name: "claude"))
+        let page = try Shown(TypedModelSheet(initial: id, note: choice.typedStartNote, limit: choice.startLimit) { _ in })
+        defer { page.close() }
+        let use = try #require(await page.elements(["typedModel.use"])["typedModel.use"])
+        #expect(use.traits.contains(.notEnabled) == off)
+        #expect(page.says(why) == off)
+    }
+    #endif
 }

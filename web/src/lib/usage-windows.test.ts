@@ -167,7 +167,7 @@ describe("which accounts show", () => {
     const unprotectedHigh = account("raw", 85); // r = 15, R = 0, h = 15
     const comfortable = account("ok", 30); // r = 70, R = 0, h = 70
     expect(topAccounts([comfortable, unprotectedHigh, protectedTight]).map((a) => a.id)).toEqual(["prot", "raw"]);
-    expect(tightestRemaining(protectedTight)).toEqual({ remaining: 30, reserve: 20, headroom: 10, paused: false });
+    expect(tightestRemaining(protectedTight)).toMatchObject({ remaining: 30, reserve: 20, headroom: 10, paused: false });
   });
   it("keeps the degraded account that opened the sidebar in its automatic attention-only rows", () => {
     const degraded = account("degraded", 10, { problem: "unreachable" });
@@ -224,7 +224,7 @@ describe("accounts with several sources and per-model windows (#2595)", () => {
         { ...win("7d", 10080, 38, 72 * H), model: "model-b" },
       ],
     });
-    expect(tightestRemaining(multiPool)).toEqual({ remaining: 62, reserve: 0, headroom: 62, paused: false });
+    expect(tightestRemaining(multiPool)).toMatchObject({ remaining: 62, reserve: 0, headroom: 62, paused: false });
     expect(fullest(multiPool)).toBe(38);
 
     // Exhausted model-a does not hijack topAccounts ahead of genuinely tighter accounts.
@@ -244,7 +244,7 @@ describe("accounts with several sources and per-model windows (#2595)", () => {
         { ...win("7d", 10080, 15, 72 * H), model: "model-b" }, // pool tightest is 70%
       ],
     });
-    expect(tightestRemaining(partialDepleted)).toEqual({ remaining: 70, reserve: 0, headroom: 70, paused: false });
+    expect(tightestRemaining(partialDepleted)).toMatchObject({ remaining: 70, reserve: 0, headroom: 70, paused: false });
     expect(fullest(partialDepleted)).toBe(30);
 
     // When a single model pool or every model pool is exhausted, the account reads 0%.
@@ -255,7 +255,7 @@ describe("accounts with several sources and per-model windows (#2595)", () => {
         { ...win("7d", 10080, 20, 48 * H), model: "model-a" },
       ],
     });
-    expect(tightestRemaining(singlePool)).toEqual({ remaining: 0, reserve: 0, headroom: 0, paused: false });
+    expect(tightestRemaining(singlePool)).toMatchObject({ remaining: 0, reserve: 0, headroom: 0, paused: false });
     const allDepleted = account({
       id: "acct-empty",
       windows: [
@@ -264,7 +264,7 @@ describe("accounts with several sources and per-model windows (#2595)", () => {
         { ...win("7d", 10080, 20, 72 * H), model: "model-b" },
       ],
     });
-    expect(tightestRemaining(allDepleted)).toEqual({ remaining: 0, reserve: 0, headroom: 0, paused: false });
+    expect(tightestRemaining(allDepleted)).toMatchObject({ remaining: 0, reserve: 0, headroom: 0, paused: false });
     expect(fullest(allDepleted)).toBe(100);
 
     // Protected model pools: one paused pool does not mark the account paused while another pool has headroom.
@@ -275,7 +275,7 @@ describe("accounts with several sources and per-model windows (#2595)", () => {
         { ...win("7d", 10080, 20, 48 * H), model: "model-b", protect_percent: 95 }, // r=80, R=5, h=75
       ],
     });
-    expect(tightestRemaining(onePaused)).toEqual({ remaining: 80, reserve: 5, headroom: 75, paused: false });
+    expect(tightestRemaining(onePaused)).toMatchObject({ remaining: 80, reserve: 5, headroom: 75, paused: false });
 
     const allPaused = account({
       id: "acct-all-paused",
@@ -284,7 +284,7 @@ describe("accounts with several sources and per-model windows (#2595)", () => {
         { ...win("7d", 10080, 96, 48 * H), model: "model-b", protect_percent: 95 }, // r=4, R=5, h=-1, paused
       ],
     });
-    expect(tightestRemaining(allPaused)).toEqual({ remaining: 4, reserve: 5, headroom: -1, paused: true });
+    expect(tightestRemaining(allPaused)).toMatchObject({ remaining: 4, reserve: 5, headroom: -1, paused: true });
   });
   it("names where an account was seen", () => {
     expect(sourceNames(account({ local: true, machines: ["MacBook", "Studio"], sources: ["Relay"] }))).toEqual(["MacBook", "Studio", "Relay"]);

@@ -21,7 +21,7 @@ func (d *Devices) usageWindowsReply(accounts []proto.UsageAccount, hidden []stri
 	if accounts == nil {
 		accounts = []proto.UsageAccount{}
 	}
-	shown := d.withAgyAccountUse(publicUsageAccounts(reconcileAntigravityUsage(accounts, now)), now)
+	shown := d.withAgyAccountUse(publicUsageAccounts(reconcileAntigravityUsage(accounts, now), now), now)
 	if shown == nil {
 		shown = []proto.UsageAccount{}
 	}

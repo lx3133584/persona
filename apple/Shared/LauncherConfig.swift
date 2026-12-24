@@ -704,8 +704,13 @@ nonisolated struct LauncherQuotaAnswer: Decodable, Hashable, Sendable {
     var quota: LauncherQuota?
     var error: String?
     var unsupported: Bool?
+    /// The launcher's weekly window, shown beside it where a launcher is chosen; one without a gateway has its computer's
+    /// subscription's. An older hub leaves both out.
+    var weekly: LauncherQuota.Shown?
+    /// The window closest to its end, whatever its length: what Settings shows.
+    var tightest: LauncherQuota.Shown?
 
-    enum CodingKeys: String, CodingKey { case machine, quota, error, unsupported; case checkedAt = "checked_at" }
+    enum CodingKeys: String, CodingKey { case machine, quota, error, unsupported, weekly, tightest; case checkedAt = "checked_at" }
 }
 
 nonisolated struct LauncherQuota: Decodable, Hashable, Sendable {
@@ -766,6 +771,23 @@ nonisolated struct LauncherQuota: Decodable, Hashable, Sendable {
         enum CodingKeys: String, CodingKey {
             case label, used, limit, unit, exhausted
             case usedRatio = "used_ratio", resetsAt = "resets_at"
+        }
+    }
+
+    /// The one window a place with room for a single number shows, picked by the hub, with that number.
+    nonisolated struct Shown: Decodable, Hashable, Sendable {
+        var window: Window
+        var remainingPercent: Int
+        /// "calm", "caution" or "danger".
+        var level: String
+
+        enum CodingKeys: String, CodingKey { case remainingPercent = "remaining_percent", level }
+
+        init(from decoder: Decoder) throws {
+            window = try Window(from: decoder)
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            remainingPercent = try c.decode(Int.self, forKey: .remainingPercent)
+            level = try c.decodeIfPresent(String.self, forKey: .level) ?? ""
         }
     }
 }

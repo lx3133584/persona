@@ -66,6 +66,12 @@ export interface LauncherQuota {
   note?: string;
 }
 
+/** The one window a place with room for a single number shows, picked by the hub (quota.Shown). */
+export interface ShownQuotaWindow extends QuotaWindow {
+  remaining_percent: number;
+  level: "calm" | "caution" | "danger" | (string & {});
+}
+
 /** `error` when there is nothing to read (`unsupported`: no extension knows the gateway) or the gateway said no. */
 export interface LauncherQuotaAnswer {
   machine?: string;
@@ -73,6 +79,11 @@ export interface LauncherQuotaAnswer {
   quota?: LauncherQuota;
   error?: string;
   unsupported?: boolean;
+  /** The launcher's weekly window, shown beside it where a launcher is chosen; a launcher without a gateway has its
+   *  computer's subscription's. An older manager leaves both out. */
+  weekly?: ShownQuotaWindow;
+  /** The window closest to its end, whatever its length: what Settings shows. */
+  tightest?: ShownQuotaWindow;
 }
 
 export function gatewayName(q: Pick<LauncherQuota, "gateway" | "gateway_name">): string {
@@ -105,9 +116,9 @@ export function quotaMoney(v: number): string {
   return v >= 100 ? v.toFixed(0) : v.toFixed(2);
 }
 
-/** "64% used", "6401 / 10K", "$496 / $800", "Used up". */
-export function quotaAmount(w: QuotaWindow): string {
-  if (w.exhausted && (w.used_ratio ?? 1) >= 1) return t("lib-quota.used_up");
+/** "64% used", "6401 / 10K", "$496 / $800", "Used up". The percentage of a window the hub picked is the hub's own. */
+export function quotaAmount(w: QuotaWindow & Partial<ShownQuotaWindow>): string {
+  if (w.exhausted && (w.remaining_percent === 0 || (w.used_ratio ?? 1) >= 1)) return t("lib-quota.used_up");
   if (w.used !== undefined && w.limit !== undefined) {
     switch (w.unit) {
       case "usd":
@@ -120,6 +131,7 @@ export function quotaAmount(w: QuotaWindow): string {
         return `${quotaCount(w.used)} / ${quotaCount(w.limit)}`;
     }
   }
+  if (w.remaining_percent !== undefined) return t("lib-quota.used_percent", { percent: 100 - w.remaining_percent });
   if (w.used_ratio !== undefined) return t("lib-quota.used_percent", { percent: Math.round(w.used_ratio * 100) });
   return "—";
 }
@@ -150,8 +162,13 @@ export interface WeeklyQuota {
   tone: QuotaTone;
 }
 
-/** The rail's one weekly number: the most constrained weekly window in the launcher's existing cached answer. */
+const LEVEL_TONE: Record<string, QuotaTone> = { caution: "orange", danger: "red" };
+
+/** The rail's one weekly number: the hub's pick, else (an older manager, or the subscription's windows this page read
+ *  itself) the most constrained weekly window in the launcher's existing cached answer. */
 export function weeklyQuota(answer: LauncherQuotaAnswer | undefined): WeeklyQuota | undefined {
+  const told = answer?.weekly;
+  if (told) return { window: told, remaining: told.remaining_percent, tone: LEVEL_TONE[told.level] ?? "accent" };
   const q = answer?.quota;
   if (!q) return undefined;
   const windows = [...(q.budget ?? []), ...(q.pools ?? []).flatMap((p) => p.windows ?? [])];

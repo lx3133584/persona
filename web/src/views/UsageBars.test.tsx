@@ -991,8 +991,8 @@ describe("provider cards and single unified reset timeline (V2)", () => {
     expect(rows[4].querySelector<HTMLElement>('[data-timeline-provider-dot="codex"]')?.style.background).toBe("var(--hue-green)");
 
     for (const [row, pool, fullName, countdowns] of [
-      [rows[2], "Gemini", "Gemini Models", ["2 小时", "7 天"]],
-      [rows[3], "Claude & GPT", "Claude and GPT models", ["4 小时", "6 天"]],
+      [rows[2], "Gemini", "Gemini Models", ["2 小时", "6 天 23 小时"]],
+      [rows[3], "Claude & GPT", "Claude and GPT models", ["4 小时", "5 天 23 小时"]],
     ] as const) {
       expect(row.querySelector("[data-timeline-pool]")?.textContent).toBe(pool);
       expect(row.getAttribute("aria-label")).toContain(fullName);
@@ -1016,9 +1016,9 @@ describe("provider cards and single unified reset timeline (V2)", () => {
   });
 
   it.each([
-    ["zh-Hans", "剩余额度（按 7d 重置时间由近到远）", ["现在", "6h", "12h", "1d", "3d", "5d", "7d"], ["4.4 小时", "4 天 16 小时", "7 天"], ["5h 窗口恢复", "7d 窗口恢复", "30d 窗口恢复", "现在", "保护线"], "达到此阈值时将自动暂停调度"],
-    ["en", "Remaining (by 7d reset, soonest first)", ["Now", "6h", "12h", "1d", "3d", "5d", "7d"], ["4.4h", "4d 16h", "7d"], ["5h window resets", "7d window resets", "30d window resets", "Now", "Protection line"], "Scheduling pauses automatically at this limit"],
-    ["ja", "残り（7d リセットが早い順）", ["今", "6h", "12h", "1d", "3d", "5d", "7d"], ["4.4時間", "4日16時間", "7日"], ["5h 枠リセット", "7d 枠リセット", "30d 枠リセット", "今", "保護ライン"], "この上限に達すると自動で一時停止します"],
+    ["zh-Hans", "剩余额度（按 7d 重置时间由近到远）", ["现在", "6h", "12h", "1d", "3d", "5d", "7d"], ["4.4 小时", "4 天 16 小时", "6 天 23 小时"], ["5h 窗口恢复", "7d 窗口恢复", "30d 窗口恢复", "现在", "保护线"], "达到此阈值时将自动暂停调度"],
+    ["en", "Remaining (by 7d reset, soonest first)", ["Now", "6h", "12h", "1d", "3d", "5d", "7d"], ["4.4h", "4d 16h", "6d 23h"], ["5h window resets", "7d window resets", "30d window resets", "Now", "Protection line"], "Scheduling pauses automatically at this limit"],
+    ["ja", "残り（7d リセットが早い順）", ["今", "6h", "12h", "1d", "3d", "5d", "7d"], ["4.4時間", "4日16時間", "6日23時間"], ["5h 枠リセット", "7d 枠リセット", "30d 枠リセット", "今", "保護ライン"], "この上限に達すると自動で一時停止します"],
   ])("renders card header dot, remaining sort subtitle, short-unit ticks and dynamic legend in %s", async (lang, subtitle, ticks, countdowns, legendLabels, protectTitle) => {
     await initI18n(lang);
     try {
@@ -1148,15 +1148,15 @@ describe("provider cards and single unified reset timeline (V2)", () => {
   });
 
   it.each([
-    ["en", ["59m", "23.9h", "1d", "1d", "1d 7h", "6d", "7d"]],
-    ["zh-Hans", ["59 分钟", "23.9 小时", "1 天", "1 天", "1 天 7 小时", "6 天", "7 天"]],
-    ["ja", ["59分", "23.9時間", "1日", "1日", "1日7時間", "6日", "7日"]],
-  ])("rounds card and timeline countdowns consistently in %s", async (lang, countdowns) => {
+    ["en", ["59m", "23.9h", "23.9h", "1d", "1d 6h", "5d 23h", "6d 23h"]],
+    ["zh-Hans", ["59 分钟", "23.9 小时", "23.9 小时", "1 天", "1 天 6 小时", "5 天 23 小时", "6 天 23 小时"]],
+    ["ja", ["59分", "23.9時間", "23.9時間", "1日", "1日6時間", "5日23時間", "6日23時間"]],
+  ])("cuts card and timeline countdowns consistently in %s", async (lang, countdowns) => {
     await initI18n(lang);
     try {
       const durations = [59 * 60_000, ...[23.9, 23.96, 24, 30.6, 143.6, 167.9].map((h) => h * H)];
       expect(durations.map((ms) => remainingText(ms))).toEqual(countdowns);
-      expect(durations.map((ms) => compactResetText(iso(ms), NOW))).toEqual(["59m", "23.9h", "1d", "1d", "1d 7h", "6d", "7d"]);
+      expect(durations.map((ms) => compactResetText(iso(ms), NOW))).toEqual(["59m", "23.9h", "23.9h", "1d", "1d 6h", "5d 23h", "6d 23h"]);
     } finally {
       await initI18n("zh-Hans");
     }
@@ -1167,7 +1167,7 @@ describe("provider cards and single unified reset timeline (V2)", () => {
     expect(compactResetText(iso(1.5 * H), NOW)).toBe("1.5h");
     expect(compactResetText(iso(50 * H), NOW)).toBe("2d 2h");
     expect(compactResetText(iso(48 * H), NOW)).toBe("2d");
-    expect(compactResetText(iso(47.8 * H), NOW)).toBe("2d");
+    expect(compactResetText(iso(47.8 * H), NOW)).toBe("1d 23h");
     expect(compactResetText(iso(-1000), NOW)).toBe("即将重置");
 
     const a = account("a", 12, 72);

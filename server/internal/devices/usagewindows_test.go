@@ -79,7 +79,7 @@ func TestUsagePollKeepsLocalFileAccountsAcrossWindowReset(t *testing.T) {
 	answer := usageWindowsAnswer(first, nil, now)["accounts"].([]proto.UsageAccount)
 	for i, row := range answer {
 		if row.ReadingSource != "" || first[i].ReadingSource != proto.UsageReadingLocalFile ||
-			!reflect.DeepEqual(row.Windows, first[i].Windows) || !reflect.DeepEqual(row.Balance, first[i].Balance) {
+			!reflect.DeepEqual(row.Windows, markTightest(first[i].Windows, now)) || !reflect.DeepEqual(row.Balance, first[i].Balance) {
 			t.Fatalf("public answer should preserve usage without the node's source marker: %+v", row)
 		}
 	}
@@ -343,7 +343,7 @@ func TestAntigravityGenericIdleSibling(t *testing.T) {
 				if !g.Local || len(got) != 2 {
 					t.Fatalf("expected only the two matched seats: %+v", got)
 				}
-			} else if rest := rows[node.Name]; g.Local || len(got) != 3 || len(rest.Windows) != 1 || !reflect.DeepEqual(rest.Windows[0], gemini7) {
+			} else if rest := rows[node.Name]; g.Local || len(got) != 3 || !reflect.DeepEqual(rest.Windows, markTightest([]proto.UsageWindow{gemini7}, now)) {
 				t.Fatalf("only unmatched Gemini should remain on the native row: %+v", got)
 			}
 		})
@@ -408,7 +408,7 @@ func TestAntigravitySiblingCollisions(t *testing.T) {
 						if len(src.Windows) != len(a.Windows) {
 							t.Fatalf("extra external sibling: %+v", a)
 						}
-						for _, w := range src.Windows {
+						for _, w := range markTightest(src.Windows, now) {
 							if !slices.Contains(a.Windows, w) {
 								t.Fatalf("lost external window %+v from %+v", w, a)
 							}

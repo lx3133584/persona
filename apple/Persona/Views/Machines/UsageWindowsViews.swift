@@ -11,8 +11,41 @@ final class UsageWindowsStore {
     /// Some load has ended since launch: until then no accounts means "not asked yet", not "none" (Resources' quota tile
     /// and section say there are none only after that).
     private(set) var answered = false
+    /// A Refresh now is out: a load leaves the accounts to it meanwhile.
+    @ObservationIgnored private(set) var refreshing = false
+    /// The last Refresh now failed for a hub: its accounts still show the numbers from before it.
+    private(set) var refreshFailed = false
+    /// The groups whose hub answers Refresh now; an older one does not.
+    @ObservationIgnored private var refreshable: Set<String> = []
+    /// Loads and refreshes in the order they were asked: one from before another never writes over it.
+    @ObservationIgnored private var turns = ReadTurns()
     /// When the last load ended (any answer or none), for `loadIfOld`.
     @ObservationIgnored private var loadedAt: Date?
+    /// The load that is out, for whoever asks the same hubs meanwhile (the sidebar and Resources turn due together).
+    @ObservationIgnored private var out: Load?
+
+    private final class Load {
+        let turn: ReadTurns.Turn
+        let hubs: Hubs
+        var task: Task<Void, Never>?
+        private var waiting = 0
+
+        init(_ turn: ReadTurns.Turn, _ hubs: Hubs) {
+            self.turn = turn
+            self.hubs = hubs
+        }
+
+        /// The load is nobody's own: a caller that goes away takes it from none of the others, the last one ends it.
+        func value() async {
+            waiting += 1
+            await withTaskCancellationHandler { await task?.value } onCancel: { Task { @MainActor in self.leave() } }
+        }
+
+        private func leave() {
+            waiting -= 1
+            if waiting == 0 { task?.cancel() }
+        }
+    }
 
     /// Every group's accounts (each hub merges its own machines' and gateways'), every group at once (#4705). A group
     /// that fails, or is not asked because its link is down, keeps its last answer; one before this route answers none.
@@ -26,23 +59,123 @@ final class UsageWindowsStore {
             return
         }
         #endif
-        let multi = model.isMultiHub
-        let ids = model.groupIDs
-        let apis = Dictionary(ids.compactMap { g in model.api(g).map { (g, $0) } }, uniquingKeysWith: { a, _ in a })
-        let asked = HubFanOut.asked(ids.filter { apis[$0] != nil }) { model.socket($0)?.looksConnected == true }
-        var answers: [String: [UsageAccount]] = [:]
-        var cancelled = false
-        await HubFanOut.run(asked, fetch: { g in try await apis[g]!.usageWindows() }) { g, result in
-            switch result {
-            case .success(let list): answers[g] = multi ? list.map { var a = $0; a.id = g + "|" + a.id; return a } : list
-            case .failure(let error): if error.isCancellation { cancelled = true }
+        let hubs = Hubs(model)
+        await load(hubs)
+        // Paired anew meanwhile: that answer was the last hubs', so the ones there are now are asked at once.
+        if !hubs.stand(), !Task.isCancelled { await load(Hubs(model)) }
+    }
+
+    /// One read of the same hubs at a time: asked again while it is out, the caller waits for that answer. Other hubs, or
+    /// one whose link came up meanwhile, are asked for themselves, and then only that later read writes (`ReadTurns`).
+    func load(_ hubs: Hubs) async {
+        guard !refreshing, !Task.isCancelled else { return }
+        if let out, turns.isLast(out.turn), out.task?.isCancelled == false, out.hubs.asksSame(as: hubs) { return await out.value() }
+        let load = Load(turns.begin(), hubs)
+        load.task = Task {
+            await read(hubs, load.turn)
+            if out === load { out = nil }
+        }
+        out = load
+        await load.value()
+    }
+
+    private func read(_ hubs: Hubs, _ turn: ReadTurns.Turn) async {
+        let (answers, cancelled) = await hubs.ask { try await $0.usageWindowsAnswer() }
+        guard !cancelled, turns.ending(turn, sameHub: hubs.stand()) == .stands else { return }
+        for (g, answer) in answers {
+            if answer.canRefresh { refreshable.insert(g) } else { refreshable.remove(g) }
+        }
+        if refreshFailed, !answers.isEmpty { refreshFailed = false } // newer numbers than the ones it spoke of
+        take(answers.mapValues(\.accounts), hubs)
+    }
+
+    /// The quotas pulled down: Refresh now, or a load where every hub is an older one. Not the page's own task, so the
+    /// answer counts when the page is left meanwhile.
+    func pulled(_ model: AppModel) async {
+        await Task {
+            let hubs = Hubs(model)
+            await pulled(hubs)
+            if !hubs.stand() { await load(Hubs(model)) } // as in `load`
+        }.value
+    }
+
+    func pulled(_ hubs: Hubs) async {
+        if refreshable.isEmpty { await load(hubs) } else { await refresh(hubs) }
+    }
+
+    /// Refresh now (docs/server/usage-windows.md): every hub that can reads its computers and gateways again before it
+    /// answers. One at a time; a hub that fails keeps its last numbers, and the card says so.
+    func refresh(_ hubs: Hubs) async {
+        guard !refreshing else { return }
+        let turn = turns.begin()
+        refreshing = true
+        refreshFailed = false
+        defer { refreshing = false }
+        let able = hubs.only(refreshable)
+        let (answers, _) = await able.ask { try await $0.refreshUsageWindows() }
+        guard turns.ending(turn, sameHub: hubs.stand()) == .stands else { return }
+        refreshFailed = answers.isEmpty || answers.count < able.up.count
+        if !answers.isEmpty { take(answers, hubs) }
+    }
+
+    /// The groups of hubs, in their order, and the clients of those whose link is up.
+    struct Hubs {
+        var groups: [String]
+        var multi: Bool
+        var up: [String: APIClient]
+        /// Whether they are still the app's, none paired anew since (`ReadTurns`): an answer of others is not written.
+        var stand: () -> Bool = { true }
+
+        init(groups: [String], multi: Bool, up: [String: APIClient]) {
+            self.groups = groups
+            self.multi = multi
+            self.up = up
+        }
+
+        init(_ model: AppModel) {
+            groups = model.groupIDs
+            multi = model.isMultiHub
+            let apis = Dictionary(groups.compactMap { g in model.api(g).map { (g, $0) } }, uniquingKeysWith: { a, _ in a })
+            let asked = HubFanOut.asked(groups.filter { apis[$0] != nil }) { model.socket($0)?.looksConnected == true }
+            up = apis.filter { asked.contains($0.key) }
+            let groups = groups, multi = multi, links = groups.map { model.link($0) }
+            stand = { [weak model] in
+                guard let model, model.groupIDs == groups, model.isMultiHub == multi else { return false }
+                return zip(groups, links).allSatisfy { model.link($0) === $1 }
             }
         }
-        if cancelled || Task.isCancelled { return }
+
+        /// The same hubs at the same addresses, and still the app's.
+        func asksSame(as other: Hubs) -> Bool {
+            stand() && groups == other.groups && multi == other.multi && up.mapValues(\.config) == other.up.mapValues(\.config)
+        }
+
+        func only(_ some: Set<String>) -> Hubs { Hubs(groups: groups, multi: multi, up: up.filter { some.contains($0.key) }) }
+
+        /// Every one whose link is up, at once: the answers, and whether the caller was cancelled.
+        func ask<Answer: Sendable>(_ fetch: @escaping @Sendable (APIClient) async throws -> Answer) async -> ([String: Answer], cancelled: Bool) {
+            var answers: [String: Answer] = [:]
+            var cancelled = false
+            let up = up
+            await HubFanOut.run(groups.filter { up[$0] != nil }, fetch: { g in try await fetch(up[g]!) }) { g, result in
+                switch result {
+                case .success(let answer): answers[g] = answer
+                case .failure(let error): if error.isCancellation { cancelled = true }
+                }
+            }
+            return (answers, cancelled)
+        }
+    }
+
+    /// The answers in the groups' order; a group without one keeps what it had.
+    private func take(_ answers: [String: [UsageAccount]], _ hubs: Hubs) {
+        let multi = hubs.multi
         loadedAt = .now
         if !answered { answered = true }
-        // In the groups' order, as before; a group without an answer keeps what it had.
-        let all = ids.flatMap { g in answers[g] ?? accounts.filter { !multi || $0.id.hasPrefix(g + "|") } }
+        let all = hubs.groups.flatMap { g in
+            answers[g].map { list in multi ? list.map { var a = $0; a.id = g + "|" + a.id; return a } : list }
+                ?? accounts.filter { !multi || $0.id.hasPrefix(g + "|") }
+        }
         if all != accounts { accounts = all }
     }
 
@@ -73,14 +206,21 @@ final class UsageWindowsStore {
         await load(model)
     }
 
-    /// `loadIfOld` until cancelled, looking every poll interval: for a page that shows the numbers in passing and can
-    /// stay open a long time (a chat whose menus carry ultracode's quota), run only while it is in front. It loads
-    /// nothing more while Machines or the Mac's bars already poll.
+    /// `loadIfOld` until cancelled, each time the last load turns `maxAge` old: for a page that shows the numbers in
+    /// passing and can stay open a long time (a chat whose menus carry ultracode's quota, the sidebar's foot), run only
+    /// while it is in front. It loads nothing more while Machines or the Mac's bars already poll.
     func keepFresh(_ model: AppModel, maxAge: TimeInterval = 120) async {
         while !Task.isCancelled {
             await loadIfOld(model, maxAge: maxAge)
-            try? await Task.sleep(for: UsageWindows.pollInterval)
+            try? await Task.sleep(for: .seconds(Self.untilOld(loadedAt, maxAge: maxAge)))
         }
+    }
+
+    /// How long until a last load at `loadedAt` is `maxAge` old; at least a second, so a load that could not run (a
+    /// Refresh now is out) is looked at again without spinning.
+    nonisolated static func untilOld(_ loadedAt: Date?, maxAge: TimeInterval, now: Date = .now) -> TimeInterval {
+        guard let loadedAt else { return maxAge }
+        return max(1, maxAge - now.timeIntervalSince(loadedAt))
     }
 
     /// A last load at `loadedAt` is `maxAge` old or more (or there was none).
@@ -94,12 +234,11 @@ final class UsageWindowsStore {
         multi ? accounts.filter { $0.id.hasPrefix(group + "|") } : accounts
     }
 
-    /// Asks again every minute until cancelled (the caller runs it only while it is on screen and the app in front).
+    /// Asks now, then each time the numbers turn a minute old, whoever read them last, until cancelled (the caller runs it
+    /// only while it is on screen and the app in front).
     func poll(_ model: AppModel) async {
-        while !Task.isCancelled {
-            await load(model)
-            try? await Task.sleep(for: UsageWindows.pollInterval)
-        }
+        await load(model)
+        await keepFresh(model, maxAge: Double(UsageWindows.pollInterval.components.seconds))
     }
 }
 
@@ -250,7 +389,11 @@ struct UsageAccountBlock: View {
                 if !problem.isEmpty {
                     Text(problem).font(Theme.Font.label).foregroundStyle(Theme.cautionText).fixedSize(horizontal: false, vertical: true)
                 }
+                ForEach([a.headline, a.notice].compactMap { $0 }, id: \.self) { line in
+                    Text(line).font(Theme.Font.label).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
             }
+            if a.isBalance { UsageBalanceRow(balance: a.balance, stale: a.stale) }
             ForEach(UsageWindows.cardWindows(a), id: \.key) { w in UsageWindowRow(name: a.name, window: w, scale: scale, stale: a.stale, now: now) }
         }
         .opacity(a.stale ? 0.6 : 1)
@@ -261,6 +404,61 @@ struct UsageAccountBlock: View {
     static func sourceLabel(plan: String, from: [String]) -> String {
         let names = from.joined(separator: "、")
         return plan.isEmpty ? String(localized: "Source: \(names)") : String(localized: "\(plan), source: \(names)")
+    }
+}
+
+/// What a prepaid account has left: its provider's amount and currency, never a percentage; in the warning's ink once it is
+/// spent, and said in words when it could not be read.
+struct UsageBalanceRow: View {
+    var balance: UsageBalance?
+    var stale: Bool
+
+    var body: some View {
+        if let balance {
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
+                Text("Prepaid balance").font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(1)
+                Spacer(minLength: Theme.Space.s)
+                Text(balance.text).font(Theme.Font.labelStrong.monospacedDigit())
+                    .foregroundStyle(Self.spent(balance) && !stale ? Theme.cautionText : Color.primary).lineLimit(1)
+            }
+            .accessibilityElement(children: .combine)
+        } else {
+            Text("Balance unavailable").font(Theme.Font.label).foregroundStyle(Theme.cautionText)
+        }
+    }
+
+    static func spent(_ balance: UsageBalance?) -> Bool { balance.map { Double($0.amount) == 0 } ?? true }
+}
+
+/// The numbers a saved Codex session left on a computer, folded under the accounts: they may be of any of them, so they
+/// are none of the accounts counted (the web's `HistoricalReading`).
+struct UsageHistoricalReading: View {
+    var account: UsageAccount
+    var scale: UsageWindows.PercentScale
+    var now: Date
+
+    var body: some View {
+        DisclosureSection {
+            VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                Text("No newer live reading is available. These values were saved in a local session.")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                ForEach(account.windows, id: \.key) { w in
+                    HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
+                        Text(w.label)
+                        Spacer(minLength: Theme.Space.s)
+                        Text([UsageWindows.shownText(w, scale: scale), UsageWindows.resetLabel(w.resetsAt, now: now)].filter { !$0.isEmpty }.joined(separator: " · "))
+                            .monospacedDigit()
+                    }
+                    .foregroundStyle(.secondary).lineLimit(1)
+                }
+            }
+            .font(Theme.Font.label)
+        } label: {
+            Text(([String(localized: "Last local Codex reading")] + UsageWindows.sourceNames(account) + [UsageWindows.sampleAge(account.sampledAt, now: now)])
+                .filter { !$0.isEmpty }.joined(separator: " · "))
+                .font(Theme.Font.label).foregroundStyle(.secondary).lineLimit(2)
+        }
+        .accessibilityIdentifier("usage.historical")
     }
 }
 
@@ -368,8 +566,10 @@ struct UsageProviderCard: View {
         VStack(alignment: .leading, spacing: Theme.Space.m) {
             HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
                 Text(UsageWindows.providerTitle(group.provider)).font(Theme.Font.sectionHeader).foregroundStyle(Color.primary).lineLimit(1)
-                Text("\(group.accounts.count) accounts", comment: "Usage card: how many accounts of this type").font(Theme.Font.label)
-                    .foregroundStyle(Color.secondary).lineLimit(1)
+                if !group.accounts.isEmpty {
+                    Text("\(group.accounts.count) accounts", comment: "Usage card: how many accounts of this type").font(Theme.Font.label)
+                        .foregroundStyle(Color.secondary).lineLimit(1)
+                }
                 Spacer(minLength: Theme.Space.s)
                 Text(UsageWindows.sampleAge(group.sampledAt, now: now)).font(Theme.Font.label.monospacedDigit())
                     .foregroundStyle(.secondary).lineLimit(1)
@@ -384,6 +584,7 @@ struct UsageProviderCard: View {
                     }
                 }
             }
+            ForEach(group.historical) { UsageHistoricalReading(account: $0, scale: scale, now: now) }
             let rows = UsageWindows.timelineRows(group.accounts, now: now)
             if !rows.isEmpty {
                 Divider()
@@ -415,7 +616,7 @@ final class UsageProviderFilter {
     }
 }
 
-/// Every live account, grouped into one card per account type; the ages and countdowns tick each second while it is on screen.
+/// Every account listed (`UsageWindows.displayed`), grouped into one card per account type; the ages and countdowns tick each second while it is on screen.
 struct UsageAccountsList: View {
     var accounts: [UsageAccount]
     var scale: UsageWindows.PercentScale
@@ -423,9 +624,9 @@ struct UsageAccountsList: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { ctx in
-            let live = UsageWindows.live(accounts, now: ctx.date)
+            let listed = UsageWindows.displayed(accounts, now: ctx.date)
             VStack(alignment: .leading, spacing: Theme.Space.m) {
-                ForEach(UsageWindows.groups(live, hidden: hidden)) { g in
+                ForEach(UsageWindows.groups(listed, hidden: hidden)) { g in
                     UsageProviderCard(group: g, scale: scale, now: ctx.date)
                 }
             }
@@ -434,16 +635,16 @@ struct UsageAccountsList: View {
 }
 
 /// Resources' Subscription Quotas section (docs/server/usage-windows.md「UI」, #21802, #23628): the accounts' 5h / 7d
-/// windows, under a heading that holds the Remaining / Used switch and the account-type filter. Not drawn while the hubs
-/// have none.
+/// windows, under a heading that holds the Remaining / Used switch and the account-type filter. Pulling the page down is
+/// Refresh now. Not drawn while the hubs have none.
 struct UsageWindowsCard: View {
     var store = UsageWindowsStore.shared
     var filter = UsageProviderFilter.shared
     var choice = UsagePercentScaleChoice.shared
 
     var body: some View {
-        let live = UsageWindows.live(store.accounts)
-        if !live.isEmpty {
+        let listed = UsageWindows.displayed(store.accounts)
+        if !listed.isEmpty {
             VStack(alignment: .leading, spacing: Theme.Space.s) {
                 // The switch goes under the heading where a large text size leaves the two no room on one line.
                 BesideOrUnder(gap: Theme.Space.s, lineGap: Theme.Space.s) {
@@ -451,9 +652,14 @@ struct UsageWindowsCard: View {
                         .font(Theme.Font.sectionHeader).foregroundStyle(.secondary).lineLimit(1)
                         .accessibilityAddTraits(.isHeader)
                     scaleSwitch
-                    filterMenu(live)
+                    filterMenu(listed)
                 }
                 .padding(.horizontal, Theme.Space.xs)
+                if store.refreshFailed {
+                    Text("Couldn't refresh. Showing the last numbers.").font(Theme.Font.label).foregroundStyle(Theme.cautionText)
+                        .padding(.horizontal, Theme.Space.xs)
+                        .accessibilityIdentifier("machines.usage.refreshFailed")
+                }
                 UsageAccountsList(accounts: store.accounts, scale: choice.scale, hidden: filter.hidden)
             }
             .accessibilityIdentifier("machines.usage")
@@ -469,9 +675,9 @@ struct UsageWindowsCard: View {
             .accessibilityIdentifier("machines.usage.scale")
     }
 
-    private func filterMenu(_ live: [UsageAccount]) -> some View {
+    private func filterMenu(_ listed: [UsageAccount]) -> some View {
         Menu {
-            ForEach(UsageWindows.providers(live), id: \.self) { p in
+            ForEach(UsageWindows.providers(listed), id: \.self) { p in
                 Toggle(UsageWindows.providerTitle(p), isOn: Binding(get: { !filter.hidden.contains(p) }, set: { filter.setShown($0, provider: p) }))
             }
         } label: {

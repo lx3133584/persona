@@ -558,13 +558,13 @@ struct ResourcesTodayChart: View {
 
 // MARK: - Subscription Quotas section
 
-/// The Subscription Quotas section: every account's windows (`UsageWindowsCard`), or a line saying why there are none.
+/// The Subscription Quotas section: every account (`UsageWindowsCard`), or a line saying why there are none.
 /// Reads `UsageWindowsStore.shared` itself, so the page does not redraw when quotas refresh (P5).
 struct ResourcesQuotasSection: View {
     var store = UsageWindowsStore.shared
 
     var body: some View {
-        if !UsageWindows.live(store.accounts).isEmpty {
+        if !UsageWindows.displayed(store.accounts).isEmpty {
             UsageWindowsCard()
         } else if store.answered {
             Text(String(localized: "resources.quotas.none", defaultValue: "No subscription quotas yet. A computer running Claude Code or Codex reports its account's 5-hour and weekly limits here.", comment: "Resources Subscription Quotas section: no account has reported a usage window"))

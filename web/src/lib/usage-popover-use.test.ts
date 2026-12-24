@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { t } from "../i18n";
-import { accountUseLine, popoverResetLabel } from "./usage-popover";
+import { accountUseLine } from "./usage-popover";
+import { resetLabel } from "./usage-windows";
 
 const NOW = new Date(2026, 11, 18, 9, 0, 0).getTime();
 const at = (ms: number) => new Date(NOW + ms).toISOString();
@@ -15,7 +16,7 @@ describe("accountUseLine", () => {
 
   it("says when a used-up account comes back, working or not", () => {
     const until = at(40 * 60_000);
-    const reset = popoverResetLabel(until, NOW);
+    const reset = resetLabel(until, NOW);
     expect(accountUseLine({ state: "cooling", cooling_until: until }, 2, NOW)).toEqual({
       state: "cooling",
       text: t("usage.use_cooling", { reset }),

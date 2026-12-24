@@ -56,6 +56,11 @@ type UsageWindow struct {
 	Exclusive bool `json:"exclusive,omitempty"`
 	// Board holds optional server-computed quota-board metadata for clients rendering board views; older clients ignore it.
 	Board *UsageBoardWindow `json:"board,omitempty"`
+	// Tightest marks the one window of the account that a place with room for a single number shows (the sidebar's bars,
+	// Overview, the tightest quota): the hub picks it in its answer (devices.markTightest), at most one per account. A
+	// client reads its own copy of the rule only while no window it still shows is marked: an older hub, or the marked
+	// window started over since the answer. Never set by a node, a gateway or an extension.
+	Tightest bool `json:"tightest,omitempty"`
 }
 
 // UsageSeatState classifies a board account seat in strict priority order:

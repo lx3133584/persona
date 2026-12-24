@@ -256,3 +256,38 @@ func TestLauncherQuotasListsEveryGatewayOnce(t *testing.T) {
 		t.Fatalf("no gateway: %d %s", rec.Code, rec.Body.String())
 	}
 }
+
+// subscriptionLayer is a device layer that knows the subscription behind a launcher.
+type subscriptionLayer struct {
+	DeviceLayer
+	asked []string
+}
+
+func (l *subscriptionLayer) LauncherSubscription(_ context.Context, machine, launcher, provider string) (proto.UsageAccount, bool) {
+	l.asked = append(l.asked, machine+"/"+launcher+"/"+provider)
+	return proto.UsageAccount{Provider: provider, Windows: []proto.UsageWindow{{Label: "5h", UsedPercent: 95}, {Label: "7d", UsedPercent: 72}}}, launcher == "claude"
+}
+
+// TestLauncherQuotaAnswersTheWindowToShow: a launcher without a gateway has its computer's subscription's week beside
+// it and nothing for Settings, which has no report to draw; one whose subscription is not one account has neither.
+func TestLauncherQuotaAnswersTheWindowToShow(t *testing.T) {
+	s, f := quotaTestService(t, proto.Launcher{Name: "claude", Source: "zshrc"}, proto.Launcher{Name: "orca-codex", Source: "orca", Agent: "codex"})
+	layer := &subscriptionLayer{}
+	f.physical = layer
+
+	body := quotaRecorderBody(t, request(s, http.MethodGet, "/api/v1/launchers/claude/quota?machine=server", ""))
+	weekly, _ := body["weekly"].(map[string]any)
+	if weekly["label"] != "7d" || weekly["remaining_percent"] != 28.0 || weekly["level"] != "caution" {
+		t.Fatalf("weekly = %v, want the subscription's week with 28%% left", body["weekly"])
+	}
+	if _, has := body["tightest"]; has || body["unsupported"] != true {
+		t.Fatalf("body = %v, want an unsupported answer without a window for Settings", body)
+	}
+	body = quotaRecorderBody(t, request(s, http.MethodGet, "/api/v1/launchers/orca-codex/quota?machine=server", ""))
+	if _, has := body["weekly"]; has {
+		t.Fatalf("weekly = %v for a launcher whose account is not known", body["weekly"])
+	}
+	if want := []string{"server/claude/claude", "server/orca-codex/codex"}; !slices.Equal(layer.asked, want) {
+		t.Fatalf("asked for %v, want %v", layer.asked, want)
+	}
+}

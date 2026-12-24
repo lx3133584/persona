@@ -16,7 +16,7 @@ import { formatTokens } from "../../lib/tokens";
 import { ago, bytes } from "../../lib/format";
 import { useStore } from "../../lib/store";
 import { dayTotal, fetchUsageDays, type UsageDay } from "../../lib/usage-history";
-import { liveAccounts, remainingTone, tightestRemaining, useUsageWindows } from "../../lib/usage-windows";
+import { liveAccounts, remainingTone, tightestRemaining, topAccounts, useUsageWindows } from "../../lib/usage-windows";
 import type { Machine } from "../../lib/types";
 import { cx } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
@@ -149,7 +149,7 @@ export function Tokens() {
       clearInterval(every);
     };
   }, []);
-  const accounts = liveAccounts(useUsageWindows());
+  const accounts = topAccounts(liveAccounts(useUsageWindows()), 3);
   // the same seven buckets feed the headline comparison and the stacked chart (charts/token-week.ts)
   const buckets = useMemo(() => tokenWeekBuckets(days), [days]);
   const last = buckets[6]?.total ?? 0;
@@ -169,11 +169,11 @@ export function Tokens() {
           <YesterdayParts />
         </>
       )}
-      {accounts.slice(0, 3).map((a) => {
+      {accounts.map((a) => {
         const tight = tightestRemaining(a);
         const left = Math.round(tight.remaining);
         const tone = remainingTone(tight.remaining, tight.reserve);
-        const resets = a.windows.map((w) => w.resets_at).filter((x): x is string => Boolean(x)).sort()[0];
+        const resets = tight.window?.resets_at; // the same window the percentage is of
         const color = tone === "red" ? "text-red" : tone === "orange" ? "text-orange" : "text-ink-2";
         return (
           <div key={a.id} className="mt-2.5 flex items-center gap-2.5 text-tree-row">

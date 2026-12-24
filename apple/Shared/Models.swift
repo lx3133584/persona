@@ -1313,9 +1313,14 @@ nonisolated struct LauncherModels: Codable, Hashable, Sendable {
     var modelPolicy: String? = nil
     /// Server-declared effort rule ("any", "listed", or "none"). Optional; nil falls back to legacy client rules.
     var effortRule: String? = nil
+    /// The models whose quota is used up, each with when it should be back (nil: not known), and those whose quota is
+    /// waiting for a check. Each model's own says it too (`AgentModel.quotaLimit`).
+    var unavailableModels: [String: String?]? = nil
+    var pendingQuotaModels: [String]? = nil
 
     enum CodingKeys: String, CodingKey {
         case agent, models, locked, machine
+        case unavailableModels = "unavailable_models", pendingQuotaModels = "pending_quota_models"
         case supportsStartModel = "supports_start_model"
         case localDefault = "local_default"
         case modelPolicy = "model_policy"
@@ -1337,6 +1342,53 @@ nonisolated struct LauncherModels: Codable, Hashable, Sendable {
     var isFixedModelPolicy: Bool {
         locked?.isEmpty == false || modelPolicy == "fixed"
             || ((modelPolicy ?? "").isEmpty && !Self.takesTypedModel(agent: agent))
+    }
+}
+
+extension LauncherModels {
+    nonisolated init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(agent: try c.decode(String.self, forKey: .agent), models: try c.decode([AgentModel].self, forKey: .models),
+                  locked: try c.decodeIfPresent(String.self, forKey: .locked), machine: try c.decodeIfPresent(String.self, forKey: .machine),
+                  supportsStartModel: try c.decodeIfPresent(Bool.self, forKey: .supportsStartModel),
+                  localDefault: try c.decodeIfPresent(LocalCLIDefault.self, forKey: .localDefault),
+                  modelPolicy: try c.decodeIfPresent(String.self, forKey: .modelPolicy),
+                  effortRule: try c.decodeIfPresent(String.self, forKey: .effortRule),
+                  unavailableModels: try c.decodeIfPresent([String: String?].self, forKey: .unavailableModels),
+                  pendingQuotaModels: try c.decodeIfPresent([String].self, forKey: .pendingQuotaModels))
+        for i in models.indices { models[i].quotaLimit = quotaLimit(models[i]) }
+    }
+
+    /// By what the model runs, else by its own ID, as the web looks it up (`modelQuotaReason`).
+    private nonisolated func quotaLimit(_ model: AgentModel) -> ModelQuotaLimit? {
+        func limit(_ id: String) -> ModelQuotaLimit? {
+            if pendingQuotaModels?.contains(id) == true { return .pending }
+            guard let reset = unavailableModels?[id] else { return nil }
+            return .usedUp(until: reset.flatMap(JSON.parseDate))
+        }
+        return model.resolved.flatMap { $0.isEmpty ? nil : limit($0) } ?? limit(model.id)
+    }
+}
+
+/// Why a model's quota keeps it from being picked now.
+nonisolated enum ModelQuotaLimit: Hashable, Sendable {
+    /// Its quota is waiting for a check.
+    case pending
+    /// Used up, until when it should be back (nil: not known).
+    case usedUp(until: Date?)
+
+    /// The words beside the model: "Quota exhausted · Estimated: resets 1/1 08:00".
+    func reason(now: Date = .now) -> String {
+        switch self {
+        case .pending: return String(localized: "Quota check pending")
+        case .usedUp(let until):
+            guard let until else { return String(localized: "Quota exhausted") }
+            if until <= now { return String(localized: "Estimated quota reset passed. Awaiting confirmation.") }
+            let day = until.formatted(.dateTime.month(.defaultDigits).day())
+            let time = until.formatted(date: .omitted, time: .shortened)
+            let back = "\(day) \(time)"
+            return String(localized: "Quota exhausted · Estimated: resets \(back)", comment: "Beside a model that can't be picked: when its quota should be back, a date and time")
+        }
     }
 }
 
@@ -1368,6 +1420,8 @@ nonisolated struct AgentModel: Codable, Hashable, Sendable, Identifiable {
     /// The model's native context window in tokens, as the upstream catalog row says it. 0 or nil: unknown
     /// (older runtimes and some gateways leave this out; Claude Code defaults to 200K when unknown).
     var contextWindow: Int? = nil
+    /// Why it can't be picked now, from its list (`LauncherModels`); nil: it can. Never on the row's own wire.
+    var quotaLimit: ModelQuotaLimit? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, name, description, resolved, efforts, custom, aliases, orchestrator

@@ -208,7 +208,7 @@ struct MachinesView: View {
             // hub must not keep the others waiting (nor the refresh spinner).
             async let refreshed: Void = model.refresh()
             async let metricsLoaded: Void = loadMetrics()
-            async let usageLoaded: Void = UsageWindowsStore.shared.load(model)
+            async let usageLoaded: Void = section == .quotas ? UsageWindowsStore.shared.pulled(model) : UsageWindowsStore.shared.load(model)
             async let tokensLoaded: Void = tokenUsage.loadAll()
             await refreshed
             await metricsLoaded

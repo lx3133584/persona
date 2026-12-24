@@ -1729,7 +1729,7 @@ struct AssistantModelSheet: View {
                         ForEach(models) { m in
                             row(launcher: launcher.name, modelID: m.isDefault ? "" : m.id,
                                 title: m.displayName, detail: m.detail,
-                                ticked: selected == (m.isDefault ? "" : m.id), locked: nil, custom: m.custom)
+                                ticked: selected == (m.isDefault ? "" : m.id), locked: nil, custom: m.custom, limit: m.quotaLimit)
                         }
                     }
                     if list.takesTypedModel, model.offersTypedModels(panel.key.group) {
@@ -1837,7 +1837,7 @@ struct AssistantModelSheet: View {
     }
 
     private func row(launcher: String, modelID: String, title: String, detail: String?, ticked: Bool,
-                     locked: String?, custom: Bool = false) -> some View {
+                     locked: String?, custom: Bool = false, limit: ModelQuotaLimit? = nil) -> some View {
         let second = launcherModelRowDetail(owner: launcher, detail: detail)
         return Button {
             Haptics.tap()
@@ -1850,13 +1850,14 @@ struct AssistantModelSheet: View {
                     if let second {
                         Text(second).font(Theme.Font.label.monospaced()).foregroundStyle(.secondary).lineLimit(1)
                     }
+                    if let limit { ModelQuotaLimitLine(limit: limit) }
                 }
                 Spacer(minLength: Theme.Space.s)
                 if ticked { ThemedIcon(Theme.Icon.done).foregroundStyle(Theme.accent).fontWeight(.semibold) }
             }
             .contentShape(.rect)
         }
-        .disabled(locked != nil || panel.busyLauncher != nil || panel.switchUncertain)
+        .disabled(locked != nil || limit != nil || panel.busyLauncher != nil || panel.switchUncertain)
         .accessibilityIdentifier("assistantModel.\(launcher).\(modelID.isEmpty ? "default" : modelID)")
     }
 

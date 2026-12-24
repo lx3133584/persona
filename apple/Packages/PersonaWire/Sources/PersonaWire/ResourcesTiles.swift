@@ -30,11 +30,11 @@ public nonisolated struct ResourcesQuotaTile: Equatable, Sendable {
         self.stale = stale
     }
 
-    /// The tile for `accounts` as the quotas section shows them: live samples and windows only (`UsageWindows.live`),
-    /// providers the user hid left out (`hidden`, lowercased). Nil when nothing is left to show.
+    /// The tile for `accounts` as the quotas section shows them (`UsageWindows.displayed`), providers the user hid left out
+    /// (`hidden`, lowercased). Nil when none of them has a window.
     public static func tightest(_ accounts: [UsageAccount], hidden: Set<String> = [], now: Date = .now) -> ResourcesQuotaTile? {
-        let visible = UsageWindows.live(accounts, now: now).filter { !hidden.contains($0.provider.lowercased()) }
-        for account in UsageWindows.sortedByTightest(visible) {
+        let visible = UsageWindows.displayed(accounts, now: now).filter { !hidden.contains($0.provider.lowercased()) }
+        for account in UsageWindows.top(visible, n: visible.count) {
             guard let w = UsageWindows.tightestWindow(account) else { continue }
             return ResourcesQuotaTile(
                 accountID: account.id,

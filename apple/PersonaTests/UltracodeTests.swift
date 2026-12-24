@@ -404,6 +404,10 @@ struct UltracodeTests {
         #expect(!UsageWindowsStore.isOld(now.addingTimeInterval(-119), maxAge: 120, now: now))
         #expect(UsageWindowsStore.isOld(now.addingTimeInterval(-120), maxAge: 120, now: now))
         #expect(UsageWindowsStore.isOld(now.addingTimeInterval(-1800), maxAge: 120, now: now), "a chat left open for half an hour")
+        // It is looked at again when it turns that old, not a whole interval later.
+        #expect(UsageWindowsStore.untilOld(now.addingTimeInterval(-45), maxAge: 60, now: now) == 15)
+        #expect(UsageWindowsStore.untilOld(now.addingTimeInterval(-90), maxAge: 60, now: now) == 1)
+        #expect(UsageWindowsStore.untilOld(nil, maxAge: 60, now: now) == 60)
     }
 
     @Test func dismissingTheNoticeTakesItAwayAtOnceAndBackOnFailure() async throws {

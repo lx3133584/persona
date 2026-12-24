@@ -263,7 +263,7 @@ func (h *setupTestHub) DeviceCall(_ context.Context, call assistant.DeviceCall) 
 		})
 	case assistant.DeviceSessionsList:
 		h.mu.Lock()
-		list := slices.Clone(h.sessions)
+		list := slices.DeleteFunc(slices.Clone(h.sessions), func(s proto.Session) bool { return s.MachineID != "" && s.MachineID != call.Device })
 		h.mu.Unlock()
 		return json.Marshal(map[string]any{"sessions": list})
 	case assistant.DeviceSessionGet:
@@ -331,6 +331,7 @@ func (h *setupTestHub) DeviceCall(_ context.Context, call assistant.DeviceCall) 
 			OnceID:    in.OnceID,
 			Text:      in.Text,
 			Source:    srcKind,
+			At:        time.Now(),
 		})
 		h.transcript[in.SessionID] = append(h.transcript[in.SessionID], proto.Item{
 			Role: "user",

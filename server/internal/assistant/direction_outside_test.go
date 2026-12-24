@@ -369,7 +369,7 @@ func TestOfflineAssignedSupervisorKeepsReview(t *testing.T) {
 	}
 	e.s.superviseWatch(t.Context(), time.Now())
 	e.s.sendDigest(t.Context())
-	if got := e.s.queuedDigestSignals(lead.SessionID); len(got) != 1 || got[0].Kind != sigReview || got[0].Todo != task.ID {
+	if _, got := e.s.queuedDigest(lead.SessionID); len(got) != 1 || got[0].Kind != sigReview || got[0].Todo != task.ID {
 		t.Fatalf("offline lead's queued review: %+v", got)
 	}
 	if got := e.f.noticesTo("conv1"); len(got) != 0 || e.s.queuedFor("conv1") != 0 {

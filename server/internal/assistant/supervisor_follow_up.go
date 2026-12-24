@@ -1,14 +1,16 @@
 package assistant
 
 import (
+	"context"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/ownerwait"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-const supervisorFollowUpAfter = 15 * time.Minute
+const supervisorFollowUpAfter = supervisequeue.FollowUpAfter
 
 // supervisorFollowUpSignals uses the persisted assignment ledger, independently of report delivery and the judge.
 // A fresh assignment does not settle the owner's outstanding verification, but its stopped worker still needs supervision.
@@ -65,10 +67,19 @@ func supervisorFollowUpSignals(t Todo, agents []proto.Session, now time.Time) []
 			continue
 		}
 		signals = append(signals, superviseSignal{Todo: t.ID, Machine: c.MachineID, Session: c.SessionID, Kind: sigIdle,
-			Key:    "supervisor-follow-up:" + c.SessionID + "@" + assigned.UTC().Format(time.RFC3339Nano),
+			Key:    supervisequeue.FollowUpKey(c.SessionID, assigned, c.LastText, waiting),
 			Detail: c.LastText, At: since.Add(supervisorFollowUpAfter)})
 	}
 	return signals
+}
+
+// followUpTold reports whether follow-up g is no news after seen, the last one of its worker that was told.
+func (s *Service) followUpTold(ctx context.Context, g superviseSignal, seen superviseFingerprint) bool {
+	var stopTold time.Time
+	if e, ok := s.turnOf(ctx, g.Todo); ok && e.Machine == g.Machine && e.Session == g.Session && e.Signal != nil && e.Signal.Told != nil {
+		stopTold = *e.Signal.Told
+	}
+	return supervisequeue.FollowUpTold(g.Key, g.At, seen.Hash, seen.At, stopTold)
 }
 
 // supervisorFollowUp is a decision backstop, not routine noise or a turn judgment.

@@ -4,14 +4,17 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 func idleDigestSends(f *fakeHub, conversation string) []string {
@@ -499,5 +502,261 @@ func TestLeaderAgentFinalWakeScreen(t *testing.T) {
 	wakeRound(s)
 	if got := idleWakeSends(f, "box", "s1", idle.Detail); len(got) != 1 || !strings.Contains(got[0], idle.Detail) {
 		t.Fatalf("the leader did not receive the idle after its wakeup expired: %q", got)
+	}
+}
+
+// A letter that goes to another conversation because that one supervises the task now is still one the owner was told waits.
+func TestLetterThatMovesKeepsThatTheOwnerWasTold(t *testing.T) {
+	s, f, todo, _, agent := queuedIdleWakeFixture(t)
+	agent.Loop = nil // it does not go on by itself
+	f.setSessions("box", agent)
+	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusWorking},
+		proto.Session{SessionID: "lead1", MachineID: "server", Assistant: true, Status: proto.StatusWorking})
+	s.relays.mu.Lock()
+	s.relays.st.Queue["conv1"][0].EndTold = true
+	letter := s.relays.st.Queue["conv1"][0]
+	s.relays.mu.Unlock()
+	if _, _, err := s.updateSupervision(t.Context(), todo.ID, func(v *Supervision) bool { v.Supervisor = "lead1"; return true }); err != nil {
+		t.Fatal(err)
+	}
+	s.recheckQueuedDigest(t.Context(), "conv1", letter)
+	if old, moved := queuedRelays(s, "conv1"), queuedRelays(s, "lead1"); len(old) != 0 || len(moved) != 1 || !moved[0].EndTold {
+		t.Fatalf("left behind %+v, moved %+v", old, moved)
+	}
+}
+
+// A question that nobody can tell the outcome of waits by itself once it is past its end: the decision reply that comes after it
+// goes as if it had left. Until then the reply waits for it.
+func TestQuestionPastItsEndDoesNotHoldUpADecisionReply(t *testing.T) {
+	for name, tc := range map[string]struct {
+		age  time.Duration
+		sent int
+	}{"past its end": {3 * time.Hour, 1}, "still looked for": {10 * time.Minute, 0}} {
+		t.Run(name, func(t *testing.T) {
+			s, f, todo := decisionAgentReplyService(t)
+			s.stopSuperviseTimers()
+			t.Cleanup(func() { stopRelayTimer(s, "conv1") })
+			reply := pendingDecisionReply(t, s, todo)
+			at := time.Now().UTC().Add(-tc.age)
+			question := digestRelayMsg([]superviseSignal{{Todo: todo.ID, Kind: sigReport, Report: upReportQuestion, Key: "question", Detail: "Keep the flag?", At: at}}, at)
+			question.Text, question.OnceID, question.TriedAt, question.DoubtedAt = "Keep the flag?", "relay-question", at, at
+			question.Stall.Looked(true, at, 0)
+			f.answerNode(DeviceSessionItems, func(string, json.RawMessage) (any, error) { return nil, context.DeadlineExceeded })
+			if n := s.queueRelay("conv1", question); n != 1 {
+				t.Fatalf("queued %d", n)
+			}
+			idle := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
+			f.setSessions("server", idle)
+			drainRelayTest(t, s, idle)
+			stopRelayTimer(s, "conv1")
+			before := f.sent()
+			dispatchSupervisionNow(t, s, reply)
+			if n := f.sent() - before; n != tc.sent {
+				t.Errorf("sent %d, want %d", n, tc.sent)
+			}
+			// Nobody can read the conversation, so the reply is looked for too, under an id of its own.
+			q := queuedRelays(s, "conv1")
+			if len(q) != 1+tc.sent || q[0].OnceID != "relay-question" || q[0].Text != question.Text || q[len(q)-1].OnceID == "relay-question" != (tc.sent == 0) {
+				t.Errorf("the question does not wait as it was: %+v", q)
+			}
+		})
+	}
+}
+
+// What hands a decision to the supervisor is raised once: the ledger, or the card, already says so. A conversation that refuses it
+// gets it once it takes messages again, and only once; not at all when the supervisor dealt with it meanwhile.
+func TestDecisionHandedOverOutlivesARefusal(t *testing.T) {
+	ask := func(t *testing.T, s *Service, f *fakeHub, todo Todo) {
+		waitsForReview(t, s, f, todo.ID, "Two ways: canary first, or all at once.")
+		if _, err := reviewErr(s, todo.ID, rolloutDecision()); err != nil {
+			t.Fatal(err)
+		}
+		s.stopSuperviseTimers()
+	}
+	choose := func(t *testing.T, s *Service, id, question, first, second string) {
+		next := rolloutDecision()
+		next["reason"], next["recommend"] = question, first
+		next["options"] = []map[string]string{{"label": first, "leads_to": first + " today"}, {"label": second, "leads_to": second + " today"}}
+		if _, err := reviewErr(s, id, next); err != nil {
+			t.Fatal(err)
+		}
+	}
+	unpark := func(t *testing.T, s *Service, id, decision, question, choice string) {
+		parkFor(t, s, id, "Ada has to say: "+question, "someone_else", "2h")
+		if err := s.endParkOnDecision(t.Context(), db.TodoDecisionRow{ID: decision, TodoID: id, Question: question,
+			Choice: choice, Source: db.DecisionManual, CreatedAt: time.Now().UTC()}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	watch := func(s *Service) { s.superviseWatch(t.Context(), time.Now().Add(cardlessSettle+time.Minute)) }
+	for kind, raise := range map[string]func(*testing.T, *Service, *fakeHub, Todo){
+		sigOwnerCannot: func(t *testing.T, s *Service, f *fakeHub, todo Todo) {
+			ask(t, s, f, todo)
+			if rec := answerAsk(s, todo.ID, map[string]string{"response": respondDecideYourself}); rec.Code != http.StatusOK {
+				t.Fatalf("you decide: %d %s", rec.Code, rec.Body.String())
+			}
+		},
+		sigRecheck: func(t *testing.T, s *Service, f *fakeHub, todo Todo) {
+			ask(t, s, f, todo)
+			s.sweepDecisionAges(time.Now().Add(decisionRecheckAfter + time.Minute))
+		},
+		sigCheck + ":" + checkDecidedReport: func(t *testing.T, s *Service, f *fakeHub, todo Todo) {
+			ask(t, s, f, todo)
+			s.signalSupervisorDecision(t.Context(), todoNow(s, todo.ID), askOf(s, todo.ID), "canary first", "plan mode")
+		},
+		sigUndecidable: func(t *testing.T, s *Service, f *fakeHub, todo Todo) {
+			waitsForReview(t, s, f, todo.ID, "Done.")
+			if _, _, err := s.updateSupervision(t.Context(), todo.ID, func(v *Supervision) bool {
+				v.State = reviewNeedsUser
+				v.Reviews = append(v.Reviews, TaskReview{At: time.Now().UTC(), Verdict: reviewNeedsUser, Reason: "the draft waits"})
+				return true
+			}); err != nil {
+				t.Fatal(err)
+			}
+			watch(s)
+		},
+		sigCardlessWait: func(t *testing.T, s *Service, f *fakeHub, todo Todo) {
+			waitsForReview(t, s, f, todo.ID, "Done.")
+			watch(s)
+		},
+		sigDeliveryHold: func(t *testing.T, s *Service, _ *fakeHub, todo Todo) {
+			s.setTaskDelivery(t.Context(), todo.ID, TodoDelivery{State: deliveryPR, Gate: "Which window may it ship in?", Unblock: unblockUser, At: time.Now().UTC()})
+			watch(s)
+		},
+		sigParkDecided: func(t *testing.T, s *Service, _ *fakeHub, todo Todo) {
+			unpark(t, s, todo.ID, "dec_1", "Which region goes first?", "The EU region")
+		},
+	} {
+		run := func(name string, refused bool, want int, meanwhile func(*testing.T, *Service, *fakeHub, Todo)) {
+			t.Run(kind+"/"+name, func(t *testing.T) { handDecisionOver(t, kind, raise, refused, meanwhile, want) })
+		}
+		rework := func(t *testing.T, s *Service, f *fakeHub, todo Todo) {
+			agentAtWork(f, todo)
+			if _, err := reviewErr(s, todo.ID, map[string]any{"verdict": "rework", "rework_kind": "external_input", "note": "Settled: canary first."}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		rounds := func(prefix string) {
+			run(prefix+"still waits", true, 1, func(*testing.T, *Service, *fakeHub, Todo) {})
+			run(prefix+"reviewed", true, 0, rework)
+			run(prefix+"asked anew", true, 0, func(t *testing.T, s *Service, _ *fakeHub, todo Todo) {
+				choose(t, s, todo.ID, "Which region goes first?", "The EU", "The US")
+			})
+		}
+		rounds("")
+		// again has another decision come back while the first still gathers: it takes the first one's place, and its time.
+		again := func(once, next func(*testing.T, *Service, *fakeHub, Todo)) {
+			raise = func(t *testing.T, s *Service, f *fakeHub, todo Todo) {
+				slot := func() superviseSignal {
+					s.supervise.mu.Lock()
+					defer s.supervise.mu.Unlock()
+					return s.supervise.pending[todo.ID+"|"+kind]
+				}
+				once(t, s, f, todo)
+				first := slot()
+				next(t, s, f, todo)
+				if second := slot(); first.Key == "" || second.Key == first.Key || !second.At.Equal(first.At) {
+					t.Fatalf("not in one place: %q at %v, then %q at %v", first.Key, first.At, second.Key, second.At)
+				}
+			}
+			rounds("second round ")
+		}
+		switch kind {
+		case sigParkDecided: // a review does not say its supervisor heard of it (decidedPark)
+			run("parked again", true, 1, func(t *testing.T, s *Service, _ *fakeHub, todo Todo) {
+				parkFor(t, s, todo.ID, "The billing work lands first", "someone_else", "5d")
+			})
+			run("reviewed before any try", false, 1, rework)
+			again(raise, func(t *testing.T, s *Service, f *fakeHub, todo Todo) {
+				rework(t, s, f, todo)
+				waitsForReview(t, s, f, todo.ID, "The EU is done.")
+				unpark(t, s, todo.ID, "dec_2", "When does it go out?", "On Thursday")
+			})
+		case sigCheck + ":" + checkDecidedReport:
+			run("reviewed before any try", false, 1, rework)
+			run("its Agent waits", true, 1, func(t *testing.T, s *Service, _ *fakeHub, todo Todo) {
+				on := true
+				if _, err := s.updateSettings(t.Context(), func(v *Settings) error { v.WaitUntil = &on; return nil }); err != nil {
+					t.Fatal(err)
+				}
+				if err := s.userDecided(t.Context(), todo.ID, askOf(s, todo.ID).AskedAt); err != nil {
+					t.Fatal(err)
+				}
+				if res := s.agentTool(t.Context(), "box", "s1", "wait_until", json.RawMessage(`{"reason":"PR 12 merges","until":"1h",`+
+					`"url":"https://github.com/acme/app/pull/12","pr_event":"merged"}`)); res.IsError || todoNow(s, todo.ID).Supervision.parking() == nil {
+					t.Fatalf("its Agent does not wait: %+v", res)
+				}
+			})
+			again(raise, func(t *testing.T, s *Service, _ *fakeHub, todo Todo) {
+				choose(t, s, todo.ID, "When does it go out?", "Thursday", "Friday")
+				s.signalSupervisorDecision(t.Context(), todoNow(s, todo.ID), askOf(s, todo.ID), "Thursday", "plan mode")
+			})
+		case sigOwnerCannot:
+			raise = func(t *testing.T, s *Service, f *fakeHub, todo Todo) {
+				ask(t, s, f, todo)
+				if rec := answerAsk(s, todo.ID, map[string]string{"response": respondNotAsked}); rec.Code != http.StatusOK {
+					t.Fatalf("not what I asked: %d %s", rec.Code, rec.Body.String())
+				}
+			}
+			run("not what I asked", true, 1, func(*testing.T, *Service, *fakeHub, Todo) {})
+			run("not what I asked, Agent sent on", true, 0, func(t *testing.T, s *Service, _ *fakeHub, todo Todo) { s.releaseHold(t.Context(), todo.ID) })
+		}
+	}
+}
+
+// handDecisionOver has conversation conv1 refuse what raise hands over, or be busy with it queued, meanwhile happen, and conv1 take
+// messages again: the signal kind has to reach it want times.
+func handDecisionOver(t *testing.T, kind string, raise func(*testing.T, *Service, *fakeHub, Todo), refused bool, meanwhile func(*testing.T, *Service, *fakeHub, Todo), want int) {
+	s, f, todo := newSupervisedService(t)
+	s.stopSuperviseTimers()
+	t.Cleanup(func() { stopRelayTimer(s, "conv1") })
+	quietDigest(s)
+	raise(t, s, f, todo)
+	digest := func() {
+		setSuperviseTimings(s, superviseTimings{gather: time.Nanosecond, every: time.Nanosecond, urgent: time.Nanosecond})
+		s.sendDigest(t.Context())
+		quietDigest(s)
+		s.stopSuperviseTimers()
+		stopRelayTimer(s, "conv1")
+	}
+	refuse := func(err error) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.failAssistant = err
+	}
+	told := func() int {
+		return strings.Count(strings.Join(f.noticesTo("conv1"), "\n"), "signal="+strings.TrimSuffix(kind, ":"+checkDecidedReport))
+	}
+	idle := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
+	f.setSessions("server", idle)
+	waiting := func() bool {
+		s.supervise.mu.Lock()
+		defer s.supervise.mu.Unlock()
+		_, ok := s.supervise.pending[todo.ID+"|"+kind]
+		return ok
+	}
+	if !waiting() {
+		t.Fatalf("not raised: %v", pendingKinds(s, todo.ID))
+	}
+	if refused {
+		refuse(&rpc.Error{Code: "bad_request", Message: "refused"})
+	} else {
+		busy := idle
+		busy.Status = proto.StatusWorking
+		f.setSessions("server", busy)
+	}
+	digest()
+	if told() != 0 || waiting() {
+		t.Fatalf("not refused: told %d, pending %v", told(), pendingKinds(s, todo.ID))
+	}
+	meanwhile(t, s, f, todo)
+	refuse(nil)
+	f.setSessions("server", idle)
+	drainRelayTest(t, s, idle)
+	s.superviseWatch(t.Context(), time.Now().Add(cardlessSettle+time.Minute))
+	digest()
+	drainRelayTest(t, s, idle)
+	if n, left := told(), queuedRelays(s, "conv1"); n != want || len(left) != 0 {
+		t.Errorf("told %d times, want %d; still queued %+v", n, want, left)
 	}
 }

@@ -800,7 +800,7 @@ func (s *Service) deliverDigest(ctx context.Context, here Settings, to string, l
 	}
 	s.attachDriftChecks(ctx, here, to, entries, kept)
 	render := func(list []prompts.SuperviseEntry) string { return s.renderQueuedDigest(ctx, to, list) }
-	queued := s.queuedDigestSignals(to)
+	waitingMsg, queued := s.queuedDigest(to)
 	msg := digestRelayMsg(kept, now)
 	managed := slices.ContainsFunc(kept, hasTodoDelivery)
 	resultOnceID := taskResultOnceID(to, kept)
@@ -847,7 +847,7 @@ func (s *Service) deliverDigest(ctx context.Context, here Settings, to string, l
 			both := msg // left as it was if the queued one is gone: what goes out alone settles only itself
 			both.Text, both.Urgent = render(allEntries), anyDecision(allKept)
 			both.Signals = encodeDigestSignals(allKept)
-			if s.replaceQueuedSupervise(to, both) {
+			if s.replaceQueuedSupervise(to, waitingMsg, both) {
 				delivered = allKept
 				accepted = true
 				b.mu.Lock()
@@ -980,6 +980,9 @@ func (s *Service) deliverDigest(ctx context.Context, here Settings, to string, l
 		}
 		if parsed, ok := decodeDigestSignals(msg.Signals); ok {
 			delivered = parsed
+		}
+		for i := range delivered {
+			delivered[i].Refused = delivered[i].Refused || refusedForGood(err)
 		}
 		if s.queueDigest(to, msg, delivered, now, prev) {
 			logSent()
@@ -1392,8 +1395,9 @@ func mergeSignals(a, b []superviseSignal) []superviseSignal {
 	return out
 }
 
-// replaceQueuedSupervise: a supervision message still waits in the queue: msg takes its place (true).
-func (s *Service) replaceQueuedSupervise(to string, msg relayMsg) bool {
+// replaceQueuedSupervise: supervision message waiting still waits in the queue as it was: msg, which says what it said too,
+// takes its place (true). Any other message says something else.
+func (s *Service) replaceQueuedSupervise(to string, waiting, msg relayMsg) bool {
 	b := &s.relays
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -1414,7 +1418,7 @@ func (s *Service) replaceQueuedSupervise(to string, msg relayMsg) bool {
 		return false
 	}
 	for i := range q {
-		if q[i].Tool == superviseTool && (i > 0 || !b.draining[to]) {
+		if sameRelayValue(q[i], waiting) && (i > 0 || !b.draining[to]) {
 			q[i] = msg.replacing(q[i], time.Now()) // it waited since then (relay_drain.go)
 			if signals, structured := decodeDigestSignals(msg.Signals); structured {
 				ackSupervisePendingLocked(b.st.SupervisePending, signals)
@@ -1835,9 +1839,9 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		}
 		estimateBrief = &b
 	case sigAllStopped:
-		fresh, holds := s.checkedAllStopped(ctx, t, g)
+		fresh, holds, unknown := s.checkedAllStopped(ctx, t, g)
 		if !holds {
-			return prompts.SuperviseEntry{}, false, false // a member resumed or gained a wake/card while queued
+			return prompts.SuperviseEntry{}, false, unknown // a member resumed or gained a wake/card while queued
 		}
 		g.Detail, g.Minutes = fresh.Detail, fresh.Minutes
 		if note := breakerNote(g, answerLanguage(string(s.botLang(ctx)))); note != "" {
@@ -1942,8 +1946,12 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 			return prompts.SuperviseEntry{}, false, false // closed, timed out, or already waiting for review meanwhile
 		}
 	case sigUndecidable:
-		if st != reviewNeedsUser {
+		if st != reviewNeedsUser || s.settledSince(t, g) {
 			return prompts.SuperviseEntry{}, false, false // decided or reviewed again meanwhile
+		}
+	case sigOwnerCannot:
+		if s.settledSince(t, g) {
+			return prompts.SuperviseEntry{}, false, false // reviewed or asked again meanwhile, as a review takes it out of what is pending
 		}
 	case sigCardlessWait:
 		// The pending claim is durable before its marker. Compare identities at Postgres precision so a restored
@@ -2235,8 +2243,11 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 			text = closeout.Strip(text) // told above, in a form that cannot be cut in the middle
 		}
 		e.Last = clipMiddle(text, 600)
-	} else if g.Machine != "" {
-		e.Machine = g.Machine
+	} else if g.Machine != "" { // on no computer's list any more: the signal still knows which conversation it was
+		e.Machine, e.AgentID, e.Session = g.Machine, g.Session, short(g.Session)
+		if m, ok := s.device(ctx, g.Machine); ok {
+			e.Machine = m.Name
+		}
 	}
 	return e, true, false
 }

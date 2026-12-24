@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/prompts"
 )
 
@@ -45,10 +46,8 @@ func digestFingerprint(e prompts.SuperviseEntry, g superviseSignal) (string, str
 		return string(key), hex.EncodeToString(hash[:])
 	}
 	if g.supervisorFollowUp() {
-		// Each worker's assignment is new custody, even when its question has exactly the same wording.
 		key, _ := json.Marshal([]string{g.Todo, g.Machine, g.Session, g.Kind, "supervisor-follow-up"})
-		sum := sha256.Sum256([]byte(g.Key))
-		return string(key), hex.EncodeToString(sum[:])
+		return string(key), supervisequeue.FollowUpHash(g.Key)
 	}
 	if g.Kind == sigReport && (g.DeliveryAssociationPR != "" || strings.HasPrefix(g.Key, "missing-delivery-pr:")) {
 		// A retractable source must not share an acknowledgment slot with an unrelated report or Agent wording.
@@ -364,6 +363,9 @@ func (s *Service) reserveSupervisionDelivery(ctx context.Context, entries []prom
 				seen, ok = old, true // honor a proven pre-upgrade ACK, never an unconfirmed reservation
 				seen.Hash = hash
 			}
+		}
+		if ok && signals[i].supervisorFollowUp() && s.followUpTold(ctx, signals[i], seen) {
+			seen.Hash = hash
 		}
 		if !ok && signals[i].externalPRReview() && signals[i].Recipient == "" && signals[i].To != "" {
 			alt := signals[i]

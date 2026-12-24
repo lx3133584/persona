@@ -12,6 +12,7 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -77,6 +78,65 @@ func anyDecision(list []superviseSignal) bool {
 	return slices.ContainsFunc(list, func(g superviseSignal) bool { return g.waitsOnDecision() })
 }
 
+// asksDecision reports whether somebody waits in list for what the supervisor decides, and nobody raises it again, as the
+// outbox of a to-do's delivery or a task's result does: it stays queued until it is told or no longer holds. These are the
+// signals of custody.ClassDecision that an Agent asks with or that hand a decision back. The others of that class, the
+// owner's words and Persona's own notices, ask nothing.
+func asksDecision(list []superviseSignal) bool {
+	return slices.ContainsFunc(list, func(g superviseSignal) bool {
+		asks := g.reportedBlock() || g.supervisorFollowUp()
+		switch g.Kind {
+		case sigReport:
+			asks = g.Report == upReportQuestion || g.Report == upReportBlocked
+		case sigCheck:
+			asks = g.Report == checkDecidedReport // the owner's answer went to the supervisor, not to the Agent
+		case sigNeedsYou, sigAsk, sigDecide, sigEscalated, // an Agent asks, or the leader above it
+			sigDeliveryHold, sigCardlessWait, // work waits for the owner, who has no card to answer
+			sigOwnerCannot, sigRecheck, sigUndecidable, sigParkDecided: // a decision comes back from the owner
+			asks = true
+		}
+		return asks && !hasTodoDelivery(g) && g.TaskResultID == ""
+	})
+}
+
+// settledSince reports whether the decision that g hands to the supervisor of t was dealt with after it: they reviewed the
+// task again, sent its Agent on after "not what I asked", or the owner was asked anew. The key of g names the decision, by
+// the review that asked for it or by what ended the parking; g.At is no more than its place among what waits, which newer
+// words keep. Parking it again does not say they heard what ended the last parking.
+func (s *Service) settledSince(t Todo, g superviseSignal) bool {
+	if t.Supervision == nil {
+		return false
+	}
+	reviews, parked := t.Supervision.Reviews, g.Kind == sigParkDecided
+	_, name, _ := strings.Cut(g.Key, "@")
+	asked, _ := time.Parse(time.RFC3339Nano, name)
+	at := slices.IndexFunc(reviews, func(r TaskReview) bool {
+		return parked && r.Decided == name || !parked && sameMoment(r.At, asked)
+	})
+	if at < 0 {
+		return false // which reviews came after it is not known
+	}
+	if g.Kind == sigOwnerCannot && g.Detail == respondNotAsked && reviews[at].HoldReleased {
+		return true
+	}
+	a, _ := s.askCopy(t.ID)
+	return slices.ContainsFunc(reviews[at+1:], func(r TaskReview) bool {
+		byAgent := r.AgentWait != nil || r.Evidence != nil && strings.HasPrefix(r.Evidence.RecordedBy, "agent:") // its own wait
+		reviewed := r.By == "" && !byAgent
+		return reviewed && !(parked && r.Verdict == reviewParked) || !parked && sameMoment(r.At, a.AskedAt)
+	})
+}
+
+// sameMoment compares the times that name a decision, at the precision PostgreSQL keeps.
+func sameMoment(a, b time.Time) bool {
+	return a.Truncate(time.Microsecond).Equal(b.Truncate(time.Microsecond))
+}
+
+func (msg relayMsg) asksDecision() bool {
+	signals, _ := decodeDigestSignals(msg.Signals)
+	return msg.Tool == superviseTool && asksDecision(signals)
+}
+
 // retainsUnavailableSupervision keeps event-owned alerts across unavailable receivers under the same delivery ID.
 func (msg relayMsg) retainsUnavailableSupervision() bool {
 	if msg.Tool != superviseTool {
@@ -117,7 +177,7 @@ func (s *Service) holdMainBackground(ctx context.Context, to string, msg relayMs
 // queuedAs is msg taking queued message old's place: it has waited since old was queued.
 func (msg relayMsg) queuedAs(old relayMsg) relayMsg {
 	msg.QueuedAt, msg.Depth = old.QueuedAt, old.Depth
-	msg.Stall = old.Stall // newer words for a conversation that takes none do not start the count again
+	msg.Stall, msg.EndTold = old.Stall, old.EndTold // newer words for a conversation that takes none do not start the count again
 	return msg
 }
 
@@ -313,7 +373,16 @@ func (s *Service) relayWaitsWith(to string, msg relayMsg, urgentRelay bool) bool
 	if !s.relayLocked(context.Background()) {
 		return false
 	}
-	return b.replacingLocked(to) || len(b.st.Queue[to]) > 0 || b.holdLocked(to, msg, time.Now(), urgentRelay) > 0
+	return b.replacingLocked(to) || len(b.aheadLocked(to)) > 0 || b.holdLocked(to, msg, time.Now(), urgentRelay) > 0
+}
+
+// aheadLocked is what of conversation to's queue a new message waits for. A supervision message that stays past its end
+// (EndTold) is looked for and tried again by itself: unless it is on its way, what comes later goes as if it had left.
+func (b *relayBook) aheadLocked(to string) []relayMsg {
+	if b.draining[to] {
+		return b.st.Queue[to]
+	}
+	return slices.DeleteFunc(slices.Clone(b.st.Queue[to]), func(m relayMsg) bool { return m.EndTold })
 }
 
 // unresolvedSupervision reports whether msg is a supervision relay whose transcript outcome is not yet reconciled:
@@ -329,7 +398,7 @@ func (s *Service) relayHasUnresolvedSupervision(to string) bool {
 	if !s.relayLocked(context.Background()) {
 		return true
 	}
-	for _, m := range b.st.Queue[to] {
+	for _, m := range b.aheadLocked(to) {
 		if m.unresolvedSupervision() || m.Tool == superviseTool && !b.doubted[relayMsgID(to, m)].IsZero() {
 			return true
 		}
@@ -362,7 +431,7 @@ func sameRelayHeadContent(a, b relayMsg) bool {
 	a.ConfirmFails, b.ConfirmFails = 0, 0
 	a.Stall, b.Stall, a.Ended, b.Ended = supervisequeue.Stall{}, supervisequeue.Stall{}, "", ""
 	a.DeliveryQueued, b.DeliveryQueued = false, false
-	a.QueueAlerted, b.QueueAlerted = false, false
+	a.QueueAlerted, b.QueueAlerted, a.EndTold, b.EndTold = false, false, false, false
 	return sameRelayValue(a, b)
 }
 
@@ -686,11 +755,12 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 					keep, ending = true, supervisequeue.ErrUnconfirmed
 				}
 			}
-			// Once a queued delivery ages past relayDeliveryQueuedMaxWait, recheck supervision staleness immediately
-			if !stale && keep && ending == nil && !landed && wasDeliveryQueued && !msg.DeliveryQueued && msg.Tool == superviseTool {
+			// Once a queued delivery ages past relayDeliveryQueuedMaxWait, recheck supervision staleness immediately. One that
+			// asks for a decision is not given up, so it leaves here when nothing of it holds any more.
+			if !stale && keep && !landed && msg.Tool == superviseTool && (ending == nil && wasDeliveryQueued && !msg.DeliveryQueued || ending != nil && msg.asksDecision()) {
 				checked, digestStale, digestKeep, _ := s.recheckQueuedDigestDetailed(ctx, id, original)
 				if digestStale {
-					stale, keep, retry = true, false, 0
+					stale, keep, retry, ending = true, false, 0, nil
 				} else if !digestKeep {
 					updated := checked
 					updated.TriedAt = msg.TriedAt
@@ -707,7 +777,11 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 				var triedMismatch bool
 				checked, stale, keep, triedMismatch = s.recheckQueuedDigestDetailed(ctx, id, original)
 				validationDeferred = keep && !triedMismatch
-				if !stale && !keep {
+				if triedMismatch && msg.asksDecision() {
+					// Its tasks moved on since a try that did not go in. It goes again word for word: under its once_id the
+					// conversation may still take the first one, and what is new is told by itself.
+					keep = false
+				} else if !stale && !keep {
 					original, msg = checked, checked
 				} else if triedMismatch {
 					if previousLooks < relayLookLimit {
@@ -768,6 +842,9 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 				code, _ = relayErrCode(why)
 				if stays, notice, then = s.relayRefused(machine, id, msg, why); stays {
 					_ = msg.Stall.Fail(relayRetryGap, b.clock(), relayFailedRefused, why, true)
+					if msg.EndTold {
+						then = nil
+					}
 				}
 			}
 			if ending != nil && !stale {
@@ -845,6 +922,8 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 					then(context.Background()) // before it leaves: a manager that stops here tells it again, never nobody
 				}
 				then = nil
+			} else if refused && then != nil && !s.markRelayHead(id, &original, &msg, func(m *relayMsg) { m.EndTold = true }) {
+				then = nil // it stays, and whoever has to hear why is told once that is saved
 			}
 			b.mu.Lock()
 			delete(b.draining, id)

@@ -8,12 +8,15 @@ import (
 	"errors"
 	"fmt"
 	"github.com/nwverse/persona/server/internal/testkit"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/custody"
+	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -891,4 +894,63 @@ func TestNotFoundClassifiedAsGoneAcrossRelayKinds(t *testing.T) {
 			t.Fatalf("after physical row listed: sent=%d queued=%d, want 1 and 0", got, s.queuedFor("lead1"))
 		}
 	})
+}
+
+// A supervision message with an Agent's question stays queued, whatever else it says and however urgent the rest of it is. A
+// to-do's delivery and a task's result alone leave it to their outbox, and the owner's words and Persona's notices ask nothing.
+func TestRefusedQuestionStaysQueued(t *testing.T) {
+	s, _ := newQuietService(t)
+	question, done := superviseSignal{Todo: "t", Kind: sigReport, Report: upReportQuestion}, superviseSignal{Todo: "t", Kind: sigReport, Report: upReportDone, P0: true}
+	result, wake := superviseSignal{Todo: "u", Kind: sigReview, TaskResultID: "r"}, superviseSignal{Todo: "v", Kind: sigTodoReady, Deliveries: []todoruntime.Key{todoruntime.NewKey("v", "k", todoruntime.UpstreamWake())}}
+	for name, tc := range map[string]struct {
+		signals []superviseSignal
+		stays   bool
+	}{
+		"a question":                         {[]superviseSignal{question}, true},
+		"a question with what has an outbox": {[]superviseSignal{result, question, wake}, true},
+		"an unanswered question":             {[]superviseSignal{{Todo: "t", Kind: sigIdle, Key: "supervisor-follow-up:worker"}}, true},
+		"what has an outbox":                 {[]superviseSignal{result, wake}, false},
+		"an urgent end":                      {[]superviseSignal{done}, false},
+		"a decision handed up":               {[]superviseSignal{{Todo: "t", Kind: sigDecide}}, true},
+		"the owner's words":                  {[]superviseSignal{{Kind: sigOwnerWords, To: "conv1", Detail: "Write the docs in Chinese."}}, false},
+		"the owner's words and a question":   {[]superviseSignal{{Kind: sigOwnerWords, To: "conv1"}, question}, true},
+		"Persona's own notice":               {[]superviseSignal{{Todo: "t", Kind: sigStuck}, {Todo: "t", Kind: sigDecisionReply}}, false},
+	} {
+		msg := relayMsg{Tool: superviseTool, Signals: encodeDigestSignals(tc.signals)}
+		if stays, _, _ := s.relayRefused("server", "conv1", msg, &rpc.Error{Code: "unheard_of"}); stays != tc.stays {
+			t.Errorf("%s stays: %v, want %v", name, stays, tc.stays)
+		}
+	}
+}
+
+// Every kind that custodyClass calls a decision is either one that somebody waits for the supervisor in, or a notice.
+func TestEveryDecisionKindIsSortedForARefusal(t *testing.T) {
+	kinds := map[bool][]string{
+		true: {sigNeedsYou, sigAsk, sigEscalated, sigDecide, sigDeliveryHold, sigCardlessWait, sigOwnerCannot, sigRecheck, sigUndecidable, sigParkDecided},
+		false: {sigDecisionReply, sigAdmissionWait, sigStuck, sigStuckEscalated, sigParkedDue, sigParkContactDue, sigParkPRReviewDue, sigTodoReady,
+			sigNeedsUserExternalInfo, sigOutageRecovery, sigOwnerPresent, sigTopicFollowup, sigPRConflict, sigEstimateDue, sigOwnerWords,
+			sigBgJobAlert, sigBgJobEscalated, sigBgJobCompleted},
+	}
+	for asks, list := range kinds {
+		for _, kind := range list {
+			g := superviseSignal{Todo: "t", Kind: kind}
+			if g.custodyClass() != custody.ClassDecision() || asksDecision([]superviseSignal{g}) != asks {
+				t.Errorf("%s: class %v, asks %v, want a decision that asks %v", kind, g.custodyClass(), !asks, asks)
+			}
+		}
+	}
+	for report, asks := range map[string]bool{checkDecidedReport: true, checkNoProgressReport: false, checkErrorReport: false} {
+		if got := asksDecision([]superviseSignal{{Todo: "t", Kind: sigCheck, Report: report}}); got != asks {
+			t.Errorf("check %s asks %v, want %v", report, got, asks)
+		}
+	}
+	source, err := os.ReadFile("supervise_signals.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, list, _ := strings.Cut(string(source), "\tcase sigNeedsYou, sigAsk, sigEscalated, sigDecide, sigDecisionReply,")
+	list, _, _ = strings.Cut(list, ":")
+	if n := 5 + strings.Count(list, "sig"); n != len(kinds[true])+len(kinds[false]) {
+		t.Errorf("custodyClass lists %d kinds of decision, sorted here are %d: sort the new one, and asksDecision with it", n, len(kinds[true])+len(kinds[false]))
+	}
 }

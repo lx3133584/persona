@@ -209,6 +209,7 @@ type superviseSignal struct {
 	NotBefore          time.Time
 	Remedying          bool
 	InterruptAttempted bool `json:"interrupt_attempted,omitempty"`
+	Refused            bool `json:"refused,omitempty"` // the conversation refused the message it first went with, so it waits in the queue
 	// Generation identifies a failed-start event independently of its queue position. failedClaim is the local
 	// manager's delivery claim; Claims in the durable batch document carries it between managers.
 	Generation  time.Time `json:"generation,omitzero"`

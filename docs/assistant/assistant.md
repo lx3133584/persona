@@ -2657,7 +2657,7 @@ operation then read as accepted and the bubble waited for the transcript and wen
 
   | Message | Then |
   | --- | --- |
-  | Supervision message | One try, then the owner's push ("Message could not be delivered"; with `assistant_supervision_runtime` it asks for a Claude Code or Codex supervisor, otherwise it says the follow-up was refused). It is not moved to another conversation, and its task stays open for review. Whether it should move to the main conversation's supervision route is decision 2 of #11393. |
+  | Supervision message | One try, then the owner's push ("Message could not be delivered"; with `assistant_supervision_runtime` it asks for a Claude Code or Codex supervisor, otherwise it says the follow-up was refused). It is not moved to another conversation, and its task stays open for review. Whether it should move to the main conversation's supervision route is decision 2 of #11393. One that asks for a decision stays queued instead (below). |
   | The owner's answer to a card | It moves to the main conversation, as it does when the conversation that asked is gone (`askTarget`), and a turn the main conversation holds with its own question lets go for it, as for any message queued there. One the main conversation refuses as well stays queued there. |
   | Approval result | It stays queued for the conversation the approval came from: approval results have no fallback. One refused with `assistant_supervision_runtime` ends with the owner's push instead, as it did before. |
   | The line to a sender whose message was not delivered | It stays queued, for good if need be: it carries the message itself, whole. |
@@ -2678,6 +2678,20 @@ operation then read as accepted and the bubble waited for the transcript and wen
   to an hour between tries, and goes in once the conversation is back. It leaves only when that conversation was deleted;
   an approval result also when the conversation's launcher or account cannot take supervision at all, which the owner is told.
 
+  A supervision message in which somebody waits for what the supervisor decides (`relayMsg.asksDecision`) is not given up
+  either, since nobody raises that again: an Agent's question (its report of a question or a block, its card, a decision
+  handed up, a reminder of an unanswered question), work that waits for the owner with no card to answer (`delivery_hold`,
+  `cardless_wait`), or a decision that comes back from the owner (`owner_cannot_answer`, `recheck`, `undecidable`,
+  `park_decided`, an answered `check`). The owner's words and Persona's own notices do not count, though
+  [unified-entry.md](unified-entry.md) has them in the decision class. What would end another supervision message is told once, after that is saved, and this one waits, up to
+  an hour between tries; a question that joins it while it waits is not told again. From then on it holds nothing else up:
+  what comes later goes as if it had left (`relayBook.aheadLocked`). When its last try is known not to have gone in, it
+  goes again word for word under the same `once_id`, even if its tasks changed since, "everybody stopped" included. It
+  leaves when it went in, or when nothing in it holds any more: a decision handed over does not once the supervisor reviewed
+  the task again after it or the owner was asked anew (`settledSince`: after the decision that the signal names, whatever
+  its place in the queue, and an Agent's own wait is no review). What cannot be checked before the first try, such as
+  "everybody stopped" while a computer is away, does not hold the question up: it stays queued as a message of its own.
+
   Whether a try went in is decided in one place, for relays and for the hub's receipts alike (`proto.SendEvidence`). Its
   line in the transcript says yes. A whole read of the transcript back to the first try without that line, 3 times 10
   seconds apart, says no, and only then it is tried again, under the same `once_id`. A read that failed says nothing and
@@ -2685,7 +2699,7 @@ operation then read as accepted and the bubble waited for the transcript and wen
   for: it is in the `queued` of a session row whose process runs, for as long as it is there, or the conversation is
   compacting its context, up to 10 minutes. A row whose process ended, whose computer is away or that left the list proves
   nothing, however long it lists the message. After 2 hours in which nobody could learn what became of it the message
-  leaves the queue with the code `unconfirmed`. A supervision message is confirmed the same way after every send, and the
+  ends with the code `unconfirmed`. A supervision message is confirmed the same way after every send, and the
   third try without a match is reported as not confirmed, about a minute after the first.
 
   Why a message ends is saved before anybody is told, and the line for its sender is queued in the same save that takes
@@ -3053,8 +3067,8 @@ mixes a direction with a fact only the owner knows stays kind 2, and words that 
 not. The same question is pushed once; a second card for that ask does not ring again. A question from an Agent within the active `agent_card_supervision` scope (by default, an open supervised task
 originated by Persona's main conversation) stays `agent_question` and goes to its supervisor, with no owner push; an
 ordinary Agent outside that scope goes straight to the owner and records as `agent_cards_to_owner` (kind 7). An unconfirmed supervision delivery
-(`reportSupervisionUnconfirmed`) is not one of the six: the stuck head is retired and the notice is kept, without a
-push, for the conversation `nonOwnerCardTarget` names. A test holds every source constant to having a
+(`reportSupervisionUnconfirmed`) is not one of the six: the stuck head is retired, unless it asks for a decision, and the
+notice is kept, without a push, for the conversation `nonOwnerCardTarget` names. A test holds every source constant to having a
 kind. Counts are
 kept per day of the owner's time zone in the setting `assistant.card_ledger` (eight days; in memory only without a
 database). Once a day, from the morning briefing's time (`acceptLoop`'s tick), the day before's count goes to the main

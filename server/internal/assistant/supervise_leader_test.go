@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -722,9 +723,10 @@ func TestUnconfirmedReportIsLookedForWithTheLeaderItWentTo(t *testing.T) {
 	}
 }
 
-// A P0 that a conversation's queue took is not told yet. The conversation then refuses it for good, and the P0 is
-// raised once more: it goes out, once. The same holds for a P0 the conversation refused at once.
-func TestP0RefusedForGoodCanBeToldAgain(t *testing.T) {
+// A P0 that asks for a decision and that a conversation's queue took is not told yet. The conversation then refuses it for good,
+// and it waits there: once messages are taken again it goes out, once, whatever is raised meanwhile. The same holds for one
+// the conversation refused at once.
+func TestP0QuestionRefusedForGoodIsToldOnceItIsTaken(t *testing.T) {
 	const words = "The payment gateway rejects every order."
 	busy := &rpc.Error{Code: "busy", Message: "not taken", Data: json.RawMessage(`{"delivered":"none"}`)}
 	refused := &rpc.Error{Code: "unheard_of", Message: "this conversation will not take it"}
@@ -750,17 +752,28 @@ func TestP0RefusedForGoodCanBeToldAgain(t *testing.T) {
 						}
 						s.signal(p0)
 						s.sendDigest(ctx)
-						if n := len(queuedRelays(s, to)); n != map[bool]int{true: 1}[queued] {
+						if n := len(queuedRelays(s, to)); n != 1 {
 							t.Fatalf("%d messages are queued", n)
 						}
 						fail(refused)
 						drainRelayTest(t, s, recipient)
-						if n := len(queuedRelays(s, to)); n != 0 {
-							t.Fatalf("the refused P0 is still queued: %d", n)
+						if n := len(queuedRelays(s, to)); n != 1 {
+							t.Fatalf("the refused P0 does not wait: %d queued", n)
 						}
-						fail(nil)
-						if restart {
-							simulateSupervisionRestart(t, s)
+						for i, takes := range []error{refused, nil} { // each is past the wait before the next try
+							s.relays.mu.Lock()
+							s.relays.now = func() time.Time { return time.Now().Add(time.Duration(i+1) * 5 * time.Minute) }
+							s.relays.mu.Unlock()
+							if restart {
+								simulateSupervisionRestart(t, s)
+							}
+							if fail(takes); takes != nil {
+								drainRelayTest(t, s, recipient)
+							}
+						}
+						waits := i18n.T(s.lang(ctx), supervisionWaitsBody)
+						if pushed := slices.DeleteFunc(f.pushed(), func(p Notification) bool { return p.SessionID != to || p.Body != waits }); len(pushed) != 1 {
+							t.Fatalf("the owner was told %d times that it waits, want once", len(pushed))
 						}
 						next := p0
 						if again != "the same P0" {

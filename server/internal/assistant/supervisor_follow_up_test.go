@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -306,5 +307,17 @@ func TestSupervisorWaitWithoutPriorReportOrFollowUp(t *testing.T) {
 	signals := watchSignals(todo, []proto.Session{worker}, now)
 	if len(signals) != 1 || !signals[0].supervisorFollowUp() {
 		t.Fatalf("initial stopped worker lost: %+v", signals)
+	}
+}
+
+// A later report of the to-do does not take a question that waits out of the queue, as it does an ordinary stop.
+func TestSupervisorFollowUpIsNotSuperseded(t *testing.T) {
+	now := time.Now()
+	done := superviseSignal{Todo: "t", Kind: sigReport, Report: upReportDone, Key: "done", At: now}
+	for key, want := range map[string]int{"supervisor-follow-up:worker": 2, "an ordinary stop": 1} {
+		list := []superviseSignal{{Todo: "t", Kind: sigIdle, Key: key, At: now.Add(-time.Minute)}, done}
+		if kept, _ := supervisequeue.CompactSignals(list, superviseSignalMeta, mergeTwoSignals); len(kept) != want {
+			t.Fatalf("%s: %d signals wait, want %d", key, len(kept), want)
+		}
 	}
 }

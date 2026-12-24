@@ -334,7 +334,7 @@ func TestSupervisionJobBusyQueueReplacesAndRetries(t *testing.T) {
 		requireSupervisionOK(t, st.PutSetting(t.Context(), string(wake.JobID), map[string]int{"incident_seq": wake.IncidentSeq}))
 		failSupervisionIf(t, !s.JobSignal(sigBgJobAlert, "conv1", wake), "outbox rejected %+v", wake)
 		settledDigests(t, s)
-		q := s.queuedDigestSignals("conv1")
+		_, q := s.queuedDigest("conv1")
 		failSupervisionIf(t, len(q) != 1 || q[0].BgJob == nil || *q[0].BgJob != wake, "queued %+v, want %+v", q, wake)
 	}
 	st.FailKey(string(wake.JobID), errors.New("transient lookup failure"))

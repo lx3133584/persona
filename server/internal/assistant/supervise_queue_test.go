@@ -306,7 +306,8 @@ func TestQueuedDigestUncertainDeliveryKeepsIdentity(t *testing.T) {
 func TestQueuedDigestDoesNotRememberDrainedSignals(t *testing.T) {
 	s, f, _ := queuedDigestFixture(t, "Reviewed example")
 	drainQueuedDigest(t, s, f)
-	failSupervisionIf(t, len(s.queuedDigestSignals("conv1")) != 0, "already delivered signals could be merged into a later digest")
+	_, joinable := s.queuedDigest("conv1")
+	failSupervisionIf(t, len(joinable) != 0, "already delivered signals could be merged into a later digest")
 }
 
 func TestLegacyQueuedDigestDoesNotHoldRelayWhileWaitingForSupervise(t *testing.T) {
@@ -324,8 +325,11 @@ func TestLegacyQueuedDigestDoesNotHoldRelayWhileWaitingForSupervise(t *testing.T
 	// holding that book needs the relay lock for its durable outbox write, so the reverse order deadlocks both paths.
 	s.supervise.mu.Lock()
 	result := make(chan []superviseSignal, 1)
-	go func() { result <- s.queuedDigestSignals("conv1") }()
-	waitForSuperviseMutex(t, "queuedDigestSignals", &s.supervise.mu)
+	go func() {
+		_, signals := s.queuedDigest("conv1")
+		result <- signals
+	}()
+	waitForSuperviseMutex(t, "queuedDigest", &s.supervise.mu)
 	relayAvailable := make(chan struct{})
 	go func() {
 		s.relays.mu.Lock()

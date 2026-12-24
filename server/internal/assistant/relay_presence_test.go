@@ -454,7 +454,7 @@ func TestReplacedQueuedMessageKeepsItsWait(t *testing.T) {
 	}
 	s.relays.mu.Unlock()
 	before := time.Now()
-	if !s.replaceQueuedSupervise("conv1", relayMsg{From: superviseTool, Tool: superviseTool, Urgent: true, Text: "both", At: before.UTC()}) {
+	if !s.replaceQueuedSupervise("conv1", s.relays.st.Queue["conv1"][0], relayMsg{From: superviseTool, Tool: superviseTool, Urgent: true, Text: "both", At: before.UTC()}) {
 		t.Fatal("not replaced")
 	}
 	if !s.replaceQueuedNotice("conv1", relayMsg{From: "t1", Tool: noticeTool, State: "failed", Text: "failed", At: before.UTC()}) {
@@ -512,7 +512,7 @@ func TestUnresolvedSupervisionHeadBlocksLaterReplacement(t *testing.T) {
 			s.queueRelay("conv1", head)
 			s.queueRelay("conv1", relayMsg{From: superviseTool, Tool: superviseTool, Text: "later"})
 			before := append([]relayMsg(nil), s.relays.st.Queue["conv1"]...)
-			if s.replaceQueuedSupervise("conv1", relayMsg{From: superviseTool, Tool: superviseTool, Text: "merged replacement"}) {
+			if s.replaceQueuedSupervise("conv1", before[1], relayMsg{From: superviseTool, Tool: superviseTool, Text: "merged replacement"}) {
 				t.Fatal("a later message was replaced while the original send's outcome stayed unresolved")
 			}
 			got := s.relays.st.Queue["conv1"]

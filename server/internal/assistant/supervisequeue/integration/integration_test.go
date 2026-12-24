@@ -380,6 +380,7 @@ type recordedSend struct {
 	OnceID    string
 	Text      string
 	Source    string
+	At        time.Time
 }
 
 type backlogHub struct {

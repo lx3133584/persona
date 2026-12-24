@@ -80,19 +80,26 @@ func (msg relayMsg) keepsTrying() bool { return msg.onlyCopy() || msg.standalone
 // endRelay saves that msg, the head of conversation to's queue, is not sent any more and why, before anybody is told: a
 // manager that stops in between tells them once it runs again. False when that could not be saved: the message stays.
 func (s *Service) endRelay(to string, head, msg *relayMsg, code string) bool {
+	return msg.Ended != "" || s.markRelayHead(to, head, msg, func(m *relayMsg) { m.Ended = code })
+}
+
+// markRelayHead saves mark on msg, the head of conversation to's queue. False when that could not be saved.
+func (s *Service) markRelayHead(to string, head, msg *relayMsg, mark func(*relayMsg)) bool {
 	b := &s.relays
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	q := b.st.Queue[to]
-	if msg.Ended != "" || !b.loaded || len(q) == 0 || !sameRelayHeadContent(q[0], *head) && !relayDeliveryCoversHead(to, q[0], *head) {
-		return msg.Ended != ""
-	}
-	q[0].Ended = code
-	if err := s.saveRelayLocked(); err != nil {
-		q[0].Ended, b.loaded = "", false // the write may have gone through: read it again
+	if !b.loaded || len(q) == 0 || !sameRelayHeadContent(q[0], *head) && !relayDeliveryCoversHead(to, q[0], *head) {
 		return false
 	}
-	head.Ended, msg.Ended = code, code
+	was := q[0]
+	mark(&q[0])
+	if err := s.saveRelayLocked(); err != nil {
+		q[0], b.loaded = was, false // the write may have gone through: read it again
+		return false
+	}
+	mark(head)
+	mark(msg)
 	return true
 }
 
@@ -104,12 +111,21 @@ func (s *Service) relayRefused(machine, to string, msg relayMsg, err error) (sta
 	ctx := context.Background()
 	what := "it leaves the queue; the owner is told"
 	defer func() { s.logf("relay %s to %s: refused for good (%s): %s", msg.Tool, short(to), code, what) }()
-	push := func(ctx context.Context) { s.reportRelayRefused(ctx, machine, to, msg.Tool, code) }
+	push := func(ctx context.Context) { s.reportRelayRefused(ctx, machine, to, msg.Tool, code, false) }
 	switch {
 	case msg.standalonePermission():
 		s.workEvent(machine, to, "ask_internal_delivery_failed", map[string]any{"id": msg.Card, "to": to, "code": code})
 		what = "the card can return to the app when its hold ends"
 		return false, notice, nil
+	case msg.Ended == "" && msg.asksDecision():
+		what = "it stays queued until it is told or no longer holds; the owner is told once"
+		switch code {
+		case supervisequeue.CodeUnconfirmed:
+			return true, notice, func(ctx context.Context) { s.reportSupervisionUnconfirmed(ctx, machine, to, true) }
+		case handoverGone: // the task's own checks go on
+			return true, notice, nil
+		}
+		return true, notice, func(ctx context.Context) { s.reportRelayRefused(ctx, machine, to, msg.Tool, code, true) }
 	case msg.Tool == superviseTool:
 		// One try and the owner's push; the task stays open for review. Whether it should move to the main
 		what = "delivery stopped; the owner is told"
@@ -122,7 +138,7 @@ func (s *Service) relayRefused(machine, to string, msg relayMsg, err error) (sta
 			switch code {
 			case supervisequeue.CodeUnconfirmed:
 				s.endCarriedLater(ctx, laterCarrier{machine: machine, to: to, once: relayMsgID(to, msg)})
-				s.reportSupervisionUnconfirmed(ctx, machine, to)
+				s.reportSupervisionUnconfirmed(ctx, machine, to, false)
 			case handoverGone: // the task's own checks go on
 			default:
 				push(ctx)
@@ -201,15 +217,18 @@ func (s *Service) moveRelay(to string, msg relayMsg) bool {
 }
 
 // reportRelayRefused pushes the owner that conversation to refused a message of kind tool for good (code): it was not
-func (s *Service) reportRelayRefused(ctx context.Context, machine, to, tool, code string) {
+// stays: it is tried again all the same.
+func (s *Service) reportRelayRefused(ctx context.Context, machine, to, tool, code string, stays bool) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	lang := s.lang(ctx)
-	args := i18n.Args{}
+	body, args := relayRefusedBody(tool, code), i18n.Args{}
 	if supervisionRefusalCode(code) {
 		args = s.supervisionLauncherArgs(ctx, machine, lang)
+	} else if stays {
+		body = supervisionWaitsBody
 	}
-	s.push(withCard(ctx, cardRelayRefusal), Notification{DeviceID: machine, SessionID: to, Title: i18n.T(lang, "assistant-conversations.relay_delivery_failed"), Body: i18n.T(lang, relayRefusedBody(tool, code), args)})
+	s.push(withCard(ctx, cardRelayRefusal), Notification{DeviceID: machine, SessionID: to, Title: i18n.T(lang, "assistant-conversations.relay_delivery_failed"), Body: i18n.T(lang, body, args)})
 }
 
 // reportRelaySetupHeld notifies the owner once per (conversation, setup code) that queued messages are held until the
@@ -246,12 +265,16 @@ func (s *Service) supervisionUnconfirmedTarget(ctx context.Context, machine, to 
 }
 
 // reportSupervisionUnconfirmed tells a conversation that can act when an unconfirmed supervision relay
-func (s *Service) reportSupervisionUnconfirmed(ctx context.Context, machine, to string) {
+// ends in doubt. stays: it is looked for and tried again all the same.
+func (s *Service) reportSupervisionUnconfirmed(ctx context.Context, machine, to string, stays bool) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	lang := s.lang(ctx)
 	title := i18n.T(lang, "assistant-conversations.relay_delivery_failed")
 	body := i18n.T(lang, "assistant-conversations.supervision_delivery_unconfirmed")
+	if stays {
+		body = i18n.T(lang, supervisionWaitsBody)
+	}
 	target := s.supervisionUnconfirmedTarget(ctx, machine, to)
 	if target == "" {
 		s.logf("relay to %s: supervision send unconfirmed; no conversation is configured to take the notice", short(to))
@@ -264,6 +287,10 @@ func (s *Service) reportSupervisionUnconfirmed(ctx context.Context, machine, to 
 	}
 	s.publish(ctx)
 }
+
+// supervisionWaitsBody says that a supervision message that asks for a decision has not gone in yet.
+const supervisionWaitsBody = "assistant-conversations.supervision_delivery_waiting"
+
 func relayRefusedBody(tool, code string) string {
 	return supervisequeue.RefusedBodyKey(tool, superviseTool, code, supervisionRefusalCode(code))
 }
@@ -379,7 +406,7 @@ func (s *Service) refusedDirect(ctx context.Context, machine, to string, msg rel
 		return false
 	}
 	stays, notice, then := s.relayRefused(machine, to, msg, err)
-	if then != nil {
+	if then != nil && !stays { // one that stays is told of when its queue cannot send it either
 		then(ctx)
 	}
 	if notice.Tool != "" {

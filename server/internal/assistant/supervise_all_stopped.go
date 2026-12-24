@@ -128,16 +128,17 @@ func (s *Service) allStoppedBatch(ctx context.Context, signals []superviseSignal
 	return context.WithValue(ctx, allStoppedBatchKey{}, checks), ready, retry
 }
 
-func (s *Service) checkedAllStopped(ctx context.Context, t Todo, g superviseSignal) (superviseSignal, bool) {
+// checkedAllStopped is g as it stands now; unknown when a member could not be read, which does not say that g no longer holds.
+func (s *Service) checkedAllStopped(ctx context.Context, t Todo, g superviseSignal) (fresh superviseSignal, holds, unknown bool) {
 	if checks, ok := ctx.Value(allStoppedBatchKey{}).(allStoppedChecks); ok {
 		if fresh, found := checks[g.id()]; found {
-			return fresh, fresh.Kind == sigAllStopped && fresh.Key == g.Key
+			return fresh, fresh.Kind == sigAllStopped && fresh.Key == g.Key, false
 		}
 	}
 	tasks := s.todosWhere(ctx, "*", func(t *Todo) bool { return t.DoneAt == nil })
 	group := s.allStoppedGroup(ctx, t, tasks, machineSessions{})
-	fresh, holds := allStoppedSignal(t, group.tasks, group.sessions, time.Now(), group.proven)
-	return fresh, !group.unknown && holds && fresh.Key == g.Key
+	fresh, holds = allStoppedSignal(t, group.tasks, group.sessions, time.Now(), group.proven)
+	return fresh, !group.unknown && holds && fresh.Key == g.Key, group.unknown
 }
 
 // allStoppedGroup shares the watch's machine-list cache. Overlay the manager's

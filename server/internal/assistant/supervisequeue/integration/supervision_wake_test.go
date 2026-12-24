@@ -7,6 +7,7 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -45,6 +46,8 @@ type wakeStore struct {
 
 	blockers    []db.TodoBlockerRow // what the to-dos wait for
 	blockersErr error
+
+	untold atomic.Bool // it cannot save that the owner was told why a letter waits
 }
 
 func (s *wakeStore) PutSettings(ctx context.Context, rows map[string]any) error {
@@ -188,23 +191,39 @@ func (s *wakeStore) TaskPlans(_ context.Context, conversation string) ([]db.Task
 	return slices.DeleteFunc(slices.Clone(s.plans), func(p db.TaskPlanRow) bool { return p.Conversation != conversation }), nil
 }
 
-// wakeDevices is the one computer, "server", with the hub's sessions on it.
+// wakeDevices is the computer "server", and "laptop" when an Agent is there, with the hub's sessions on them.
 type wakeDevices struct {
 	autoReviewDevices
-	hub *setupTestHub
+	hub  *setupTestHub
+	away *atomic.Bool // the laptop cannot be reached
 }
 
-func (d wakeDevices) ConnectedNodeIDs() []string { return []string{"server"} }
+func (d wakeDevices) ConnectedNodeIDs() (ids []string) {
+	for _, m := range d.List() {
+		ids = append(ids, m.ID)
+	}
+	return ids
+}
 func (d wakeDevices) List() []devicestate.Summary {
-	return []devicestate.Summary{{ID: "server", Name: "workstation", Online: true, Reachable: true}}
+	list := []devicestate.Summary{{ID: "server", Name: "workstation", Online: true, Reachable: true}}
+	if _, ok := d.Sessions("laptop"); ok {
+		list = append(list, devicestate.Summary{ID: "laptop", Name: "laptop", Online: !d.away.Load(), Reachable: !d.away.Load()})
+	}
+	return list
 }
 func (d wakeDevices) Summary(id string) (devicestate.Summary, bool) {
-	return d.List()[0], id == "server"
+	for _, m := range d.List() {
+		if m.ID == id {
+			return m, true
+		}
+	}
+	return d.List()[0], false
 }
 func (d wakeDevices) Sessions(machine string) ([]proto.Session, bool) {
 	d.hub.mu.Lock()
 	defer d.hub.mu.Unlock()
-	return slices.Clone(d.hub.sessions), machine == "server"
+	list := slices.DeleteFunc(slices.Clone(d.hub.sessions), func(s proto.Session) bool { return s.MachineID != machine })
+	return list, machine == "server" || len(list) > 0
 }
 func (d wakeDevices) AppendSessions(dst []proto.Session, machine string) ([]proto.Session, bool) {
 	list, ok := d.Sessions(machine)
@@ -228,6 +247,8 @@ type wakeWorld struct {
 	hub    *setupTestHub
 	now    time.Time // when it starts
 	config map[string]any
+	away   atomic.Bool   // the laptop cannot be reached
+	front  assistant.Hub // what the assistant talks to when it is not hub itself
 }
 
 // newWakeWorld is a to-do of wakeLead's with one Agent, idle. Nothing runs yet.
@@ -315,7 +336,11 @@ func (w *wakeWorld) run(t *testing.T) {
 	t.Setenv("HTTPS_PROXY", "http://127.0.0.1:1") // it reads the model prices a minute after it starts
 	w.st.seedSetting("assistant", w.config)
 	w.st.seedSetting("assistant.directions", map[string]any{"other": map[string]any{"name": "Other", "machine_id": "server", "by": "user", "at": w.now}})
-	w.svc = assistant.New(assistant.Options{Hub: w.hub, Devices: wakeDevices{hub: w.hub}, Store: func() assistant.Store { return w.st }, Modules: []modapi.Module{},
+	front := w.front
+	if front == nil {
+		front = w.hub
+	}
+	w.svc = assistant.New(assistant.Options{Hub: front, Devices: wakeDevices{hub: w.hub, away: &w.away}, Store: func() assistant.Store { return w.st }, Modules: []modapi.Module{},
 		Logf: func(format string, args ...any) {
 			t.Logf("%s "+format, append([]any{time.Since(w.now).Round(time.Second)}, args...)...)
 		}})

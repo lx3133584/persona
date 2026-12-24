@@ -215,7 +215,7 @@ func TestTodosV2WakeupQueuedUnblockRechecksCurrentBlockers(t *testing.T) {
 		t.Fatal(err)
 	}
 	sendV2WakeupDigest(t, s)
-	if len(s.queuedDigestSignals("conv1")) == 0 || len(sendsToConversation(f, "conv1")) != 0 {
+	if _, queued := s.queuedDigest("conv1"); len(queued) == 0 || len(sendsToConversation(f, "conv1")) != 0 {
 		t.Fatal("the busy supervisor must have a queued digest awaiting delivery")
 	}
 	mustAddTodoBlocker(t, ctx, s, waiter.ID, todoBlockerKindPRMerged, "https://github.com/example/app/pull/482", "")

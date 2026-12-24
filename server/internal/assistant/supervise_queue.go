@@ -103,7 +103,7 @@ func joinTurnReports(list []prompts.SuperviseEntry) []prompts.SuperviseEntry {
 	return supervisequeue.JoinTurnReports(list)
 }
 func superviseSignalMeta(g superviseSignal) supervisequeue.SignalMeta {
-	return supervisequeue.DescribeSignal(g.Todo, g.id(), g.Kind, g.Report, g.Handoff, g.At)
+	return supervisequeue.DescribeSignal(g.Todo, g.id(), g.Kind, g.Report, g.Handoff || g.supervisorFollowUp(), g.At)
 }
 func relayMsgQueueMeta(m relayMsg) supervisequeue.QueueItemMeta {
 	return supervisequeue.DescribeQueueItem(m.QueuedAt, m.At, m.Depth, m.Urgent, m.DecisionAt)
@@ -331,11 +331,8 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 		signals, deferred = s.partitionFinalWakeSignals(ctx, signals, now, "drain")
 	}
 	// A tried message cannot change its text or identity; do not let wake partitioning strand it at the queue head.
-	var retry []superviseSignal
-	ctx, signals, retry = s.allStoppedBatch(ctx, signals)
-	if len(retry) > 0 {
-		return msg, false, true, false
-	}
+	var held []superviseSignal // what cannot be checked now, or goes another way: it stays in the queue
+	ctx, signals, held = s.allStoppedBatch(ctx, signals)
 	here, web := s.settings(ctx), s.webBase(ctx)
 	groups := map[string][]superviseSignal{}
 	entries := map[string][]prompts.SuperviseEntry{}
@@ -351,45 +348,46 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 	} else {
 		signals = mergeSignals(nil, signals)
 	}
-	for _, g := range signals {
+	// check puts g with the conversation it goes to, unless it no longer holds; true: it stays in the queue.
+	check := func(g superviseSignal) bool {
 		if s.externalRunFollowUpPaused(ctx, g) {
-			continue // the outbox still owns the follow-up
+			return false // the outbox still owns the follow-up
 		}
 		if g.TaskResultID != "" {
 			if current, err := s.taskResultSignalCurrent(ctx, g); err != nil {
-				return msg, false, true, false
+				return true
 			} else if !current {
-				continue
+				return false
 			}
 		}
 		if live, err := s.todoSignalLive(ctx, g); err != nil {
-			return msg, false, true, false
+			return true
 		} else if !live {
-			continue
+			return false
 		}
 		if t, ok := s.todoNow(g.Todo); ok && t.DoneAt == nil && g.Kind == sigNeedsYou {
 			if _, known := s.taskNeedsRecheck(ctx, t); !known {
-				return msg, false, true, false
+				return true
 			}
 		}
 		if g.Kind == sigTodoReady {
 			if t, ok := s.todoNow(g.Todo); ok && t.DoneAt == nil {
 				if _, _, err := s.checkTodoAfterReady(ctx, t); err != nil {
-					return msg, false, true, false
+					return true
 				}
 			}
 		}
 		if g.Kind == sigPRMerged {
 			if t, ok := s.todoNow(g.Todo); ok && t.DoneAt == nil {
 				if _, _, err := s.checkUnparkedPRMerged(ctx, t, g.PRURL); err != nil {
-					return msg, false, true, false
+					return true
 				}
 			}
 		}
 		if g.Kind == sigParentCloseout {
 			if t, ok := s.todoNow(g.Todo); ok && t.DoneAt == nil {
 				if _, _, _, err := s.checkParentCloseoutReady(ctx, t); err != nil {
-					return msg, false, true, false
+					return true
 				}
 			}
 		}
@@ -398,17 +396,24 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 			if g.CoveredByDone != nil {
 				if target, ok := s.todoNow(g.CoveredByDone.TargetID); ok {
 					if !(target.DoneAt != nil || target.Cancelled() || target.StartError != "") {
-						continue
+						return false
 					}
 				}
 			}
 		}
 		var e prompts.SuperviseEntry
 		var ok, retry bool
+		if (tried || msg.EndTold || g.Refused) && (g.Kind == sigParkDecided || g.Kind == sigCheck && g.Report == checkDecidedReport) {
+			// Untried, it is told whatever was reviewed since (decidedPark). One that failed was given up before, so it
+			// stays only for a supervisor that has not dealt with it.
+			if t, found := s.todoNow(g.Todo); found && s.settledSince(t, g) {
+				return false
+			}
+		}
 		if g.Kind == sigAgentSendReplies && !tried {
 			fresh, valid := s.agentSendReplyStillValid(g, false)
 			if !valid {
-				continue
+				return false
 			}
 			g = fresh
 		}
@@ -420,7 +425,7 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 			e, ok, retry = s.todoV2WakeDigestEntry(ctx, g, web)
 		} else {
 			if g.Kind == sigCardlessWait && s.cardlessDigestShouldRetry(g) {
-				return msg, false, true, false
+				return true
 			}
 			if !tried && g.DriftCheck != "" {
 				if t, ok := s.todoNow(g.Todo); !ok || !s.driftCheckStillValid(ctx, to, t, prompts.SuperviseEntry{}, g) {
@@ -431,28 +436,28 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 			retry = retry || !ok && g.Kind == sigAsk && s.hasInFlightWakeAsk(g.Todo, g.To)
 		}
 		if retry {
-			return msg, false, true, false
+			return true
 		} else if ok {
 			if g.Kind == sigAsk {
 				g.Cards = e.Asks
 			}
 			// A worker reassigned to an Agent needs the ordinary dispatcher, not assistant.send to its old conversation.
 			if _, handled, _ := s.leaderRoute(g); handled {
-				return msg, false, true, false
+				return true
 			}
 			if change != nil {
 				if changed, replace := change(g); replace {
 					g = changed
 					if e, ok, retry = s.digestEntryRecheck(ctx, g, web, tried); retry {
-						return msg, false, true, false
+						return true
 					} else if !ok {
-						continue
+						return false
 					}
 				}
 			}
 			target := s.queuedDigestTarget(ctx, here, to, msg, g)
 			if target == "" {
-				return msg, false, true, false
+				return true
 			}
 			if !tried && (e.DriftCheck != "" || g.DriftCheck != "") {
 				if t, ok := s.todoNow(g.Todo); !ok || !s.driftCheckStillValid(ctx, target, t, e, g) {
@@ -463,6 +468,16 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 			groups[target] = append(groups[target], g)
 			entries[target] = append(entries[target], e)
 		}
+		return false
+	}
+	for _, g := range signals {
+		if check(g) {
+			held = append(held, g)
+		}
+	}
+	if len(held) > 0 && (tried || anywhere || !asksDecision(groups[to])) {
+		// What is ready waits for the rest, unless it asks for a decision. One that was sent goes word for word (drainRelays).
+		return msg, false, true, tried && asksDecision(groups[to])
 	}
 	if !tried {
 		enabled := s.supervisionDigestPolicy(ctx).Enabled
@@ -516,6 +531,7 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 		next.Urgent = anyDecision(groups[to])
 	}
 	if len(absorbed) > 0 {
+		next.EndTold = next.EndTold || slices.ContainsFunc(absorbed, func(m relayMsg) bool { return m.EndTold })
 		if !backlogMeta.QueuedAt().IsZero() {
 			next.QueuedAt, next.Depth = backlogMeta.QueuedAt(), backlogMeta.Depth()
 		}
@@ -619,14 +635,17 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 		state.Queue[target] = append(slices.Clone(state.Queue[target]), m)
 		appendedTargets = append(appendedTargets, target)
 	}
+	state.Queue[to] = slices.Clone(q)
+	if len(held) > 0 {
+		rest := digestRelayMsg(held, msg.At) // a message of its own, right behind: its text is written again before it goes
+		rest.Text, rest.QueuedAt, rest.DecisionAt, rest.Depth, rest.EndTold = msg.Text, msg.QueuedAt, msg.DecisionAt, msg.Depth, msg.EndTold
+		rest.OnceID, rest.TodoDeliveryID = relayMsgIDText(to, rest, next.OnceID+rest.Signals), msg.TodoDeliveryID
+		state.Queue[to] = slices.Insert(state.Queue[to], index+1, rest)
+	}
 	if len(groups[to]) > 0 {
-		state.Queue[to] = slices.Clone(q)
 		state.Queue[to][index] = next
-	} else {
-		state.Queue[to] = slices.Delete(slices.Clone(q), index, index+1)
-		if len(state.Queue[to]) == 0 {
-			delete(state.Queue, to)
-		}
+	} else if state.Queue[to] = slices.Delete(state.Queue[to], index, index+1); len(state.Queue[to]) == 0 {
+		delete(state.Queue, to)
 	}
 	// Keep a durable copy of every deferred idle in the queue rewrite itself. If the process stops before the
 	if len(deferred) > 0 {
@@ -734,30 +753,29 @@ func (s *Service) restoreDrainedWakeSignals(ctx context.Context, deferred []supe
 	s.restoreDigest(deferred, now, time.Time{})
 }
 
-// Read the payload that is actually queued, rather than the last in-memory digest (which may have drained).
-func (s *Service) queuedDigestSignals(to string) []superviseSignal {
-	// A pre-signals relay has no structured payload, so retain the legacy book's fallback without nesting the locks in
+// queuedDigest is the supervision message of conversation to's queue that a new digest can join, and its signals: the first
+// that is not on its way. It is read as it is queued, not from the last in-memory digest, which may have drained.
+func (s *Service) queuedDigest(to string) (waiting relayMsg, signals []superviseSignal) {
+	// A pre-signals relay has no structured payload: its signals are the in-memory digest's.
 	s.supervise.mu.Lock()
-	legacy := slices.Clone(s.supervise.queued[to])
+	signals = slices.Clone(s.supervise.queued[to])
 	s.supervise.mu.Unlock()
 	b := &s.relays
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !s.relayLocked(context.Background()) {
-		return nil
+		return relayMsg{}, nil
 	}
-	for _, msg := range b.st.Queue[to] {
-		if msg.Tool != superviseTool {
+	for i, msg := range b.st.Queue[to] {
+		if msg.Tool != superviseTool || i == 0 && b.draining[to] {
 			continue
 		}
-		var list []superviseSignal
 		if msg.Signals != "" {
-			_ = json.Unmarshal([]byte(msg.Signals), &list)
-			return list
+			signals, _ = decodeDigestSignals(msg.Signals)
 		}
-		return legacy
+		return msg, signals
 	}
-	return nil
+	return relayMsg{}, nil
 }
 
 // A task's reports share one signal, so a report made while an earlier one is on its way repeats that one: if the

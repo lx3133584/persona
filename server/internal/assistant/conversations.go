@@ -303,8 +303,9 @@ type relayMsg struct {
 	Looks        int                  `json:"looks,omitempty"`
 	LookAfter    time.Time            `json:"look_after,omitzero"`
 	ConfirmFails int                  `json:"confirm_fails,omitempty"`
-	Stall        supervisequeue.Stall `json:"stall,omitzero"`  // failed tries in a row, or a long doubt: they space the next and end it
-	Ended        string               `json:"ended,omitempty"` // why it is not sent any more, saved before anybody is told (endRelay)
+	Stall        supervisequeue.Stall `json:"stall,omitzero"`     // failed tries in a row, or a long doubt: they space the next and end it
+	Ended        string               `json:"ended,omitempty"`    // why it is not sent any more, saved before anybody is told (endRelay)
+	EndTold      bool                 `json:"end_told,omitempty"` // it stays all the same (relayRefused), and whoever has to hear why was told
 	// DeliveryQueued records that the logical input queue or runtime accepted this exact send for later execution.
 	DeliveryQueued bool `json:"delivery_queued,omitempty"`
 	// Quote: the owner's message the sender carried (conversation_send / conversation_new quote), as the hub verified

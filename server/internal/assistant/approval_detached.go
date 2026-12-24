@@ -291,7 +291,7 @@ func (s *Service) journaledDetachedReplay(ctx context.Context, ix proto.Interact
 		}
 		if err != nil || waiting {
 			if s.ownsDetachedWaiting(entry) {
-				return detachedWaitingResolution(ix.ID), true, nil
+				return s.detachedWaitingResolution(ctx, ix), true, nil
 			}
 			return proto.Resolution{Dismiss: true, Pending: true, ApprovalID: ix.ID,
 				Message: "The approval is being restored. The command has not executed. Wait for the owner’s decision."}, true, nil
@@ -552,7 +552,7 @@ func (s *Service) waitDetachedCard(ctx context.Context, ix proto.Interaction) (p
 		waiting := state.waiting
 		s.fleet.mu.Unlock()
 		if waiting {
-			return detachedWaitingResolution(ix.ID), nil
+			return s.detachedWaitingResolution(ctx, ix), nil
 		}
 		text := approvalops.ClarifyingText + " " + approvalops.WithdrawHint(ix.ID)
 		return proto.Resolution{Dismiss: true, Pending: true, ApprovalID: ix.ID, Message: text}, nil
@@ -581,8 +581,8 @@ func (s *Service) waitDetachedCard(ctx context.Context, ix proto.Interaction) (p
 
 // detachedWaitingResolution and detachedContinuationText are the root forwarders
 // of the approval wording rules in cardpolicy (#34788).
-func detachedWaitingResolution(id string) proto.Resolution {
-	return cardpolicy.WaitingResolution(id)
+func (s *Service) detachedWaitingResolution(ctx context.Context, ix proto.Interaction) proto.Resolution {
+	return cardpolicy.WaitingResolution(ix.ID, s.cardNote(ctx, ix, false))
 }
 
 const detachedApprovalResultSummary = "Terminal"

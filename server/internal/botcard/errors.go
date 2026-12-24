@@ -3,9 +3,11 @@ package botcard
 import (
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/lazyre"
 
@@ -26,6 +28,58 @@ func (e *APIError) Error() string {
 
 // Token-related codes: the token expired or is not valid any more; one fresh token and one retry fix it.
 func TokenGone(code int) bool { return code == 99991663 || code == 99991664 || code == 99991661 }
+
+// HTTPStatusError records a Feishu HTTP status failure without carrying any response body or credentials: the
+// operation, the status (HTTPStatus) and the decode error behind it, if any (Unwrap).
+type HTTPStatusError struct {
+	op     string
+	status int
+	err    error
+}
+
+// NewHTTPStatusError is op's failure with HTTP status, wrapping err (nil when there is none).
+func NewHTTPStatusError(op string, status int, err error) *HTTPStatusError {
+	return &HTTPStatusError{op: op, status: status, err: err}
+}
+
+func (e *HTTPStatusError) Error() string {
+	if e.err != nil {
+		return fmt.Sprintf("feishu %s: HTTP %d: %v", e.op, e.status, e.err)
+	}
+	return fmt.Sprintf("feishu %s: HTTP %d", e.op, e.status)
+}
+
+func (e *HTTPStatusError) Unwrap() error   { return e.err }
+func (e *HTTPStatusError) HTTPStatus() int { return e.status }
+
+// MissingRealtimeEndpointError reports that GET /open-apis/vc/v1/realtime/endpoint succeeded without a
+// recognized WebSocket URL field. ResponseKeys holds only sanitized top-level JSON key names, never field values.
+type MissingRealtimeEndpointError struct {
+	keys []string
+}
+
+// NewMissingRealtimeEndpointError is the failure of a response whose top-level keys were keys (sanitized names only).
+func NewMissingRealtimeEndpointError(keys []string) *MissingRealtimeEndpointError {
+	return &MissingRealtimeEndpointError{keys: keys}
+}
+
+func (e *MissingRealtimeEndpointError) Error() string {
+	return "feishu realtime endpoint: response did not contain websocket_url"
+}
+
+func (e *MissingRealtimeEndpointError) ResponseKeys() []string { return e.keys }
+
+// RetryAfter parses a standard Retry-After header: delta seconds or an HTTP date.
+func RetryAfter(v string) time.Duration {
+	v = strings.TrimSpace(v)
+	if secs, err := strconv.Atoi(v); err == nil && secs >= 0 {
+		return time.Duration(secs) * time.Second
+	}
+	if t, err := http.ParseTime(v); err == nil && time.Until(t) > 0 {
+		return time.Until(t)
+	}
+	return 0
+}
 
 // Refused: Feishu will not take this message however often it is sent (the card's content refused, the bot not in
 // the chat or not allowed to reach the user, the app missing a permission); sending it again cannot help.
@@ -65,7 +119,32 @@ func ChatDenied(err error) bool {
 
 // NotSent: err says for sure that the card did not go out.
 func NotSent(err error) bool {
-	return ChatDenied(err) || MessageGone(err) || SensitiveContentRejected(err)
+	return ChatDenied(err) || MessageGone(err) || SensitiveContentRejected(err) || Unsent(err)
+}
+
+// Unsent: the call ended before the request that carries the message was made (no access token to be had, the hub not
+// reached), so nothing can have landed however the failure reads. The hub says so with a code of its own.
+func Unsent(err error) bool {
+	var re *rpc.Error
+	return errors.Is(err, rpc.ErrNotSent) || errors.Is(err, rpc.ErrNotWritten) ||
+		errors.As(err, &re) && re.Code == assistantwire.CodeFeishuUnsent
+}
+
+// NotConnected: the request got no connection to go out on, to Feishu or to the proxy before it.
+func NotConnected(err error) bool {
+	var op *net.OpError
+	return errors.As(err, &op) && (op.Op == "dial" || op.Op == "proxyconnect" || op.Op == "socks connect")
+}
+
+// TurnedAway: an answer without Feishu's own code that says the request was not taken, as a gateway's empty 403. A
+// timeout (408) and a server's failure (5xx) say nothing of the kind.
+func TurnedAway(status int) bool {
+	return status >= http.StatusBadRequest && status < http.StatusInternalServerError && status != http.StatusRequestTimeout
+}
+
+// Hopeless: Feishu or the hub will not take this card however often it is sent. Any other failure may pass.
+func Hopeless(err error) bool {
+	return Refused(err) || ChatDenied(err) || SensitiveContentRejected(err)
 }
 
 // Transient: the call failed for a reason that may pass, so trying again later can work: Feishu gave no answer at all

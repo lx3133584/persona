@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/fleetstate"
 	"github.com/nwverse/persona/server/internal/assistant/fleetview"
 	"github.com/nwverse/persona/server/internal/assistant/larkfamily"
+	"github.com/nwverse/persona/server/internal/assistant/mcpwaitreport"
 	"github.com/nwverse/persona/server/internal/assistant/outboundtext"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/assistant/screencard"
@@ -886,9 +887,9 @@ func (s *Service) waitRegisteredInteraction(ctx context.Context, ix proto.Intera
 	if registered != nil {
 		registered(p)
 	}
-	resume := pushMCPInteraction(ctx, ix)
-	defer resume()
-	return s.await(ctx, p)
+	defer pushMCPInteraction(ctx, ix)()
+	r, err := s.await(ctx, p)
+	return mcpwaitreport.CardOver(ctx, ix.ID, r), err
 }
 
 var errAwaitRetry = errors.New("interaction answer claim was released")

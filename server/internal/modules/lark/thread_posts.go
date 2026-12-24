@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Posting into a todo's chat thread (#5279, docs/assistant/todos.md "Chat thread", docs/extensions/bots.md): a todo bound to a Lark topic
@@ -59,7 +60,8 @@ type threadEvent struct {
 	kind  threadEventKind
 	agent string
 	text  string
-	dm    bool // threadAgentNeeds: its card is in the owner's DM
+	dm    bool              // threadAgentNeeds: its card is in the owner's DM
+	ask   proto.Interaction // with dm: the card
 }
 
 // threadPoster holds what is waiting to be said, by todo (one per layer). Its clock and timer are the core's
@@ -149,6 +151,12 @@ func (s core) threadFlush(id string) {
 	if anchor == "" {
 		s.logf("todo %s: not posting to its thread: no message of the topic is known to reply to", id)
 		return
+	}
+	for i, e := range events {
+		if e.dm {
+			_, missed := s.askMissed(ctx, e.ask, false)
+			events[i].dm = !missed // not "sent to the private chat" when it did not get there
+		}
 	}
 	text := threadPostText(s.botLang(ctx), events, s.h.TodoLink(strings.TrimRight(st.PublicURL, "/"), id))
 	if text == "" {
@@ -285,5 +293,5 @@ func targetParams(t feishuTarget, p map[string]any) map[string]any {
 
 // threadPostFromPort is a line's event as the outbound port carries it.
 func threadPostFromPort(ev assistantwire.ThreadEvent) threadEvent {
-	return threadEvent{kind: ev.Kind, agent: ev.Agent, text: ev.Text, dm: ev.DM}
+	return threadEvent{kind: ev.Kind, agent: ev.Agent, text: ev.Text, dm: ev.DM, ask: ev.Ask}
 }

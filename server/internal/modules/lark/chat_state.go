@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -58,6 +59,8 @@ type botState struct {
 	// Cards are the cards asking what is asked that are still open in the chat, by interaction id: only where each
 	// is and what it answers (never what it says), so a card answered elsewhere after a restart is still closed.
 	Cards map[string]*botCardRef `json:"cards,omitempty"`
+	// Unsent are the cards that did not reach Feishu (ask_unsent.go). An older version writing the state drops them.
+	Unsent botcard.UnsentAsks `json:"unsent,omitzero"`
 	// Pairing is the pairing the state belongs to (the owner and when they paired, feishu.status; "" not paired; nil:
 	// not recorded yet, a state from before). Another one, or none, starts the chat afresh (feishuReconcile).
 	Pairing *string `json:"pairing,omitempty"`
@@ -97,10 +100,11 @@ type botCardRef = assistantwire.ChatCardRef
 
 // feishuBook is the chat's state in memory, the cards asking what is asked, and the bot's status a moment.
 type feishuBook struct {
-	mu     sync.Mutex
-	loaded bool
-	st     botState
-	cards  map[string]botCard // interaction id -> the card asking it
+	mu        sync.Mutex
+	loaded    bool
+	st        botState
+	cards     map[string]botCard // interaction id -> the card asking it
+	resending atomic.Bool        // a sweep sends the unsent ones again (ask_unsent.go)
 	// ended: interaction id -> a question card that ended without being answered in this chat (the core's
 	// feishuInteractionDone), kept for endedAskFor so an option typed for it late is not sent on as a new message
 	// (botAnswerQuestion).
@@ -266,6 +270,7 @@ func (s core) loadBotLocked(ctx context.Context) {
 // lets them be changed), at most botCardsKeep, the newest; b.mu is held.
 func (s core) trimBotCardsLocked() {
 	b := s.fbot()
+	b.st.Unsent.Trim(b.clock(), botCardsDays*24*time.Hour, botCardsKeep)
 	for id, ref := range b.st.Cards {
 		if ref == nil || !(ref.OwnerProposal && ref.NoExpiry) && b.clock().Sub(ref.At) > botCardsDays*24*time.Hour {
 			delete(b.st.Cards, id)
@@ -325,10 +330,10 @@ func (s core) keepBotCardLocked(id string, card *botCard) {
 
 // saveBotStateLocked writes the chat's state, once it was read: what is in memory after a failed read would be
 // written over the stored target, threads and pairing.
-func (s core) saveBotStateLocked() {
+func (s core) saveBotStateLocked() (saved bool) {
 	b := s.fbot()
 	if !b.loaded {
-		return
+		return false
 	}
 	if len(b.st.Seen) > botSeenKeep {
 		b.st.Seen = b.st.Seen[len(b.st.Seen)-botSeenKeep:]
@@ -339,9 +344,11 @@ func (s core) saveBotStateLocked() {
 	s.trimBotCardsLocked()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	if err := s.h.PutSetting(ctx, botStateKey, b.st); err != nil {
+	err := s.h.PutSetting(ctx, botStateKey, b.st)
+	if err != nil {
 		s.logf("bots: save state: %v", err)
 	}
+	return err == nil
 }
 
 // pruneBotThreads drops the threads older than botThreadsKeepFor, then the oldest beyond botThreadsKeep. A thread

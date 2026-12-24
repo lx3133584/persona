@@ -196,6 +196,7 @@ func Params(ctx context.Context, params map[string]any) {
 // creator gave (mcpwait.WithInteractionKind), else approval for a permission or a plan and answer for a question or an
 // elicitation. Another kind of card reports nothing.
 func PushInteraction(ctx context.Context, ix proto.Interaction) func() {
+	cardUp(ctx, ix)
 	if kind, ok := mcpwait.InteractionKindFrom(ctx, ix.ID); ok {
 		return pushMCPWait(ctx, kind)
 	}

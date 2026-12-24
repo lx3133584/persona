@@ -18,6 +18,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/commandgate"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/larkhost"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -140,6 +141,13 @@ func TestPreparedApprovalReleasesBeforeItsDecisionDeadline(t *testing.T) {
 	})
 }
 
+// cardsLost is a chat no card is known to have reached.
+type cardsLost struct{ larkhost.None }
+
+func (cardsLost) AskMissed(_ context.Context, ix proto.Interaction) (assistantwire.AskMissed, bool) {
+	return assistantwire.AskMissed{Ask: ix, Since: time.Unix(100, 0)}, true
+}
+
 // A command approved after its initial hook returned is allowed once for the
 // identical retry. A second identical call and a changed input both need their
 // own decision, and the original conversation gets the continuation message.
@@ -147,12 +155,14 @@ func TestDetachedCommandApprovalContinuesExactlyOnce(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		shortDetachedTimers(t)
 		ft := newFleetTest(t)
+		ft.s.lark.once.Do(func() { ft.s.lark.layer = cardsLost{} }) // the waiting result says so (bots.md "A card that did not reach Lark")
 		preparedTestConversation(ft)
 		done := startDetachedTest(t, ft, detachedTestCard("ix_detached_once"))
 		elapse(30 * time.Millisecond)
 		first := awaitDetachedTest(t, done)
 		if first.err != nil || !first.res.Pending || !first.res.Dismiss || first.res.Allow != nil ||
-			first.res.ApprovalID != "ix_detached_once" || !strings.Contains(first.res.Message, "The command was not executed") {
+			first.res.ApprovalID != "ix_detached_once" || !strings.HasPrefix(first.res.Message, approvalops.WaitingText+" The command was not executed") ||
+			!strings.Contains(first.res.Message, "(interaction ix_detached_once) did not reach the user's Lark chat") {
 			t.Fatalf("initial hook result = %+v, %v", first.res, first.err)
 		}
 		allow := true

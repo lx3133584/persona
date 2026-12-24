@@ -76,3 +76,21 @@ type OutboundUnanswered struct {
 func RenderOutboundUnanswered(o OutboundUnanswered) string {
 	return render("agents/outbound_unanswered", o)
 }
+
+// CardsNotInLark is what an Agent reads of cards it put up that are not known to be in the owner's Lark chat, though they
+// were to go there. Ended: what they ask is over. At: it is a message of its own, of how it was then, to a conversation
+// that does not wait for the answers; "": it is added to a tool's result.
+type CardsNotInLark struct {
+	Cards []CardNotInLark
+	Ended bool
+	At    string
+}
+
+// CardNotInLark is one of them: interaction ID, put up at Asked, sent since Since. Unclear: one may be there all the
+// same; Stopped: it is sent no more.
+type CardNotInLark struct {
+	ID, Asked, Since string
+	Unclear, Stopped bool
+}
+
+func RenderCardsNotInLark(c CardsNotInLark) string { return render("agents/card_not_in_lark", c) }

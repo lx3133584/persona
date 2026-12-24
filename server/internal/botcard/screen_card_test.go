@@ -1,4 +1,4 @@
-package lark
+package botcard
 
 import (
 	"encoding/json"
@@ -9,7 +9,7 @@ import (
 func jsonBytes(s string) int { b, _ := json.Marshal(s); return len(b) - 2 }
 
 func TestScreenMarkdownReflowsAndEscapes(t *testing.T) {
-	md, kept := screenMarkdown("Do you want to allow this command to\nrun *here*?\n", 2500)
+	md, kept := ScreenMarkdown("Do you want to allow this command to\nrun *here*?\n", 2500)
 	if kept != (md == "") { // two short rows are two blocks, both fit
 		t.Logf("kept=%v md=%q", kept, md)
 	}
@@ -19,7 +19,7 @@ func TestScreenMarkdownReflowsAndEscapes(t *testing.T) {
 }
 
 func TestScreenMarkdownRuleIsDivider(t *testing.T) {
-	if md, _ := screenMarkdown("above\n────────────────────────────────\nbelow\n", 2500); md != "above\n\n---\n\nbelow" {
+	if md, _ := ScreenMarkdown("above\n────────────────────────────────\nbelow\n", 2500); md != "above\n\n---\n\nbelow" {
 		t.Fatalf("%q", md)
 	}
 }
@@ -27,7 +27,7 @@ func TestScreenMarkdownRuleIsDivider(t *testing.T) {
 // A diff's signs and a numbered menu stay literal text, not the card's own list — a lone "+" too (a diff blank line).
 func TestScreenMarkdownEscapesListStarts(t *testing.T) {
 	for _, in := range []string{"- old\n+ new\n", "10. Retry\n", "-\told\n", "+\n"} {
-		md, _ := screenMarkdown(in, 2500)
+		md, _ := ScreenMarkdown(in, 2500)
 		if !strings.Contains(md, "\\") {
 			t.Fatalf("%q: no escape: %q", in, md)
 		}
@@ -44,7 +44,7 @@ func TestScreenMarkdownBoundedBytes(t *testing.T) {
 		"rules":      strings.Repeat(strings.Repeat("-", 16)+"\n", 3000),
 		"ascii-rows": strings.Repeat("A\n", 2500),
 	} {
-		md, _ := screenMarkdown(in, 1500)
+		md, _ := ScreenMarkdown(in, 1500)
 		if n := jsonBytes(md); n > 1500 {
 			t.Fatalf("%s: %d JSON bytes, over budget", name, n)
 		}
@@ -60,7 +60,7 @@ func TestScreenMarkdownKeepsTail(t *testing.T) {
 		b.WriteString("\n\n")
 	}
 	b.WriteString("The last block\n")
-	md, kept := screenMarkdown(b.String(), 200)
+	md, kept := ScreenMarkdown(b.String(), 200)
 	if !kept || !strings.HasSuffix(md, "The last block") || strings.Count(md, "Block xxxxxxxxxxxxxxxxxxxx") >= 40 {
 		t.Fatalf("kept=%v md=%q", kept, md)
 	}
@@ -68,16 +68,16 @@ func TestScreenMarkdownKeepsTail(t *testing.T) {
 
 // An over-budget block alone is cut from its tail; a zero budget is not the whole input.
 func TestScreenMarkdownCutsOverBudgetBlock(t *testing.T) {
-	if md, kept := screenMarkdown(strings.Repeat("a", 40000), 200); !kept || jsonBytes(md) > 200 {
+	if md, kept := ScreenMarkdown(strings.Repeat("a", 40000), 200); !kept || jsonBytes(md) > 200 {
 		t.Fatalf("kept=%v %d bytes", kept, jsonBytes(md))
 	}
-	if md, kept := screenMarkdown(strings.Repeat("x", 1<<20), 0); !kept || md != "…" {
+	if md, kept := ScreenMarkdown(strings.Repeat("x", 1<<20), 0); !kept || md != "…" {
 		t.Fatalf("zero budget: kept=%v md=%q", kept, md)
 	}
 }
 
 func TestScreenRawBreaksFence(t *testing.T) {
-	if got := screenRaw("a ``` b"); !strings.Contains(got, "'''") {
+	if got := ScreenRaw("a ``` b"); !strings.Contains(got, "'''") {
 		t.Fatalf("%q", got)
 	}
 }

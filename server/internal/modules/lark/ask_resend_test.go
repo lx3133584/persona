@@ -858,17 +858,18 @@ func TestHintThatCannotCloseSaysNothing(t *testing.T) {
 }
 
 // A group refused the mail's card and the one for the owner's chat landed with no answer. Sent again, it stays there,
-// also when the group takes cards again: one card. After a restart nobody remembers the first, so there may be two:
-// they are one approval, settled once by whichever is pressed first, and the other then says it is handled.
+// also when the group takes cards again: one card. An older version kept no record of the first, so after an update
+// there may be two: they are one approval, settled once by whichever is pressed first, and the other then says it is
+// handled.
 func TestMailCardDetouredAndLostIsSettledOnce(t *testing.T) {
 	for _, c := range []struct {
 		name, first, other string
-		restarted, late    bool // late: the other press was out before the first was taken
+		updated, late      bool // late: the other press was out before the first was taken
 	}{
 		{name: "sent again"},
-		{name: "after a restart, the first card first", restarted: true, first: "om_1", other: "om_2"},
-		{name: "after a restart, the second card first", restarted: true, first: "om_2", other: "om_1"},
-		{name: "after a restart, both at once", restarted: true, first: "om_1", other: "om_2", late: true},
+		{name: "after an update, the first card first", updated: true, first: "om_1", other: "om_2"},
+		{name: "after an update, the second card first", updated: true, first: "om_2", other: "om_1"},
+		{name: "after an update, both at once", updated: true, first: "om_1", other: "om_2", late: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s, a, f := auditedHub(t, auditEmail)
@@ -881,15 +882,15 @@ func TestMailCardDetouredAndLostIsSettledOnce(t *testing.T) {
 			a.lose = 1
 			s.layer.AskPost(context.Background(), ix)
 			refused = nil
-			if c.restarted {
-				s.chat().t.detached.lost = nil
+			if c.updated {
+				s.chat().fbot().st.Unsent = botcard.UnsentAsks{}
 				a.now = a.now.Add(2 * time.Hour)
 			}
 			s.layer.AskPost(context.Background(), ix)
-			if want := map[bool]string{false: "[om_1]", true: "[om_1 om_2]"}[c.restarted]; fmt.Sprint(a.operable()) != want || a.cards()[0]["chat_id"] != nil {
+			if want := map[bool]string{false: "[om_1]", true: "[om_1 om_2]"}[c.updated]; fmt.Sprint(a.operable()) != want || a.cards()[0]["chat_id"] != nil {
 				t.Fatalf("to press %v, want %s", a.operable(), want)
 			}
-			if !c.restarted {
+			if !c.updated {
 				return
 			}
 			pressedOnce(t, s, a, f, c.first, c.other, "allow", "1", c.late)
@@ -1128,7 +1129,7 @@ func TestCardWithNoAnswerIsNotThereTwice(t *testing.T) {
 	})
 	t.Run("again after a restart", func(t *testing.T) {
 		s, a, ix := lost(t)
-		s.chat().t.detached.lost = nil
+		s.layer = New(s)
 		s.layer.AskPost(context.Background(), ix)
 		one(t, a, 1, "[om_1]")
 		ended(t, s, a, ix)

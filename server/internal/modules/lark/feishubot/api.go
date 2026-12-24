@@ -1,6 +1,7 @@
 package feishubot
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/larkmeetingwire"
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // Client makes the app's REST calls with a tenant access token it keeps fresh.
@@ -34,6 +36,7 @@ type Client struct {
 	expires    time.Time
 	refresh    chan struct{}
 	generation uint64
+	fetches    botcard.TokenLog
 }
 
 func New(appID, appSecret, domain string) *Client {
@@ -107,7 +110,9 @@ func (c *Client) tenantToken(ctx context.Context, fresh bool) (string, error) {
 type finalTokenError interface{ FinalToken() bool }
 
 // fetchTenantToken performs HTTP outside the cache lock using the refreshing caller's context.
-func (c *Client) fetchTenantToken(ctx context.Context) (string, time.Time, error) {
+func (c *Client) fetchTenantToken(ctx context.Context) (_ string, _ time.Time, err error) {
+	began, status, empty := time.Now(), 0, false
+	defer func() { c.fetches.Note(c.appID, time.Since(began), status, empty, err) }()
 	if c.tokens != nil {
 		token, lifetime, err := c.tokens.TenantToken(ctx)
 		if err != nil {
@@ -135,7 +140,10 @@ func (c *Client) fetchTenantToken(ctx context.Context) (string, time.Time, error
 		Token  string `json:"tenant_access_token"`
 		Expire int    `json:"expire"`
 	}
-	if err := decodeBoundedJSON(resp.Body, controlResponseLimit, &out); err != nil {
+	answer := bufio.NewReader(resp.Body)
+	_, none := answer.Peek(1)
+	status, empty = resp.StatusCode, none == io.EOF
+	if err := decodeBoundedJSON(answer, controlResponseLimit, &out); err != nil {
 		return "", time.Time{}, fmt.Errorf("feishu token: HTTP %d: %w", resp.StatusCode, err)
 	}
 	if out.Code != 0 || out.Token == "" {
@@ -157,46 +165,6 @@ func decodeBoundedJSON(r io.Reader, limit int64, out any) error {
 	}
 	return json.Unmarshal(raw, out)
 }
-
-// HTTPStatusError records a Feishu HTTP status failure without carrying any response body or credentials: the
-// operation, the status (HTTPStatus) and the decode error behind it, if any (Unwrap).
-type HTTPStatusError struct {
-	op     string
-	status int
-	err    error
-}
-
-// NewHTTPStatusError is op's failure with HTTP status, wrapping err (nil when there is none).
-func NewHTTPStatusError(op string, status int, err error) *HTTPStatusError {
-	return &HTTPStatusError{op: op, status: status, err: err}
-}
-
-func (e *HTTPStatusError) Error() string {
-	if e.err != nil {
-		return fmt.Sprintf("feishu %s: HTTP %d: %v", e.op, e.status, e.err)
-	}
-	return fmt.Sprintf("feishu %s: HTTP %d", e.op, e.status)
-}
-
-func (e *HTTPStatusError) Unwrap() error   { return e.err }
-func (e *HTTPStatusError) HTTPStatus() int { return e.status }
-
-// MissingRealtimeEndpointError reports that GET /open-apis/vc/v1/realtime/endpoint succeeded without a
-// recognized WebSocket URL field. ResponseKeys holds only sanitized top-level JSON key names, never field values.
-type MissingRealtimeEndpointError struct {
-	keys []string
-}
-
-// NewMissingRealtimeEndpointError is the failure of a response whose top-level keys were keys (sanitized names only).
-func NewMissingRealtimeEndpointError(keys []string) *MissingRealtimeEndpointError {
-	return &MissingRealtimeEndpointError{keys: keys}
-}
-
-func (e *MissingRealtimeEndpointError) Error() string {
-	return "feishu realtime endpoint: response did not contain websocket_url"
-}
-
-func (e *MissingRealtimeEndpointError) ResponseKeys() []string { return e.keys }
 
 const (
 	codeRateLimited     = 99991400         // the open platform's rate-limit body code
@@ -239,9 +207,16 @@ func (c *Client) callBody(ctx context.Context, op, method, path string, payload 
 
 // callBodyAs is callBody with the access token token gives (the app's tenant token, or a user's). refreshable says a
 // token Feishu refuses may be fetched fresh and the call made again (the tenant token); a user's token handed in as it
-// is is not, so a refusal is not sent a second time with the same token.
-func (c *Client) callBodyAs(ctx context.Context, token func(context.Context, bool) (string, error), refreshable bool, op, method, path string, payload []byte, contentType string, out any, idempotent bool) error {
+// is is not, so a refusal is not sent a second time with the same token. An error met before any try of the request
+// itself could land (no token to be had, no connection, every try turned away or rate-limited) is marked rpc.ErrNotSent.
+func (c *Client) callBodyAs(ctx context.Context, token func(context.Context, bool) (string, error), refreshable bool, op, method, path string, payload []byte, contentType string, out any, idempotent bool) (err error) {
 	var lastErr error
+	maybe := false // a try may have landed, whatever a later one says
+	defer func() {
+		if err != nil && !maybe {
+			err = rpc.NotSent(err)
+		}
+	}()
 	giveUp := func() error {
 		if e := ctx.Err(); e != nil {
 			return e // a cancel during the waits wins over the stored error
@@ -279,6 +254,8 @@ func (c *Client) callBodyAs(ctx context.Context, token func(context.Context, boo
 			req.Header.Set("Content-Type", contentType)
 		}
 		retry, after := false, time.Duration(0)
+		before := maybe
+		maybe = true
 		resp, err := c.http.Do(req)
 		switch {
 		case err != nil:
@@ -286,6 +263,9 @@ func (c *Client) callBodyAs(ctx context.Context, token func(context.Context, boo
 				return err
 			}
 			lastErr, retry = err, true
+			if botcard.NotConnected(err) {
+				maybe = before
+			}
 		default:
 			after = retryWait(resp.Header, resp.StatusCode, 0)
 			raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 32<<20))
@@ -304,6 +284,9 @@ func (c *Client) callBodyAs(ctx context.Context, token func(context.Context, boo
 				}
 				jerr := json.Unmarshal(raw, &env)
 				after = retryWait(resp.Header, resp.StatusCode, env.Code)
+				if env.Code == 0 && botcard.TurnedAway(resp.StatusCode) || botcard.RateLimited(&APIError{Code: env.Code}) {
+					maybe = before
+				}
 				switch {
 				case jerr != nil: // a gateway's HTML page on 429/5xx is transient; other non-JSON answers fail at once
 					lastErr = NewHTTPStatusError(op, resp.StatusCode, jerr)
@@ -317,7 +300,8 @@ func (c *Client) callBodyAs(ctx context.Context, token func(context.Context, boo
 					retry = true
 				case env.Code != 0:
 					if refreshable && tokenGone(env.Code) && !refreshed && attempt+1 < callMaxAttempts {
-						refreshed, forcedFresh = true, true
+						// What came with a dead token was not taken.
+						refreshed, forcedFresh, maybe = true, true, before
 						continue // one fresh token, one immediate retry, no backoff slot spent
 					}
 					lastErr = &APIError{Op: op, Code: env.Code, Msg: env.Msg}
@@ -377,7 +361,7 @@ func (c *Client) waitRetry(ctx context.Context, attempt, n int, after time.Durat
 // Retry-After counts when it is longer. The per-chat send limit's window is a second.
 // https://open.feishu.cn/document/server-docs/api-call-guide/frequency-control
 func retryWait(h http.Header, status, code int) time.Duration {
-	after := retryAfterDelay(h.Get("Retry-After"))
+	after := botcard.RetryAfter(h.Get("Retry-After"))
 	if status == http.StatusTooManyRequests || code == codeRateLimited {
 		if secs, err := strconv.Atoi(strings.TrimSpace(h.Get("X-Ogw-Ratelimit-Reset"))); err == nil && secs > 0 {
 			after = max(after, time.Duration(secs)*time.Second)
@@ -387,18 +371,6 @@ func retryWait(h http.Header, status, code int) time.Duration {
 		after = max(after, chatLimitWindow)
 	}
 	return after
-}
-
-// retryAfterDelay parses a standard Retry-After header: delta seconds or an HTTP date.
-func retryAfterDelay(v string) time.Duration {
-	v = strings.TrimSpace(v)
-	if secs, err := strconv.Atoi(v); err == nil && secs >= 0 {
-		return time.Duration(secs) * time.Second
-	}
-	if t, err := http.ParseTime(v); err == nil && time.Until(t) > 0 {
-		return time.Until(t)
-	}
-	return 0
 }
 
 func (c *Client) BotInfo(ctx context.Context) (BotInfo, error) {

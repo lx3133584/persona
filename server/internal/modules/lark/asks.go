@@ -1,8 +1,8 @@
 package lark
 
 import (
+	"cmp"
 	"context"
-	"maps"
 	"sync"
 	"time"
 
@@ -92,15 +92,18 @@ func finalStatus(status string) bool {
 // interactionEnded: the card's exact occurrence ended (interaction.ended came), maybe while it was being sent.
 func (s core) interactionEnded(ix proto.Interaction) bool {
 	ended, _ := s.h.AskStateFor(ix)
+	if ended { // or did only until its node came back with it (feishuCardBack): then its record goes when it ends again
+		s.unsent(context.Background(), func(m *botcard.UnsentAsks, _ time.Time) bool { ended = !m.Back(ix); return false })
+	}
 	return ended
 }
 
 // askOrder is how a card goes out: gated, only where feishuCardAt lets it (else wherever its conversation is), hint,
 // only that Persona has it, again, the message it takes the place of; own, it was to go into the owner's own chat, under
-// reply, and stays there while it may; only, nowhere else.
+// reply, and stays there while it may; only, nowhere else. resend: the sweep sends it again (ask_unsent.go).
 type askOrder struct {
-	gated, hint, own, only bool
-	again, reply           string
+	gated, hint, own, only, resend bool
+	again, reply                   string
 }
 
 // askAt is where ix's card goes now, and whether it may: the one step right before every send of it, so that none goes
@@ -129,17 +132,6 @@ func (s core) askAt(ctx context.Context, ix proto.Interaction, o *askOrder) (at 
 		}
 	}
 	return at, false
-}
-
-// lostTry is an earlier try to post ix that may have left a card up (detachedCards.lost).
-func (s core) lostTry(ix proto.Interaction) (last botcard.AskTry) {
-	dc := &s.t.detached
-	dc.mu.Lock()
-	defer dc.mu.Unlock()
-	if p := dc.lost[ix.ID]; p != nil && !differentBotCardOccurrence(p.card.Ix, ix) {
-		last = p.try
-	}
-	return last
 }
 
 // postInteractionCard has ix's card posted once, unless it ended meanwhile. One sender at a time has the card (claimCard),
@@ -182,7 +174,7 @@ func (s core) claimCard(ctx context.Context, ix proto.Interaction, o askOrder) *
 	s.book(ctx, func(b chatBook) {
 		if current, ok := b.Card(ix.ID); ok {
 			older := !current.Ix.CreatedAt.IsZero() && !ix.CreatedAt.IsZero() && ix.CreatedAt.Before(current.Ix.CreatedAt)
-			if older || !differentBotCardOccurrence(current.Ix, ix) { // older: a newer post won while this was in flight
+			if older || !botcard.DifferentAsk(current.Ix, ix) { // older: a newer post won while this was in flight
 				if sending := dc.posting[ix.ID]; !older && !o.gated && current.MessageID == "" && sending != nil {
 					sending.next = &o
 				}
@@ -195,7 +187,7 @@ func (s core) claimCard(ctx context.Context, ix proto.Interaction, o askOrder) *
 		// callback can no longer delete a replacement's placeholder by ID alone.
 		b.KeepCard(ix.ID, &botCard{Ix: ix})
 		if dc.posting == nil {
-			dc.posting, dc.lost = map[string]*botCardPost{}, map[string]*botCardPost{}
+			dc.posting = map[string]*botCardPost{}
 		}
 		dc.posting[ix.ID], post.at = post, b.Now()
 	})
@@ -208,20 +200,26 @@ func (s core) claimCard(ctx context.Context, ix proto.Interaction, o askOrder) *
 
 // sendInteractionCard sends the card post has, as o asks. Every try is judged as things are right then (askAt): the first,
 // the one that shows less because Feishu refused some of it, and the one for the owner's chat after a group refused it.
-// next is what was left with post, when this ends without a card.
+// next is what was left with post, when this ends without a card. A try goes only once it is on record, and what is not
+// known to have landed is sent again (ask_unsent.go), but for a hint: one that may be there is the last that goes.
 func (s core) sendInteractionCard(ctx context.Context, ix proto.Interaction, post *botCardPost, o askOrder) (next *askOrder) {
 	ctx = s.sendAs(ctx, string(ix.Kind), ix.MachineID, ix.SessionID)
-	l, v, refused, last := s.botLang(ctx), s.h.AskView(ctx, ix), botcard.Refusals{}, s.lostTry(ix)
+	l, v, refused, last := s.botLang(ctx), s.h.AskView(ctx, ix), botcard.Refusals{}, botcard.AskTry{}
+	s.unsent(ctx, func(m *botcard.UnsentAsks, _ time.Time) bool { last, o.again = m.Last(ix, o.again); return false })
+	asked := botcard.AskedFor(o.gated, o.hint, o.again)
 	if last.Own() { // its card may be up there
 		o.own, o.reply = true, last.Reply()
 	}
-	at, shown, mid := askPlace{}, ix, ""
+	at, shown, mid, ours := askPlace{}, ix, "", false
+	mine := func() bool { c, ok := s.fbot().cards[ix.ID]; return ok && !botcard.DifferentAsk(c.Ix, ix) } // the claim, not replaced
 	for {
 		was := at.to.ChatID
 		var ok bool
-		if at, ok = s.askAt(ctx, ix, &o); !ok || s.interactionEnded(ix) { // or answered while its card was being made (#5430)
-			return s.dropClaim(ctx, ix.ID, post, false)
+		if at, ok = s.askAt(ctx, ix, &o); !ok || last.Hint() {
+			return s.dropClaim(ctx, ix, post, last, nil)
 		}
+		// Nobody is there to say which of two is the one: what may be up in a chat does not come to another by itself.
+		at.hint = at.hint || o.resend && last.Elsewhere(at.to.ChatID)
 		if at.to.ChatID != was { // another chat's card has refusals of its own
 			refused = botcard.Refusals{}
 		}
@@ -232,35 +230,46 @@ func (s core) sendInteractionCard(ctx context.Context, ix proto.Interaction, pos
 		post.try = post.try.Under(key, last)
 		// With the message it belongs under gone, it goes to the owner from here: the hub's own detour has no lasting key.
 		at.to.NoDetour = at.reply != "" || at.to.ChatID != ""
-		var err error
+		err := s.unsent(ctx, func(m *botcard.UnsentAsks, now time.Time) bool {
+			return mine() && m.Out(ix, asked, o.resend, post.try, now)
+		})
+		s.book(ctx, func(chatBook) { ours = mine() })      // saving may have taken a while
+		if err != nil || !ours || s.interactionEnded(ix) { // answered or replaced by now (#5430)
+			return s.dropClaim(ctx, ix, post, last, err)
+		}
 		if mid, err = s.h.Post(ctx, at.to, at.reply, less, line, post.try.Key()); err == nil && mid != "" {
 			break
 		}
-		s.logf("bots: card for %s refused, or no receipt of it: %v", ix.ID, err)
+		if !o.resend { // of the sweep's only the end is logged
+			s.logf("bots: card for %s refused, or no receipt of it: %v", ix.ID, err)
+		}
 		if !o.only && (at.to.ChatID != "" && botcard.ChatDenied(err) || botcard.MessageGone(err)) {
 			o.again, o.own, o.only, o.reply = post.try.Refused(o.again), true, true, "" // to the owner, where nothing went out
 		} else if !refused.Again(card, err, s.auditLook(ctx)) {
-			return s.dropClaim(ctx, ix.ID, post, !s.interactionEnded(ix) && !botcard.NotSent(err) && !post.try.Notice())
+			return s.dropClaim(ctx, ix, post, post.try.MayBeUp(last, err), cmp.Or(err, botcard.ErrNoReceipt))
 		}
 	}
+	asks := ix
 	ix = shown
 	kept, detached, ended := false, false, s.interactionEnded(ix)
 	dc := &s.t.detached
 	dc.mu.Lock()
-	maps.DeleteFunc(dc.lost, func(id string, _ *botCardPost) bool { return id == ix.ID && !post.try.Notice() })
 	s.book(ctx, func(b chatBook) {
+		if tries, late := s.fbot().st.Unsent.Landed(asks, post.try, last, b.Now()); tries > 0 {
+			s.logf("bots: card for %s reached Feishu after %d failed tries, %v after the first", ix.ID, tries, late.Round(time.Second))
+		}
 		post.card = botCard{MessageID: mid, Ix: ix, At: b.Now(), Thread: at.reply, ChatID: at.to.ChatID}
 		// detached: feishuDetach took it while Feishu had not answered: it closes this message, a reconnect reopens it
-		if detached = post.detached; detached {
-			return
-		}
+		detached = post.detached
 		_, still := b.Card(ix.ID)
-		if still = still && dc.posting[ix.ID] == post; still && !ended {
+		if still = still && !detached && dc.posting[ix.ID] == post; still && !ended {
 			kept = true
-			b.KeepCard(ix.ID, &post.card)
+			b.KeepCard(ix.ID, &post.card) // the one write that has its message in place of its record
+			return
 		} else if still { // answered while it was being posted; else it was replaced
 			b.KeepCard(ix.ID, nil)
 		}
+		s.saveBotStateLocked()
 	})
 	dc.mu.Unlock()
 	if !kept && !detached {
@@ -272,24 +281,27 @@ func (s core) sendInteractionCard(ctx context.Context, ix proto.Interaction, pos
 	return nil
 }
 
-// dropClaim forgets card id's claim when it ends without a card to keep, unless feishuDetach took the card meanwhile: what
-// is kept under id then is the detached card's, or a reconnect's. A replacement's claim stays. An order left with post
-// keeps the claim, and is next. unclear: a card to answer may have landed all the same (no answer, or one without a
-// message), which a later one must know (lost).
-func (s core) dropClaim(ctx context.Context, id string, post *botCardPost, unclear bool) (next *askOrder) {
+// dropClaim forgets ix's claim when it ends without a card to keep, unless feishuDetach took the card meanwhile: what is
+// kept under its id then is the detached card's, or a reconnect's. A replacement's claim stays. An order left with post
+// keeps the claim, and is next. up is the try that may have left a card to answer up all the same, err why the last one
+// came to nothing, nil when none went out in the end.
+func (s core) dropClaim(ctx context.Context, ix proto.Interaction, post *botCardPost, up botcard.AskTry, err error) (next *askOrder) {
+	ended := s.interactionEnded(ix)
 	dc := &s.t.detached
 	dc.mu.Lock()
 	defer dc.mu.Unlock()
-	if unclear {
-		maps.DeleteFunc(dc.lost, func(_ string, p *botCardPost) bool { return post.try.After(p.try) > nudgeOldest })
-		dc.lost[id] = &botCardPost{try: post.try, card: post.card}
-	}
-	if dc.posting[id] != post {
-		return nil
-	}
-	if next, post.next = post.next, nil; next == nil && !post.detached {
-		s.book(ctx, func(b chatBook) { b.KeepCard(id, nil) })
-	}
+	s.book(ctx, func(b chatBook) {
+		m := &s.fbot().st.Unsent
+		if changed := m.Failed(ix, up, err, b.Now()); ended && m.End(ix, b.Now()) || changed {
+			s.saveBotStateLocked()
+		}
+		if dc.posting[ix.ID] != post {
+			return
+		}
+		if next, post.next = post.next, nil; next == nil && !post.detached {
+			b.KeepCard(ix.ID, nil)
+		}
+	})
 	return next
 }
 
@@ -359,9 +371,10 @@ func (s core) feishuInteractionEnded(ix proto.Interaction, how string, inChat bo
 	var c botCard
 	ok := false
 	// A card posted before a restart is in the chat's state, which book reads first.
+	s.unsent(context.Background(), func(m *botcard.UnsentAsks, now time.Time) bool { return m.End(ix, now) })
 	s.book(context.Background(), func(b chatBook) {
 		c, ok = b.Card(ix.ID)
-		if ok && differentBotCardOccurrence(c.Ix, ix) {
+		if ok && botcard.DifferentAsk(c.Ix, ix) {
 			// The terminal event belongs to an earlier same-ID occurrence. Its old
 			// message must not remove or close the replacement's ledger entry.
 			ok = false
@@ -424,6 +437,7 @@ func (s core) feishuDetach(ids []string, grace time.Duration) {
 			}
 		}
 		for _, id := range ids {
+			s.fbot().st.Unsent.Away(id, now.Add(grace)) // not there yet: it is sent again if it comes back
 			c, ok := b.Card(id)
 			var post *botCardPost
 			if ok && c.MessageID == "" {
@@ -471,6 +485,7 @@ func (s core) feishuDetach(ids []string, grace time.Duration) {
 // closed when the node went away, asks it again, in the same message and without a new one. A card that did not come
 // back (answered, moved on, away past grace) stays closed.
 func (s core) feishuCardBack(ix proto.Interaction, grace time.Duration) {
+	s.unsent(context.Background(), func(m *botcard.UnsentAsks, now time.Time) bool { m.CameBack(ix, now); return false })
 	dc := &s.t.detached
 	dc.mu.Lock()
 	d, ok := dc.cards[ix.ID]
@@ -513,7 +528,7 @@ func (s core) feishuCardBack(ix proto.Interaction, grace time.Duration) {
 	}
 	back := false
 	s.book(context.Background(), func(b chatBook) {
-		if _, posted := b.Card(ix.ID); !ok || posted || dc.lost[ix.ID] != nil || b.Now().Sub(d.at) > grace {
+		if _, posted := b.Card(ix.ID); !ok || posted || s.fbot().st.Unsent.Of(ix) != nil || b.Now().Sub(d.at) > grace {
 			return
 		}
 		deadlineNudge := d.card.DeadlineNudge
@@ -531,7 +546,7 @@ func (s core) feishuCardBack(ix proto.Interaction, grace time.Duration) {
 	defer cancel()
 	clearCard := func() {
 		s.book(context.Background(), func(b chatBook) {
-			if c, still := b.Card(ix.ID); still && c.MessageID == d.card.MessageID && !differentBotCardOccurrence(c.Ix, ix) {
+			if c, still := b.Card(ix.ID); still && c.MessageID == d.card.MessageID && !botcard.DifferentAsk(c.Ix, ix) {
 				b.KeepCard(ix.ID, nil)
 			}
 		})
@@ -549,14 +564,14 @@ func (s core) feishuCardBack(ix proto.Interaction, grace time.Duration) {
 	}
 	_, pending := s.h.AskState(ix.ID)
 	if pending {
-		if current, hasPending := s.h.AskPending(ix.ID); hasPending && differentBotCardOccurrence(current, ix) {
+		if current, hasPending := s.h.AskPending(ix.ID); hasPending && botcard.DifferentAsk(current, ix) {
 			pending = false
 		}
 	}
 	closeOld := false
 	s.book(ctx, func(b chatBook) {
 		c, ok := b.Card(ix.ID)
-		same := ok && c.MessageID == d.card.MessageID && !differentBotCardOccurrence(c.Ix, ix)
+		same := ok && c.MessageID == d.card.MessageID && !botcard.DifferentAsk(c.Ix, ix)
 		if !same || !pending {
 			closeOld = true
 			if same {
@@ -645,8 +660,6 @@ type detachedCards struct {
 	cards map[string]detachedCard
 	// posting are the cards' first posts in flight, by interaction id.
 	posting map[string]*botCardPost
-	// lost are the posts that may have left a card up all the same, its message not known, by interaction id.
-	lost map[string]*botCardPost
 }
 
 // book runs f on the chat's records under the chat's lock, the state read first.

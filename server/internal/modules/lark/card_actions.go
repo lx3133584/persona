@@ -993,14 +993,6 @@ func localizeCardResolveError(l i18n.Lang, err error, maxRunes int) string {
 	return clip(oneLine(msg), maxRunes)
 }
 
-// differentBotCardOccurrence distinguishes two occurrence-bearing cards under
-// one runtime ID. A zero timestamp is the legacy ID-only form and retains its
-// old behavior; newly written ledger entries always carry the timestamp.
-func differentBotCardOccurrence(a, b proto.Interaction) bool {
-	return !a.CreatedAt.IsZero() && !b.CreatedAt.IsZero() &&
-		(!a.CreatedAt.Equal(b.CreatedAt) || a.MachineID != b.MachineID || a.SessionID != b.SessionID)
-}
-
 // takeBotCardOccurrence removes id's ledger entry only if it still represents
 // expected. same is false when a same-ID replacement arrived after the lookup.
 func (s core) takeBotCardOccurrence(id string, expected proto.Interaction) (card botCard, had, same bool) {
@@ -1009,7 +1001,7 @@ func (s core) takeBotCardOccurrence(id string, expected proto.Interaction) (card
 	defer b.mu.Unlock()
 	s.loadBotLocked(context.Background())
 	card, had = b.cards[id]
-	if had && differentBotCardOccurrence(card.Ix, expected) {
+	if had && botcard.DifferentAsk(card.Ix, expected) {
 		return card, true, false
 	}
 	s.keepBotCardLocked(id, nil)
@@ -1027,7 +1019,7 @@ func (s core) botRestoreCard(ctx context.Context, id string, card botCard) bool 
 		Interaction proto.Interaction `json:"interaction"`
 	}
 	if err := s.appCallTo(ctx, assistantwire.AppInteractions, InteractionsGet, map[string]any{"interaction_id": id}, &got); err == nil {
-		if !got.OK || differentBotCardOccurrence(card.Ix, got.Interaction) {
+		if !got.OK || botcard.DifferentAsk(card.Ix, got.Interaction) {
 			return false
 		}
 	}
@@ -1035,7 +1027,7 @@ func (s core) botRestoreCard(ctx context.Context, id string, card botCard) bool 
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	s.loadBotLocked(ctx)
-	if current, ok := b.cards[id]; ok && differentBotCardOccurrence(card.Ix, current.Ix) {
+	if current, ok := b.cards[id]; ok && botcard.DifferentAsk(card.Ix, current.Ix) {
 		return false
 	}
 	s.keepBotCardLocked(id, &card)

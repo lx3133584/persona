@@ -77,6 +77,9 @@ type partial struct {
 }
 
 func NewConn(api *Client, handler Handler, logf func(string, ...any)) *Conn {
+	if api != nil {
+		api.fetches = botcard.NewTokenLog(logf) // the bot's client has no log of its own; the extension host makes it right before this
+	}
 	return &Conn{api: api, handler: handler, logf: logf, ping: defaultPing, parts: map[string]*partial{}, now: time.Now}
 }
 

@@ -49,6 +49,8 @@ var (
 		// card_recheck is how long after a reconnection the cards that may still be waiting are looked at again (the
 		// manager restores its interactions meanwhile; closeEndedBotCards).
 		"card_recheck": 90 * time.Second,
+		// resend_tell_after is how long a card does not reach Feishu before whoever asked is told so (ask_unsent.go).
+		"resend_tell_after": 15 * time.Minute,
 		// mirror_retry is the pause before another attempt to deliver a mirror or a to-do reminder.
 		"mirror_retry": mirrorRetry,
 		// read_working_after is how long a held /read works before its owner is told privately (readWorkingAfter).
@@ -58,6 +60,8 @@ var (
 		// cot_end_tries are the waits between tries of cotEnd (a rate limit that hit the end likely hits the first
 		// try too).
 		"cot_end_tries": {0, time.Second, 3 * time.Second},
+		// resend_delays are the waits before a card Feishu did not take goes again, the last one from then on (ask_unsent.go).
+		"resend_delays": {time.Minute, 2 * time.Minute, 5 * time.Minute},
 		// inbound_retry_delays is the bounded short backoff for transient inbound target/delivery retries.
 		"inbound_retry_delays": botcard.DefaultInboundRetryDelays,
 	}

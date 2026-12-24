@@ -38,7 +38,6 @@ import (
 
 var (
 	cleanPromptTitle = prompts.CleanPromptTitle
-	questionLine     = prompts.QuestionLine
 	spaceKey         = db.TodoSpaceKey
 	sessionSpaceKey  = db.SessionSpaceKey
 	todoErr          = func(w http.ResponseWriter, err error) {

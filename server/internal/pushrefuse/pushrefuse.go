@@ -39,11 +39,11 @@ func Answered(err error) bool {
 
 // ChannelRefused reports a channel's own coded refusal: a coded error after the hub's tries, which sending it again
 // would get too. Not a send that got no answer (no code: a time-out, its program not running), the hub's own (a link
-// that dropped, stale_connection) or one the hub asks to be sent again (try_again).
+// that dropped, stale_connection, a Feishu post that never went out) or one the hub asks to be sent again (try_again).
 func ChannelRefused(err error) bool {
 	var re *rpc.Error
 	return errors.As(err, &re) && re.Code != "" &&
-		re.Code != buswire.CodeStaleConnection && re.Code != assistantwire.CodeTryAgain
+		re.Code != buswire.CodeStaleConnection && re.Code != assistantwire.CodeTryAgain && re.Code != assistantwire.CodeFeishuUnsent
 }
 
 // PushRefused reports a channel push that will be refused again if sent again: nowhere to send it, no channel, or the

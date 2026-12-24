@@ -206,6 +206,9 @@ func (h *Manager) feishuCall(ctx context.Context, method string, params json.Raw
 		}
 	}
 	if api == nil {
+		if method == assistantwire.FeishuPost {
+			return nil, feishuPostErr(rpc.NotSent(errBotOff))
+		}
 		return nil, errBotOff
 	}
 	switch method {
@@ -231,7 +234,7 @@ func (h *Manager) feishuCall(ctx context.Context, method string, params json.Raw
 		}
 		parent, err := h.checkReplyParent(ctx, api, set, a.ReplyTo)
 		if err != nil {
-			return nil, err
+			return nil, feishuPostErr(rpc.NotSent(err))
 		}
 		destChat := firstNonEmpty(parent, chatID)
 		card := h.decorateFeishuDMCard(ctx, set, destChat, a.Card)
@@ -239,7 +242,7 @@ func (h *Manager) feishuCall(ctx context.Context, method string, params json.Raw
 		if err == nil {
 			h.rememberMessageChat(id, destChat) // what it sent is in a chat the bot may use
 		}
-		return map[string]any{"message_id": id}, err
+		return map[string]any{"message_id": id}, feishuPostErr(err)
 	case assistantwire.FeishuText:
 		if a.Guest != "" {
 			return h.guestText(ctx, api, a.Guest, a.ChatID, a.ReplyTo, a.Text, a.FullAnswer)
@@ -512,6 +515,16 @@ func (h *Manager) channelsCall(ctx context.Context, method string, params json.R
 		return map[string]any{}, h.unbindChannel(ctx, a.Channel)
 	}
 	return nil, fmt.Errorf("app %s has no method %s", assistantwire.AppChannels, method)
+}
+
+// feishuPostErr is feishu.post's error with the code that says nothing was put out, when that is so
+// (assistantwire.CodeFeishuUnsent): the bus carries no other mark. One that has a code keeps it.
+func feishuPostErr(err error) error {
+	var coded *rpc.Error
+	if !botcard.Unsent(err) || errors.As(err, &coded) {
+		return err
+	}
+	return &rpc.Error{Code: assistantwire.CodeFeishuUnsent, Message: err.Error()}
 }
 
 // feishuCoded gives a Feishu API error its code on the bus: the assistant tells Feishu refusing agent messages from a

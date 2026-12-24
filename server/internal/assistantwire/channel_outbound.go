@@ -1,5 +1,11 @@
 package assistantwire
 
+import (
+	"time"
+
+	"github.com/nwverse/persona/server/internal/proto"
+)
+
 // ---- the outbound channel port's values (internal/larkhost.Outbound, #13404) ----
 
 // ChannelTarget says where a channel's post or note goes beyond the default: the chat to send into (ChatID; "" is the
@@ -32,6 +38,16 @@ type ThreadEvent struct {
 	Agent string
 	Text  string
 	DM    bool
+	Ask   proto.Interaction // of ThreadAgentNeeds with DM: whose card is in the private chat, unless it did not get there
+}
+
+// AskMissed is a card for the owner's chat that is not known to have got there: tried since Since; Unclear, one may be
+// there all the same; Stopped, it is not tried any more.
+type AskMissed struct {
+	Ask     proto.Interaction // which one: its id, its asker and when, no more of it
+	Since   time.Time
+	Unclear bool
+	Stopped bool
 }
 
 // FeishuAnswerDelivery describes which answer delivery the module could confirm.

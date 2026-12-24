@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/channel"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -93,7 +94,7 @@ func (s core) botAnswerQuestion(ctx context.Context, messageID, text, action, ro
 		s.botEndNote(ctx, messageID, ix, s.h.EndedText(l, got.Status, "assistant-channels_plugin.answered_elsewhere"), "")
 		return true
 	}
-	if differentBotCardOccurrence(ix, got.Interaction) {
+	if botcard.DifferentAsk(ix, got.Interaction) {
 		// The words were constructed from this occurrence's question. Never submit
 		// them to a same-ID replacement or remove that replacement's ledger entry.
 		s.botNote(ctx, messageID, i18n.T(l, "assistant-channels_plugin.answered_elsewhere"))

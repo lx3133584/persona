@@ -70,6 +70,7 @@ type chatData struct {
 	findInterrupt  func(match func(*channel.Run) bool) func(proto.Session, func(string) string)
 	resolutionText func(l i18n.Lang, ix proto.Interaction, r proto.Resolution) string
 	takenBack      map[string]string // the cards their Agent took back: what the history says of each
+	unreached      func(ix proto.Interaction, m assistantwire.AskMissed) (told bool)
 	catalog        func(assistantwire.ChatModelQuery) (assistantwire.ChatModelCatalog, error)
 	switchModel    func(assistantwire.ChatModelSwitchReq) (assistantwire.ChatModelSwitchResult, error)
 
@@ -449,6 +450,16 @@ func (s *Service) AskState(id string) (ended, pending bool) {
 }
 
 func (s *Service) AskStateFor(ix proto.Interaction) (ended, pending bool) { return s.AskState(ix.ID) }
+
+// AskUnreached is the test's (unreached), else nobody is told.
+func (s *Service) AskUnreached(_ context.Context, missed func() []assistantwire.AskMissed) (told []proto.Interaction) {
+	for _, m := range missed() {
+		if f := s.ch().unreached; f != nil && f(m.Ask, m) {
+			told = append(told, m.Ask)
+		}
+	}
+	return told
+}
 
 // AskPending is the interaction up under id: the test's (pendingIx), else none.
 func (s *Service) AskPending(id string) (proto.Interaction, bool) {

@@ -196,12 +196,18 @@ func (s *Service) tellAsker(ctx context.Context, a askTodo, title, text string) 
 	return s.relayToAsker(ctx, a, "待办「"+title+"」", text, false) // i18n-ignore: a label of the relay queue, as a task notice's
 }
 
-func (s *Service) relayToAskerMsg(ctx context.Context, a askTodo, msg relayMsg) error {
+// relayToAskerMsg takes what msg says from note, if there is one, once the conversation is found: no text, no message.
+func (s *Service) relayToAskerMsg(ctx context.Context, a askTodo, msg relayMsg, note ...func() (from, title, text string)) error {
 	machine, to, err := s.askTarget(ctx, a)
-	if err != nil {
+	if err != nil || msg.Tool == pushDeliveryFailedTool && to != string(a.SessionID) { // for the asker alone
 		return err
 	}
 	c, ok := s.session(ctx, machine, to)
+	for _, now := range note {
+		if msg.From, msg.FromTitle, msg.Text = now(); msg.Text == "" {
+			return nil
+		}
+	}
 	if !ok || c.Status == proto.StatusWorking || c.Starting || s.relayWaits(to, msg) {
 		if s.queueRelay(to, msg) == 0 {
 			return errors.New("the relay queue can't be read")

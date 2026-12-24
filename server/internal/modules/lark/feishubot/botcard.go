@@ -8,6 +8,9 @@ import (
 )
 
 type (
+	HTTPStatusError              = botcard.HTTPStatusError
+	MissingRealtimeEndpointError = botcard.MissingRealtimeEndpointError
+
 	APIError          = botcard.APIError
 	Answer            = botcard.Answer
 	AnswerPart        = botcard.AnswerPart
@@ -83,6 +86,9 @@ const (
 )
 
 var (
+	NewHTTPStatusError              = botcard.NewHTTPStatusError
+	NewMissingRealtimeEndpointError = botcard.NewMissingRealtimeEndpointError
+
 	AICommand            = botcard.AICommand
 	AccountsHost         = botcard.AccountsHost
 	AppConsoleURL        = botcard.AppConsoleURL

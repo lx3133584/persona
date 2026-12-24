@@ -204,6 +204,8 @@ type Host interface {
 	// AskStateFor binds the terminal marker and announcement to ix's exact occurrence.
 	AskStateFor(ix proto.Interaction) (ended, pending bool)
 	AskPending(id string) (proto.Interaction, bool)
+	// AskUnreached tells the conversations that asked that the missed cards are not in Feishu, which lasts (larkhost.Host).
+	AskUnreached(ctx context.Context, missed func() []assistantwire.AskMissed) (told []proto.Interaction)
 
 	// The nudges (nudge.go): a card's agent gone, a prepared card's deadline, the standing board told a card was
 	// nudged, the tool a permission asks about.
@@ -458,8 +460,11 @@ func (l *Layer) TopicAnchor(ctx context.Context, chatID, threadID string) string
 	return l.chat().topicMessage(ctx, chatID, threadID)
 }
 
-// NudgeTick nudges under the cards nobody answered that are due.
-func (l *Layer) NudgeTick(ctx context.Context) { l.chat().nudgeTick(ctx) }
+// NudgeTick nudges under the cards nobody answered that are due, and sends the ones Feishu did not take again.
+func (l *Layer) NudgeTick(ctx context.Context) {
+	l.chat().resendTick(ctx)
+	l.chat().nudgeTick(ctx)
+}
 
 // Book runs f on the chat's records under the chat's lock, the state read first (the core's cards, standing board
 // and companion bots).
@@ -481,6 +486,12 @@ func (l *Layer) AskPost(ctx context.Context, ix proto.Interaction) {
 func (l *Layer) AskWanted(ctx context.Context, ix proto.Interaction) bool {
 	whole, _ := l.chat().feishuCardAt(ctx, ix, l.chat().interactionPlace(ctx, ix).to, askOrder{gated: true})
 	return whole
+}
+
+// AskMissed says for whoever asked ix that Feishu is not known to have its card; false: nothing is missing. They know
+// then, and are not told again (Host.AskUnreached).
+func (l *Layer) AskMissed(ctx context.Context, ix proto.Interaction) (assistantwire.AskMissed, bool) {
+	return l.chat().askMissed(ctx, ix, true)
 }
 
 // AskEnded: ix is over (answered anywhere, withdrawn, expired), how says how: its card says so. inChat: it was taken

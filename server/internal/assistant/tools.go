@@ -35,6 +35,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/fleetcount/fleetcountadapt"
 	"github.com/nwverse/persona/server/internal/assistant/knowledge"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
+	"github.com/nwverse/persona/server/internal/assistant/mcpwaitreport"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/northstar"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
@@ -148,7 +149,8 @@ func (s *Service) tool(ctx context.Context, call ToolCall) (ret proto.ToolResult
 		return proto.TextResult(i18n.Localize(err, s.lang(ctx)), true)
 	}
 	ctx, record := s.fleet.telemetry.BeginTool(ctx, scene, call.Name)
-	defer func() { record(ret) }()
+	ctx, cards := mcpwaitreport.WithCards(ctx)
+	defer func() { ret = cards.Tell(ctx, ret, s.cardNote); record(ret) }()
 	call.Name, call.Arguments, err = toolfold.AdaptSOTACall(call.Name, call.Arguments)
 	if err != nil {
 		return proto.TextResult(err.Error(), true)
@@ -2158,8 +2160,7 @@ func (s *Service) toolAskUser(ctx context.Context, machine, sessionID string, ar
 // may instead let go of the turn while a message waits for its conversation (errReleased, ask_release.go): its card
 // then stays up, and its end is told to the conversation as a message.
 func (s *Service) ask(ctx context.Context, ix proto.Interaction) (proto.Resolution, error) {
-	resume := pushMCPInteraction(ctx, ix)
-	defer resume()
+	defer pushMCPInteraction(ctx, ix)()
 	ix = s.ownCard(ctx, ix)
 	s.cardAsks.Store(ix.ID, cmp.Or(cardSourceOf(ctx), ownCardSource(ix))) // what its push is counted as (card_layers.go)
 	defer s.cardAsks.Delete(ix.ID)
@@ -2190,6 +2191,7 @@ func (s *Service) ask(ctx context.Context, ix proto.Interaction) (proto.Resoluti
 	}
 	select {
 	case r := <-q.answer:
+		mcpwaitreport.CardOver(ctx, ix.ID, r)
 		s.questions.mu.Lock()
 		spoke := q.userSpoke
 		s.questions.mu.Unlock()

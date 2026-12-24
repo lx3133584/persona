@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/devicelist"
 	"github.com/nwverse/persona/server/internal/assistant/launch/launchadapt"
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -356,6 +357,17 @@ func (h larkHost) AskPostHook(ix proto.Interaction) {
 }
 
 func (h larkHost) AskPending(id string) (proto.Interaction, bool) { return h.s.pendingIx(id) }
+
+func (h larkHost) AskUnreached(ctx context.Context, missed func() []assistantwire.AskMissed) []proto.Interaction {
+	return askround.TellMissed(&h.s.askLaters, missed, h.s.location(ctx), func(a askTodo, note func() (id, title, text string)) error {
+		return h.s.relayToAskerMsg(ctx, a, relayMsg{Tool: pushDeliveryFailedTool, At: time.Now().UTC()}, note)
+	})
+}
+
+// cardNote is what a result adds about ix's card while that is not known to be in the owner's Lark chat, else "".
+func (s *Service) cardNote(ctx context.Context, ix proto.Interaction, ended bool) string {
+	return askround.CardNote(ctx, s.larkModule(), ix, ended, s.location(ctx))
+}
 
 func (h larkHost) ResolveInteraction(ctx context.Context, id string, r proto.Resolution, action string) (bool, error) {
 	return h.s.resolveInteraction(ctx, channel.Feishu, id, r, action)

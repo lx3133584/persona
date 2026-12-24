@@ -387,9 +387,9 @@ func restartDurable(t *testing.T, ft *fleetTest) (*Service, *restoreMem, *durabl
 	return s, st, ext
 }
 
-// Two cards in Feishu can ask for one mail: the first landed with no answer, and the owner had it brought back after a
-// restart, when Feishu no longer kept its key. They are one approval: whichever is pressed settles it, the mail goes
-// once as it was written, and the other card then says it is handled and does nothing, however soon it was pressed.
+// Two cards in Feishu can ask for one mail: the first landed with no answer under a version that kept no record of that,
+// and the owner had it brought back after a restart, when Feishu no longer kept its key. They are one approval: whichever
+// is pressed settles it, the mail goes once as it was written, and the other then says it is handled and does nothing.
 func TestMailApprovalOnTwoCardsSendsOneMail(t *testing.T) {
 	needsLarkLayer(t) // the chat is the lark module's
 	const mail = `{"account_id":"acc1","subject":"Hello","text":"Body for someone@example.com","to":[{"email":"someone@example.com"}]}`
@@ -439,6 +439,7 @@ func TestMailApprovalOnTwoCardsSendsOneMail(t *testing.T) {
 			awaitPreparedTest(t, done)
 			stopAsking(ft, "ix_two_cards")
 			elapse(3 * time.Hour)
+			_ = ft.st.PutSetting(context.Background(), "bots.feishu.state", map[string]any{})
 			s, _, ext := restartDurable(t, ft)
 			mails := make(chan string, 2)
 			ext.execFn = func(_ context.Context, d approvalops.Durable, _ proto.Resolution) (string, error) {

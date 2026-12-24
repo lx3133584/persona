@@ -149,7 +149,7 @@ func AskEvent(ix proto.Interaction, askWanted, hasPrivate, hasTopic bool) larkho
 			ev.Text = textfmt.Clip(textfmt.OneLine(ix.Summary), 80)
 		}
 	case hasPrivate || !hasTopic:
-		ev.DM = true
+		ev.DM, ev.Ask = true, ix
 	}
 	return ev
 }

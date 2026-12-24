@@ -359,6 +359,10 @@ const (
 	// CodeFeishuAPI: Feishu answered the bot's call with an error code (Data: {"code": n}): a refusal or a passing
 	// failure the assistant tells apart (the agent messages, internal/modules/lark/cot.go).
 	CodeFeishuAPI = "feishu_api"
+	// CodeFeishuUnsent: feishu.post ended before the message was put out (no tenant token to be had, its parent's chat
+	// not told), so nothing landed and sending it again cannot make two (botcard.Unsent). An older hub answers without a
+	// code, which says nothing either way.
+	CodeFeishuUnsent = "feishu_unsent"
 	// CodeFeishuSave: the image downloaded, but saving its bytes on the selected machine failed.
 	CodeFeishuSave = "feishu_save"
 	// CodeChatDenied: the hub refused to send into a chat or to reply to a message in one, because the bot may only use

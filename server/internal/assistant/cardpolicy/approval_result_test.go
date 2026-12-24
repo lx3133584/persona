@@ -228,10 +228,13 @@ func TestDetachedContinuationText(t *testing.T) {
 		t.Fatalf("fallback continuation wording wrong: %q", fallback)
 	}
 	// Waiting resolution carries the pending dismissal and the fixed wait text.
-	waiting := WaitingResolution("ix_wait")
+	waiting := WaitingResolution("ix_wait", "")
 	if !waiting.Dismiss || !waiting.Pending || waiting.ApprovalID != "ix_wait" ||
 		!strings.Contains(waiting.Message, "not executed") {
 		t.Fatalf("WaitingResolution = %+v", waiting)
+	}
+	if noted := WaitingResolution("ix_wait", "The card is not there."); noted.Message != waiting.Message+" The card is not there." {
+		t.Fatalf("with a note on its card: %q", noted.Message)
 	}
 }
 

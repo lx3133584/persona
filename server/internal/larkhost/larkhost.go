@@ -148,6 +148,10 @@ type Asks interface {
 	AskAnnounced(ix proto.Interaction)
 	AskPost(ctx context.Context, ix proto.Interaction)
 	AskWanted(ctx context.Context, ix proto.Interaction) bool
+	// AskMissed says for whoever asked ix that its card, which was to go to the chat, is not known to be there after a try
+	// failed; ok false: nothing is missing. It still says so a few minutes after ix ended. Asked for once, the
+	// conversation knows, and is not told again (Host.AskUnreached).
+	AskMissed(ctx context.Context, ix proto.Interaction) (m assistantwire.AskMissed, ok bool)
 	// AskEnded: ix is over (answered anywhere, withdrawn, expired) and how says how; inChat: it was taken back
 	// because the user wrote in the conversation, so their next words are no late answer to it.
 	AskEnded(ix proto.Interaction, how string, inChat bool)
@@ -270,7 +274,8 @@ type Chat interface {
 	LegacyRuns(ctx context.Context) []*channel.Run
 	// TopicAnchor is the message to reply to in a topic, "" when none is known.
 	TopicAnchor(ctx context.Context, chatID, threadID string) string
-	// NudgeTick nudges under the cards nobody answered that are due (the core's sweep runs it once a minute).
+	// NudgeTick nudges under the cards nobody answered that are due, and sends the ones that did not reach the chat
+	// again (the core's sweep runs it once a minute).
 	NudgeTick(ctx context.Context)
 	// Book runs f on the chat's records under the chat's lock, the state read first.
 	Book(ctx context.Context, f func(assistantwire.ChatBook))
@@ -471,6 +476,10 @@ type Host interface {
 	// AskStateFor binds the terminal marker and announcement to ix's exact occurrence.
 	AskStateFor(ix proto.Interaction) (ended, pending bool)
 	AskPending(id string) (proto.Interaction, bool)
+	// AskUnreached tells the conversations that asked that the cards missed gives are not in the chat, which lasts or
+	// stays so, each in one message for all of its own that missed gives still, right before that goes. Not told: one a
+	// call still waits on, whose result says so (AskMissed), and one whose message could not be left.
+	AskUnreached(ctx context.Context, missed func() []assistantwire.AskMissed) (told []proto.Interaction)
 
 	// The nudges (nudge.go): a card's agent gone, a prepared card's deadline, the standing board told a card was
 	// nudged, the tool a permission asks about.
@@ -556,9 +565,12 @@ func (None) DivertNotices(_ context.Context, kind assistantwire.NoticeKind, _ []
 }
 
 // No cards for what is asked without a channel: none is wanted, none is posted.
-func (None) AskAnnounced(proto.Interaction)                            {}
-func (None) AskPost(context.Context, proto.Interaction)                {}
-func (None) AskWanted(context.Context, proto.Interaction) bool         { return false }
+func (None) AskAnnounced(proto.Interaction)                    {}
+func (None) AskPost(context.Context, proto.Interaction)        {}
+func (None) AskWanted(context.Context, proto.Interaction) bool { return false }
+func (None) AskMissed(context.Context, proto.Interaction) (assistantwire.AskMissed, bool) {
+	return assistantwire.AskMissed{}, false
+}
 func (None) AskEnded(proto.Interaction, string, bool)                  {}
 func (None) AskDetached([]string, time.Duration)                       {}
 func (None) AskBack(proto.Interaction, time.Duration)                  {}

@@ -145,7 +145,7 @@ func (s *Service) askLaterEnded(ctx context.Context, q *question, r proto.Resolu
 		return errors.New("the question's record can't be read or written")
 	}
 	a := askTodo{TodoID: wireids.TodoID(ix.ID), MachineID: wireids.MachineID(ix.MachineID), SessionID: wireids.SessionID(ix.SessionID)}
-	title := "提问「" + clip(oneLine(questionLine(ix)), 40) + "」" // i18n-ignore: a label of the relay queue, as a task notice's
+	title := askround.RelayTitle(ix)
 	// The owner's answer goes in though they are talking in the conversation (relayMsg.Owner); a card that closed or
 	answered := len(r.Answers) > 0 && r.Outcome() == proto.OutcomeAnswered
 	msg := relayMsg{From: ix.ID, FromTitle: title, Tool: askAnswerTool, Text: text, At: time.Now().UTC(), Owner: answered}
@@ -182,7 +182,7 @@ func (s *Service) askLaterMessage(ctx context.Context, ix proto.Interaction, r p
 		return b.List()[i].Message, true
 	}
 	b.Unlock()
-	text := s.renderAskLater(ctx, ix, r)
+	text := askround.WithCardNote(s.renderAskLater(ctx, ix, r), r, s.cardNote(ctx, ix, true))
 	b.Lock()
 	defer b.Unlock()
 	i := find()

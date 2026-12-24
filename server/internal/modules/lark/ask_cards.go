@@ -709,7 +709,7 @@ func screenCard(l i18n.Lang, ix proto.Interaction, header *botcard.Card, open bo
 			botcard.Btn("1", botcard.Default, val(map[string]any{"keys": "1"})),
 			botcard.Btn("2", botcard.Default, val(map[string]any{"keys": "2"})),
 		)
-		md, kept := screenMarkdown(ix.Screen, budget)
+		md, kept := botcard.ScreenMarkdown(ix.Screen, budget)
 		if kept && md != "" {
 			md = i18n.T(l, "assistant-feishu_cards.clipped") + "\n\n" + md
 		}
@@ -894,7 +894,7 @@ func questionBodyText(q proto.Question, budget int) string {
 	if q.BodyFormat == "markdown" {
 		body = textfmt.PlainDisplayMarkdown(body)
 	}
-	if body = textfmt.ClipBytes(body, budget); jsonCost(body) > budget {
+	if body = textfmt.ClipBytes(body, budget); botcard.JSONCost(body) > budget {
 		// A byte may need at most six bytes of JSON escaping.
 		body = textfmt.ClipBytes(body, budget/6)
 	}

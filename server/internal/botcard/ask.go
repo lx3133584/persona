@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -28,10 +29,49 @@ type AskTry struct {
 	hint             bool
 }
 
-func (t AskTry) Key() string                    { return t.key }
-func (t AskTry) Reply() string                  { return t.reply }
-func (t AskTry) Own() bool                      { return t.key != "" && t.chat == "" }
-func (t AskTry) After(old AskTry) time.Duration { return t.since.Sub(old.since) }
+func (t AskTry) Key() string   { return t.key }
+func (t AskTry) Reply() string { return t.reply }
+func (t AskTry) Own() bool     { return t.key != "" && t.chat == "" }
+
+// Hint: the try was to show only that Persona has the card (HintCard).
+func (t AskTry) Hint() bool { return t.hint }
+
+// Elsewhere: the try went into another chat than this one, where its card may be up.
+func (t AskTry) Elsewhere(chat string) bool { return t.key != "" && t.chat != chat }
+
+// ErrNoReceipt: Feishu took a card and named no message.
+var ErrNoReceipt = errors.New("no message came back")
+
+// MayBeUp is the try that may have left a card to answer up once t ended with err: t itself unless err says that nothing
+// went out, or it was a notice; then the one before it, last.
+func (t AskTry) MayBeUp(last AskTry, err error) AskTry {
+	if NotSent(err) || t.Notice() {
+		return last
+	}
+	return t
+}
+
+// askTryRef is an AskTry as the chat's state keeps it, so that a restart does not forget what may be up.
+type askTryRef struct {
+	Key   string    `json:"key"`
+	Chat  string    `json:"chat,omitempty"`
+	Reply string    `json:"reply,omitempty"`
+	Since time.Time `json:"since"`
+	Hint  bool      `json:"hint,omitempty"`
+}
+
+func (t AskTry) IsZero() bool { return t.key == "" }
+
+func (t AskTry) MarshalJSON() ([]byte, error) {
+	return json.Marshal(askTryRef{t.key, t.chat, t.reply, t.since.UTC(), t.hint})
+}
+
+func (t *AskTry) UnmarshalJSON(raw []byte) error {
+	var r askTryRef
+	err := json.Unmarshal(raw, &r)
+	*t = AskTry{r.Key, r.Chat, r.Reply, r.Since, r.Hint}
+	return err
+}
 
 // Shown is ix as the try shows it: a hint by its kind (IxHint).
 func (t AskTry) Shown(ix proto.Interaction) proto.Interaction {
@@ -51,7 +91,7 @@ func (t AskTry) Next(ix proto.Interaction, chat, reply, again string, hint bool,
 	case now.Sub(t.since) > askKeyKept:
 		next.key, next.hint = askKey(ix, chat, t.key), true
 	default:
-		next.since, next.hint = t.since, t.hint || hint // under t's key, unless it is a notice (Under)
+		next.since = t.since // under t's key, unless it is a notice (Under)
 	}
 	return next
 }

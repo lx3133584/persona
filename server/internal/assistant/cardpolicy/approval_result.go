@@ -170,9 +170,9 @@ func DraftAgeNotice(lang i18n.Lang, createdAt, now time.Time) string {
 }
 
 // WaitingResolution is the non-final dismissal returned while a detached
-// command's card is still waiting for the owner.
-func WaitingResolution(id string) proto.Resolution {
-	return proto.Resolution{Dismiss: true, Pending: true, ApprovalID: id, Message: approvalops.WaitingText + " The command was not executed. " + approvalops.WithdrawHint(id)}
+// command's card is still waiting for the owner; note is what else to say of the card, "" nothing.
+func WaitingResolution(id, note string) proto.Resolution {
+	return proto.Resolution{Dismiss: true, Pending: true, ApprovalID: id, Message: strings.TrimSpace(approvalops.WaitingText + " The command was not executed. " + approvalops.WithdrawHint(id) + " " + note)}
 }
 
 // DetachedContinuationText is the exact retry instruction for a detached command

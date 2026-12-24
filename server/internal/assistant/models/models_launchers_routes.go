@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/devicelist"
+	"github.com/nwverse/persona/server/internal/assistant/models/launcherversion"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -294,52 +295,12 @@ func (c *Component) LauncherRoutes() {
 		apierr.WriteJSON(w, map[string]any{"launcher": c.withKeyMachines(r.Context(), []LauncherView{c.launcherView(saved)})[0]})
 	})
 	c.host.Handle("DELETE /api/v1/launchers/{name}", func(w http.ResponseWriter, r *http.Request) {
-		ctx, name := r.Context(), r.PathValue("name")
-		c.models.Mu.Lock()
-		list, err := c.ReadStoredLaunchers(ctx)
+		did, status, err := c.deleteLauncher(r.Context(), r.PathValue("name"))
 		if err != nil {
-			c.models.Mu.Unlock()
-			apierr.Write(w, http.StatusInternalServerError, err)
+			apierr.Write(w, status, err)
 			return
 		}
-		if i := slices.IndexFunc(list, func(l StoredLauncher) bool { return l.Name == name }); i >= 0 {
-			if list[i].ChannelAlias != "" {
-				c.models.Mu.Unlock()
-				apierr.Write(w, http.StatusBadRequest, errChannelAlias(list[i]))
-				return
-			}
-			// Check dependencies, delete and publish the confirmed snapshot under the configuration lock.
-			uses, err := c.ProviderModelUses(WithManagedSnapshot(ctx, list), LauncherProvider(name))
-			if err == nil && len(uses) == 0 {
-				err = c.storeManagedLaunchers(ctx, slices.Delete(list, i, i+1))
-			}
-			c.models.Mu.Unlock()
-			if err != nil {
-				apierr.Write(w, 500, err)
-				return
-			}
-			if len(uses) > 0 {
-				apierr.Write(w, 409, i18n.Err("assistant-models_launchers.err_in_use", i18n.Args{"uses": strings.Join(uses, i18n.T(c.RequestCtxLang(r.Context()), "assistant-models_launchers.list_sep"))}))
-				return
-			}
-			c.forgetLauncherSecrets(name) // what was kept of its keys (launcher_secrets.go)
-			c.invalidateGatewayModelRows(name)
-			apierr.WriteJSON(w, map[string]any{"ok": true, "deleted": true})
-			return
-		}
-		// an rc-file launcher, or plain claude (#4384): hidden in Persona, the file is not touched; a start that names it,
-		// or a default that runs it, still runs it. Under the lock, like an import's hiding and a restore.
-		hidden, err := c.readHiddenLaunchers(ctx)
-		if err == nil && !slices.Contains(hidden, name) {
-			err = c.PutSetting(ctx, LaunchersHiddenKey, append(hidden, name))
-		}
-		c.models.Mu.Unlock()
-		if err != nil {
-			apierr.Write(w, http.StatusInternalServerError, err)
-			return
-		}
-		c.InvalidateLauncherListCache("")
-		apierr.WriteJSON(w, map[string]any{"ok": true, "hidden": true})
+		apierr.WriteJSON(w, map[string]any{"ok": true, did: true})
 	})
 	// "Test": one real request through the launcher on a machine (default: the assistant's).
 	c.host.Handle("POST /api/v1/launchers/{name}/check", func(w http.ResponseWriter, r *http.Request) {
@@ -415,6 +376,44 @@ func (c *Component) LauncherRoutes() {
 		c.InvalidateLauncherListCache("")
 		apierr.WriteJSON(w, map[string]any{"ok": true})
 	})
+}
+
+// deleteLauncher deletes launcher name, or hides one that is not Persona's own, and says which it did. Its version
+// (launcherversion.Only), its dependencies and the deletion are of one read, under the configuration lock.
+func (c *Component) deleteLauncher(ctx context.Context, name string) (did string, status int, err error) {
+	c.models.Mu.Lock()
+	defer c.models.Mu.Unlock()
+	list, err := c.ReadStoredLaunchers(ctx)
+	i := slices.IndexFunc(list, func(l StoredLauncher) bool { return l.Name == name })
+	switch {
+	case err != nil:
+		return "", http.StatusInternalServerError, err
+	case i < 0 && !launcherversion.Fits(ctx, ""), i >= 0 && !launcherversion.Fits(ctx, launcherversion.Of(list[i].Created, list[i].Updated)):
+		return "", http.StatusPreconditionFailed, i18n.Err("assistant-models_launchers.err_changed", i18n.Args{"name": name})
+	case i < 0:
+		// an rc-file launcher, or plain claude (#4384): hidden in Persona, the file is not touched; a start that names it,
+		// or a default that runs it, still runs it. Under the lock, like an import's hiding and a restore.
+		hidden, err := c.readHiddenLaunchers(ctx)
+		if err == nil && !slices.Contains(hidden, name) {
+			err = c.PutSetting(ctx, LaunchersHiddenKey, append(hidden, name))
+		}
+		c.InvalidateLauncherListCache("")
+		return "hidden", http.StatusInternalServerError, err
+	case list[i].ChannelAlias != "":
+		return "", http.StatusBadRequest, errChannelAlias(list[i])
+	}
+	uses, err := c.ProviderModelUses(WithManagedSnapshot(ctx, list), LauncherProvider(name))
+	if err == nil && len(uses) > 0 {
+		return "", http.StatusConflict, i18n.Err("assistant-models_launchers.err_in_use", i18n.Args{"uses": strings.Join(uses, i18n.T(c.RequestCtxLang(ctx), "assistant-models_launchers.list_sep"))})
+	}
+	if err == nil {
+		err = c.storeManagedLaunchers(ctx, slices.Delete(list, i, i+1))
+	}
+	if err == nil {
+		c.forgetLauncherSecrets(name) // what was kept of its keys (launcher_secrets.go)
+		c.invalidateGatewayModelRows(name)
+	}
+	return "deleted", http.StatusInternalServerError, err
 }
 
 // SessionLaunchers is the machine's launchers with the configured ones (hub.json machines[].launchers) applied: a

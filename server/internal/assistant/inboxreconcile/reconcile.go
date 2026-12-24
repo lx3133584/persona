@@ -297,6 +297,22 @@ func EvaluateDoneGuard(req ParsedRequest, snap ItemSnapshot) error {
 	return nil
 }
 
+// EvaluateOwnerFiling is what keeps a conversation from filing an item the user named in it: it may file what the app
+// lets them file, as they last saw it, except one that still owes somebody a reply.
+func EvaluateOwnerFiling(version string, snap ItemSnapshot) error {
+	switch {
+	case !snap.exists || snap.visExcluded:
+		return ErrNotFound
+	case snap.mergedInto:
+		return errors.New("the item is merged into another row; file that one")
+	case version != snap.version:
+		return errors.New("the item took new messages since that version; list it again")
+	case owesExternalReply(snap):
+		return errors.New("the item still owes a reply or a promised next step, so only the user files it, in the app")
+	}
+	return nil
+}
+
 // EvaluateUndoGuard checks whether an item can safely be reopened by action="undo".
 // Returns ErrAlreadyOpen when the item is already open so callers can answer idempotently.
 func EvaluateUndoGuard(req ParsedRequest, snap ItemSnapshot) error {

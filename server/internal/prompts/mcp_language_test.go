@@ -45,7 +45,7 @@ func TestMCPLegacyBytes(t *testing.T) {
 	newTools = append(newTools, "avatar_motion")
 	// The assistant's meeting bookings from the chat (#34156).
 	newTools = append(newTools, meetingBookingTools...)
-	newTools = append(newTools, "remain_silent", "change_look", "avatar_expression", "task_dispatch", "agent_send_advanced", "space_local_review", "meeting_artifacts", "meeting_read_doc", "channel_reply", "workspace_fork")
+	newTools = append(newTools, "remain_silent", "change_look", "avatar_expression", "task_dispatch", "agent_send_advanced", "space_local_review", "meeting_artifacts", "meeting_read_doc", "channel_reply", "workspace_fork", "app_action_find", "app_action_run")
 	for _, name := range newTools {
 		if _, exists := expected[name]; exists {
 			t.Fatalf("%s is not a legacy tool", name)

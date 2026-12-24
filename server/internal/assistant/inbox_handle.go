@@ -1,8 +1,10 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"time"
 
@@ -205,6 +207,57 @@ func (s *Service) inboxAgentStarted(ctx context.Context, self, machine, session,
 	s.saveInbox(ctx, []*InboxItem{it})
 }
 
+func inboxTodoSessions(t Todo) []string {
+	return inboxcontext.MapStrings(t.Agents, func(a TodoAgent) string { return a.SessionID })
+}
+
+// inboxSpawnedTodosLocked reads, once b.mu is let go, the prep to-dos the item's processing conversation made: those
+// that filing the item may settle.
+func inboxSpawnedTodosLocked(s *Service, it *InboxItem) func(context.Context) []string {
+	if it == nil || it.Agent == nil {
+		return func(context.Context) []string { return nil }
+	}
+	procSession, candidates := it.Agent.SessionID, slices.Clone(it.Agent.SpawnedTodoIDs)
+	chainSessions := inboxcontext.NonEmptyStringSet(it.Chain, func(e InboxChainEntry) string {
+		if e.Kind == ChainAgent && e.Link != nil {
+			return e.Link.SessionID
+		}
+		return ""
+	})
+	return func(ctx context.Context) []string {
+		return inboxcontext.AppendOriginFallbackTodos(candidates, s.todosOf(ctx, "*"), procSession, chainSessions, func(t Todo) (string, bool, string, []string) {
+			return t.ID, t.DoneAt == nil && !t.Cancelled(), t.Origin, inboxTodoSessions(t)
+		})
+	}
+}
+
+// inboxFilingRefusal is why a conversation may not file item id, as it last saw it at version, for the owner who named it
+// (autonomy/appaction); nil when it may. One with an open to-do its processing made is theirs: filing it accepts that.
+func inboxFilingRefusal(ctx context.Context, s *Service, id, version string) error {
+	cfg, err := s.inboxConfigFresh(ctx)
+	if err = cmp.Or(err, s.inboxReady(ctx), s.ensureTodosLoaded(ctx)); err != nil {
+		return err
+	}
+	b := &s.inbox
+	b.mu.Lock()
+	it := b.items[id]
+	snap, spawned := inboxReconcileHost{s}.snapshotLocked(b, it, cfg.Visibility), inboxSpawnedTodosLocked(s, it)
+	handled := it != nil && (it.handled() || it.Agent != nil && (it.Agent.State == AgentQueued || it.Agent.State == AgentRunning))
+	b.mu.Unlock()
+	if err := inboxreconcile.EvaluateOwnerFiling(version, snap); err != nil {
+		return err
+	}
+	if handled { // closeHandling
+		return errors.New("a suggestion waits on the item or an Agent works on it: filing it ends that, and it would not come back, so only the user files it, in the app")
+	}
+	for _, todo := range spawned(ctx) {
+		if t, ok := s.todoNow(todo); ok && t.DoneAt == nil && !t.Cancelled() {
+			return fmt.Errorf("filing the item would also accept to-do %s, which the user has not looked at: they file it in the app", todo)
+		}
+	}
+	return nil
+}
+
 // settleInboxSpawnedTodos conservatively settles prep to-dos exclusively spawned by itemID's
 // processing conversation after the owner replies or explicitly archives the item.
 func settleInboxSpawnedTodos(ctx context.Context, s *Service, itemID, trigger string) {
@@ -219,14 +272,7 @@ func settleInboxSpawnedTodos(ctx context.Context, s *Service, itemID, trigger st
 		b.mu.Unlock()
 		return
 	}
-	procSession := it.Agent.SessionID
-	candidates := slices.Clone(it.Agent.SpawnedTodoIDs)
-	chainSessions := inboxcontext.NonEmptyStringSet(it.Chain, func(e InboxChainEntry) string {
-		if e.Kind == ChainAgent && e.Link != nil {
-			return e.Link.SessionID
-		}
-		return ""
-	})
+	procSession, spawned := it.Agent.SessionID, inboxSpawnedTodosLocked(s, it)
 	openItems, sharedTodos, sharedSessions := inboxcontext.CollectSettleScope(b.items, itemID, func(o *InboxItem) (string, bool, []string, []string) {
 		if o == nil {
 			return "", false, nil, nil
@@ -251,12 +297,7 @@ func settleInboxSpawnedTodos(ctx context.Context, s *Service, itemID, trigger st
 	lang := b.userLang()
 	b.mu.Unlock()
 
-	todoAgentIDs := func(t Todo) []string {
-		return inboxcontext.MapStrings(t.Agents, func(a TodoAgent) string { return a.SessionID })
-	}
-	candidates = inboxcontext.AppendOriginFallbackTodos(candidates, s.todosOf(ctx, "*"), procSession, chainSessions, func(t Todo) (string, bool, string, []string) {
-		return t.ID, t.DoneAt == nil && !t.Cancelled(), t.Origin, todoAgentIDs(t)
-	})
+	candidates := spawned(ctx)
 	if len(candidates) == 0 {
 		return
 	}
@@ -266,7 +307,7 @@ func settleInboxSpawnedTodos(ctx context.Context, s *Service, itemID, trigger st
 	inboxcontext.RunSpawnedTodoSettle(candidates, itemID, trigger, openItems, sharedTodos, sharedSessions, s.todoNow,
 		func(t Todo) (bool, bool, bool, bool, bool, []string, string) {
 			return t.DoneAt == nil && !t.Cancelled(), t.Origin != "" && inboxOriginMatchesItem(ctx, s, t.Origin, itemID, procSession),
-				inboxTodoStandalone(t), inboxTodoHasActiveAgent(ctx, s, t), inboxTodoHasUnmergedPR(ctx, s, t), todoAgentIDs(t), t.InboxItem
+				inboxTodoStandalone(t), inboxTodoHasActiveAgent(ctx, s, t), inboxTodoHasUnmergedPR(ctx, s, t), inboxTodoSessions(t), t.InboxItem
 		},
 		func(todoID, inboxItem string) ([]string, error) {
 			return taskapp.ConfirmedInboxItemsForTask(ctx, s.store(), todoID, inboxItem)

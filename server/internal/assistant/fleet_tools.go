@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/autonomy/appaction"
 	"github.com/nwverse/persona/server/internal/assistant/channelroute"
 	"github.com/nwverse/persona/server/internal/assistant/externalsources"
 	"github.com/nwverse/persona/server/internal/assistant/exttools"
@@ -133,7 +134,18 @@ func (s *Service) ownerConversationTools(ctx context.Context, machine, session s
 	if _, ok := s.ext.(exttools.TaskOfferReader); ok && s.extensionDiscoveryCaller(ctx, machine, session) {
 		names = append(names, exttools.DiscoverTool)
 	}
+	names = append(names, appActionTools(ctx, s, machine, session)...)
 	return localizedMCPTools(toolsNamed(names), s.toolLanguage(ctx))
+}
+
+// appActionTools are the two app action tools while the user has a group of them open, listed to a conversation in the
+// turns in which its calls are answered (appActionHost.AppActionCaller).
+func appActionTools(ctx context.Context, s *Service, machine, session string) []string {
+	open := appaction.ToolNames(s.settings(ctx).AppActions)
+	if len(open) == 0 || !(appActionHost{s}).AppActionCaller(ctx, machine, session) {
+		return nil
+	}
+	return open
 }
 
 func (s *Service) extensionDiscoveryCaller(ctx context.Context, machine, session string) bool {
@@ -505,7 +517,7 @@ func (s *Service) mcpCallWithOrigin(ctx context.Context, machine, session, name 
 	if assistant && name == larkxdm.ReplyTool && ctx.Value(asideCallerKey{}) == nil {
 		return larkxComponent(s).ReplyCallBySession(ctx, session, name, args)
 	}
-	if assistant && (name == channelroute.ReplyTool || name == spaceStateTool || name == spacereview.ToolName || name == inboxreconcile.ToolName || name == hometerm.ToolName || s.isOwnTool(ctx, toolfold.SOTAAuthority(name))) {
+	if assistant && (name == channelroute.ReplyTool || name == spaceStateTool || name == spacereview.ToolName || appaction.Is(name) || name == inboxreconcile.ToolName || name == hometerm.ToolName || s.isOwnTool(ctx, toolfold.SOTAAuthority(name))) {
 		return s.Tool(ctx, ToolCall{Name: name, Arguments: args, MachineID: machine, SessionID: session})
 	}
 	switch {

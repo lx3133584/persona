@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
@@ -206,7 +207,19 @@ func (h modelsHost) TaskTierCandidates(ctx context.Context, tier string, machine
 	return h.s.schedule().TaskTierCandidates(ctx, tier, machine, candidates, requireCatalog)
 }
 
-func (h modelsHost) TaskViews(ctx context.Context) []TaskView     { return h.s.schedule().TaskViews(ctx) }
+// outsideSpacesKey marks a read whose answer goes to a conversation outside every private space (appActionHost).
+type outsideSpacesKey struct{}
+
+func (h modelsHost) TaskViews(ctx context.Context) []TaskView {
+	tasks := h.s.schedule().TaskViews(ctx)
+	if ctx.Value(outsideSpacesKey{}) == nil {
+		return tasks
+	}
+	return slices.DeleteFunc(tasks, func(v TaskView) bool {
+		t, ok := h.s.schedule().PeekTask(ctx, v.ID)
+		return !ok || t.Space != ""
+	})
+}
 func (h modelsHost) LimitOfTurn(sess proto.Session) proto.Session { return limitOfTurn(sess) }
 
 func (h modelsHost) LatestTurnError(sess proto.Session) (text, kind string) {

@@ -26,6 +26,7 @@
   "err_name_taken": "There’s already a launcher called {name}",
   "err_not_managed": "Only launchers added in Persona can be changed here. Change ones in ~/.zshrc on that computer",
   "err_in_use": "This provider is still used by {uses}. Switch them in Model config first",
+  "err_changed": "The launcher “{name}” has changed since you were asked, so it was left as it is. Ask again if you still want it deleted",
   "list_sep": ", ",
   "err_gemini_key": "Set GEMINI_API_KEY on the managed Antigravity launcher or companion to list models.",
   "err_gemini_http": "Gemini returned HTTP {status} while listing models. Check the launcher’s gateway address and API key.",

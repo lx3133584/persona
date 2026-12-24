@@ -37,6 +37,8 @@ const (
 	// CrossSpaceBorrowKey lets the main conversation read a private space (spaceborrow.Key). Its on or off value shows on
 	// the approval card, and under Autonomous the card still waits for the owner (autonomy's settings gate).
 	CrossSpaceBorrowKey = "assistant.cross_space_borrow_enabled"
+	// AppActionsKey lists the groups of app actions the owner opened to their conversations (autonomy/appaction); none is off.
+	AppActionsKey = "assistant.app_actions"
 	// ScheduleConclusionRelayKey puts a scheduled run's conclusion into the main conversation as a quiet message (#30415).
 	ScheduleConclusionRelayKey = "assistant.schedule_conclusion_relay"
 	// ScheduleLauncherFallbackKey reruns a scheduled run once on the role's next launcher when it hits a usage limit
@@ -153,6 +155,11 @@ var managerCatalog = sync.OnceValue(func() map[string]assistantwire.Setting {
 			Title: "Quick draft review in private spaces",
 			About: "off (the default): nothing changes. on: conversations inside an isolated space (the health space, or one whose information stays out of the knowledge base and is confirmed before it leaves) may ask the plan review model for one stateless, tool-free second look at a draft they pass, only in a turn the user sent; nothing else is sent, nothing is stored, and no outbound confirmation is raised because the draft never leaves the space",
 			Value: "true or false (default false)",
+		},
+		AppActionsKey: {
+			Title: "What chats may do in the app for you",
+			About: "[] (the default): nothing. A list of groups opens app_action_find and app_action_run to the main chat, a direction's leader and the chats the user opened, for: pins (pin or unpin a chat), routines (run one now), launchers (delete one on a card, bring one back), inbox (mark an item done, dismiss it, bring it back). Deleting a launcher waits on a card only the user may allow; the rest runs at once. Task Agents, scheduled runs, guests, side chats, private spaces and a turn that something outside started never get it",
+			Value: `a list out of "pins", "routines", "launchers", "inbox"; [] turns it off (default [])`,
 		},
 		"assistant.agent_communication": {
 			Title: "Agent communication",
@@ -1336,6 +1343,7 @@ var CardTitleKeys = map[string]string{
 	"assistant.watch_stall_after_minutes":           "title_watch_stall_after_minutes",
 	"assistant.watch_stall_escalate_minutes":        "title_watch_stall_escalate_minutes",
 	"assistant.space_local_review_enabled":          "title_space_local_review",
+	AppActionsKey:                                   "title_app_actions",
 	"assistant.task_lessons":                        "title_task_lessons",
 	"assistant.accept_goal_landing_check":           "title_accept_goal_landing_check",
 	"assistant.accept_unlanded_followup_required":   "title_accept_unlanded_followup_required",

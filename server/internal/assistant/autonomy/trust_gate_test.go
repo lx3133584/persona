@@ -1176,3 +1176,27 @@ func TestCrossSpaceBorrowSwitchWaitsForTheOwner(t *testing.T) {
 		}
 	}
 }
+
+// The switch that opens app actions to the conversations gives them more to do, so under Autonomous they never turn it
+// themselves: alone, in a batch, or with the key's case changed. Another switch is as it was.
+func TestAppActionsSwitchWaitsForTheOwner(t *testing.T) {
+	trustedMain := EvaluateCaller(NewCallerContext(settings.OrchestrationAutonomous, "srv", "main-1").WithRoles(true, false, false, false))
+	riskFn := func(cmd string) string { r, _ := ClassifyParkWatchCommand(cmd); return r }
+	decide := func(input string) GateDecision {
+		ix := proto.Interaction{Kind: proto.IxPermission, ToolName: settings.ToolName, ToolInput: json.RawMessage(input)}
+		return EvaluatePreparedCard(trustedMain, ix, privacy(false), riskFn)
+	}
+	for name, input := range map[string]string{
+		"open":  `{"action":"set","key":"assistant.app_actions","value":["pins"]}`,
+		"close": `{"action":"set","key":"assistant.app_actions","value":[]}`,
+		"batch": `{"action":"batch","changes":[{"action":"set","key":"assistant.task_lessons","value":true},{"action":"set","key":"assistant.app_actions","value":["pins"]}]}`,
+		"case":  `{"action":"set","key":"Assistant.App_Actions","value":["pins"]}`,
+	} {
+		if dec := decide(input); dec.Allowed() || dec.Reason() != "app_actions_owner_approval_required" {
+			t.Errorf("%s: allowed=%v reason=%q, want denied app_actions_owner_approval_required", name, dec.Allowed(), dec.Reason())
+		}
+	}
+	if dec := decide(`{"action":"set","key":"assistant.task_lessons","value":true}`); !dec.Allowed() {
+		t.Errorf("another switch is held back too: %q", dec.Reason())
+	}
+}

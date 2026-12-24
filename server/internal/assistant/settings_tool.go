@@ -12,6 +12,7 @@ import (
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
+	"github.com/nwverse/persona/server/internal/assistant/autonomy/appaction"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
@@ -296,6 +297,11 @@ func (s *Service) allOwnSettings(ctx context.Context) []ownSetting {
 			func(v *Settings) **bool { return &v.AgentBackgroundSearch }),
 		s.offByDefaultBoolSetting(spacereview.SettingKey, "assistant-settings_tool.change_space_local_review", getSet,
 			func(v *Settings) **bool { return &v.SpaceLocalReview }),
+		{Setting: settings.ManagerEntry(settings.AppActionsKey, getSet),
+			get: func(ctx context.Context) (string, error) {
+				return appaction.GroupsText(s.settings(ctx).AppActions), nil
+			},
+			set: s.setAppActions},
 		s.promptSlimSetting(settings.PromptRuntimeSlimKey, "assistant-settings_tool.change_prompt_runtime_slim", getSet,
 			func(v *Settings) **bool { return &v.PromptRuntimeSlim }),
 		{Setting: settings.ManagerEntry(settings.ExtensionInstructionsModeKey, getSet),
@@ -955,7 +961,7 @@ func (s *Service) prepareManagedSettingForBatch(ctx context.Context, action, key
 		}
 		return settings.PreparedSetting{}, errors.New("not a managed built-in setting; use a single persona_settings call")
 	}
-	if o.toolName != "" && o.toolName != settings.ToolName {
+	if o.toolName != "" && o.toolName != settings.ToolName || autonomy.OwnerDecidesSetting(key) {
 		return settings.PreparedSetting{}, errors.New("must be changed in its own call")
 	}
 	ch, err := s.prepareOwnSettingAction(ctx, o, action, value)
@@ -1124,10 +1130,17 @@ func (s *Service) buildOwnSettingCardOp(ctx context.Context, call ToolCall, o ow
 	footer := settingcard.Text(ctx, l, title, o.Key, class, sensitive)
 	shown := settings.CardToolInput(toolName, o.Key, title, action, value, change.approvalPreview(l, title, footer, sensitive), sensitive)
 	card := proto.Interaction{ID: cardID, MachineID: call.MachineID, SessionID: call.SessionID, Kind: proto.IxPermission, ToolName: toolName, Summary: cardSummary + footer, ToolInput: shown, SessionTitle: "Persona", Private: s.justMeNow(call.MachineID, call.SessionID), DecisionClass: class, CreatedAt: now, ExpiresAt: now.Add(settingCardWait)}
+	ownerOnly := autonomy.OwnerDecidesSetting(o.Key)
+	if ownerOnly {
+		card.OwnerProposal, card.Reason = true, "only_owner_knows: what chats may do in the app for the user"
+	}
 	replacement := call.MachineID + "\x00" + call.SessionID + "\x00setting\x00" + o.Key
 	deniedText := "The user declined the change: nothing changed."
 	unansweredText := prompts.RenderSettingUnanswered()
-	op := approvalops.Operation{LayoutRestore: change.layoutRestore, Replacement: replacement, Denied: deniedText, Unanswered: unansweredText, Durable: s.buildAssistantSettingDurable(call, toolName, action, o.Key, value, l, proposal, expectedDigest, sensitive, change.applyChecksProposal, card, replacement, deniedText, unansweredText), Apply: func(ctx context.Context, _ proto.Resolution) (string, error) {
+	op := approvalops.Operation{OwnerOnly: ownerOnly, LayoutRestore: change.layoutRestore, Replacement: replacement, Denied: deniedText, Unanswered: unansweredText, Durable: s.buildAssistantSettingDurable(call, toolName, action, o.Key, value, l, proposal, expectedDigest, sensitive, change.applyChecksProposal, card, replacement, deniedText, unansweredText), Apply: func(ctx context.Context, r proto.Resolution) (string, error) {
+		if ownerOnly && !r.UserAllowed() {
+			return "", fmt.Errorf("%w: only the user allows it", approvalops.ErrNotApplied)
+		}
 		if change.applyChecksProposal {
 			return change.apply(ctx)
 		}
@@ -1174,15 +1187,9 @@ func (s *Service) confirmedFleetMachine(ctx context.Context, machine string) boo
 
 func (s *Service) auditFleetAutonomy(ctx context.Context, machine, session, toolName, op, setting, summary string,
 	before, after json.RawMessage, restoreTool string, restoreArgs json.RawMessage, class proto.DecisionClass, save func(context.Context) error) error {
-	writer, ok := s.fleetStore().(resolvedInteractionInserter)
-	if !ok {
-		return fmt.Errorf("%w: this store cannot record a reversible decision and outcome", approvalops.ErrNotApplied)
-	}
-	card := proto.Interaction{ID: "ix_" + randomHex(6), MachineID: machine, SessionID: session,
-		Private: s.justMeNow(machine, session), Summary: summary}
-	return settings.ApplyReversibleWith(ctx, writer, card, settings.NewReversibleAudit(
+	return appActionHost{s}.RecordAppAction(ctx, proto.Interaction{MachineID: machine, SessionID: session, Summary: summary}, settings.NewReversibleAudit(
 		settings.InternalFleetAutonomyKey, toolName, op, setting, before, after, restoreTool, restoreArgs, class,
-	), s.logf, save)
+	), save)
 }
 
 // applyAutomaticReversibleSetting records through the guarded history writer and saves under the settings owner's lock.
@@ -1623,6 +1630,29 @@ func (s *Service) setSupervisedTasksQuietUnread(ctx context.Context, v json.RawM
 		return i18n.T(l, "assistant-settings_tool.change_supervised_tasks_quiet_unread", i18n.Args{"before": before, "after": after})
 	}, func(v *Settings) **bool { return &v.SupervisedTasksQuietUnread },
 		"assistant.supervised_tasks_quiet_unread is %v now.")
+}
+
+func (s *Service) setAppActions(ctx context.Context, raw json.RawMessage) (*ownChange, error) {
+	next, err := appaction.ParseGroups(raw)
+	if err != nil {
+		return nil, err
+	}
+	before, after := appaction.GroupsText(s.settings(ctx).AppActions), appaction.GroupsText(next)
+	if before == after {
+		return &ownChange{summary: settings.AppActionsKey + " is unchanged"}, nil
+	}
+	return &ownChange{
+		cardText: func(l i18n.Lang) string {
+			return i18n.T(l, "assistant-settings_tool.change_app_actions", i18n.Args{"before": before, "after": after})
+		},
+		apply: func(ctx context.Context) (string, error) {
+			if _, err := s.updateSettings(ctx, func(v *Settings) error { v.AppActions = next; return nil }); err != nil {
+				return "", err
+			}
+			s.settingsChanged(ctx)
+			return settings.AppActionsKey + " is " + after, nil
+		},
+	}, nil
 }
 
 func (s *Service) setExtensionInstructionsMode(ctx context.Context, raw json.RawMessage) (*ownChange, error) {

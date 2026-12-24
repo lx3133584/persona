@@ -131,7 +131,7 @@ func foldGroup(name string) string {
 		return "files"
 	case name == "report_to_supervisor" || name == "supervision_finish" || name == "interaction_answer" ||
 		name == "propose_external_actions" || name == "ask_user" || name == "card_withdraw" || name == "notify_user" || name == "ask_escalate" ||
-		name == "bot_group_reply" || name == "expand_event":
+		name == "bot_group_reply" || name == "expand_event" || name == "app_action_find" || name == "app_action_run":
 		return "assistant"
 	case name == "search_knowledge" || name == "list_agents" || name == "send_to_agent" ||
 		name == "ask_persona" || name == "delegate_task":

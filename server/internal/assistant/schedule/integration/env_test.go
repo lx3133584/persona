@@ -250,6 +250,12 @@ func (l *logs) about(word string) string {
 
 func newTaskEnv(t *testing.T, settings map[string]any) *taskEnv {
 	t.Helper()
+	return newTaskEnvOn(t, settings, nil)
+}
+
+// newTaskEnvOn is newTaskEnv with what seed stores there before the assistant starts.
+func newTaskEnvOn(t *testing.T, settings map[string]any, seed func(*repositorystore.Store) error) *taskEnv {
+	t.Helper()
 	dsn := os.Getenv(dbtest.Env)
 	if dsn == "" {
 		t.Skip(dbtest.Env + " not set")
@@ -270,6 +276,11 @@ func newTaskEnv(t *testing.T, settings map[string]any) *taskEnv {
 	e.settings(settings)
 	if err := st.PutSetting(context.Background(), "assistant.tasks", []any{}); err != nil {
 		t.Fatal(err)
+	}
+	if seed != nil {
+		if err := seed(st); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var over atomic.Bool // a run's own work outlives the test that started it
 	t.Cleanup(func() { over.Store(true) })

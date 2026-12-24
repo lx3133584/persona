@@ -148,6 +148,8 @@
   "agent_knowledge_boolean": "true 或 false（默认 false）",
   "change_agent_tasks": "「Persona 启动的每个 Agent 都归入一个有人跟进的任务」：{before} → {after}",
   "change_wait_until": "“允许 Agent 挂起等待外部结果”：{before} → {after}",
+  "title_app_actions": "对话可以替你在 App 里做的事",
+  "change_app_actions": "“对话可以替你在 App 里做的事”：{before} → {after}",
   "title_space_local_review": "私密空间内快速草稿二审",
   "change_space_local_review": "“私密空间内快速草稿二审”：{before} → {after}",
   "title_task_lessons": "从完成的任务里学经验",

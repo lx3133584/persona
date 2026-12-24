@@ -102,6 +102,7 @@ func buildBuiltinPolicies() map[string]ToolPolicy {
 		"space_local_review",
 		"connector_inbox_things", "subscription_dry_run", "subscription_get",
 		"subscription_list", "subscription_sources",
+		"app_action_find",
 		// task-workspace, task, todo, voice
 		"workspace_decision_groups", "workspace_hierarchy_get", "workspace_merge_train",
 		"workspace_progress_read", "workspace_sorting_items", "workspace_task_trace",
@@ -162,7 +163,7 @@ func buildBuiltinPolicies() map[string]ToolPolicy {
 		// agents
 		"ask_escalate", "direction_name", "interaction_answer", "leader_progress", "task_decided",
 		// assistant
-		"ask_user", "card_withdraw",
+		"app_action_run", "ask_user", "card_withdraw",
 		"conversation_archive", "conversation_new", "conversation_rename",
 		"conversation_send", "conversation_tags_set", "conversation_unarchive",
 		"inbox_reconcile", "notify_user", "page", "urgent_call", "view_show", "view_update",

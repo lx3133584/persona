@@ -26,6 +26,7 @@
   "err_name_taken": "{name}という名前のランチャーはすでにあります",
   "err_not_managed": "変更できるのはPersonaで追加したランチャーのみです。~/.zshrcのものはそのコンピューターで変更してください",
   "err_in_use": "このプロバイダーは{uses}でまだ使われています。先にモデル設定で変更してください",
+  "err_changed": "ランチャー「{name}」の設定が確認後に変わったため、何もしていません。削除する場合は、もう一度依頼してください",
   "list_sep": "、",
   "err_gemini_key": "モデルを一覧表示するには、管理対象の Antigravity ランチャーまたはコンパニオンに GEMINI_API_KEY を設定してください。",
   "err_gemini_http": "モデルの取得時に Gemini が HTTP {status} を返しました。ランチャーのゲートウェイアドレスと API キーを確認してください。",

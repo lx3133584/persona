@@ -148,6 +148,8 @@
   "agent_knowledge_boolean": "true or false (default false)",
   "change_agent_tasks": "“Every Agent Persona starts is a supervised task”: {before} → {after}",
   "change_wait_until": "“Let Agents wait for external results”: {before} → {after}",
+  "title_app_actions": "What chats may do in the app for you",
+  "change_app_actions": "“What chats may do in the app for you”: {before} → {after}",
   "title_space_local_review": "Quick draft review in private spaces",
   "change_space_local_review": "“Quick draft review in private spaces”: {before} → {after}",
   "title_task_lessons": "Learn from finished tasks",

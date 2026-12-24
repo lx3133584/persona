@@ -536,6 +536,7 @@ func (c *Component) RestoreLocked(stored proto.Interaction, snap RestoreSnapshot
 
 	durableCopy := snap.durable.WithExpiresAt(effectiveDeadline)
 	op := approvalops.Operation{
+		OwnerOnly:   stored.OwnerProposal, // the owner's own card stays theirs
 		Replacement: durableCopy.Replacement(),
 		Denied:      durableCopy.Denied(),
 		Unanswered:  durableCopy.Unanswered(),

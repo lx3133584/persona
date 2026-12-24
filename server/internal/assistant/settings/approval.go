@@ -2,6 +2,7 @@ package settings
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -216,7 +217,7 @@ type ReversibleAudit struct {
 	decisionClass proto.DecisionClass
 }
 
-// NewReversibleAudit constructs a ReversibleAudit descriptor for ApplyReversibleWith.
+// NewReversibleAudit constructs a ReversibleAudit descriptor for ApplyReversibleWith. restoreArgs null: nothing takes it back.
 func NewReversibleAudit(switchKey, toolName, operation, setting string, before, after json.RawMessage, restoreTool string, restoreArgs json.RawMessage, class proto.DecisionClass) ReversibleAudit {
 	return ReversibleAudit{
 		switchKey: switchKey, toolName: toolName, operation: operation, setting: setting,
@@ -243,32 +244,22 @@ func ApplyReversible(ctx context.Context, writer decisionHistory, ix proto.Inter
 // the original "attempted" record for reconciliation without replaying the edit.
 func ApplyReversibleWith(ctx context.Context, writer decisionHistory, ix proto.Interaction, a ReversibleAudit,
 	logf func(string, ...any), save func(context.Context) error) error {
-	if a.switchKey == "" {
-		a.switchKey = AutoApproveReversibleSettingsKey
-	}
-	if a.toolName == "" {
-		a.toolName = ToolName
-	}
-	if a.operation == "" {
-		a.operation = a.toolName + ".set"
-	}
-	if a.restoreTool == "" {
-		a.restoreTool = a.toolName
-	}
-	if len(bytes.TrimSpace(a.before)) == 0 {
-		a.before = json.RawMessage("null")
-	}
-	if len(bytes.TrimSpace(a.after)) == 0 {
-		a.after = json.RawMessage("null")
-	}
-	if len(bytes.TrimSpace(a.restoreArgs)) == 0 {
-		a.restoreArgs = json.RawMessage("{}")
+	a.switchKey, a.toolName = cmp.Or(a.switchKey, AutoApproveReversibleSettingsKey), cmp.Or(a.toolName, ToolName)
+	a.operation, a.restoreTool = cmp.Or(a.operation, a.toolName+".set"), cmp.Or(a.restoreTool, a.toolName)
+	for value, empty := range map[*json.RawMessage]string{&a.before: "null", &a.after: "null", &a.restoreArgs: "{}"} {
+		if len(bytes.TrimSpace(*value)) == 0 {
+			*value = json.RawMessage(empty)
+		}
 	}
 	restore, _ := json.Marshal(struct {
 		Arguments json.RawMessage `json:"arguments"`
 		Tool      string          `json:"tool"`
 		Switch    string          `json:"while_switch_enabled"`
 	}{Arguments: a.restoreArgs, Tool: a.restoreTool, Switch: a.switchKey})
+	reason := a.switchKey + "; exactly reversible; restore with " + a.restoreTool + " " + string(a.restoreArgs)
+	if string(a.restoreArgs) == "null" {
+		restore, reason = json.RawMessage("null"), a.switchKey+"; cannot be taken back"
+	}
 	audit, _ := json.Marshal(struct {
 		Actor       string          `json:"actor"`
 		Operation   string          `json:"operation"`
@@ -284,8 +275,7 @@ func ApplyReversibleWith(ctx context.Context, writer decisionHistory, ix proto.I
 		Proposal: ix.Summary, Outcome: "attempted", CardSkipped: true, Switch: a.switchKey, Restore: restore})
 	allow := true
 	now := time.Now().UTC()
-	resolution := &proto.Resolution{Allow: &allow, AnsweredBy: proto.AnsweredByAssistant,
-		Reason: a.switchKey + "; exactly reversible; restore with " + a.restoreTool + " " + string(a.restoreArgs)}
+	resolution := &proto.Resolution{Allow: &allow, AnsweredBy: proto.AnsweredByAssistant, Reason: reason}
 	ix.Kind, ix.ToolName, ix.SessionTitle = proto.IxPermission, a.toolName, "Persona"
 	if a.decisionClass.Valid() {
 		ix.DecisionClass = a.decisionClass

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"regexp"
 	"slices"
 	"strconv"
@@ -127,6 +128,53 @@ func TestPreparedSettingsCardSurvivesRestartAndAppliesOnce(t *testing.T) {
 			}
 		})
 	}
+}
+
+// The card that opens the app actions is the user's own before a restart and after it: an extension and an assistant that
+// answer it change nothing, and the user's own tap still applies once.
+func TestAppActionsSwitchCardStaysTheOwnersAcrossARestart(t *testing.T) {
+	runBubble(t, "", func(t *testing.T) {
+		ft := newFleetTest(t)
+		preparedTestConversation(ft)
+		done := make(chan proto.ToolResult, 1)
+		go func() {
+			done <- ft.s.toolPersonaSettings(context.Background(), ToolCall{MachineID: "mac", SessionID: "s1", Name: "persona_settings"},
+				json.RawMessage(`{"action":"set","key":"assistant.app_actions","value":["pins"]}`))
+		}()
+		card, yes := ft.waitPending(1)[0], true
+		theirs := func(when string, s *Service) {
+			t.Helper()
+			ix, open := s.openForAnswer(card.ID)
+			s.fleet.mu.Lock()
+			ownerOnly := s.fleet.interactions[card.ID].prepared.op.OwnerOnly
+			s.fleet.mu.Unlock()
+			if !open || !ix.OwnerProposal || !ownerOnly || !ownerOnlyCardOf(ix).ownerOnly() {
+				t.Errorf("%s, open %t, the card says owner_proposal %t and its operation owner only %t", when, open, ix.OwnerProposal, ownerOnly)
+			}
+			res, err := serveHTTP(t.Context(), s.fleetHandler(http.NotFoundHandler()), assistantwire.HTTPRequest{Method: http.MethodPost,
+				Path: "/api/v1/interactions/" + card.ID + "/resolve", Header: http.Header{RoleHeader: {roleExtension}}, Body: []byte(`{"allow":true}`)}, nil)
+			if err != nil || res.Status != http.StatusForbidden || !strings.Contains(string(res.Body), "owner_only_card") {
+				t.Fatalf("%s, an extension's allow got %d %s, %v", when, res.Status, res.Body, err)
+			}
+			if got := s.settings(t.Context()).AppActions; len(got) != 0 {
+				t.Fatalf("%s, somebody else opened %v", when, got)
+			}
+		}
+		theirs("before the restart", ft.s)
+		elapse(76 * time.Second)
+		<-done
+		stopAsking(ft, card.ID)
+
+		restarted := preparedRestartHarness(t, &restoreMem{fleetMem: ft.st}, ft.f, ft.d, "reconnect_first")
+		theirs("after the restart", restarted)
+		if err := restarted.resolve(card.ID, proto.Resolution{Allow: &yes}); err != nil {
+			t.Fatal(err)
+		}
+		waitFakeApprovalResult(t, ft.f, card.ID)
+		if got := restarted.settings(t.Context()).AppActions; !slices.Equal(got, []string{"pins"}) {
+			t.Fatalf("allowed by the user: open %v", got)
+		}
+	})
 }
 
 func TestPreparedSettingsCardExpiredWhileDownIsNotRestored(t *testing.T) {

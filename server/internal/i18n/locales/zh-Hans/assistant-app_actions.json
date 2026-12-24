@@ -1,0 +1,16 @@
+{
+  "by_main": "由主对话提出。",
+  "by_chat": "由对话“{title}”提出。",
+  "by_assistant": "由你的一个对话提出。",
+  "confirm_delete_launcher": "删除启动器“{title}”？密钥会一起删除，都不能恢复。",
+  "confirm_hide_launcher": "把启动器“{title}”从 Persona 的列表里移除？电脑上的文件不会改动，之后可以恢复。",
+  "confirm_hide_launcher_used": "把启动器“{title}”从 Persona 的列表里移除？之后可以恢复。这些地方还在用它，会继续用它运行：{uses}。",
+  "use_protected": "还有受保护的依赖",
+  "history_pin": "置顶了对话“{title}”",
+  "history_unpin": "取消置顶了对话“{title}”",
+  "history_run": "立即运行了例程“{title}”",
+  "history_restore": "恢复了启动器“{title}”",
+  "history_done": "在收件箱里把“{title}”标为已完成",
+  "history_dismiss": "在收件箱里忽略了“{title}”",
+  "history_reopen": "把“{title}”放回了收件箱"
+}

@@ -1,0 +1,16 @@
+{
+  "by_main": "Asked by the main chat.",
+  "by_chat": "Asked by the chat “{title}”.",
+  "by_assistant": "Asked by one of your chats.",
+  "confirm_delete_launcher": "Delete the launcher “{title}”? Its key is deleted with it, and neither can be brought back.",
+  "confirm_hide_launcher": "Take the launcher “{title}” out of Persona’s lists? The computer’s own file is not touched, and it can be brought back.",
+  "confirm_hide_launcher_used": "Take the launcher “{title}” out of Persona’s lists? It can be brought back. Still using it, and they go on running on it: {uses}.",
+  "use_protected": "something protected",
+  "history_pin": "Pinned the chat “{title}”",
+  "history_unpin": "Unpinned the chat “{title}”",
+  "history_run": "Ran the routine “{title}” now",
+  "history_restore": "Put the launcher “{title}” back in the lists",
+  "history_done": "Marked “{title}” done in the Inbox",
+  "history_dismiss": "Dismissed “{title}” in the Inbox",
+  "history_reopen": "Brought “{title}” back to the Inbox"
+}

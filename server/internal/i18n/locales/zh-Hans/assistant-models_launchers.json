@@ -26,6 +26,7 @@
   "err_name_taken": "已经有叫 {name} 的启动器了",
   "err_not_managed": "只能改 Persona 里加的启动器；~/.zshrc 里的请在那台电脑上改",
   "err_in_use": "这个供应商仍被 {uses} 使用，请先在模型配置中更换",
+  "err_changed": "启动器“{name}”的配置已变，这次没有动它。要删请重新发起",
   "list_sep": "、",
   "err_gemini_key": "请在托管的 Antigravity 启动器或配套程序中设置 GEMINI_API_KEY，再查询模型。",
   "err_gemini_http": "查询模型时，Gemini 返回 HTTP {status}。请检查启动器的网关地址和 API 密钥。",

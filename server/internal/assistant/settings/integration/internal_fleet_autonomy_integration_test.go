@@ -45,6 +45,9 @@ type fleetTestStore struct {
 	feed           []db.FeedRow
 	onBeforePut    func(key string)
 	onBeforeInsert func()
+	onAfterPut     func(key string)
+	unreadable     map[string]bool // the settings a read of fails
+	onRead         func(key string)
 }
 
 func newFleetTestStore() *fleetTestStore {
@@ -63,7 +66,29 @@ func (st *fleetTestStore) PutSetting(ctx context.Context, key string, v any) err
 	if hook != nil {
 		hook(key)
 	}
-	return st.durableBatchMemStore.PutSetting(ctx, key, v)
+	if err := st.durableBatchMemStore.PutSetting(ctx, key, v); err != nil {
+		return err
+	}
+	st.mu.Lock()
+	after := st.onAfterPut
+	st.mu.Unlock()
+	if after != nil {
+		after(key)
+	}
+	return nil
+}
+
+func (st *fleetTestStore) Setting(ctx context.Context, key string, out any) (bool, error) {
+	st.mu.Lock()
+	unreadable, hook := st.unreadable[key], st.onRead
+	st.mu.Unlock()
+	if hook != nil {
+		hook(key)
+	}
+	if unreadable {
+		return false, errors.New("the database did not answer")
+	}
+	return st.durableBatchMemStore.Setting(ctx, key, out)
 }
 
 func (st *fleetTestStore) InsertResolvedInteraction(_ context.Context, ix proto.Interaction, res *proto.Resolution) error {

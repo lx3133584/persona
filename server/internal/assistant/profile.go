@@ -376,6 +376,8 @@ type Settings struct {
 	HandoffRequiresStructure       *bool `json:"handoff_requires_structure,omitempty"`
 	// SpaceLocalReview is spacereview.SettingKey: an isolated space's tool-free draft review. nil is off.
 	SpaceLocalReview *bool `json:"space_local_review_enabled,omitempty"`
+	// AppActions is settings.AppActionsKey: the groups of app actions the user's own conversations may run. None is off.
+	AppActions []string `json:"app_actions,omitempty"`
 	// MemoryDreaming consolidates durable preferences and explicit corrections from the idle main chat into
 	// dreaming.md (memory_dream.go). nil falls back to manager.json's assistant.memory_dreaming (default off).
 	MemoryDreaming *bool `json:"memory_dreaming,omitempty"`

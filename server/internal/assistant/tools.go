@@ -21,6 +21,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/admissionline"
 	"github.com/nwverse/persona/server/internal/assistant/agentwait"
 	"github.com/nwverse/persona/server/internal/assistant/askvalidation"
+	"github.com/nwverse/persona/server/internal/assistant/autonomy/appaction"
 	"github.com/nwverse/persona/server/internal/assistant/callerror"
 	"github.com/nwverse/persona/server/internal/assistant/cardanswer/cardwithdraw"
 	"github.com/nwverse/persona/server/internal/assistant/channelroute"
@@ -266,6 +267,8 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		return s.toolEntries(ctx, machine, self, name, args)
 	case spacereview.ToolName: // an isolated space's conversations only, opt-in (spacereview)
 		return spacereview.New(secondOpinionHost{s: s}).Call(ctx, machine, self, args)
+	case appaction.FindTool, appaction.RunTool: // the user's own conversations only, opt-in (appaction)
+		return appaction.New(appActionHost{s}).Call(ctx, machine, self, name, args)
 	case spaceStateTool: // a space track's conversations only (track_space_md.go)
 		return s.toolSpaceStateUpdate(ctx, machine, self, args)
 	case "repository_add":

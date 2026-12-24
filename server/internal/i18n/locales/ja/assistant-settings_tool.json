@@ -148,6 +148,8 @@
   "agent_knowledge_boolean": "true または false（既定は false）",
   "change_agent_tasks": "「Persona が開始した Agent はすべて監督付きタスクにする」：{before} → {after}",
   "change_wait_until": "「Agent が外部結果を待って一時停止できるようにする」：{before} → {after}",
+  "title_app_actions": "チャットがアプリで代わりにできること",
+  "change_app_actions": "「チャットがアプリで代わりにできること」：{before} → {after}",
   "title_space_local_review": "プライベートスペースでの下書きのクイックレビュー",
   "change_space_local_review": "「プライベートスペースでの下書きのクイックレビュー」：{before} → {after}",
   "title_task_lessons": "完了したタスクから学ぶ",

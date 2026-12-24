@@ -6,16 +6,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/briefingadapt"
 	"github.com/nwverse/persona/server/internal/assistant/conversationtopics/topicprogress"
 	"github.com/nwverse/persona/server/internal/assistant/filetransfer"
 	"github.com/nwverse/persona/server/internal/assistant/inboxread"
 	"github.com/nwverse/persona/server/internal/assistant/isolatedreview"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/models/launcherversion"
 	"github.com/nwverse/persona/server/internal/assistant/northstar"
 	"github.com/nwverse/persona/server/internal/assistant/overviewdigest"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwords"
@@ -313,6 +316,67 @@ func (p briefLaterPort) Rows(ctx context.Context, lang, web string, now time.Tim
 	rows, total := p.s.laterRows(ctx, i18n.Lang(lang), web, now, limit)
 	return toBriefBoardRows(rows), total
 }
+
+// ---- App actions ----
+
+// appActionHost is what the entrance to the app's own actions takes from the assistant (appaction).
+type appActionHost struct{ s *Service }
+
+func (h appActionHost) AppActionGroups(ctx context.Context) []string {
+	return h.s.settings(ctx).AppActions
+}
+
+// AppActionCaller: the main chat, a direction's leader or a chat the user opened, itself and not a side chat of it, in a
+// turn a trusted internal caller's work may go in. A task's Agent puts what it needs in its report instead.
+func (h appActionHost) AppActionCaller(ctx context.Context, machine, session string) bool {
+	switch h.s.autonomousCaller(ctx, machine, session).Role() {
+	case assistantwire.AutonomousCallerMain, assistantwire.AutonomousCallerDirectionLeader, assistantwire.AutonomousCallerOwnerConversation:
+		return ctx.Value(asideCallerKey{}) == nil && h.s.trustedInternalCaller(ctx, machine, session)
+	}
+	return false
+}
+
+func (h appActionHost) Replay(ctx context.Context, req assistantwire.HTTPRequest) (assistantwire.HTTPResponse, error) {
+	return serveHTTP(ctx, h.s, req, h.s.lang)
+}
+
+func (h appActionHost) LauncherKept(ctx context.Context, name string) (version string, hidden bool, err error) {
+	stored, err := h.s.models().ReadStoredLaunchers(ctx)
+	if err != nil {
+		return "", false, err
+	}
+	var names []string
+	if _, err := h.s.store().Setting(ctx, models.LaunchersHiddenKey, &names); err != nil {
+		return "", false, err
+	}
+	if i := slices.IndexFunc(stored, func(l models.StoredLauncher) bool { return l.Name == name }); i >= 0 {
+		version = launcherversion.Of(stored[i].Created, stored[i].Updated)
+	}
+	return version, slices.Contains(names, name), nil
+}
+
+func (h appActionHost) OutsideSpaces(ctx context.Context) context.Context {
+	return context.WithValue(ctx, outsideSpacesKey{}, true)
+}
+
+func (h appActionHost) InboxRefusal(ctx context.Context, id, version string) error {
+	return inboxFilingRefusal(ctx, h.s, id, version)
+}
+
+func (h appActionHost) RecordAppAction(ctx context.Context, card proto.Interaction, audit settings.ReversibleAudit, save func(context.Context) error) error {
+	writer, ok := h.s.fleetStore().(resolvedInteractionInserter)
+	if !ok {
+		return fmt.Errorf("%w: this store cannot record a reversible decision and outcome", approvalops.ErrNotApplied)
+	}
+	card.ID, card.Private = "ix_"+randomHex(6), h.s.justMeNow(card.MachineID, card.SessionID)
+	return settings.ApplyReversibleWith(ctx, writer, card, audit, h.s.logf, save)
+}
+
+func (h appActionHost) WaitPreparedCard(ctx context.Context, ix proto.Interaction, op approvalops.Operation) (approvalops.Outcome, error) {
+	return h.s.waitPreparedCard(ctx, ix, op)
+}
+func (h appActionHost) SettingCardWait() time.Duration     { return settingCardWait }
+func (h appActionHost) Lang(ctx context.Context) i18n.Lang { return h.s.lang(ctx) }
 
 // ---- Scoped reviews ----
 

@@ -1,0 +1,16 @@
+{
+  "by_main": "メインチャットからの依頼です。",
+  "by_chat": "チャット「{title}」からの依頼です。",
+  "by_assistant": "あなたのチャットからの依頼です。",
+  "confirm_delete_launcher": "ランチャー「{title}」を削除しますか？キーも一緒に削除され、どちらも元に戻せません。",
+  "confirm_hide_launcher": "ランチャー「{title}」を Persona の一覧から外しますか？コンピューター側のファイルは変わらず、後で元に戻せます。",
+  "confirm_hide_launcher_used": "ランチャー「{title}」を Persona の一覧から外しますか？後で元に戻せます。次のものは引き続きこのランチャーで動きます：{uses}。",
+  "use_protected": "保護された項目",
+  "history_pin": "チャット「{title}」をピン留めしました",
+  "history_unpin": "チャット「{title}」のピン留めを外しました",
+  "history_run": "ルーティン「{title}」を今すぐ実行しました",
+  "history_restore": "ランチャー「{title}」を一覧に戻しました",
+  "history_done": "受信トレイの「{title}」を完了にしました",
+  "history_dismiss": "受信トレイの「{title}」を無視しました",
+  "history_reopen": "「{title}」を受信トレイに戻しました"
+}

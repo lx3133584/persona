@@ -206,6 +206,9 @@ func (s *Service) guardDiscoveryCursorChecked(ctx context.Context, machine, sess
 	if s.homeTerminalListed(ctx, machine, session) {
 		base += ":home-terminal" // a conversation's start noted it is not the owner's (an aside's): it lists again
 	}
+	if len(appActionTools(ctx, s, machine, session)) > 0 {
+		base += ":app-actions" // the switch was turned on or off, or this turn may use them and the last might not
+	}
 	denied := s.guardDeniedForDiscovery(ctx, machine, session)
 	if len(denied) == 0 {
 		return assistantwire.MCPVisibilityCursor(base, decision), nil

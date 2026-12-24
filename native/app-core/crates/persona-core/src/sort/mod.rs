@@ -1247,7 +1247,7 @@ const STATE_SECTIONS: [(&str, &str); 9] = [
     ("needs", "需要你"),             // i18n-ignore
     ("unread", "完成未看"),          // i18n-ignore
     ("awaiting", "待你回复"),        // i18n-ignore
-    ("working", "工作中"),           // i18n-ignore
+    ("working", "进行中"),           // i18n-ignore
     ("background", "后台等待中"),    // i18n-ignore
     ("just_finished", "刚做完待看"), // i18n-ignore
     ("waiting", "待唤醒"),           // i18n-ignore
@@ -1265,7 +1265,7 @@ const PHASE_SECTIONS: [(&str, &str); 5] = [
     ("error", "出错"),     // i18n-ignore
     ("needs", "需要你"),   // i18n-ignore
     ("done", "已完成"),    // i18n-ignore
-    ("working", "工作中"), // i18n-ignore
+    ("working", "进行中"), // i18n-ignore
     ("idle", "已看"),      // i18n-ignore
 ];
 
@@ -1901,7 +1901,7 @@ fn spoken(counts: &StateCounts, background_waiting: usize) -> String {
     for (count, label) in [
         (counts.needs_you, "需要你"),       // i18n-ignore
         (counts.error, "出错"),             // i18n-ignore
-        (counts.working, "工作中"),         // i18n-ignore
+        (counts.working, "进行中"),         // i18n-ignore
         (counts.unread, "完成未看"),        // i18n-ignore
         (background_waiting, "后台等待中"), // i18n-ignore
         (

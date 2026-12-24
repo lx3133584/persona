@@ -1227,17 +1227,19 @@ private struct AgentsList: View {
         let settings = projectionSettings()
         let partitions = AgentListProjectionCache.partitions(model)
         let follows = feed.following && feed.hasPartitions(partitions)
-        let asks = ChildSessions.asks(model.aggregatePendingInteractions)
+        let pending = model.aggregatePendingInteractions
+        let asks = ChildSessions.asks(pending)
+        let cards = AgentListOrder.cards(pending)
         let key = AgentListProjectionCache.Key(revision: feed.revision, partitions: partitions, settings: settings,
-                                               workspaceRevision: workspaceCatalog.revision, asks: asks)
+                                               workspaceRevision: workspaceCatalog.revision, asks: asks, cards: cards)
         return feed.projection.resolve(key, immediate: !follows || feed.immediateRevision == key.revision,
             input: { .init(sessions: follows ? feed.sessions : model.sessionLists.sessions,
                            machines: follows ? feed.machines : model.scopedMachines(), settings: settings,
-                           workspaces: workspaceCatalog.workspaces, asks: asks) },
+                           workspaces: workspaceCatalog.workspaces, asks: asks, cards: cards) },
             valid: { key in
                 key.revision >= feed.immediateRevision && AgentListProjectionCache.partitions(model) == key.partitions &&
                     projectionSettings() == key.settings && workspaceCatalog.revision == key.workspaceRevision &&
-                    key.asks == asks
+                    key.asks == asks && key.cards == cards
             },
             canPublish: { key in feed.mayPublish(key.revision) },
             willPublish: { feed.reader.willChange() })
@@ -1386,7 +1388,7 @@ private struct AgentsList: View {
         // stack, the simulator's is 8 MB) overflowed on every launch into Agents. An erased type is the same on every
         // update, so the list keeps its identity and state. `MainPagesStackTests` measures the page.
         observedAgentList(
-            AnyView(agentList(base: base, filtered: filtered, unpinned: unpinned, pinnedAgents: pinnedAgents,
+            AnyView(agentList(base: base, filtered: filtered, unpinned: unpinned, pinnedAgents: pinnedAgents, stopped: projection.stopped,
                               needsYou: needsYou, unreadShown: unreadShown,
                               agentIntroducedUnreadCount: projection.agentIntroducedUnreadCount,
                               hiddenAgentIntroducedUnreadCount: projection.hiddenAgentIntroducedUnreadCount,
@@ -1473,7 +1475,7 @@ private struct AgentsList: View {
 
     // Opaque helper boundaries keep the same List/modifier tree while allowing
     // the minimum compiler to solve each expression independently.
-    private func agentList(base: [Session], filtered: [Session], unpinned: [Session], pinnedAgents: [Session],
+    private func agentList(base: [Session], filtered: [Session], unpinned: [Session], pinnedAgents: [Session], stopped: [Session],
                            needsYou: [AgentsNeedsYou.Row], unreadShown: [SessionKey], agentIntroducedUnreadCount: Int, hiddenAgentIntroducedUnreadCount: Int,
                            active: [SpaceGroup], quiet: [SpaceGroup],
                            tree: [RepoTree.Host], byHost: Bool, hasSearchResults: Bool, holdsSeen: Bool) -> some View {
@@ -1604,7 +1606,7 @@ private struct AgentsList: View {
                 #endif
 
                 if grouping == .recent {
-                    recentSection(unpinned)
+                    flatSection(AgentListOrder.recent(unpinned), key: "recent", title: String(localized: "Recently Used"))
                 } else if grouping == .todo {
                     todoSections(unpinned.filter { $0.state.isLive })
                 } else if grouping == .direction {
@@ -1620,6 +1622,7 @@ private struct AgentsList: View {
                 } else {
                     spaceSections(active: active, quiet: quiet, byHost: byHost)
                 }
+                flatSection(stopped, key: "stopped", title: String(localized: "Recently Stopped"))
 
                 if !model.sessionLists.errors.isEmpty {
                     Section {
@@ -3176,12 +3179,13 @@ private struct AgentsList: View {
         }
     }
 
-    @ViewBuilder private func recentSection(_ sessions: [Session]) -> some View {
+    /// Agents in one list, whatever their project or computer: Recently Used, and the stopped ones while nothing runs.
+    @ViewBuilder private func flatSection(_ sessions: [Session], key: String, title: String) -> some View {
         if !sessions.isEmpty {
             listSection {
-                cappedRows(AgentListOrder.recent(sessions), key: "recent") { s in slotRow(s, context: true) }
+                cappedRows(sessions, key: key) { s in slotRow(s, context: true) }
             } header: {
-                SectionHeader(title: String(localized: "Recently Used"), count: model.sessionLists.paged ? nil : sessions.count, tone: StatusPalette.idle)
+                SectionHeader(title: title, count: model.sessionLists.paged ? nil : sessions.count, tone: StatusPalette.idle)
             }
         }
     }
@@ -3446,7 +3450,7 @@ private struct AgentsList: View {
                                             isMuted: model.isMuted)
     }
 
-    /// By Pinned: a section per direction of the hub's tree, headed by its name and 「在做 N · 等你 N」, folding as a
+    /// By Pinned: a section per direction of the hub's tree, headed by its name and 「N 个需要你」, folding as a
     /// to-do's section does; in it each to-do's row (its state; a tap opens its card), its Agents a level in under it
     /// and their sub-Agents further in. Then By To-do's Started Manually and Unassigned for the Agents the tree does not
     /// have. Without a tree (it is being read), By To-do.

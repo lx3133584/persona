@@ -668,7 +668,7 @@
               "idle": 0,
               "unknown": 0
             },
-            "spoken": "1 个工作中"
+            "spoken": "1 个进行中"
           },
           {
             "id": "machine-a/mute",
@@ -913,7 +913,7 @@
               "idle": 0,
               "unknown": 0
             },
-            "spoken": "1 个工作中"
+            "spoken": "1 个进行中"
           },
           {
             "id": "machine-a/unread",
@@ -1103,7 +1103,7 @@
               "machine-a/no-space",
               "machine-a/quiet"
             ],
-            "spoken": "1 个需要你，2 个工作中，1 个空闲",
+            "spoken": "1 个需要你，2 个进行中，1 个空闲",
             "state_counts": {
               "idle": 1,
               "needs_you": 1,

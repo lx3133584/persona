@@ -134,7 +134,7 @@ struct PlanOverlapAndSubtaskRollupTests {
         let toast = try #require(toasts.last)
         #expect(toast.style == .error)
         #expect(toast.message == "这项工作已经由「修复登录超时」在做。")
-        #expect(!toast.message.hasPrefix("没开起来"))
+        #expect(!toast.message.hasPrefix("启动失败"))
         #expect(toast.action?.title == "打开任务")
         #expect(store.planOverlaps[plan.id]?.todoID == "todo_existing")
 
@@ -201,7 +201,7 @@ struct PlanOverlapAndSubtaskRollupTests {
         await store.start(plan, api: hub.client)
 
         let toast = try #require(toasts.last)
-        #expect(toast.message == "没开起来：工作目录不存在")
+        #expect(toast.message == "启动失败：工作目录不存在")
         #expect(toast.action == nil)
         #expect(store.planOverlaps[plan.id] == nil)
 

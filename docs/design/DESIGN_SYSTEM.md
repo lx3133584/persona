@@ -3534,7 +3534,7 @@ pieces as the computer page's install guides (`.card()`, `.themedButton(prominen
 - **One screen per step**: a progress bar of the steps, "Step n of N", the step's title and one sentence, a card with its
   state, and Details folded for the technical words. One primary button at the bottom; a step that waits on the
   world has none, or a secondary one (Cancel, Check Again).
-- **State words from `StateName`**: Done, Working (`taskWorking`), Needs You, as chips. Every state comes from the hub's
+- **State words from `StateName`**: Done, Working, Needs You, as chips. Every state comes from the hub's
   answer, never from a tap: a step done elsewhere is skipped, and a screen moves on by itself when its step is done.
 - **Asking again only while waiting**: every two seconds while a step waits on something outside the app, and only while
   the page is in front (`.tabActiveTask`).

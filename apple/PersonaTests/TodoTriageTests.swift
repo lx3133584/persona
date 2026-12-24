@@ -657,7 +657,7 @@ extension TodoTriageTests {
     @Test func liveConcernDoesNotUseOrdinaryDeliveryStatusOrAcceptance() {
         let live = todo("live", kind: "concern") { $0.delivery = .init(state: "live", at: ago(2)) }
         #expect(!live.deliveredAwaitingReview(.notStarted))
-        #expect(live.statusLabel(.notStarted) == String(localized: "Not started"))
+        #expect(live.statusLabel(.notStarted) == StateName.taskNotStarted)
         #expect(live.shownState(.notStarted) == .notStarted)
 
         let seen = todo("seen-live", agents: ["unseen"], kind: "concern") {
@@ -818,7 +818,7 @@ extension TodoTriageTests {
         #expect(t.section == .other && t.rule == .rest)
         let status = TodosLogic.todoStatus(td, lookup: try sharedLookup([]))
         #expect(status == .notStarted && !td.acceptedAtRest(status))
-        #expect(td.shownState(status) == .notStarted && td.statusLabel(status) == "未开始")
+        #expect(td.shownState(status) == .notStarted && td.statusLabel(status) == "待开始")
         #expect(TodoTriageLogic.checksAsOpen(td, t))
     }
 

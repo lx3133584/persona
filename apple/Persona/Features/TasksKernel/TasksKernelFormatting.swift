@@ -166,33 +166,10 @@ nonisolated enum TasksKernelFormat {
         date.formatted(shortDateStyle)
     }
 
-    static func phaseTitle(_ phase: CoreTaskPhase) -> String {
-        switch phase {
-        case .idle: String(localized: "Idle [Tasks Kernel]")
-        case .working: String(localized: "Working [Tasks Kernel]")
-        case .waiting: String(localized: "Waiting [Tasks Kernel]")
-        case .needsYou: String(localized: "Needs You [Tasks Kernel]")
-        case .pendingReview: String(localized: "Pending Review [Tasks Kernel]")
-        case .done: String(localized: "Done [Tasks Kernel]")
-        case .cancelled: String(localized: "Cancelled [Tasks Kernel]")
-        case .unknown: String(localized: "Unknown [Tasks Kernel]")
-        }
-    }
+    static func phaseTitle(_ phase: CoreTaskPhase) -> String { CoreTaskStatus(phase: phase).title }
 
-    /// The status chip's words (#24266): why an idle task is idle when the hub says, so work an Agent already did does
-    /// not read "Idle"; else the phase. A task nobody has started, an older hub (no `idle`) and a reason this build does
-    /// not know keep the phase's word. Each reason uses the words iOS already has for it.
-    static func statusTitle(_ summary: TaskSummary) -> String {
-        guard summary.phase == .idle, let idle = summary.idle else { return phaseTitle(summary.phase) }
-        switch idle.reason {
-        case .queued: return String(localized: "Queued [Tasks Kernel]")
-        case .startFailed: return String(localized: "Didn't Start")
-        case .finished: return StateName.followUp.text
-        case .stopped: return String(localized: "Nobody is working on this")
-        case .computerOffline: return String(localized: "Computer Offline [Tasks Kernel]")
-        case .notStarted, .unknown: return phaseTitle(summary.phase)
-        }
-    }
+    /// The status chip's words (#24266): `CoreTaskStatus`, the one reading of a task's status the tray says too.
+    static func statusTitle(_ summary: TaskSummary) -> String { CoreTaskStatus(summary).title }
 
     static func phaseTone(_ phase: CoreTaskPhase) -> StatusTone {
         switch phase {
@@ -227,15 +204,15 @@ nonisolated enum TasksKernelFormat {
 
     static func boardSectionTitle(_ key: TodoBoardSectionKey) -> String {
         switch key {
-        case .needsYou: String(localized: "Needs You [Tasks Kernel]")
+        case .needsYou: phaseTitle(.needsYou)
         case .canWait: String(localized: "Can Wait [Tasks Kernel]")
-        case .inProgress: String(localized: "In Progress [Tasks Kernel]")
-        case .pendingReview: String(localized: "Pending Review [Tasks Kernel]")
-        case .waiting: String(localized: "Waiting [Tasks Kernel]")
-        case .todo: String(localized: "To Do [Tasks Kernel]")
+        case .inProgress: phaseTitle(.working)
+        case .pendingReview: phaseTitle(.pendingReview)
+        case .waiting: phaseTitle(.waiting)
+        case .todo: phaseTitle(.idle)
         case .someday: String(localized: "Someday [Tasks Kernel]")
-        case .done: String(localized: "Done [Tasks Kernel]")
-        case .cancelled: String(localized: "Cancelled [Tasks Kernel]")
+        case .done: phaseTitle(.done)
+        case .cancelled: phaseTitle(.cancelled)
         case .unknown: String(localized: "Other [Tasks Kernel]")
         }
     }
@@ -267,8 +244,8 @@ nonisolated enum TasksKernelFormat {
     static func filterTitle(_ filter: CoreTaskFilter) -> String {
         switch filter {
         case .active: String(localized: "Active [Tasks Kernel]")
-        case .needsYou: String(localized: "Needs You [Tasks Kernel]")
-        case .closed: String(localized: "Closed [Tasks Kernel]")
+        case .needsYou: phaseTitle(.needsYou)
+        case .closed: phaseTitle(.done)
         case .all: String(localized: "All [Tasks Kernel]")
         }
     }
@@ -292,14 +269,14 @@ nonisolated enum TasksKernelFormat {
 
     static func waitKindTitle(_ kind: TaskWaitKind) -> String {
         switch kind {
-        case .user: String(localized: "Waiting for you [Tasks Kernel]")
+        case .user: String(localized: "Waiting on you [Tasks Kernel]")
         case .external: String(localized: "Waiting on external event [Tasks Kernel]")
         case .dependency: String(localized: "Waiting on a prerequisite [Tasks Kernel]")
         case .date: String(localized: "Scheduled [Tasks Kernel]")
         case .agent: String(localized: "Waiting on agent [Tasks Kernel]")
         case .usageLimit: String(localized: "Waiting on usage limit [Tasks Kernel]")
         case .parked: String(localized: "Parked [Tasks Kernel]")
-        case .unknown: String(localized: "Waiting [Tasks Kernel]")
+        case .unknown: phaseTitle(.waiting)
         }
     }
 
@@ -309,7 +286,7 @@ nonisolated enum TasksKernelFormat {
         case .started: String(localized: "Started [Tasks Kernel]")
         case .delivered: String(localized: "Delivered [Tasks Kernel]")
         case .closed: String(localized: "Closed [Tasks Kernel]")
-        case .cancelled: String(localized: "Cancelled [Tasks Kernel]")
+        case .cancelled: phaseTitle(.cancelled)
         case .reopened: String(localized: "Reopened [Tasks Kernel]")
         case .unknown(let raw): raw
         }

@@ -132,11 +132,12 @@ type todoRevisionView struct {
 	CanWait  bool                          `json:"can_wait,omitempty"`
 	Seen     bool                          `json:"seen,omitempty"`
 	Steps    assistantwire.TodoStepCount   `json:"steps"`
+	todoTaskStatus
 }
 
 func todoRevisionViewOf(id string, c todoClass) todoRevisionView {
 	return todoRevisionView{ID: id, Phase: c.phase, Section: c.section, Reason: c.reason, Asks: c.asks,
-		Inactive: c.inactive, CanWait: c.canWait, Seen: c.seen, Steps: c.steps}
+		Inactive: c.inactive, CanWait: c.canWait, Seen: c.seen, Steps: c.steps, todoTaskStatus: c.task}
 }
 
 func (s *Service) todoRevisionFor(revision todoListRevision, views []todoRevisionView, known bool, prefs todoRevisionPrefs, labels map[string]string) string {
@@ -183,7 +184,7 @@ func (s *Service) tagTodoRevision(w http.ResponseWriter, revision todoListRevisi
 	}
 	views := make([]todoRevisionView, 0, len(p.facts))
 	for i := range p.facts {
-		views = append(views, todoRevisionViewOf(p.facts[i].ID, todoClassOf(p.views[i])))
+		views = append(views, todoRevisionViewOf(p.facts[i].ID, p.class(i)))
 	}
 	tag := s.todoRevisionFor(revision, views, true, prefs, labels)
 	current, known := s.todoRevisionViews()

@@ -108,7 +108,7 @@ final class PushInterceptsUITests: XCTestCase {
             let hosted = app.buttons.matching(NSPredicate(format: "identifier == %@ AND value == %@", "chat.title",
                                                           "server/a1f3c2d4-0000-4000-8000-000000000004")).firstMatch
             XCTAssertTrue(hosted.waitForExistence(timeout: 10), "\(scheme): the to-do's agent page did not open:\n\(app.debugDescription)")
-            XCTAssertFalse(text(app, "Agent 没开起来").exists, "\(scheme): the sheet fell back to the agent-not-started empty state")
+            XCTAssertFalse(text(app, "Agent 启动失败").exists, "\(scheme): the sheet fell back to the agent-not-started empty state")
             XCTAssertTrue(tray.waitForNonExistence(timeout: 5), "\(scheme): the tray stayed open under the to-do")
             sleep(1)
             try shot(app, scheme, "source")

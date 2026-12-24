@@ -547,6 +547,14 @@ func (r *reading) pendingReviewWaiting() bool {
 	return reviewState(r.f) == reviewPending && !r.settled() && openAsk(r.f) == nil
 }
 
+// OnlyReviewWaits reports whether v, the view of f, is in Needs you for nothing but how long f's supervisor has been
+// reviewing it (ownerDecides on a row with no stored state). However long it waits, that review is the supervisor's: no
+// delivery is held for the owner's release and nothing is asked of them.
+func OnlyReviewWaits(f *Facts, v assistantwire.TodoSummary) bool {
+	return v.Reason == assistantwire.TodoReasonOwnerDecides && reviewState(f) == reviewPending && openAsk(f) == nil &&
+		(f.Delivery == nil || !f.Delivery.Owner)
+}
+
 // reviewCheckAsk is the open "please check it" (an ask with no outcome) of a task whose supervisor is still reviewing,
 // unless the owner put its round off or chose Don't handle; nil otherwise. The review is Persona's, the look asked for
 // is the owner's. An accepted review's optional check (user_check) is not one: it stays calm under To verify.

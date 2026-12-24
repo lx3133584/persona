@@ -59,11 +59,11 @@ final class TodosListTests: XCTestCase {
         let hub = try UITestHub.url("PERSONA_TODOS_CONCERNS_HUB", flags: "MOCK_MANAGERS=0 MOCK_TODO_LIST=1 MOCK_TODO_CONCERNS=1")
         continueAfterFailure = false
         let all: [(language: String, scheme: String, largest: Bool, tag: String, openState: String, accepted: String, args: [String])] = [
-            ("zh-Hans", "light", false, "关注点", "未开始", "已验收", ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]),
-            ("zh-Hans", "dark", false, "关注点", "未开始", "已验收", ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]),
-            ("en", "light", false, "Concern", "Not started", "Accepted", ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]),
-            ("en", "dark", false, "Concern", "Not started", "Accepted", ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]),
-            ("en", "light", true, "Concern", "Not started", "Accepted", ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]),
+            ("zh-Hans", "light", false, "关注点", "待开始", "已验收", ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]),
+            ("zh-Hans", "dark", false, "关注点", "待开始", "已验收", ["-AppleLanguages", "(zh-Hans)", "-AppleLocale", "zh_CN"]),
+            ("en", "light", false, "Concern", "Open", "Accepted", ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]),
+            ("en", "dark", false, "Concern", "Open", "Accepted", ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]),
+            ("en", "light", true, "Concern", "Open", "Accepted", ["-AppleLanguages", "(en)", "-AppleLocale", "en_US"]),
         ]
         let cases = environment["PERSONA_CONCERN_MATRIX"] == "1" ? all : Array(all.prefix(1))
         let pair = "persona://pair?url=" + hub.addingPercentEncoding(withAllowedCharacters: .alphanumerics)! + "&token=mock"

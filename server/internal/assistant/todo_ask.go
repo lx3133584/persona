@@ -88,6 +88,14 @@ type listedTodo struct {
 	CoveredByTitle         string                               `json:"covered_by_title,omitempty"`
 	EffectiveDirectionID   string                               `json:"effective_direction_id,omitempty"`
 	EffectiveDirectionName string                               `json:"effective_direction_name,omitempty"`
+	todoTaskStatus
+}
+
+// todoTaskStatus is where the to-do itself stands, its steps aside, and why when it is idle: what the Tasks page says
+// of the same task (taskview.Summary). `view` cannot say it, as a step that leads the row speaks there.
+type todoTaskStatus struct {
+	TaskPhase assistantwire.CoreTaskPhase      `json:"task_phase,omitempty"`
+	TaskIdle  assistantwire.CoreTaskIdleReason `json:"task_idle,omitempty"`
 }
 
 // askEvidenceLink returns raw when it is a valid http(s) URL and not merely the to-do's own /todos/<id> page.

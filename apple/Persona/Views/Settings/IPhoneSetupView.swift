@@ -482,7 +482,7 @@ struct IPhoneSetupView: View {
     private func stateChip(_ state: IPhoneSetupState) -> some View {
         switch state {
         case .done: Chip(text: StateName.done.text, look: .tint(Theme.positive))
-        case .working: Chip(text: StateName.taskWorking, look: .tint(Theme.accent))
+        case .working: Chip(text: StateName.working.text, look: .tint(Theme.accent))
         case .needsYou, .later: Chip(text: StateName.needsYou.text, look: .review(.caution))
         }
     }

@@ -300,6 +300,8 @@ nonisolated struct AgentListProjection: Sendable {
         var workspaces: [HostWorkspace] = []
         /// What a waiting child asks, keyed by the parent the card is shown on. Empty leaves every row's own line.
         var asks: [SessionKey: String] = [:]
+        /// How many cards the app holds of each session.
+        var cards: [SessionKey: Int] = [:]
     }
 
     struct Rows: Sendable {
@@ -324,6 +326,9 @@ nonisolated struct AgentListProjection: Sendable {
     var matching = Set<SessionKey>()
     var unpinned: [Session] = []
     var pinnedAgents: [Session] = []
+    /// With nothing running, the stopped agents no section above lists (`listedStopped`): the list is never blank while
+    /// there are agents to open. Empty while anything runs.
+    var stopped: [Session] = []
     var unread: [SessionKey] = []
     /// The rows the list shows as Unread or Just finished now, by that section: what this visit holds once seen
     /// (`AppModel.noteShownUnseen`, #12514).
@@ -593,7 +598,17 @@ nonisolated struct AgentListProjection: Sendable {
         } else if settings.grouping != "recent" && settings.grouping != "todo" && settings.grouping != "direction" {
             result.menuSections = order.sectionIDs(result.unpinned, byMachine: settings.grouping == "machine")
         }
+        result.stopped = result.listedStopped(settings, cards: input.cards)
         return result
+    }
+
+    /// The groupings list what runs, so with nothing running they drew an empty page over the stopped agents the app has;
+    /// the web's directory lists them. Recently Used and By App list every agent themselves, and Needs You is its own rows.
+    private func listedStopped(_ settings: Settings, cards: [SessionKey: Int]) -> [Session] {
+        guard settings.grouping != "recent", settings.grouping != "app", settings.filter != .needsYou,
+              !filtered.contains(where: { $0.state.isLive }) else { return [] }
+        let drawn = Set(tree.flatMap(\.sessions).map(\.key)) // a pinned working tree's stopped agents
+        return AgentListOrder.stopped(unpinned.filter { $0.archived != true && !drawn.contains($0.key) }, cards: cards)
     }
 
     /// Maps a quiet repository's root rows and every nested subtask they can unfold to that repository.

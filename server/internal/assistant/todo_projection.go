@@ -55,6 +55,18 @@ func (s *Service) todoProjectionOf(ctx context.Context, list []listedTodo, now t
 	return s.projectTodoRows(ctx, list, now, nil, cfg, false)
 }
 
+// taskStatus is row i's own status, from the summary the Tasks page lists.
+func (p todoProjection) taskStatus(i int) (st todoTaskStatus) {
+	if p.tasks == nil {
+		return st
+	}
+	st.TaskPhase = p.tasks[i].summary.Phase
+	if idle := p.tasks[i].summary.Idle; idle != nil {
+		st.TaskIdle = idle.Reason
+	}
+	return st
+}
+
 // projectTodoRows is shared by list reads and view rechecks. For a subset, superseded supplies failed-start
 // relationships from the whole list that the subset might not contain.
 func (s *Service) projectTodoRows(ctx context.Context, list []listedTodo, now time.Time, superseded map[string][2]string, cfg Settings, bounded bool) todoProjection {

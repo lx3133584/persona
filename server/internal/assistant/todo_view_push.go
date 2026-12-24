@@ -48,7 +48,8 @@ const (
 
 // todoClass is what a client files a to-do's row under: its phase, section and reason, its asks by id and the card
 // each is answered by (interaction: a card that lands after the run came to ask changes how its row answers it), its
-// marks (Inactive, Can wait, seen) and its steps' count. Comparable: two rows filed alike are ==.
+// marks (Inactive, Can wait, seen), its steps' count, and the status of the task itself, which moves under a step that
+// leads the row. Comparable: two rows filed alike are ==.
 type todoClass struct {
 	phase         assistantwire.TodoPhase
 	section       assistantwire.TodoListSection
@@ -58,6 +59,7 @@ type todoClass struct {
 	laterUntil    int64  // the owner's deferral ends, even when an independent run keeps this row in Needs you
 	canWait, seen bool
 	steps         assistantwire.TodoStepCount
+	task          todoTaskStatus
 }
 
 // todoClassOf is the classification of view v.
@@ -77,6 +79,24 @@ func todoClassOf(v assistantwire.TodoSummary) todoClass {
 		c.asks = strings.Join(ids, "\n")
 	}
 	return c
+}
+
+// class is the classification of row i.
+func (p todoProjection) class(i int) todoClass {
+	c := todoClassOf(p.views[i])
+	c.task = p.taskStatus(i)
+	return c
+}
+
+// nextChangeAt is when the clock next changes row i's view or the task's own status.
+func (p todoProjection) nextChangeAt(i int) time.Time {
+	at := p.views[i].NextChangeAt
+	if p.tasks != nil {
+		if own := p.tasks[i].nextChangeAt; at.IsZero() || !own.IsZero() && own.Before(at) {
+			return own
+		}
+	}
+	return at
 }
 
 // todoViewBook is what the apps were told of the views and when the views are looked at next.
@@ -211,7 +231,7 @@ func (s *Service) todoViewsSeen(gen uint64, p todoProjection, ids map[string]boo
 		}
 	}
 	for i := range p.facts {
-		c := todoClassOf(p.views[i])
+		c := p.class(i)
 		if at := p.facts[i].DecisionLaterUntil; !at.IsZero() {
 			c.laterUntil = at.UnixNano()
 		}
@@ -233,7 +253,7 @@ func (s *Service) todoViewsSeen(gen uint64, p todoProjection, ids map[string]boo
 		delete(b.next, id)
 	}
 	for i := range p.facts {
-		if at := p.views[i].NextChangeAt; !at.IsZero() {
+		if at := p.nextChangeAt(i); !at.IsZero() {
 			b.next[p.facts[i].ID] = at
 		}
 	}

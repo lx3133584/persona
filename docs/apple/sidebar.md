@@ -124,7 +124,7 @@ before the tree is read) the rows are plain. No leaders means no Directions head
   together (`row(_:named:drawsShade:)` leaves its own off), as wide as every other row's. Folded by default; each device remembers each direction in
   `assistant.direction.open.<leader id>` (`@StoredValue`).
 - **Open**: one row per open to-do of the direction, in the tree's order, set in as Auto Chats' sources are: its title
-  and its state word in its tone (等你 Needs You's, 在做 Working's, 卡住 and 待验收 Caution's; `DirectionTaskStateWord`).
+  and its state word in its tone (需要你 Needs You's, 进行中 Working's, 卡住 and 待验收 Caution's; `DirectionTaskStateWord`).
   A tap opens the to-do's card (`TodoDetailView` in a sheet, on iPhone, iPad and Mac alike). The sheet hangs on the
   direction's own row, not the to-do's: accepting or closing the to-do drops it from the tree, and folding the direction
   hides it, without closing the card. A to-do with Agents has its

@@ -51,7 +51,7 @@ final class AgentsByMachineTests: XCTestCase {
         XCTAssertTrue(server.waitForExistence(timeout: 15), "服务器's heading")
         app.bringAboveTabBar(macbook)
         XCTAssertLessThan(server.frame.minY, macbook.frame.minY, "machines in the hub's order")
-        XCTAssertTrue(macbook.label.contains("1 个工作中"), macbook.label)
+        XCTAssertTrue(macbook.label.contains("1 个进行中"), macbook.label)
         let weather = header("weather")
         app.bringAboveTabBar(weather)
         XCTAssertLessThan(macbook.frame.minY, weather.frame.minY, "weather under MacBook")

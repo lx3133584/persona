@@ -16,8 +16,13 @@ import (
 func TestCountUsesTheProjectedCorePhase(t *testing.T) {
 	done := time.Date(2026, 9, 1, 0, 0, 0, 0, time.UTC)
 	decision := assistantwire.TodoSummary{
-		Phase: assistantwire.TodoPhaseNeedsYou, Section: assistantwire.TodoListSectionNeedsYou,
+		Phase: assistantwire.TodoPhaseNeedsYou, Section: assistantwire.TodoListSectionNeedsYou, Reason: assistantwire.TodoReasonOwnerDecides,
 	}
+	asks := assistantwire.TodoSummary{
+		Phase: assistantwire.TodoPhaseNeedsYou, Section: assistantwire.TodoListSectionNeedsYou, Reason: assistantwire.TodoReasonAgentAsks,
+	}
+	working := assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseWorking, Reason: assistantwire.TodoReasonPersonaWorking}
+	review := &todoview.Supervision{State: "pending_review"}
 	ready := assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseReady}
 	waiting := assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseWaiting}
 	gate := &assistantwire.TodoWait{Kind: assistantwire.TodoWaitKindExternalEvent}
@@ -51,6 +56,26 @@ func TestCountUsesTheProjectedCorePhase(t *testing.T) {
 			name: "supervisor review", view: decision,
 			facts: todoview.Facts{Supervision: &todoview.Supervision{State: "pending_review"}},
 			phase: assistantwire.CoreTaskPhaseWorking, counts: assistantwire.TaskListCounts{Open: 1},
+		},
+		{
+			name: "delivery held for the owner's release during supervisor review", view: decision,
+			facts: todoview.Facts{Supervision: review, Delivery: &todoview.Delivery{State: "pr", Owner: true, Gate: "Approve the release"}},
+			phase: assistantwire.CoreTaskPhaseNeedsYou, counts: assistantwire.TaskListCounts{Open: 1, NeedsYou: 1},
+		},
+		{
+			name: "delivery held for its supervisor's review", view: working,
+			facts: todoview.Facts{Supervision: review, Delivery: &todoview.Delivery{State: "pr"}},
+			phase: assistantwire.CoreTaskPhaseWorking, counts: assistantwire.TaskListCounts{Open: 1},
+		},
+		{
+			name: "look asked of the owner during supervisor review", view: decision,
+			facts: todoview.Facts{Supervision: review, Ask: &todoview.Ask{Verdict: "Please check the button", AskedAt: done}},
+			phase: assistantwire.CoreTaskPhaseNeedsYou, counts: assistantwire.TaskListCounts{Open: 1, NeedsYou: 1},
+		},
+		{
+			name: "Agent asks the owner during supervisor review", view: asks,
+			facts: todoview.Facts{Supervision: review},
+			phase: assistantwire.CoreTaskPhaseNeedsYou, counts: assistantwire.TaskListCounts{Open: 1, NeedsYou: 1},
 		},
 		{
 			name: "owner verification", view: waiting, wait: gate,

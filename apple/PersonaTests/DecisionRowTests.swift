@@ -339,7 +339,7 @@ import PersonaWire
 
     // MARK: Nobody is working on this
 
-    @Test(arguments: [("error", "没人在做 · 出错后关闭"), ("offline", "没人在做 · 电脑离线"), ("closed", "没人在做 · 已关闭"), ("paused", "没人在做")])
+    @Test(arguments: [("error", "当前无人处理 · 出错后关闭"), ("offline", "当前无人处理 · 电脑离线"), ("closed", "当前无人处理 · 已关闭"), ("paused", "当前无人处理")])
     func anOrphanedTodoSaysSoAndWhy(reason: String, line: String) throws {
         let item = try JSON.decoder.decode(TodoItem.self, from: Data(#"{"id":"t","title":"检查 PR","orphaned":{"reason":"\#(reason)","since":"2026-11-10T04:00:00Z"}}"#.utf8))
         #expect(item.orphaned?.reason == reason && item.orphaned?.since == JSON.parseDate("2026-11-10T04:00:00Z"))
@@ -358,7 +358,7 @@ import PersonaWire
 
     @Test func anOrphanedReasonInAnotherShapeStillSaysNobody() throws {
         let item = try JSON.decoder.decode(TodoItem.self, from: Data(#"{"id":"t","title":"检查 PR","orphaned":{"reason":7}}"#.utf8))
-        #expect(item.orphaned == TodoOrphaned() && item.orphanedLine == "没人在做")
+        #expect(item.orphaned == TodoOrphaned() && item.orphanedLine == "当前无人处理")
     }
 
     /// Holds a request open until the test lets it go.

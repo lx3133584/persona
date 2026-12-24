@@ -172,7 +172,7 @@ nonisolated struct CarPlayOverview: Equatable, Sendable {
     private static func countsRow(_ input: CarPlayOverviewInput) -> CarPlayOverviewRow {
         let inbox = input.inboxUnread > 0
             ? String(localized: "\(input.inboxNeedsYou) need you, \(input.inboxUnread) unread")
-            : String(localized: "\(input.inboxNeedsYou) need you")
+            : StateName.count(.needsYou, input.inboxNeedsYou)
         let todos = String(localized: "\(input.openTodos) open to-dos")
         return CarPlayOverviewRow(id: "counts", title: inbox, detail: todos, icon: Theme.Icon.inbox,
                                   facts: [.init(label: String(localized: "Inbox"), value: inbox),

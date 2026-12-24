@@ -43,7 +43,7 @@ struct RowStepsView: View {
                     .strikethrough(done)
                     .foregroundStyle(done ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
                 Spacer(minLength: Theme.Space.s)
-                Text(s.state.label).font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(1)
+                Text(s.label).font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(1)
             }
             .padding(.leading, TrayOpenTaskButton.lead - Theme.Size.markM - Theme.Space.s)
             .padding(.trailing, Theme.Space.m)
@@ -51,7 +51,7 @@ struct RowStepsView: View {
             .contentShape(.rect)
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(String(localized: "Open “\(s.title)”, \(s.state.label) [Row Steps]"))
+        .accessibilityLabel(String(localized: "Open “\(s.title)”, \(s.label) [Row Steps]"))
         .accessibilityIdentifier("action-tray.step")
     }
 

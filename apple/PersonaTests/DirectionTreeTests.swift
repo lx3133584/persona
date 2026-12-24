@@ -129,7 +129,7 @@ struct DirectionTreeTests {
         let lead = try #require(tree.directions.first)
         #expect(lead.counts.planned == 2)
         #expect(lead.tasks.map(\.state) == [.working, .planned])
-        #expect(lead.tasks[1].state.text == "未开始")
+        #expect(lead.tasks[1].state.text == "待开始")
         // The row's words ignore planned, as on the web; nothing waits on you here.
         #expect(lead.counts.label == nil)
         let older = try JSON.decoder.decode(DirectionTree.Counts.self, from: Data(#"{"working":1}"#.utf8))
@@ -277,16 +277,16 @@ struct DirectionTreeTests {
 
     /// The owner's words for a to-do's state and a direction's counts (the scheme runs in zh-Hans).
     @Test func wordsAreTheOwners() throws {
-        #expect(DirectionTree.TaskState.working.text == "在做")
-        #expect(DirectionTree.TaskState.needsYou.text == "等你")
+        #expect(DirectionTree.TaskState.working.text == "进行中")
+        #expect(DirectionTree.TaskState.needsYou.text == "需要你")
         #expect(DirectionTree.TaskState.stuck.text == "卡住")
         #expect(DirectionTree.TaskState.review.text == "待验收")
-        #expect(DirectionTree.TaskState.planned.text == "未开始")
-        // A direction's words are the sidebar's lead-row words (#4331): what waits on you, never 「在做 N」 (#6626: what
+        #expect(DirectionTree.TaskState.planned.text == "待开始")
+        // A direction's words are the sidebar's lead-row words (#4331): what waits on you, never 「N 个进行中」 (#6626: what
         // runs is the row's spinner alone).
-        #expect(DirectionTree.Counts(working: 2, needsYou: 1).label == "等你 1")
+        #expect(DirectionTree.Counts(working: 2, needsYou: 1).label == "1 个需要你")
         #expect(DirectionTree.Counts(working: 3).label == nil)
-        #expect(DirectionTree.Counts(needsYou: 4, stuck: 9).label == "等你 4")
+        #expect(DirectionTree.Counts(needsYou: 4, stuck: 9).label == "4 个需要你")
         #expect(DirectionTree.Counts(stuck: 1, review: 1).label == nil)
         let t = try Self.tree()
         #expect(t.directions[2].title() == "书记官")

@@ -164,8 +164,8 @@ nonisolated extension TaskState {
         case .working: StateName.working.text
         case .waiting: StateName.taskWaiting.text
         case .followup: StateName.followUp.text
-        case .notStarted: String(localized: "Not started")
-        case .failed: String(localized: "Didn't Start")
+        case .notStarted: StateName.taskNotStarted
+        case .failed: StateName.taskFailed
         }
     }
 

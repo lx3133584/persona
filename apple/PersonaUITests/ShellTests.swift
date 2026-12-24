@@ -89,7 +89,7 @@ final class ShellTests: XCTestCase {
         // The token summary repeats the name; only the machine card is a navigation button.
         let server = see(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "服务器、")).firstMatch,
                          "the server's machine card")
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "个 Agent 工作中")).firstMatch.exists,
+        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "label CONTAINS %@", "个 Agent 进行中")).firstMatch.exists,
                       "the agents counted on the card")
         server.tap()
         see(app.descendants(matching: .any)["metric-range"].firstMatch, "the machine's charts on its page")

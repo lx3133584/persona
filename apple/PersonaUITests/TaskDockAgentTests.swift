@@ -60,7 +60,7 @@ final class TaskDockAgentTests: XCTestCase {
         app.waitForRows(orders, atLeast: 1)
         XCTAssertEqual(orders.count, 1, app.debugDescription)
         XCTAssertEqual(app.trayAgents.matching(NSPredicate(format: "label CONTAINS %@", "/orders")).count, 0, "the /orders agent is listed besides its to-do")
-        XCTAssertTrue(orders.firstMatch.label.contains("工作中"), orders.firstMatch.label)
+        XCTAssertTrue(orders.firstMatch.label.contains("进行中"), orders.firstMatch.label)
         try shot(app, "dock-scrolled")
 
         // A tap opens the agent's page in the task's sheet (through its opened row's Open Task, #25668).

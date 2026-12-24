@@ -13,8 +13,8 @@
 | hub 遇到待处理交互或 blocked 优先产生 needs_you，其余按宿主状态派生。 | `server/internal/assistant/fleet.go` 的 `agentState`；`docs/protocol/agent-states.md`「Unified states」 | `hub_blocked`、`hub_pending_offline`、`hub_working_seen`、`hub_idle`、`hub_offline`、`hub_unknown` |
 | hub 对 done 使用 `seen_at >= updated_at - 2 秒` 的已看容差，未看过则 unread。 | `agentState`；`docs/protocol/agent-states.md`「Seen」 | `hub_done_unseen`、`hub_done_seen_before_tolerance`、`hub_done_seen_at_tolerance`、`hub_done_seen_equal`、`hub_done_seen_after` |
 | idle 或 unknown 才算空闲，空闲会话有循环、后台任务或运行中的子代理时算待唤醒。 | Models 的 `isQuiet`；ChatsView 的 `Session.isWaiting` | `waiting_requires_quiet_state` |
-| 行优先级是需要你、完成未看、待你回复、工作中、后台等待中、刚做完待看、待唤醒、已屏蔽、已看（按状态的九个分段），屏蔽不降低需要你的优先级；待唤醒优先于刚做完待看，屏蔽的刚做完待看只是普通已看。 | ChatsView 的 `rank`；`web/src/lib/agent-groups.ts` 的 `justFinished` | `rank_all_states_and_mutes`、`just_finished_rank_and_precedence` |
-| 工作中用 `state_since`，缺失时用 `updated_at`，其余状态用 `updated_at`，时间缺失排最后，同时间按 `session_id` 升序。 | Models 的 `sortDate`；ChatsView 的 `ordered`；`CLAUDE.md`「Most common pitfalls」 | `working_since_then_id`、`working_since_then_id_reversed` |
+| 行优先级是需要你、完成未看、待你回复、进行中、后台等待中、刚做完待看、待唤醒、已屏蔽、已看（按状态的九个分段），屏蔽不降低需要你的优先级；待唤醒优先于刚做完待看，屏蔽的刚做完待看只是普通已看。 | ChatsView 的 `rank`；`web/src/lib/agent-groups.ts` 的 `justFinished` | `rank_all_states_and_mutes`、`just_finished_rank_and_precedence` |
+| 进行中用 `state_since`，缺失时用 `updated_at`，其余状态用 `updated_at`，时间缺失排最后，同时间按 `session_id` 升序。 | Models 的 `sortDate`；ChatsView 的 `ordered`；`CLAUDE.md`「Most common pitfalls」 | `working_since_then_id`、`working_since_then_id_reversed` |
 | 本任务在排序键和 session_id 都相等时追加完整 id 比较，确保跨机器次序确定。 | `CLAUDE.md`；ChatsView 的 `ordered` | `cross_machine_same_session_id`、`cross_machine_same_session_id_reversed` |
 | 快速筛选中的组内排序跳过 rank，只比较排序时间和 session_id。 | ChatsView 的 `ordered` | `quick_filter_ignores_rank` |
 | 显式会话屏蔽优先于 allowed，allowed 优先于空间屏蔽，屏蔽的普通空闲会话仍归已看。 | `apple/Shared/APIClient.swift` 的 `Pins.mutes`；ChatsView 的 `rank` | `mute_allow_and_explicit_override`、`rank_all_states_and_mutes` |
@@ -25,12 +25,12 @@
 | 普通空间列表依次展示未屏蔽的置顶空间、活跃空间、活跃的屏蔽空间和空闲空间。 | ChatsView 的 `body` | `spaces_pin_busy_muted_quiet` |
 | 活跃空间里的行再次经过 ordered 排序，空闲空间展开时直接使用槽位顺序。 | ChatsView 的 `spaceSection`、`body` | `active_space_uses_rank_not_slots`、`spaces_pin_busy_muted_quiet` |
 | 快速筛选下置顶空间领先，其余空间仅按更新时间和完整空间 id 排序，并取消空闲空间容器。 | ChatsView 的 `body` | `quick_spaces_use_updated_time` |
-| 空间标题按需要你、工作中、完成未看、空闲的顺序朗读数量，unknown 合并到空闲。 | `StateCounts.spoken`；`AgentFilterTests.foldedHeaderSpeaksItsCounts` | `space_header_counts`、`spaces_pin_busy_muted_quiet` |
+| 空间标题按需要你、进行中、完成未看、空闲的顺序朗读数量，unknown 合并到空闲。 | `StateCounts.spoken`；`AgentFilterTests.foldedHeaderSpeaksItsCounts` | `space_header_counts`、`spaces_pin_busy_muted_quiet` |
 | 助手、机器条件和搜索先决定 base，快速筛选计数取 base 中当前状态，全部标签不显示数字。 | ChatsView 的 `base`、`counts`、`QuickFilterBar` | `machine_search_before_counts`、`empty_list`、`filter_all` |
 | 搜索不区分大小写，按空白分词，每个词都要出现在 title、cwd、repo_root、branch、last_text、asks、space_name、slot_name、Agent 名、model、launcher、start_error、turn_error 之一；`machine:`、`project:`、`agent:`、`model:`、`state:`、`is:pinned`、`is:error`、`since:` 是条件，不是词（`AgentParsedQuery`）。 | ChatsView 的 `base` | `machine_search_before_counts`、`search_expands_idle` |
 | Scoped search follows `Session.matchesScope`: Title uses title/space/slot; Conversation uses title/asks/goal/prose/work; User uses asks/goal/todo/title; Assistant uses prose/work; Errors requires an error or block and searches all four error reasons, work and title. Dedicated dimension settings compose with inline qualifiers. Search as Code adds iOS's error, pin and 48-hour/168-hour raw-query heuristics without replacing parsed terms. Prepared `search_subtasks` can admit their root without becoming rows or counts. | `AgentSearchPlan.compile`; `AgentListProjection.build`; `Session.matchesScope`; `CodexTasks.flattened` | `search_scope_*`, `machine_qualifier_*`, `composable_qualifiers_*`, `dimension_settings_*`, `search_as_code_*`, `session_summary_*`, `subtask_*` |
-| 需要你、未读、工作中分别匹配对应 state。 | `AgentFilter.matches`；`AgentFilterTests.eachFilterKeepsItsState` | `filter_needsyou`、`filter_unread`、`filter_working` |
-| 后台等待中（`backgroundWaiting`）只算 state 为 working 且 `background_waiting` 为真的会话，工作中不再算它们（#6045）。 | `AgentFilter.matches`、`Session.countedState` | 各用例的 `counts` |
+| 需要你、未读、进行中分别匹配对应 state。 | `AgentFilter.matches`；`AgentFilterTests.eachFilterKeepsItsState` | `filter_needsyou`、`filter_unread`、`filter_working` |
+| 后台等待中（`backgroundWaiting`）只算 state 为 working 且 `background_waiting` 为真的会话，进行中不再算它们（#6045）。 | `AgentFilter.matches`、`Session.countedState` | 各用例的 `counts` |
 | kept 保留已经匹配过的会话，但不能绕过 base；重新选择筛选会重建 kept。 | ChatsView 的 `body`、`choose`、`onChange(of: matching)` | `unread_keeps_seen_rows`、`unread_reselected_drops_seen_rows`、`kept_cannot_escape_base` |
 | 批量标已读只取筛选结果中当前 unread 的会话，不包含 kept 中已经看过的会话。 | ChatsView 的 `unreadShown` | `unread_keeps_seen_rows` |
 | 折叠只改变可见行，保留分组成员及计数；按状态的「已看」默认折叠，打开后 folded 里记 `!state/idle`。 | ChatsView 的 `spaceSection`、`stateSections`、`machineSections` | `folded_space_keeps_counts`、`folded_state_and_expanded_idle`、`folded_machine_hides_rows` |

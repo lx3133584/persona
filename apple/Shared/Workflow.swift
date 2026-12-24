@@ -514,7 +514,7 @@ nonisolated extension Session {
     var leadWorkflow: WorkflowRun? { runningWorkflows.first }
 
     /// Working while its turn has ended, because background tasks or a workflow still run (#2935, #25101; the hub counts
-    /// it as working): 「工作中（后台）」.
+    /// it as working): 「进行中（后台）」.
     /// A summary row's `running_workflows` also counts a run it sends no progress for (an older runtime's background entry).
     var isBackgroundWorking: Bool {
         state == .working && (

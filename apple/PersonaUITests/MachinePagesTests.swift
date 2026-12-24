@@ -116,7 +116,7 @@ final class MachinePagesTests: XCTestCase {
         see(text("Connection refused"), "the offline machine's error")
         // The hub's machine runs the Chat tab's assistant too: its conversations are not counted as agents.
         let server = see(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "服务器")).firstMatch, "服务器 card")
-        XCTAssertTrue(server.label.contains("1 个 Agent 工作中"), server.label)
+        XCTAssertTrue(server.label.contains("1 个 Agent 进行中"), server.label)
         shot("machines-list")
 
         let before = hits("/api/v1/machines")
@@ -208,7 +208,7 @@ final class MachinePagesTests: XCTestCase {
         launch(["-tab", "dev", "-openMachinePage", "studio"])
         see(app.navigationBars["Mac Studio"], "Mac Studio's projects", timeout: 15)
         see(text("个项目"), "summary")
-        see(text("工作中"), "busy projects")
+        see(text("进行中"), "busy projects")
         shot("machine-projects")
         let project = see(button("infra"), "a project")
         project.tap()

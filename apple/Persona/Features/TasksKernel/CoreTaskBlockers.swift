@@ -51,9 +51,9 @@ nonisolated enum CoreTaskBlockers {
     /// A blocking task's state in the words the Tasks page uses (the web's phase words): open, done or cancelled.
     static func statusTitle(_ status: CoreTaskDetail.Gate.TargetStatus?) -> String {
         switch status {
-        case .done: String(localized: "Done [Tasks Kernel]")
-        case .cancelled: String(localized: "Cancelled [Tasks Kernel]")
-        case .open, .unknown, nil: String(localized: "Open [Task Blockers]")
+        case .done: CoreTaskStatus(phase: .done).title
+        case .cancelled: CoreTaskStatus(phase: .cancelled).title
+        case .open, .unknown, nil: CoreTaskStatus(phase: .idle).title
         }
     }
 

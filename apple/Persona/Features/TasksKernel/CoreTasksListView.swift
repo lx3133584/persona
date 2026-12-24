@@ -394,7 +394,7 @@ struct CoreTasksListView: View {
     private var emptyTitle: String {
         switch store.filter {
         case .needsYou: String(localized: "Nothing Needs You [Tasks Kernel]")
-        case .closed: String(localized: "No Closed Tasks [Tasks Kernel]")
+        case .closed: String(localized: "No Finished Tasks [Tasks Kernel]")
         case .active: String(localized: "No Active Tasks [Tasks Kernel]")
         case .all: String(localized: "No Tasks Yet [Tasks Kernel]")
         }

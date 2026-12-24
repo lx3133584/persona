@@ -1842,6 +1842,7 @@ final class TodoStore {
         if let idx = updated.firstIndex(where: { scopedKey(id: $0.id, manager: $0.manager) == targetKey }) {
             updated[idx].doneAt = newDone ? Date() : nil
             updated[idx].startError = nil // closed by the owner, or reopened: no longer failed (the hub does the same)
+            (updated[idx].taskPhase, updated[idx].taskIdle) = (nil, nil) // the hub's word was for the to-do before this
             apply(updated)
         }
         return Task {

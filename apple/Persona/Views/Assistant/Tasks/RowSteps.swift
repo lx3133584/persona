@@ -27,6 +27,9 @@ nonisolated struct RowSteps: Equatable, Sendable {
         var id: String
         var title: String
         var state: TaskState
+        /// Its own status as the hub sends it, the words its own row and the Tasks page have; nil from an older hub.
+        var hub: CoreTaskStatus?
+        var label: String { hub?.title ?? state.label }
     }
 
     var count: Count?
@@ -67,7 +70,7 @@ nonisolated struct RowSteps: Equatable, Sendable {
             queue += under[c.id] ?? []
         }
         subtasks = mine
-            .map { Subtask(id: $0.id, title: $0.title, state: state($0)) }
+            .map { Subtask(id: $0.id, title: $0.title, state: state($0), hub: CoreTaskStatus($0)) }
             .enumerated()
             .sorted { a, b in
                 let (x, y) = (Self.order(a.element.state), Self.order(b.element.state))

@@ -23,6 +23,7 @@ nonisolated private enum AgentSortAdapter {
         var workspaceRevision: UInt64 = 0
         /// What waiting children ask, so a new card changes the parent row without waiting on a session revision.
         var asks: [SessionKey: String] = [:]
+        var cards: [SessionKey: Int] = [:]
     }
 
     static func partitions(_ model: AppModel) -> [Partition] {

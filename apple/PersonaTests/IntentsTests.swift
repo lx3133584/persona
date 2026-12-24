@@ -61,9 +61,9 @@ struct IntentsTests {
     }
 
     @Test func statusCountsAndFirstQuestion() {
-        #expect(IntentText.status(working: 2, waiting: 0, first: nil) == "2 个工作中，0 个需要你")
+        #expect(IntentText.status(working: 2, waiting: 0, first: nil) == "2 个进行中，0 个需要你")
         let text = IntentText.status(working: 0, waiting: 1, first: "要我用 opus 还是 sonnet？")
-        #expect(text.hasPrefix("0 个工作中，1 个需要你："))
+        #expect(text.hasPrefix("0 个进行中，1 个需要你："))
         #expect(text.contains("要我用 opus 还是 sonnet？"))
     }
 

@@ -230,7 +230,7 @@ final class SiblingTabsTests: XCTestCase {
         let review = tab("review"), tests = tab("tests"), widget = tab("widget")
         XCTAssertTrue(review.exists && review.label.contains("已看") && review.isSelected, "review: \(review.label)")
         XCTAssertTrue(tests.exists && tests.label.contains("需要你"), "no tests with its state")
-        XCTAssertTrue(widget.exists && widget.label.contains("工作中"), "no widget with its state")
+        XCTAssertTrue(widget.exists && widget.label.contains("进行中"), "no widget with its state")
         shot("list")
         // Picking from the list switches and closes it.
         widget.tap()

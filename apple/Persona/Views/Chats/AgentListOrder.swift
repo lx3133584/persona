@@ -113,6 +113,24 @@ nonisolated struct AgentListOrder {
         }
     }
 
+    /// How many of `pending` each session has.
+    nonisolated static func cards(_ pending: [Interaction]) -> [SessionKey: Int] {
+        pending.reduce(into: [:]) { $0[$1.sessionKey, default: 0] += 1 }
+    }
+
+    /// The stopped agents the list shows while nothing runs, in the web directory's order (spec/fixtures/agent-directory):
+    /// the ones with cards waiting first, the most cards first (`cards`: how many the app holds of a session, which may
+    /// come before the session says so); then the latest activity, and at one time the computer's id and the session's id.
+    nonisolated static func stopped(_ list: [Session], cards: [SessionKey: Int]) -> [Session] {
+        func waiting(_ s: Session) -> Int { max(s.pendingInteractions, cards[s.key] ?? 0) }
+        return list.sorted { a, b in
+            if waiting(a) != waiting(b) { return waiting(a) > waiting(b) }
+            let lhs = a.updatedAt ?? .distantPast, rhs = b.updatedAt ?? .distantPast
+            if lhs != rhs { return lhs > rhs }
+            return (a.machineID, a.sessionID, a.group) < (b.machineID, b.sessionID, b.group)
+        }
+    }
+
     /// The rows of a space or a working tree (`ordered`), each tab's agents together where its first one ranks
     /// (`TabPanes.entries`, #2320): those that stay out of the idle fold (a tab when any of its agents does) and the
     /// idle ones; with `all` off (a quick filter), every row stays.

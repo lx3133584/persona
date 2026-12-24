@@ -1,0 +1,85 @@
+{
+  "cases": [
+    {
+      "name": "one stopped agent is listed",
+      "sessions": [
+        {"machine_id": "studio", "session_id": "s1", "title": "Update the export script", "cwd": "/home/user/project", "status": "offline", "state": "offline", "updated_at": "2026-12-01T08:00:00Z"}
+      ],
+      "listed": ["studio/s1"]
+    },
+    {
+      "name": "the latest to stop comes first, whatever its computer or project",
+      "sessions": [
+        {"machine_id": "studio", "session_id": "old", "title": "Tidy the changelog", "cwd": "/home/user/project", "status": "offline", "state": "offline", "updated_at": "2026-11-20T08:00:00Z"},
+        {"machine_id": "laptop", "session_id": "new", "title": "Check the import", "cwd": "/home/user/other", "repo_root": "/home/user/other", "status": "offline", "state": "offline", "updated_at": "2026-12-01T09:30:00Z"},
+        {"machine_id": "studio", "session_id": "mid", "title": "Update the export script", "cwd": "/home/user/project", "space_id": "space-one", "space_name": "project", "status": "offline", "state": "offline", "updated_at": "2026-12-01T08:00:00Z"}
+      ],
+      "listed": ["laptop/new", "studio/mid", "studio/old"]
+    },
+    {
+      "name": "a fraction of a second still orders two of them",
+      "sessions": [
+        {"machine_id": "studio", "session_id": "a", "title": "First", "cwd": "/home/user/project", "status": "offline", "state": "offline", "updated_at": "2026-12-01T08:00:00.120Z"},
+        {"machine_id": "studio", "session_id": "b", "title": "Second", "cwd": "/home/user/project", "status": "offline", "state": "offline", "updated_at": "2026-12-01T08:00:00.480Z"}
+      ],
+      "listed": ["studio/b", "studio/a"]
+    },
+    {
+      "name": "at the same time the computer's id, then the session's id",
+      "sessions": [
+        {"machine_id": "studio", "session_id": "a", "title": "Third", "cwd": "/home/user/project", "status": "offline", "state": "offline", "updated_at": "2026-12-01T08:00:00Z"},
+        {"machine_id": "laptop", "session_id": "z", "title": "Second", "cwd": "/home/user/project", "status": "offline", "state": "offline", "updated_at": "2026-12-01T08:00:00Z"},
+        {"machine_id": "laptop", "session_id": "b", "title": "First", "cwd": "/home/user/project", "status": "offline", "state": "offline", "updated_at": "2026-12-01T08:00:00Z"}
+      ],
+      "listed": ["laptop/b", "laptop/z", "studio/a"]
+    },
+    {
+      "name": "one with cards waiting comes before a later one, the most cards first",
+      "sessions": [
+        {"machine_id": "studio", "session_id": "later", "title": "Later", "cwd": "/home/user/project", "status": "offline", "state": "offline", "updated_at": "2026-12-01T10:00:00Z"},
+        {"machine_id": "studio", "session_id": "one-card", "title": "One card", "cwd": "/home/user/project", "status": "offline", "state": "offline", "pending_interactions": 1, "updated_at": "2026-12-01T09:00:00Z"},
+        {"machine_id": "studio", "session_id": "two-cards", "title": "Two cards", "cwd": "/home/user/project", "status": "offline", "state": "offline", "pending_interactions": 2, "updated_at": "2026-12-01T08:00:00Z"}
+      ],
+      "listed": ["studio/two-cards", "studio/one-card", "studio/later"]
+    },
+    {
+      "name": "a card the app has before its session says so counts too",
+      "sessions": [
+        {"machine_id": "studio", "session_id": "newer", "title": "Tidy the changelog", "cwd": "/home/user/project", "status": "offline", "state": "offline", "updated_at": "2026-12-01T09:00:00Z"},
+        {"machine_id": "studio", "session_id": "older", "title": "Check the import", "cwd": "/home/user/project", "status": "offline", "state": "offline", "updated_at": "2026-12-01T08:00:00Z"}
+      ],
+      "interactions": [
+        {"id": "ask-1", "machine_id": "studio", "session_id": "older", "kind": "question", "session_title": "", "created_at": "2026-12-01T09:30:00Z", "summary": "Which one?"}
+      ],
+      "listed": ["studio/older", "studio/newer"]
+    },
+    {
+      "name": "a session's cards are the more of the two counts, not their sum",
+      "sessions": [
+        {"machine_id": "studio", "session_id": "two", "title": "Tidy the changelog", "cwd": "/home/user/project", "status": "offline", "state": "offline", "updated_at": "2026-12-01T09:00:00Z", "pending_interactions": 2},
+        {"machine_id": "studio", "session_id": "three", "title": "Check the import", "cwd": "/home/user/project", "status": "offline", "state": "offline", "updated_at": "2026-12-01T08:00:00Z", "pending_interactions": 3}
+      ],
+      "interactions": [
+        {"id": "ask-2", "machine_id": "studio", "session_id": "two", "kind": "question", "session_title": "", "created_at": "2026-12-01T09:30:00Z", "summary": "Which one?"},
+        {"id": "ask-3", "machine_id": "studio", "session_id": "two", "kind": "question", "session_title": "", "created_at": "2026-12-01T09:30:00Z", "summary": "Which one?"}
+      ],
+      "listed": ["studio/three", "studio/two"]
+    },
+    {
+      "name": "archived, the assistant's own and hidden ones are left out, and a child is its parent's",
+      "sessions": [
+        {"machine_id": "studio", "session_id": "parent", "title": "Update the export script", "cwd": "/home/user/project", "status": "offline", "state": "offline", "updated_at": "2026-12-01T08:00:00Z"},
+        {"machine_id": "studio", "session_id": "child", "title": "Read the logs", "cwd": "/home/user/project", "status": "offline", "state": "offline", "is_subagent": true, "parent_session_id": "parent", "folded_under": "parent", "updated_at": "2026-12-01T08:30:00Z"},
+        {"machine_id": "studio", "session_id": "archived", "title": "Old notes", "cwd": "/home/user/project", "status": "offline", "state": "offline", "archived": true, "updated_at": "2026-12-01T10:00:00Z"},
+        {"machine_id": "studio", "session_id": "chat", "title": "New chat", "cwd": "/home/user/assistant", "status": "offline", "state": "offline", "assistant": true, "updated_at": "2026-12-01T10:00:00Z"},
+        {"machine_id": "studio", "session_id": "hidden", "title": "Scratch", "cwd": "/home/user/scratch", "status": "offline", "state": "offline", "hidden_by_directory": true, "updated_at": "2026-12-01T10:00:00Z"}
+      ],
+      "listed": ["studio/parent"]
+    },
+    {
+      "name": "no agent at all lists nothing",
+      "sessions": [],
+      "listed": []
+    }
+  ]
+}

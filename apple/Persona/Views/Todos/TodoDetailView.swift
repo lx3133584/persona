@@ -217,6 +217,10 @@ struct TodoDetailView: View {
         let computedStatus: TaskState = (rawStatus == .notStarted && hasActiveSubtasks) ? (rolledSubtaskState ?? .working) : rawStatus
         let status: TaskState = supersededInfo != nil ? .done : computedStatus
         let activeAgents = todo.activeAgents
+        // The task's own status, as the tray and the Tasks page say it, when the hub sends it; `status` stays what the page
+        // offers to do by.
+        let chip = CoreTaskStatus(todo).map { Chip(text: $0.title, look: .tone(TasksKernelFormat.phaseTone($0.phase))) }
+            ?? Chip(text: todo.statusLabel(status), look: .tone(todo.shownState(status).todoTone))
         let releasedAgents = todo.agents.filter { !$0.isActive }
 
         return ScrollViewReader { proxy in List {
@@ -229,7 +233,7 @@ struct TodoDetailView: View {
 
                     ViewThatFits(in: .horizontal) {
                         HStack(spacing: Theme.Space.sm) {
-                            Chip(text: todo.statusLabel(status), look: .tone(todo.shownState(status).todoTone))
+                            chip
                             if !activeAgents.isEmpty || !hasActiveSubtasks {
                                 Text("·")
                                     .foregroundStyle(.secondary)
@@ -249,7 +253,7 @@ struct TodoDetailView: View {
                         }
                         .fixedSize()
                         VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                            Chip(text: todo.statusLabel(status), look: .tone(todo.shownState(status).todoTone))
+                            chip
                             if !activeAgents.isEmpty || !hasActiveSubtasks {
                                 Text("\(activeAgents.count) agents")
                                     .font(Theme.Font.caption)

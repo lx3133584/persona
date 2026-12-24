@@ -248,7 +248,7 @@ struct TaskBoardSheet: View {
                 section(StateName.unread.text, rows.filter { $0.state == .unread })
                 section(StateName.followUp.text, rows.filter { $0.state == .followup })
                 section(String(localized: "Done [Task Sheets f28461]"), rows.filter { $0.state == .done })
-                section(String(localized: "Didn't Start"), rows.filter { $0.state == .failed })
+                section(StateName.taskFailed, rows.filter { $0.state == .failed })
             }
             .themedGroupedPage()
             .navigationTitle("Tasks")

@@ -61,6 +61,25 @@ enum SettingsV2Registry {
             }
         }
 
+        /// What is inside, in a line under the title, as the web's settings home says it (`hintKey`): by the names the
+        /// category's own pages have, and only pages this model shows (a demo has no hub, repositories or labs).
+        func hint(in model: AppModel) -> String {
+            switch self {
+            case .models: String(localized: "Providers, engines, and the model for each use")
+            case .assistant: String(localized: "Avatar, About Me, memory, knowledge, and skills")
+            case .automation: String(localized: "Session triage, scheduled tasks, watches, and standing authorizations")
+            case .agents: model.isDemo ? String(localized: "CLI engines and templates") : String(localized: "CLI engines, templates, and repositories")
+            case .integrations: String(localized: "Channels, connectors, inbox sources, and extensions")
+            case .appearance: String(localized: "Theme color, light and dark, text size, and layout")
+            case .general: String(localized: "Language, translation, messages, alarms, and storage")
+            case .notifications: String(localized: "When to notify you, quiet hours, and Live Activities")
+            case .devices:
+                model.isDemo ? String(localized: "Pairing, computers, and iPhone data")
+                    : String(localized: "Pairing, computers, server updates, and sharing links")
+            case .labs: model.isDemo ? String(localized: "Version and diagnostics") : String(localized: "Version, diagnostics, and experiments")
+            }
+        }
+
         fileprivate var directPage: SettingsPage? {
             switch self {
             case .models: .models

@@ -173,7 +173,7 @@ final class AgentsListTests: XCTestCase {
         launch()
         XCTAssertEqual(filter("needsYou").label, "需要你 6")
         XCTAssertEqual(filter("unread").label, "完成未看 48")
-        XCTAssertEqual(filter("working").label, "工作中 19")
+        XCTAssertEqual(filter("working").label, "进行中 19")
         see(needsYouCards(), "the cards that need you, under 全部")
         // The cards that need you take most of the screen: the rows are below them.
         reach(text("给天气 App 加主屏幕小组件"), "a working agent under 全部")
@@ -191,8 +191,8 @@ final class AgentsListTests: XCTestCase {
         toTop()
 
         filter("working").tap()
-        reach(text("给天气 App 加主屏幕小组件"), "a working agent under 工作中")
-        gone(text("platform 任务 4"), "finished ones leave under 工作中")
+        reach(text("给天气 App 加主屏幕小组件"), "a working agent under 进行中")
+        gone(text("platform 任务 4"), "finished ones leave under 进行中")
         toTop()
 
         filter("needsYou").tap()
@@ -293,7 +293,7 @@ final class AgentsListTests: XCTestCase {
         gone(text("platform 任务 1"), "platform's rows fold away")
         let folded = header("platform")
         XCTAssertTrue(folded.label.contains("已折叠"), folded.label)
-        for n in ["3 个需要你", "12 个工作中", "35 个完成未看"] { XCTAssertTrue(folded.label.contains(n), "\(n) in \(folded.label)") }
+        for n in ["3 个需要你", "12 个进行中", "35 个完成未看"] { XCTAssertTrue(folded.label.contains(n), "\(n) in \(folded.label)") }
         shot("agents-folded-one")
 
         app.terminate()

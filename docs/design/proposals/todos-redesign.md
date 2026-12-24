@@ -632,7 +632,7 @@ here.
 | Chat | 聊天 | talking with Persona, on everyday screens | the one talk word (2026-11-21); Session / 会话 only in Agents and Work details |
 | Needs you | 需要你 | only the owner can move it | shipped StateName; the direction tree's 等你 retires |
 | Can wait | 可以晚点答 | for the owner but not counted (held asks, waiting for a reply) | shipped as the briefing card's header |
-| Working | 在做 | Persona or an Agent is on it | shipped (the tree's word) for a to-do's phase; a session's state on Agents stays 工作中: different objects, different definitions |
+| Working | 进行中 | Persona or an Agent is on it | shipped (`StateName.working`), one word for a to-do's phase and a session's state |
 | Just finished | 刚做完待看 | finished; not seen, or seen within 24 h | shipped on the web (`just_finished`) and the iOS To-dos section; Android's section reads 刚做完 and aligns; Apple and Android show Agents rows as Seen until #9751 lands there |
 | Waiting | 等待中 | it waits on someone or something else | shipped |
 | To do | 待做 | the owner's own; nobody works on it | the pair ships as a setup-step value; new as a section word |
@@ -641,7 +641,7 @@ here.
 | In progress | 进行中 | Working + Waiting, with Just finished listed (not counted) at its foot | shipped |
 | Inactive (a mark) | 暂无进展 | no activity for 48 h; a mark, not a section | shipped on the web for the same rule; Apple's Shelved / 搁置 retires |
 | Awaiting Reply · Reply | 待你回复 · 回复 | an Agent waits for the owner's plain-text reply | shipped StateName (web: "Awaiting your reply") |
-| Didn't start | 没开起来 | a run failed to start; the to-do stays open | shipped StateName for a failed start |
+| Didn't start | 启动失败 | a run failed to start; the to-do stays open | shipped StateName for a failed start |
 | Start When It's Back · Use ‹computer› Instead | 上线后开始 · 改用 ‹computer› | the next actions after Didn't start | new; the button names the owner's other computer ("Use MacBook Instead") |
 | Notes | 说明 | the owner's words on the to-do | shipped |
 | What you asked · Done when | 你的要求 · 完成标准 | the brief and its criteria | new |

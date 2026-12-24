@@ -81,7 +81,7 @@ never stops the call.
 The avatar on the call screen says what the call does; the avatar stays decorative, and VoiceOver hears it in words on
 the state line: its value is the row (`CallAvatarLook.Row.words`: Listening, Hearing you, Thinking, Speaking, Working,
 Waiting for your decision, Muted; nothing more where the line's own words say it; Working is the state's own name,
-`StateName.working`, 工作中 / 作業中, #10502) beside the running time the line shows,
+`StateName.working`, 进行中 / 作業中, #10502) beside the running time the line shows,
 and "Waiting for your decision" is announced once as a card comes to wait (`CallScreenStateLine`, #9887 review); the
 minimised bar's face says Thinking, Working or Waiting for your decision within the bar's words. `CallScreenState.make` derives the row from what the call screen already observes: the call's
 phase and hold, the voice's phase and link, the mute, and what the call's conversation and voice do (`CallActivity`: the

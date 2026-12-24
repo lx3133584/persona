@@ -207,6 +207,7 @@ conversation's id) last. The app neither groups to-dos by supervisor nor works o
 ## iPhone Agents grouping menu and long lists (the previous tracker's #5766)
 
 - Under the quick filters, a grouping menu in its own List cell always shows the current grouping's name and does not share a cell with the search input. The menu shares `dev.grouping` with the original ⋯ menu and keeps the choice after a restart. The existing groupings and the default are unchanged; the flat view is still called Recently Used.
+- With no Agent running, a grouping other than Recently Used and By App ends in **Recently Stopped**: the stopped Agents its own rows do not hold, one that needs you first, then the last used first, as the web's directory lists them (`AgentListProjection.stopped`, `spec/fixtures/agent-directory`). A filter other than Needs You and a search narrow it like the other rows.
 - In the new shell **Personal Agents** is a group of its own above the computers (`AgentsPersonalHeading`, #140, #16769): drawn as a computer's heading (its mark in a tile, the name, how many there are) with a forward chevron, it opens the personal agents page; on a phone the shell has no toolbar, so this is the only way there. It shows over the whole list only (All, no search). It used to be a lone pill under the quick filters, which read as left over once the grouping joined the filter bar. The iPad and Mac keep the toolbar button and the sidebar heading's. UI test `PersonalAgentsEntryTests`.
 - Group folding keeps using `dev.folded`; search expands matching content.
 - Long lists initially show the first 20 items, then a "Show All N" row; lists of at most 25 items show everything. This applies to active rows in Recently Used, By Status, By To-do and By Machine, and to active items under projects and worktrees; nothing is truncated while a quick filter or a search is on. The Mac does not truncate and keeps its ↑ / ↓ navigation.
@@ -4178,7 +4179,8 @@ On iPhone and iPad, Settings opens `SettingsV2Home` directly (#27231). Its regis
 Capabilities**, **Experience**, and **Devices & System**. Categories with one destination open that page. Categories
 with several destinations open their own list. The home offers search and shows connection or update status in
 **Devices & Hub**. Pairing and demo controls are available locally. Platform and hub capabilities still decide which
-destinations are available.
+destinations are available. Under its name each category says in one line what it holds (`SettingsV2Registry.Category.hint`); a
+search result names its category instead.
 
 With multiple assistants, the home names the current assistant and offers the same switcher as the sidebar.
 Device preferences such as theme color, interface style, text size, list layout, and light or dark appearance

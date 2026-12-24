@@ -93,7 +93,7 @@ import Testing
     }
 
     /// The comparison below tells a cut name from a whole one, and a name with an ellipsis from one without.
-    @Test(arguments: [("完成未看", "完成…"), ("工作中", "工作…"), ("Working", "Wo…"), ("作業中", "作業…"), ("Larkグループ", "La…")])
+    @Test(arguments: [("完成未看", "完成…"), ("进行中", "进行…"), ("Working", "Wo…"), ("作業中", "作業…"), ("Larkグループ", "La…")])
     func theComparisonSeesACutName(whole: String, cut: String) throws {
         let distance = try ink(name(whole), .large).distance(to: ink(name(cut), .large))
         #expect(distance > Self.cutAtLeast, "\(whole) against \(cut): \(distance)")

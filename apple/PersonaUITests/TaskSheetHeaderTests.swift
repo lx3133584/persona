@@ -6,7 +6,7 @@ import XCTest
 /// MOCK_TASKS=1 MOCK_TASKS_NO_ASKS=1 MOCK_MANAGERS=1 (PERSONA_MOCK_HUB): one assistant, so the MacBook, where the task's
 /// agent runs, is this assistant's. With the default mock's several the MacBook is another assistant's, the app lists
 /// only the current one's sessions (#5587), and the sheet, with no agent to show, draws its own header (✕, the title as
-/// text) over 「Agent 没开起来」 (#10253): the test stops at launch on such a hub. With MOCK_TASKS_DOCK=multi
+/// text) over 「Agent 启动失败」 (#10253): the test stops at launch on such a hub. With MOCK_TASKS_DOCK=multi
 /// (PERSONA_TASK_MULTI=1) the task has two agents and its title's ⌄ switches between them. Phone only (an iPad pushes
 /// the page, `IPadTaskDetailTests`).
 /// With PERSONA_SHOTS set it writes the pages there, PERSONA_SHOTS_APPEARANCE naming the simulator's appearance.

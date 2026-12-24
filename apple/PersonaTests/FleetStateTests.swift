@@ -57,7 +57,7 @@ struct FleetStateTests {
     @Test func backgroundFieldsAreOptional() throws {
         let old = try JSONDecoder().decode(FleetState.Item.self, from: Data(#"{"id":"m/s","kind":"working","detail":"x"}"#.utf8))
         #expect(!old.background && old.progress == nil)
-        #expect(FleetText.line(old) == "工作中")
+        #expect(FleetText.line(old) == "进行中")
         let odd = try JSONDecoder().decode(FleetState.Item.self,
                                            from: Data(#"{"id":"m/s","kind":"working","background":"yes","progress":[1,2],"detail":"d"}"#.utf8))
         #expect(odd.id == "m/s" && !odd.background && odd.progress == nil && odd.detail == "d")
@@ -66,7 +66,7 @@ struct FleetStateTests {
         #expect(FleetState.Item.Progress(done: 9, started: 4).fraction == 1)
         // Background without a line (an older hub's): a working row as before.
         let bare = FleetState.Item(id: "m/s", title: "t", kind: .working, background: true)
-        #expect(FleetText.line(bare) == "工作中")
+        #expect(FleetText.line(bare) == "进行中")
     }
 
     /// The expanded island keeps its "+2" (as the lock screen does) and packs its rows to make room for it when two rows
@@ -107,7 +107,7 @@ struct FleetStateTests {
 
     @Test func wording() {
         #expect(FleetText.headline(FleetState(phase: .needsYou, needsYou: 2)) == "2 个需要你")
-        #expect(FleetText.headline(FleetState(phase: .working, working: 3)) == "3 个工作中")
+        #expect(FleetText.headline(FleetState(phase: .working, working: 3)) == "3 个进行中")
         #expect(FleetText.headline(FleetState(phase: .done, unread: 1)) == "1 个完成未看")
         #expect(FleetText.line(.init(id: "a/b", title: "", kind: .permission, detail: "Bash: ls")) == "授权：Bash: ls")
         #expect(FleetText.line(.init(id: "a/b", title: "", kind: .plan)) == "计划等你批准")

@@ -53,7 +53,7 @@ nonisolated enum AssistantEntries {
             }
         }
 
-        /// The app's task state for the row's mark and words.
+        /// The app's task state for the row's mark.
         var taskState: TaskState {
             switch self {
             case .done: .done
@@ -145,6 +145,26 @@ nonisolated enum AssistantEntries {
         return plans.values.contains { plan in
             plan.state != .dismissed && plan.tasks.contains { $0.todoID == todo.id && ($0.error ?? "").isEmpty && !$0.isCoveredOrSkipped }
         }
+    }
+
+    /// What a task row says from a hub that does not send the task's status: what its Agents are at, or the review it waits
+    /// for when that does not say.
+    static func agentsWord(_ todo: TodoItem, _ status: Status, lead: Session?, starting: Bool, now: Date) -> String {
+        if status == .interrupted {
+            return TurnErrorReason.invalid(lead) ? String(localized: "Invalid conversation") : String(localized: "Interrupted [Chat Layout]")
+        }
+        if status == .usageLimit { return String(localized: "Usage Limit") }
+        if saysSupervisorReview(todo, status: status, now: now) { return ReviewBadge.supervisorReview }
+        let resting = status == .followUp || status == .unread || status == .notStarted
+        if resting, todo.reviewState == .pendingReview || todo.reviewState == .needsUser, let badge = todo.reviewBadge { return badge.label }
+        return status == .notStarted && !starting ? status.taskState.todoLabel : status.taskState.label
+    }
+
+    /// What a task row's mark is drawn for: its Agents' own state, but at work where the hub says the task is (work outside
+    /// the app, a start its supervisor recovers) and no Agent of it says more. A review under way is not work to spin for.
+    static func markStatus(_ todo: TodoItem, _ status: Status, hub: CoreTaskStatus?) -> Status {
+        let quiet = status == .notStarted || status == .followUp
+        return quiet && hub?.phase == .working && todo.reviewState != .pendingReview ? .working : status
     }
 
     static func todoStatus(_ todo: TodoItem, lookup: TodosLogic.SessionLookup?, view: TodoSummary? = nil) -> Status {
@@ -1170,7 +1190,7 @@ extension ActionTray {
     var title: String {
         switch self {
         case .needsYou: StateName.needsYou.text
-        case .running: String(localized: "In Progress [Action Bar]")
+        case .running: String(localized: "Progress [Action Bar]")
         case .verify: String(localized: "To Verify [Action Bar]")
         case .parked: String(localized: "Waiting [Action Bar]")
         case .review: String(localized: "Persona Reviewing [Action Bar]")
@@ -2392,6 +2412,10 @@ struct AssistantActionBar: View {
         case .task(let id, let status, let agents):
             if let todo = store.todo(id, manager: convManager) {
                 let state = status.taskState
+                // What the row says it is at: the hub's word, the Tasks page's for the same task. Nil from an older hub: the row
+                // then says what the task's Agents are at.
+                let hub = CoreTaskStatus(todo)
+                let mark = AssistantEntries.markStatus(todo, status, hub: hub)
                 let isStarting = content.starting.contains(id)
                 let activity = AssistantTrayActivity(sessions: store.sessions(todo))
                 if AssistantEntries.isCalmUserCheck(todo) {
@@ -2400,7 +2424,7 @@ struct AssistantActionBar: View {
                     let ask = todo.openAsk
                     let recheck = todo.supervision?.acceptanceRecheck
                     let summary = recheck?.headline ?? ToVerifyPresentation.summary(todo: todo, ask: ask, row: ask?.row(for: todo)).text
-                    let rowDetail = recheck != nil ? TaskSupervision.AcceptanceRecheck.waitingBadge : String(localized: "To Verify")
+                    let rowDetail = recheck != nil ? TaskSupervision.AcceptanceRecheck.waitingBadge : hub?.title ?? String(localized: "To Verify")
                     opening(row.id, title: todo.title, detail: rowDetail, tint: nil, subtitle: summary,
                             mark: {
                                 Circle()
@@ -2417,8 +2441,8 @@ struct AssistantActionBar: View {
                 } else if let ask = todo.openAsk, todo.doneAt == nil {
                     // an owner decision or a to-do to verify: folded to a line, opened it is its Accept row, or the answerable
                     // decision row when the hub sent its options (`TodoAskRow`)
-                    let brief = ask.row(for: todo)
-                    opening(row.id, title: todo.title, detail: brief.isDecision ? String(localized: "Decision") : String(localized: "To Verify"),
+                    let word = ask.row(for: todo).isDecision ? String(localized: "Decision") : String(localized: "To Verify")
+                    opening(row.id, title: todo.title, detail: hub?.title ?? word, tint: tint(hub, .needsYou),
                             subtitle: ask.verdict, mark: { TaskMark(state: .needsYou) }) {
                         VStack(alignment: .leading, spacing: 0) {
                             TodoAskRow(todo: todo, ask: ask, group: AppModel.shared.hub?.group ?? "", deferrable: true, showsTitle: false,
@@ -2433,13 +2457,13 @@ struct AssistantActionBar: View {
                     // work held for the owner's OK) and Open Task.
                     let lead = store.leadSession(todo)
                     opening(row.id, title: todo.title,
-                            detail: activity.isActive && status == .waiting ? StateName.working.text : detail(todo, status: status, agents: agents, starting: isStarting),
-                            tint: tint(status),
+                            detail: detail(todo, hub, status: status, agents: agents, activity: activity, starting: isStarting),
+                            tint: tint(hub, status),
                             subtitle: placementWaits[id] ?? subtitle(todo, status: status, lead: lead, activity: activity, starting: isStarting),
                             subtitleTint: status == .failed || status == .interrupted ? Theme.danger : nil,
                             subtitleLines: TurnErrorReason.invalid(lead) ? nil : 2,
                             keepsSubtitle: true,
-                            mark: { taskMark(status: status, state: state, activity: activity, starting: isStarting) }) {
+                            mark: { taskMark(status: mark, state: state, activity: activity, starting: isStarting) }) {
                         VStack(alignment: .leading, spacing: 0) {
                             // Its line stays over the opened part (what it waits on, why it stopped); the wait's own
                             // words under it where they say more.
@@ -2484,13 +2508,13 @@ struct AssistantActionBar: View {
                     // does not open (where they would have nowhere else to show)
                     let doing = (status == .working || status == .waiting) && placementWaits[id] == nil
                         ? steps.summary ?? (steps.opens ? nil : said) : said
-                    let detailWord = activity.isActive && status == .waiting ? StateName.working.text : detail(todo, status: status, agents: agents, starting: isStarting)
+                    let detailWord = detail(todo, hub, status: status, agents: agents, activity: activity, starting: isStarting)
                     if steps.opens {
-                        opening(row.id, title: todo.title, detail: detailWord, tint: tint(status),
+                        opening(row.id, title: todo.title, detail: detailWord, tint: tint(hub, status),
                                 subtitle: steps.line(doing),
                                 subtitleTint: status == .failed || status == .interrupted ? Theme.danger : nil,
                                 subtitleLines: TurnErrorReason.invalid(lead) ? nil : 2, keepsSubtitle: true,
-                                mark: { taskMark(status: status, state: state, activity: activity, starting: isStarting) }) {
+                                mark: { taskMark(status: mark, state: state, activity: activity, starting: isStarting) }) {
                             VStack(alignment: .leading, spacing: 0) {
                                 actions(todo, status: status, lead: lead)
                                 RowStepsView(steps: steps, onOpenTask: {
@@ -2518,11 +2542,11 @@ struct AssistantActionBar: View {
                                     store.detailTask = id
                                 }
                             } label: {
-                                line(title: todo.title, detail: detailWord, tint: tint(status), subtitle: steps.line(doing),
+                                line(title: todo.title, detail: detailWord, tint: tint(hub, status), subtitle: steps.line(doing),
                                      subtitleTint: status == .failed || status == .interrupted ? Theme.danger : nil,
                                      subtitleLines: TurnErrorReason.invalid(lead) ? nil : 2,
                                      trail: .open, activity: activity) {
-                                    taskMark(status: status, state: state, activity: activity, starting: isStarting)
+                                    taskMark(status: mark, state: state, activity: activity, starting: isStarting)
                                 }
                             }
                             .buttonStyle(.plain)
@@ -2623,40 +2647,46 @@ struct AssistantActionBar: View {
         }
     }
 
-    /// A task row's words: its status, what a waiting task waits for (#3274), the review it waits for when its status
-    /// does not say, and how many agents it has when more than one (they are listed in its details, never as rows).
-    private func detail(_ todo: TodoItem, status: AssistantEntries.Status, agents: Int, starting: Bool) -> String {
-        let review = todo.reviewState
-        let resting = status == .followUp || status == .unread || status == .notStarted
-        let label = status == .notStarted && !starting ? status.taskState.todoLabel : status.taskState.label
-        var parts: [String]
-        if status == .interrupted, TurnErrorReason.invalid(store.leadSession(todo)) {
-            parts = [String(localized: "Invalid conversation")]
-        }
-        else if status == .interrupted { parts = [String(localized: "Interrupted [Chat Layout]")] }
-        else if status == .usageLimit { parts = [String(localized: "Usage Limit")] }
-        else if AssistantEntries.saysSupervisorReview(todo, status: status, now: .now) { parts = [ReviewBadge.supervisorReview] }
-        else if resting, review == .pendingReview || review == .needsUser { parts = [todo.reviewBadge?.label ?? label] }
-        else { parts = [label] }
+    /// A task row's words: the task's status as the hub says it (`CoreTaskStatus`), else what its Agents are at
+    /// (`agentsWord`); what a waiting task waits for (#3274), and how many agents it has when more than one (they are listed
+    /// in its details, never as rows).
+    private func detail(_ todo: TodoItem, _ hub: CoreTaskStatus?, status: AssistantEntries.Status, agents: Int,
+                        activity: AssistantTrayActivity, starting: Bool) -> String {
+        if hub == nil, activity.isActive, status == .waiting { return StateName.working.text }
+        var parts = [hub?.title ?? AssistantEntries.agentsWord(todo, status, lead: store.leadSession(todo), starting: starting, now: .now)]
         if status == .waiting, let waits = store.waitLine(todo) { parts.append(waits) }
         if agents > 1 { parts.append(String(localized: "\(agents) agents")) }
         return parts.joined(separator: " · ")
     }
 
-    /// A task row's status word colour: red when it needs a retry or a continue, orange on a usage limit, the Needs You
-    /// colour while it waits for the user (and everything in that tray does); nil is secondary.
-    private func tint(_ status: AssistantEntries.Status) -> Color? {
-        switch status {
-        case .failed, .interrupted: Theme.danger
-        case .usageLimit: Theme.cautionText
-        case .needsYou: AgentState.needsYou.tone.text
-        default: open == .needsYou ? AgentState.needsYou.tone.text : nil
-        }
+    /// A task row's status word colour: red for a start that failed, the Needs You colour while it waits for the user (and
+    /// everything in that tray does); nil is secondary. Where the row says what its Agents are at (`agentsWord`), red also
+    /// for a turn cut off and orange on a usage limit.
+    private func tint(_ hub: CoreTaskStatus?, _ status: AssistantEntries.Status) -> Color? {
+        if let hub, hub.phase == .idle, hub.idle == .startFailed { return Theme.danger }
+        if hub == nil, status == .failed || status == .interrupted { return Theme.danger }
+        if hub == nil, status == .usageLimit { return Theme.cautionText }
+        let asks = hub.map { $0.phase == .needsYou } ?? (status == .needsYou)
+        return asks || open == .needsYou ? AgentState.needsYou.tone.text : nil
     }
 
     /// The row's second line (docs/design/task-cards.md §3.2): why a stopped task stopped and when it goes on, what a
-    /// starting one is doing, what a waiting one waits for, else its last words; nil when there is nothing to add.
+    /// starting one is doing, what a waiting one waits for, else its last words; nil when there is nothing to add. Under
+    /// the hub's word it also says what the word leaves out: a usage limit, a turn cut off, the supervisor's review.
     private func subtitle(_ todo: TodoItem, status: AssistantEntries.Status, lead: Session?, activity: AssistantTrayActivity, starting: Bool) -> String? {
+        let line = ownLine(todo, status: status, lead: lead, activity: activity, starting: starting)
+        guard CoreTaskStatus(todo) != nil else { return line }
+        if AssistantEntries.saysSupervisorReview(todo, status: status, now: .now) {
+            return [ReviewBadge.supervisorReview, line].compactMap { $0 }.joined(separator: " · ")
+        }
+        switch status {
+        case .usageLimit: return line ?? String(localized: "Usage Limit")
+        case .interrupted: return line ?? String(localized: "Interrupted [Chat Layout]")
+        default: return line
+        }
+    }
+
+    private func ownLine(_ todo: TodoItem, status: AssistantEntries.Status, lead: Session?, activity: AssistantTrayActivity, starting: Bool) -> String? {
         func one(_ text: String?) -> String? {
             let t = Fmt.plain(text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             return t.isEmpty ? nil : t

@@ -62,7 +62,7 @@ struct RewindTests {
     @Test func offeredOnlyInAClaudeAgentsChatAndOnlyWhenIdle() throws {
         #expect(Rewind.block(try session()) == "")
         #expect(Rewind.block(try session(state: "unread")) == "")
-        #expect(Rewind.block(try session(state: "working")) == "工作中")
+        #expect(Rewind.block(try session(state: "working")) == "进行中")
         #expect(Rewind.block(try session(state: "needs_you")) == "需要你")
         #expect(Rewind.block(try session(#","pending_interactions":1"#)) == "需要你")
         #expect(Rewind.block(try session(state: "offline")) == "未运行")
@@ -84,9 +84,9 @@ struct RewindTests {
         #expect(Rewind.block(try assistant(state: "done")) == "")
         #expect(Rewind.block(try assistant(#","undelivered":[{"id":"m1","text":"Hi","at":"2026-12-01T00:00:00Z","state":"failed"}]"#)) == "")
         #expect(Rewind.block(try assistant(#","queued":["relayed"],"queued_relayed":1"#)) == "")
-        #expect(Rewind.block(try assistant(state: "working")) == "工作中")
-        #expect(Rewind.block(try assistant(#","starting":true"#)) == "工作中")
-        #expect(Rewind.block(try assistant(#","compaction":{"state":"running"}"#)) == "工作中")
+        #expect(Rewind.block(try assistant(state: "working")) == "进行中")
+        #expect(Rewind.block(try assistant(#","starting":true"#)) == "进行中")
+        #expect(Rewind.block(try assistant(#","compaction":{"state":"running"}"#)) == "进行中")
         #expect(Rewind.block(try assistant(state: "needs_you")) == "需要你")
         #expect(Rewind.block(try assistant(#","pending_interactions":1"#)) == "需要你")
         #expect(Rewind.block(try assistant(#","switching":true"#)) == RewindEditBlockReason.switching.localizedLabel)
@@ -96,7 +96,7 @@ struct RewindTests {
             == RewindEditBlockReason.queued.localizedLabel)
         // An Agent's session is unchanged: offline or starting is "not running".
         #expect(Rewind.block(try session(#","capabilities":{"read":true,"send":true,"rewind":true}"#, state: "offline")) == "未运行")
-        #expect(Rewind.block(try session(#","compaction":{"state":"running"}"#)) == "工作中")
+        #expect(Rewind.block(try session(#","compaction":{"state":"running"}"#)) == "进行中")
     }
 
     @Test func theToastSaysWhatWentBack() {

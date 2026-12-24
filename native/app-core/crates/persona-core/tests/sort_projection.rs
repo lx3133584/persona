@@ -404,7 +404,7 @@ fn all_hubs_projection_expectation() -> Value {
         "groups": [
             {"id": "state/needs", "title": "需要你", "rows": ["shared/default"], "visible_rows": ["shared/default"], "folded": false},
             {"id": "state/unread", "title": "完成未看", "rows": ["hub-b|shared/same"], "visible_rows": ["hub-b|shared/same"], "folded": false},
-            {"id": "state/working", "title": "工作中", "rows": ["hub-a|shared/same"], "visible_rows": ["hub-a|shared/same"], "folded": false},
+            {"id": "state/working", "title": "进行中", "rows": ["hub-a|shared/same"], "visible_rows": ["hub-a|shared/same"], "folded": false},
         ],
         "unread_shown": ["hub-b|shared/same"],
     })
@@ -420,7 +420,7 @@ fn selected_hub_scopes_counts_groups_and_unread_match_ios() {
         serde_json::json!({
             "counts": {"needsYou": 0, "working": 1, "unread": 0, "backgroundWaiting": 0},
             "groups": [
-                {"id": "state/working", "title": "工作中", "rows": ["hub-a|shared/same"], "visible_rows": ["hub-a|shared/same"], "folded": false},
+                {"id": "state/working", "title": "进行中", "rows": ["hub-a|shared/same"], "visible_rows": ["hub-a|shared/same"], "folded": false},
             ],
             "unread_shown": [],
         }),
@@ -687,7 +687,7 @@ fn aggregate_waiting_never_underflows_spoken_counts() {
     let actual = serde_json::to_value(persona_core::sort::project(&input)).expect("projection");
     assert_eq!(
         actual["groups"][0]["spoken"],
-        serde_json::json!("1 个工作中，1 个后台等待中")
+        serde_json::json!("1 个进行中，1 个后台等待中")
     );
 }
 
@@ -870,7 +870,7 @@ fn nested_rows_and_folded_children_match_ios_counts() {
     );
     assert_eq!(
         actual["groups"][0]["spoken"],
-        serde_json::json!("7 个工作中，1 个后台等待中")
+        serde_json::json!("7 个进行中，1 个后台等待中")
     );
 }
 
@@ -918,7 +918,7 @@ fn search_keeps_promoted_subtask_root_when_parent_cannot_render() {
     assert_eq!(
         actual["groups"],
         serde_json::json!([{
-            "id": "state/working", "title": "工作中", "rows": ["machine-a/child"],
+            "id": "state/working", "title": "进行中", "rows": ["machine-a/child"],
             "visible_rows": ["machine-a/child"], "folded": false,
         }])
     );

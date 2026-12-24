@@ -27,7 +27,7 @@ struct AssistantLeadersTests {
     @Test func countsLabelShowsOnlyWhatWaitsOnYou() {
         #expect(DirectionCountsText.label(needsYou: 0) == nil)
         let waiting = DirectionCountsText.label(needsYou: 4)
-        #expect(waiting == "等你 4")
+        #expect(waiting == "4 个需要你")
     }
 
     /// The hub's push names no directions: the clients read the tree again on it (and on every (re)connect).

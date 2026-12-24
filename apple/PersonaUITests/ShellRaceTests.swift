@@ -30,7 +30,7 @@ final class ShellRaceTests: XCTestCase {
 
     /// Demo Mode's agents: the first one waiting on the user, or the first one at work (its chat streams), picked with the
     /// list's own filter (the titles move about with the demo's time).
-    private static let chats = ["需要你", "工作中"]
+    private static let chats = ["需要你", "进行中"]
 
     @MainActor private func openAChat(row: Int) -> Bool {
         let origin = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)

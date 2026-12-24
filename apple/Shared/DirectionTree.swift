@@ -82,10 +82,10 @@ nonisolated struct DirectionTree: Codable, Hashable, Sendable {
         /// Needs you / to verify / stuck / working / waiting / not started (`StateName`).
         var text: String {
             switch self {
-            case .needsYou: StateName.taskNeedsYou
+            case .needsYou: StateName.todoNeedsYou
             case .review: StateName.taskToVerify
             case .stuck: StateName.taskStuck
-            case .working: StateName.taskWorking
+            case .working: StateName.working.text
             case .waiting: StateName.taskWaiting.text
             case .planned: StateName.taskNotStarted
             }

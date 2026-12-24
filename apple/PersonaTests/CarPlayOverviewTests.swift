@@ -71,6 +71,8 @@ struct CarPlayOverviewTests {
         let counts = try #require(shown.first { $0.id == "counts" })
         #expect(overview.today[0].rows.first?.id == "counts", "first, so no item limit cuts it either")
         #expect(counts.title.contains("3") && counts.title.contains("8"))
+        let read = CarPlayOverview.build(CarPlayOverviewInput(inboxNeedsYou: 3), now: Self.now, calendar: Self.calendar).today[0].rows
+        #expect(read.first?.title == StateName.count(.needsYou, 3), "nothing unread: the state's own count")
         #expect(counts.detail.contains("12"))
         #expect(counts.opensDetail)
         #expect(overview.today[1].rows.map(\.id) == ["failed.b", "done.a"])

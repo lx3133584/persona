@@ -268,6 +268,7 @@ func applyTodoProjection(list []listedTodo, p todoProjection) {
 		if p.tasks != nil {
 			list[i].taskSummary = &p.tasks[i].summary
 		}
+		list[i].todoTaskStatus = p.taskStatus(i)
 	}
 }
 

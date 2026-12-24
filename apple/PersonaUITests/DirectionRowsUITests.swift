@@ -1,7 +1,7 @@
 import XCTest
 
 /// A direction row's one activity mark (#6626): a standing (「常驻」) lead spins exactly while something under it runs
-/// (the hub's `running`, not its working count) and says in words only what waits on you (「等你 N」), never 「在做 N」;
+/// (the hub's `running`, not its working count) and says in words only what waits on you (「N 个需要你」), never 「N 个进行中」;
 /// the To-dos page's standing sections end the same way. Against scripts/mock/mock_hub.py with MOCK_LEADERS=1
 /// (PERSONA_LEADERS_HUB), whose tree has a lead with an Agent at work (「基础设施」) and one counting a working to-do whose
 /// Agent has stopped (「增长」).
@@ -151,16 +151,16 @@ final class DirectionRowsUITests: XCTestCase {
         sleep(2) // the tree's read lands after the conversations
         shot("sidebar") // before the checks, so a failing run still shows what it drew
         // An Agent of one of its to-dos is at work: the row spins, and VoiceOver hears the spinner's word.
-        XCTAssertTrue(infra.label.contains("工作中"), "基础设施 has an Agent at work but does not spin: \(infra.label)")
-        XCTAssertTrue(infra.label.contains("等你 1"), "基础设施's to-do waiting on you is not said: \(infra.label)")
+        XCTAssertTrue(infra.label.contains("进行中"), "基础设施 has an Agent at work but does not spin: \(infra.label)")
+        XCTAssertTrue(infra.label.contains("1 个需要你"), "基础设施's to-do waiting on you is not said: \(infra.label)")
         // A working to-do whose Agent has stopped: nothing runs, so no spinner (the working count used to spin it).
         let growth = lead("增长")
         XCTAssertTrue(growth.exists, "no 增长 lead")
-        XCTAssertFalse(growth.label.contains("工作中"), "增长 spins with nothing running under it: \(growth.label)")
-        // One meaning, one expression: no lead says 「在做 N」 beside its spinner.
+        XCTAssertFalse(growth.label.contains("进行中"), "增长 spins with nothing running under it: \(growth.label)")
+        // One meaning, one expression: no lead says 「N 个进行中」 beside its spinner.
         let leads = app.buttons.matching(identifier: "sidebar-conversation").allElementsBoundByIndex
         for row in leads where ["基础设施", "增长", "支付对账", "Persona 产品"].contains(where: { row.label.hasPrefix($0) }) {
-            XCTAssertFalse(row.label.contains("在做"), "a lead still says 在做: \(row.label)")
+            XCTAssertFalse(row.label.contains("个进行中") || row.label.contains("在做"), "a lead still counts the working ones: \(row.label)")
         }
     }
 
@@ -285,7 +285,7 @@ final class DirectionRowsUITests: XCTestCase {
         XCTAssertTrue(app.buttons.matching(identifier: "direction-page-filed").firstMatch.waitForExistence(timeout: 10))
         shot("page")
         // The page's "N need you" is the row's own words for the same tree (`DirectionCountsText`).
-        XCTAssertTrue(rowCounts.hasPrefix("等你"), "the row says what waits on you: \(rowCounts)")
+        XCTAssertTrue(rowCounts.hasSuffix("需要你"), "the row says what waits on you: \(rowCounts)")
         let header = app.descendants(matching: .any)["direction-page-in-progress"].firstMatch.label
         XCTAssertTrue(header.contains(rowCounts), "the page says the same: \(header) / \(rowCounts)")
         // ‹ goes back to the lead conversation, not to the drawer; an iPad's sidebar column stays beside it.
@@ -791,12 +791,12 @@ final class DirectionRowsUITests: XCTestCase {
         }
         XCTAssertFalse(labels.isEmpty)
         for label in labels {
-            XCTAssertFalse(label.contains("在做"), "a 常驻 section still says 在做: \(label)")
+            XCTAssertFalse(label.contains("个进行中") || label.contains("在做"), "a 常驻 section still counts the working ones: \(label)")
         }
         // the spinner exactly where something runs: 「基础设施」 has an Agent at work, 「增长」's working to-do has none
         let infra = labels.first { $0.hasPrefix("基础设施") }
-        XCTAssertTrue(infra?.contains("工作中") == true, "基础设施's section does not spin: \(infra ?? "missing")")
+        XCTAssertTrue(infra?.contains("进行中") == true, "基础设施's section does not spin: \(infra ?? "missing")")
         let growth = labels.first { $0.hasPrefix("增长") }
-        XCTAssertTrue(growth.map { !$0.contains("工作中") } ?? false, "增长's section spins or is missing: \(growth ?? "missing")")
+        XCTAssertTrue(growth.map { !$0.contains("进行中") } ?? false, "增长's section spins or is missing: \(growth ?? "missing")")
     }
 }

@@ -326,7 +326,7 @@ nonisolated enum TodosListLayout {
         switch section {
         case .needsYou: StateName.todoNeedsYou
         case .canWait: String(localized: "Can wait [To-dos List]")
-        case .working: StateName.taskWorking
+        case .working: StateName.working.text
         case .waiting: StateName.taskWaiting.text
         case .todo: StateName.todoToDo
         case .justFinished: StateName.justFinished.text
@@ -573,7 +573,7 @@ nonisolated enum TodoRowContentLogic {
         if c.highPriority { head.append(words("High priority [To-dos Spoken]")) }
         let state: String? = switch c.mark {
         case .needs: StateName.todoNeedsYou
-        case .working: StateName.taskWorking
+        case .working: StateName.working.text
         case .ready: StateName.justFinished.text
         case .waiting: StateName.taskWaiting.text
         case nil: c.struck || (c.closed && heard.isEmpty) ? StateName.done.text : nil
@@ -608,7 +608,7 @@ nonisolated enum TodoRowContentLogic {
     private static func legacy(_ filed: TodoFiled) -> TodoLineText.Said? {
         switch filed.section {
         case .needsYou: TodoLineText.Said(lead: StateName.todoNeedsYou, tone: .needs)
-        case .working: TodoLineText.Said(lead: StateName.taskWorking)
+        case .working: TodoLineText.Said(lead: StateName.working.text)
         case .waiting: TodoLineText.Said(lead: StateName.taskWaiting.text)
         case .justFinished: TodoLineText.Said(lead: StateName.justFinished.text, tone: .ready)
         case .canWait, .todo, .someday, .done, .unknown: nil

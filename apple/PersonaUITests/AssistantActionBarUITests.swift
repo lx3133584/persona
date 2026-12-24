@@ -42,7 +42,7 @@ final class AssistantActionBarUITests: XCTestCase {
         let deadline = Date.now.addingTimeInterval(20)
         while !needs.label.contains(where: \.isNumber) && Date.now < deadline { usleep(200_000) }
         XCTAssertTrue(needs.label.hasPrefix("需要你"), needs.label)
-        XCTAssertTrue(running.label.hasPrefix("进行中"), running.label)
+        XCTAssertTrue(running.label.hasPrefix("进度"), running.label)
 
         // One row of capsules as low as the dock's: the same height, well under a 44 pt button.
         let height = running.frame.height

@@ -106,7 +106,7 @@
               "machine-a/no-space",
               "machine-a/quiet"
             ],
-            "spoken": "1 个需要你，2 个工作中，1 个空闲",
+            "spoken": "1 个需要你，2 个进行中，1 个空闲",
             "state_counts": {
               "idle": 1,
               "needs_you": 1,
@@ -227,7 +227,7 @@
               "machine-a/no-space",
               "machine-a/quiet"
             ],
-            "spoken": "1 个需要你，2 个工作中，1 个空闲",
+            "spoken": "1 个需要你，2 个进行中，1 个空闲",
             "state_counts": {
               "idle": 1,
               "needs_you": 1,
@@ -358,7 +358,7 @@
           },
           {
             "id": "state/working",
-            "title": "工作中",
+            "title": "进行中",
             "rows": [
               "machine-a/first-slot",
               "machine-a/no-space"

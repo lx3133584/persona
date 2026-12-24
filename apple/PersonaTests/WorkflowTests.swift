@@ -36,7 +36,7 @@ import PersonaWire
         #expect(runs.count == 2)
         #expect(s.runningWorkflows.map(\.id) == ["wf_c1d9daf8-cd2"])
         #expect(s.isBackgroundWorking)
-        #expect(s.stateLabel == "工作中（后台）")
+        #expect(s.stateLabel == "进行中（后台）")
         let run = try #require(s.leadWorkflow)
         #expect(run.taskID == "wdp5zxh37" && run.title == "parity-audit")
         #expect(run.outcome == .running)
@@ -70,17 +70,17 @@ import PersonaWire
         #expect(s.stateLabel == s.state.label)
         // #2228's background work alone: working, not marked as a workflow.
         let bg = try session(#""background":[{"id":"b1","kind":"shell","command":"sleep 60"}]"#)
-        #expect(!bg.isBackgroundWorking && bg.stateLabel == "工作中" && bg.backgroundCount == 1)
+        #expect(!bg.isBackgroundWorking && bg.stateLabel == "进行中" && bg.backgroundCount == 1)
     }
 
     /// A summary row (`summary=1`, for example the Agents list's Recent grouping, #5888) sends `running_workflows` and
-    /// the newest run's `workflow_progress` instead of `workflows`: the row keeps its workflow line and 「工作中（后台）」.
+    /// the newest run's `workflow_progress` instead of `workflows`: the row keeps its workflow line and 「进行中（后台）」.
     @Test func aSummaryRowReadsItsWorkflowProgress() throws {
         let progress = #""waiting":true,"background_count":1,"background_tasks_count":0,"running_workflows":1,"workflow_progress":{"task_id":"w","name":"parity-audit","status":"running","running":true,"phase":"Verify","phase_index":2,"phase_count":2,"agents_started":185,"agents_done":169}"#
         let s = try session(progress)
         #expect(s.workflows == nil)
         #expect(s.runningWorkflows.map(\.title) == ["parity-audit"] && s.leadWorkflow?.phaseLabel == "Verify 2/2")
-        #expect(s.isBackgroundWorking && s.stateLabel == "工作中（后台）")
+        #expect(s.isBackgroundWorking && s.stateLabel == "进行中（后台）")
         // A count without progress (an older runtime's background entry) still reads as background work.
         let counted = try session(#""waiting":true,"background_count":1,"running_workflows":1"#)
         #expect(counted.runningWorkflows.isEmpty && counted.isBackgroundWorking)
@@ -108,11 +108,11 @@ import PersonaWire
         #expect(try !session(wf, state: "idle").isBackgroundWorking)
         let assistantWF = try session(wf + #","assistant":true"#)
         #expect(assistantWF.isBackgroundWorking)
-        #expect(assistantWF.stateLabel == "工作中（后台）")
+        #expect(assistantWF.stateLabel == "进行中（后台）")
         // Assistant conversation with live background tasks (no workflow): background_working keeps it out of idle.
         let assistantBG = try session(#""assistant":true,"background_working":true,"background":[{"id":"b1","kind":"shell","description":"run tests"}]"#)
         #expect(assistantBG.isBackgroundWorking)
-        #expect(assistantBG.stateLabel == "工作中（后台）")
+        #expect(assistantBG.stateLabel == "进行中（后台）")
         let assistantWaiting = try session(#""assistant":true,"background_working":true,"background_waiting":true"#)
         #expect(!assistantWaiting.isBackgroundWorking && assistantWaiting.waitsInBackground)
         #expect(assistantWaiting.stateLabel == "后台等待中")

@@ -473,7 +473,7 @@ private struct ConversationTopicRowView: View {
             }
             switch summary.phase {
             case .needsYou: return (StateName.needsYou.text, .tone(StatusPalette.needsYou), canOpenTodo)
-            case .working: return (StateName.taskWorking, .tone(StatusPalette.working), canOpenTodo)
+            case .working: return (StateName.working.text, .tone(StatusPalette.working), canOpenTodo)
             case .waiting: return (StateName.taskWaiting.text, .tone(StatusPalette.backgroundWaiting), canOpenTodo)
             case .ready: return (StateName.justFinished.text, .tone(StatusPalette.unread), canOpenTodo)
             case .done: return (StateName.done.text, .tone(StatusPalette.idle), canOpenTodo)

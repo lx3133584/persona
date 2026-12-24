@@ -777,7 +777,7 @@ private struct TaskWorkspaceBoardColumnHeader: View, Equatable {
                 CountBadge(
                     count: column.needsYouCount,
                     look: .needs,
-                    label: String(localized: "\(column.needsYouCount) need you [Tasks Kernel]")
+                    label: StateName.count(.needsYou, column.needsYouCount)
                 )
             }
         }
@@ -894,7 +894,7 @@ private struct TaskWorkspaceBoardCardContent: View, Equatable {
                         Chip(text: String(localized: "Moving… [Tasks Kernel]"), look: .tint(Theme.accent), compact: true)
                     } else if card.hasPendingDecision && !card.isNeedsYou {
                         Chip(
-                            text: String(localized: "Needs Decision [Tasks Kernel]"),
+                            text: TasksKernelFormat.phaseTitle(.needsYou),
                             look: .tone(StatusPalette.needsYou),
                             compact: true
                         )

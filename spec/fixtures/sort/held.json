@@ -95,7 +95,7 @@
           },
           {
             "id": "state/working",
-            "title": "工作中",
+            "title": "进行中",
             "rows": [
               "machine-a/working"
             ],
@@ -469,7 +469,7 @@
           },
           {
             "id": "state/working",
-            "title": "工作中",
+            "title": "进行中",
             "rows": [
               "machine-a/working"
             ],
@@ -966,7 +966,7 @@
           },
           {
             "id": "state/working",
-            "title": "工作中",
+            "title": "进行中",
             "rows": [
               "machine-a/again-working"
             ],

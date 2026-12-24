@@ -427,12 +427,12 @@ struct CallAvatarStatesTests {
     }
 
     /// The new words in each language. Working is the state's own name (`StateName.working`, #10502), not a word of the
-    /// call screen's: 「工作中」, never the retired 「正在工作」.
+    /// call screen's: 「进行中」, never the retired 「正在工作」.
     @Test func theRowsWordsInEachLanguage() throws {
         let keys = ["Thinking [Call Screen]", "Working [State Names]", "Waiting for your decision [Call Screen]"]
         let words: [String: [String]] = [
             "en": ["Thinking", "Working", "Waiting for your decision"],
-            "zh-Hans": ["正在思考", "工作中", "等你拿主意"], // i18n-ignore: the catalog's words
+            "zh-Hans": ["正在思考", "进行中", "等你拿主意"], // i18n-ignore: the catalog's words
             "ja": ["考え中", "作業中", "あなたの判断待ち"], // i18n-ignore: the catalog's words
         ]
         for (language, expected) in words.sorted(by: { $0.key < $1.key }) {

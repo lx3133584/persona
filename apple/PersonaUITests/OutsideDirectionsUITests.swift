@@ -57,9 +57,9 @@ final class OutsideDirectionsUITests: XCTestCase {
         }
         XCTAssertTrue(bound.exists, "the bound outside direction is missing:\n\(app.debugDescription)")
         let treeDeadline = Date().addingTimeInterval(15)
-        while !bound.label.contains("等你 2") && Date() < treeDeadline { usleep(200_000) } // i18n-ignore
-        if !bound.label.contains("等你 2") { shot("outside-tree-timeout") } // i18n-ignore
-        XCTAssertTrue(bound.label.contains("等你 2"), "the direction tree did not land: \(bound.label)\n\(app.debugDescription)") // i18n-ignore
+        while !bound.label.contains("2 个需要你") && Date() < treeDeadline { usleep(200_000) } // i18n-ignore
+        if !bound.label.contains("2 个需要你") { shot("outside-tree-timeout") } // i18n-ignore
+        XCTAssertTrue(bound.label.contains("2 个需要你"), "the direction tree did not land: \(bound.label)\n\(app.debugDescription)") // i18n-ignore
         // Back to the drawer's top, where the captures and the checks after launch start.
         let top = app.buttons["sidebar-main"].firstMatch
         for _ in 0..<(swipes > 0 ? 8 : 0) where !top.isHittable { scroller.swipeDown(velocity: .slow) }
@@ -130,9 +130,9 @@ final class OutsideDirectionsUITests: XCTestCase {
         XCTAssertTrue(targetless.exists)
         XCTAssertLessThan(conversation.frame.minY, bound.frame.minY, "the hub's conversation → bound → targetless order changed")
         XCTAssertLessThan(bound.frame.minY, targetless.frame.minY, "the targetless direction left the hub order")
-        XCTAssertTrue(bound.label.contains("等你 2"), "the tree's needs-you count is missing: \(bound.label)") // i18n-ignore
-        XCTAssertTrue(bound.label.contains("工作中"), "the tree's running mark is not spoken: \(bound.label)") // i18n-ignore
-        XCTAssertFalse(bound.label.contains("在做"), "a working count appeared beside the spinner: \(bound.label)") // i18n-ignore
+        XCTAssertTrue(bound.label.contains("2 个需要你"), "the tree's needs-you count is missing: \(bound.label)") // i18n-ignore
+        XCTAssertTrue(bound.label.contains("进行中"), "the tree's running mark is not spoken: \(bound.label)") // i18n-ignore
+        XCTAssertFalse(bound.label.contains("个进行中") || bound.label.contains("在做"), "a working count appeared beside the spinner: \(bound.label)") // i18n-ignore
         XCTAssertNotEqual(targetless.elementType, .button, "a targetless direction became a button")
         XCTAssertFalse(toggle(targetlessName).exists, "a targetless direction has a chevron")
         XCTAssertTrue(toggle(boundName).exists, "a bound direction lost its tree disclosure")
@@ -235,7 +235,7 @@ final class OutsideDirectionsUITests: XCTestCase {
                     revealDirection(boundName, id: page.id)
                     shot("outside-" + page.name + "-" + variant)
                     let boundHeader = directionHeader(boundName, id: page.id)
-                    XCTAssertTrue(boundHeader.label.contains("等你 2"), "the section lost the tree count: \(boundHeader.label)") // i18n-ignore
+                    XCTAssertTrue(boundHeader.label.contains("2 个需要你"), "the section lost the tree count: \(boundHeader.label)") // i18n-ignore
                     XCTAssertFalse(directionHeader(targetlessName, id: page.id).exists,
                                    "an empty targetless direction created an empty task section")
                 }

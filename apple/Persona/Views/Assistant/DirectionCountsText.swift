@@ -6,6 +6,6 @@ import Foundation
 nonisolated enum DirectionCountsText {
     /// The words, or nil when nothing waits on you.
     static func label(needsYou: Int) -> String? {
-        needsYou > 0 ? String(localized: "\(needsYou) need you") : nil
+        needsYou > 0 ? StateName.count(.needsYou, needsYou) : nil
     }
 }

@@ -12653,29 +12653,6 @@
         }
       }
     },
-    "%lld need you": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld need you"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "対応待ち %lld"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "等你 %lld"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "%lld need you [Child Rollup]": {
       "extractionState": "manual",
       "localizations": {
@@ -12746,13 +12723,13 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "対応待ち %1$lld、未読 %2$lld"
+            "value": "要対応%1$lld件、未読 %2$lld"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "等你 %1$lld，未读 %2$lld"
+            "value": "%1$lld 个需要你，未读 %2$lld"
           }
         }
       }
@@ -15732,7 +15709,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$lld 个工作中"
+            "value": "%1$lld 个进行中"
           }
         }
       }
@@ -15762,12 +15739,6 @@
     },
     "%lld working, %lld waiting for you": {
       "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%1$lld 个工作中，%2$lld 个需要你"
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
@@ -15778,6 +15749,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "作業中%1$lld件、要対応%2$lld件"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld 个进行中，%2$lld 个需要你"
           }
         }
       },
@@ -23096,7 +23073,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "进行中"
+            "value": "活跃"
           }
         }
       }
@@ -39311,6 +39288,29 @@
       },
       "extractionState": "manual"
     },
+    "Avatar, About Me, memory, knowledge, and skills": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avatar, About Me, memory, knowledge, and skills"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アバター、自分について、メモリ、ナレッジ、Skills"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "形象、关于我、记忆、知识库与 Skills"
+          }
+        }
+      }
+    },
     "Avatars other than Mochi download from the hub when selected. To use an avatar’s colors, choose Match Avatar under Theme Color.": {
       "localizations": {
         "en": {
@@ -44059,6 +44059,52 @@
       },
       "extractionState": "manual"
     },
+    "CLI engines and templates": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CLI engines and templates"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CLI エンジンとテンプレート"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CLI 引擎与模板"
+          }
+        }
+      }
+    },
+    "CLI engines, templates, and repositories": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CLI engines, templates, and repositories"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CLI エンジン、テンプレート、リポジトリ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CLI 引擎、模板与代码仓库"
+          }
+        }
+      }
+    },
     "Calling %@…": {
       "localizations": {
         "en": {
@@ -44121,6 +44167,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "可读取"
+          }
+        }
+      }
+    },
+    "Cancelled [State Names]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancelled"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キャンセル"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已取消"
           }
         }
       }
@@ -44258,6 +44327,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "应用于连接此服务器的 iPhone。"
+          }
+        }
+      }
+    },
+    "Channels, connectors, inbox sources, and extensions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Channels, connectors, inbox sources, and extensions"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "チャネル、コネクタ、受信箱のソース、拡張機能"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "渠道、连接器、收件箱来源与扩展"
           }
         }
       }
@@ -44829,6 +44921,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "输入框工具"
+          }
+        }
+      }
+    },
+    "Computer offline [State Names]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Computer offline"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コンピューターがオフライン"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "电脑离线"
           }
         }
       }
@@ -48891,29 +49006,6 @@
         }
       },
       "extractionState": "manual"
-    },
-    "Cancelled [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cancelled"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "キャンセル済み"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "已取消"
-          }
-        }
-      }
     },
     "Cancelled [interrupt resolution]": {
       "extractionState": "manual",
@@ -59986,30 +60078,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "电脑不在线"
-          }
-        }
-      }
-    },
-    "Computer Offline [Tasks Kernel]": {
-      "comment": "A Core task's status chip: its Agent's computer is not connected (#24266).",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Computer offline"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "パソコンがオフライン"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "电脑离线"
           }
         }
       }
@@ -82140,29 +82208,6 @@
       },
       "extractionState": "manual"
     },
-    "Didn't Start": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Didn't Start"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "起動失敗"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "没开起来"
-          }
-        }
-      },
-      "extractionState": "manual"
-    },
     "Didn't answer in its last check": {
       "extractionState": "manual",
       "localizations": {
@@ -82325,6 +82370,29 @@
       },
       "comment": "Generic plain-language fallback when a notification was held for an unknown reason."
     },
+    "Didn't start [State Names]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Didn't start"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "開始失敗"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动失败"
+          }
+        }
+      }
+    },
     "Didn't start [To-dos Line]": {
       "extractionState": "manual",
       "localizations": {
@@ -82337,13 +82405,13 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "起動できませんでした"
+            "value": "開始失敗"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "没开起来"
+            "value": "启动失败"
           }
         }
       }
@@ -82365,7 +82433,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "没开起来"
+            "value": "启动失败"
           }
         }
       }
@@ -82387,7 +82455,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "没开起来，点开看详情"
+            "value": "启动失败，点开看详情"
           }
         }
       }
@@ -82432,7 +82500,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "没开起来：%1$@"
+            "value": "启动失败：%1$@"
           }
         }
       },
@@ -109353,29 +109421,6 @@
         }
       }
     },
-    "Idle [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Idle"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "待機"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "空闲"
-          }
-        }
-      }
-    },
     "Idle for a while, so its cache may have expired.": {
       "localizations": {
         "en": {
@@ -110759,29 +110804,6 @@
       "extractionState": "manual"
     },
     "In Progress": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "In Progress"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "進行中"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "进行中"
-          }
-        }
-      }
-    },
-    "In Progress [Action Bar]": {
       "extractionState": "manual",
       "localizations": {
         "en": {
@@ -119282,6 +119304,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "言語と音声入力"
+          }
+        }
+      }
+    },
+    "Language, translation, messages, alarms, and storage": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Language, translation, messages, alarms, and storage"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "言語、翻訳、メッセージ、アラーム、ストレージ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "语言、翻译、消息、闹钟与存储空间"
           }
         }
       }
@@ -134880,6 +134925,29 @@
         }
       }
     },
+    "No Finished Tasks [Tasks Kernel]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No Finished Tasks"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完了したタスクはまだありません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无已完成任务"
+          }
+        }
+      }
+    },
     "No data [Quota Board]": {
       "extractionState": "manual",
       "localizations": {
@@ -135176,29 +135244,6 @@
         }
       }
     },
-    "Open [Task Blockers]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "待機"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "待开始"
-          }
-        }
-      }
-    },
     "Open session [Supervision Activity]": {
       "localizations": {
         "en": {
@@ -135331,6 +135376,52 @@
           "stringUnit": {
             "state": "translated",
             "value": "网页已发布"
+          }
+        }
+      }
+    },
+    "Pairing, computers, and iPhone data": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pairing, computers, and iPhone data"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリング、コンピューター、iPhone のデータ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配对、电脑与 iPhone 数据"
+          }
+        }
+      }
+    },
+    "Pairing, computers, server updates, and sharing links": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pairing, computers, server updates, and sharing links"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ペアリング、コンピューター、サーバーの更新、共有リンク"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "配对、电脑、服务器更新与分享链接"
           }
         }
       }
@@ -135671,6 +135762,52 @@
         }
       }
     },
+    "Progress [Action Bar]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Progress"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "進捗"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "进度"
+          }
+        }
+      }
+    },
+    "Providers, engines, and the model for each use": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Providers, engines, and the model for each use"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "プロバイダー、エンジン、用途別の割り当て"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "供应商连接、运行引擎与用途分配"
+          }
+        }
+      }
+    },
     "Publishes a new version at the same link. [Web Publishing]": {
       "extractionState": "manual",
       "localizations": {
@@ -135829,6 +135966,29 @@
         }
       }
     },
+    "Queued [State Names]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Queued"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "キュー待ち"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "排队中"
+          }
+        }
+      }
+    },
     "Quota Left [Quota Board]": {
       "extractionState": "manual",
       "localizations": {
@@ -135892,6 +136052,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "可以开始"
+          }
+        }
+      }
+    },
+    "Recently Stopped": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recently Stopped"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近停止した項目"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近停止"
           }
         }
       }
@@ -136389,6 +136572,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "また"
+          }
+        }
+      }
+    },
+    "Session triage, scheduled tasks, watches, and standing authorizations": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Session triage, scheduled tasks, watches, and standing authorizations"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "セッションのトリアージ、定期タスク、見守り、継続的な承認"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会话分诊、定时任务、盯事与长期授权"
           }
         }
       }
@@ -137187,6 +137393,29 @@
         }
       }
     },
+    "Theme color, light and dark, text size, and layout": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Theme color, light and dark, text size, and layout"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "テーマカラー、ライト/ダーク、文字サイズ、レイアウト"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "主题色、深浅色、字号与界面布局"
+          }
+        }
+      }
+    },
     "These start once this task is done. [Task Blockers]": {
       "extractionState": "manual",
       "localizations": {
@@ -137753,6 +137982,52 @@
         }
       }
     },
+    "Version and diagnostics": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Version and diagnostics"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バージョン情報と診断"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "版本信息与诊断"
+          }
+        }
+      }
+    },
+    "Version, diagnostics, and experiments": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Version, diagnostics, and experiments"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "バージョン情報、診断、実験機能"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "版本信息、诊断与实验功能"
+          }
+        }
+      }
+    },
     "Visitors [Web Publishing]": {
       "extractionState": "manual",
       "localizations": {
@@ -137972,6 +138247,29 @@
         }
       }
     },
+    "Waiting on you [Tasks Kernel]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting on you"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "あなたの回答待ち"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待你回复"
+          }
+        }
+      }
+    },
     "Week %@ [Quota Board]": {
       "extractionState": "manual",
       "localizations": {
@@ -138128,6 +138426,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "菜单已满时，终端仍会显示在“更多”中。"
+          }
+        }
+      }
+    },
+    "When to notify you, quiet hours, and Live Activities": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "When to notify you, quiet hours, and Live Activities"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "通知のタイミング、おやすみ時間、ライブアクティビティ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "提醒时机、免打扰时段与实时活动"
           }
         }
       }
@@ -138872,7 +139193,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "左边最急的数量，右边下一类：需要你、工作中、完成未看"
+            "value": "左边最急的数量，右边下一类：需要你、进行中、完成未看"
           }
         }
       },
@@ -139295,7 +139616,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "移回进行中"
+            "value": "移回活跃"
           }
         }
       }
@@ -139682,7 +140003,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已移回进行中"
+            "value": "已移回活跃"
           }
         }
       }
@@ -141703,29 +142024,6 @@
         }
       }
     },
-    "Needs You [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Needs You"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "要対応"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "待你处理"
-          }
-        }
-      }
-    },
     "Needs Your Answer": {
       "extractionState": "manual",
       "localizations": {
@@ -142087,7 +142385,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "等你决定"
+            "value": "待你决定"
           }
         }
       },
@@ -145455,7 +145753,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "暂无进行中的任务"
+            "value": "暂无活跃任务"
           }
         }
       }
@@ -145729,29 +146027,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "还没有聊天"
-          }
-        }
-      }
-    },
-    "No Closed Tasks [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No Closed Tasks"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "終了したタスクはありません"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂无已关闭的任务"
           }
         }
       }
@@ -151931,7 +152206,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "没人在做"
+            "value": "当前无人处理"
           }
         }
       }
@@ -156663,13 +156938,13 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "対応待ちはありません"
+            "value": "対応が必要なタスクはありません"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "暂无待处理项"
+            "value": "没有待你处理的任务"
           }
         }
       }
@@ -162210,7 +162485,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "一个实时活动汇总需要你、工作中、完成未看的 Agent"
+            "value": "一个实时活动汇总需要你、进行中、完成未看的 Agent"
           }
         }
       },
@@ -171706,7 +171981,7 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "保留中"
+            "value": "一時停止中"
           }
         },
         "zh-Hans": {
@@ -172958,29 +173233,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "待确认草稿"
-          }
-        }
-      }
-    },
-    "Pending Review [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Pending Review"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "レビュー待ち"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "待验收"
           }
         }
       }
@@ -184466,30 +184718,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "送信待ち"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "排队中"
-          }
-        }
-      }
-    },
-    "Queued [Tasks Kernel]": {
-      "comment": "A Core task's status chip: its start waits for a computer or a workspace (#24266).",
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Queued"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "キュー待ち"
           }
         },
         "zh-Hans": {
@@ -204828,13 +205056,13 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "予定済み"
+            "value": "予定時刻待ち"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "已排期"
+            "value": "定时跟进中"
           }
         }
       }
@@ -230334,29 +230562,6 @@
       },
       "extractionState": "manual"
     },
-    "Task Needs You [State Names]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Needs you"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "対応待ち"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "等你"
-          }
-        }
-      }
-    },
     "Task Not Found [Tasks Kernel]": {
       "extractionState": "manual",
       "localizations": {
@@ -230386,19 +230591,19 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Not started"
+            "value": "Open"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "未着手"
+            "value": "待機"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "未开始"
+            "value": "待开始"
           }
         }
       }
@@ -230490,29 +230695,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "任务工作流"
-          }
-        }
-      }
-    },
-    "Task Working [State Names]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Working"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "作業中"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在做"
           }
         }
       }
@@ -233718,7 +233900,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "Agent 没开起来"
+            "value": "Agent 启动失败"
           }
         }
       },
@@ -266010,29 +266192,6 @@
         }
       }
     },
-    "Unknown [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unknown"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "不明"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未知"
-          }
-        }
-      }
-    },
     "Unknown encoding %d": {
       "localizations": {
         "en": {
@@ -270265,13 +270424,13 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "使用量の上限"
+            "value": "利用上限"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "用量到上限"
+            "value": "用量上限"
           }
         }
       },
@@ -270289,13 +270448,13 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "使用量の上限 · %1$@にリセット"
+            "value": "利用上限 · %1$@にリセット"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "用量到上限 · %1$@ 重置"
+            "value": "用量上限 · %1$@ 重置"
           }
         }
       }
@@ -270312,13 +270471,13 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "使用量の上限 · %1$@に再開"
+            "value": "利用上限 · %1$@に再開"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "用量到上限 · %1$@ 继续"
+            "value": "用量上限 · %1$@ 恢复"
           }
         }
       }
@@ -270335,13 +270494,13 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "使用量の上限 · リセット後に再開"
+            "value": "利用上限 · リセット後に再開"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "用量到上限 · 重置后继续"
+            "value": "用量上限 · 重置后恢复"
           }
         }
       }
@@ -274760,29 +274919,6 @@
         }
       }
     },
-    "Waiting [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Waiting"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "待機中"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "等待中"
-          }
-        }
-      }
-    },
     "Waiting [Todo Wait]": {
       "extractionState": "manual",
       "localizations": {
@@ -275760,29 +275896,6 @@
       },
       "extractionState": "manual"
     },
-    "Waiting for you [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Waiting for you"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "あなたの対応待ち"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "等待你处理"
-          }
-        }
-      }
-    },
     "Waiting for you to authorize on %@…": {
       "localizations": {
         "en": {
@@ -276358,29 +276471,6 @@
         }
       }
     },
-    "Waiting on You [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Waiting on You"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "あなたの回答待ち"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "等你回答"
-          }
-        }
-      }
-    },
     "Waiting on Your Computer": {
       "localizations": {
         "en": {
@@ -276508,13 +276598,13 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "外部イベント待ち"
+            "value": "外部の進行待ち"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "等待外部事件"
+            "value": "等待外部进展"
           }
         }
       }
@@ -276646,13 +276736,13 @@
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "利用上限待ち"
+            "value": "利用上限で一時停止"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "等待额度恢复"
+            "value": "因额度暂停"
           }
         }
       }
@@ -282404,7 +282494,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "工作中（后台）"
+            "value": "进行中（后台）"
           }
         }
       },
@@ -282520,30 +282610,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "工作中"
-          }
-        }
-      }
-    },
-    "Working [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Working"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "作業中"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "执行中"
+            "value": "进行中"
           }
         }
       }
@@ -298660,12 +298727,6 @@
     },
     "“%@” didn't start: %@": {
       "localizations": {
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "「%1$@」没开起来：%2$@"
-          }
-        },
         "en": {
           "stringUnit": {
             "state": "translated",
@@ -298676,6 +298737,12 @@
           "stringUnit": {
             "state": "translated",
             "value": "「%1$@」を起動できませんでした：%2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%1$@」启动失败：%2$@"
           }
         }
       },
@@ -307441,41 +307508,6 @@
         }
       }
     },
-    "%lld need you [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "variations": {
-            "plural": {
-              "one": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld needs you"
-                }
-              },
-              "other": {
-                "stringUnit": {
-                  "state": "translated",
-                  "value": "%lld need you"
-                }
-              }
-            }
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 件が対応待ち"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 项待你处理"
-          }
-        }
-      }
-    },
     "All Directions [Tasks Kernel]": {
       "extractionState": "manual",
       "localizations": {
@@ -307751,29 +307783,6 @@
         }
       }
     },
-    "In Progress [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "In Progress"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "進行中"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "进行中"
-          }
-        }
-      }
-    },
     "Include subtasks [Tasks Kernel]": {
       "extractionState": "manual",
       "localizations": {
@@ -307907,29 +307916,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "移动中…"
-          }
-        }
-      }
-    },
-    "Needs Decision [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Needs Decision"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "判断待ち"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "待你决策"
           }
         }
       }
@@ -308159,29 +308145,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "任务已移动"
-          }
-        }
-      }
-    },
-    "To Do [Tasks Kernel]": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "To Do"
-          }
-        },
-        "ja": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "未着手"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "待开始"
           }
         }
       }

@@ -160,7 +160,10 @@ func phaseOf(facts *todoview.Facts, view assistantwire.TodoSummary) assistantwir
 	if !failed && facts.Supervision != nil {
 		switch facts.Supervision.State {
 		case "pending_review":
-			return assistantwire.CoreTaskPhaseWorking
+			// The review is its supervisor's. What the owner has to do meanwhile, as the view finds it, comes first.
+			if view.Phase != assistantwire.TodoPhaseNeedsYou || todoview.OnlyReviewWaits(facts, view) {
+				return assistantwire.CoreTaskPhaseWorking
+			}
 		case "user_check":
 			return assistantwire.CoreTaskPhasePendingReview
 		}

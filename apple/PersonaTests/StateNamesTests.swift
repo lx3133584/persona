@@ -4,21 +4,21 @@ import Testing
 
 /// One set of state names on iOS, Mac, the watch and the widgets (#3960), as on the web (#3415, `state-labels.test.ts`):
 /// the words are `StateName`'s, and no other catalog entry or source file defines a state name again or brings back
-/// one of the old variants (「等你」 / 「在做」 / 「待查看」 / 「做完了」 / 「停着」 / 「全部标为已读」…). Reads the catalog and sources next to this
+/// one of the old variants (「等你」 / 「在做」 / 「工作中」 / 「待查看」 / 「做完了」 / 「停着」 / 「全部标为已读」…). Reads the catalog and sources next to this
 /// file, like `HoldSourceTests`. The scheme runs in zh-Hans.
 struct StateNamesTests {
     private static let apple = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
     private static let suffix = " [State Names]"
 
-    /// The names only an agent's or a task's state has. 「已完成」, 「未知」… also name other things (a tool run, a project, a
-    /// step), so they are not checked.
-    private static let names = ["需要你", "工作中", "完成未看", "已看", "未运行", "待唤醒", "待你回复", "待跟进", "刚做完待看", "全部标为已看"]
+    /// The names only an agent's or a task's state has. 「已完成」, 「进行中」, 「未知」… also name other things (a tool run, a
+    /// project, a step), so they are not checked.
+    private static let names = ["需要你", "完成未看", "已看", "未运行", "待唤醒", "待你回复", "待跟进", "刚做完待看", "全部标为已看"]
     /// Names a screen used before #3960 for one of those states.
-    private static let old = ["等你", "在做", "待查看", "做完", "做完了", "做完了，还没看", "做完未看", "停着", "等你处理", "需要你处理",
+    private static let old = ["等你", "在做", "工作中", "待你处理", "没开起来", "没人在做", "待查看", "做完", "做完了", "做完了，还没看", "做完未看", "停着", "等你处理", "需要你处理",
                               "正在工作", "待回答", "没在运行", "全部标为已读"]
     /// A count of them: 「3 个需要你」, old or new.
     private static let count = try! NSRegularExpression(pattern:
-        #"^%(1\$)?lld ?[个件]?(需要你|在等你|等你|工作中|在做|在工作|完成未看|做完未看|未看|做完了)$"#)
+        #"^%(1\$)?lld ?[个件]?(需要你|待你处理|在等你|等你|进行中|工作中|在做|在工作|完成未看|做完未看|未看|做完了)$"#)
 
     /// The catalog's zh-Hans value of each key.
     private static func zh() throws -> [String: String] {
@@ -34,21 +34,20 @@ struct StateNamesTests {
 
     @Test func areTheGlossarysNames() {
         let want: [StateName: String] = [
-            .needsYou: "需要你", .working: "工作中", .unread: "完成未看", .seen: "已看", .notRunning: "未运行", .unknown: "未知",
+            .needsYou: "需要你", .working: "进行中", .unread: "完成未看", .seen: "已看", .notRunning: "未运行", .unknown: "未知",
             .waiting: "待唤醒", .justFinished: "刚做完待看", .awaitsReply: "待你回复", .done: "已完成", .followUp: "待跟进", .taskWaiting: "等待中",
         ]
         for s in StateName.allCases { #expect(s.text == want[s], "\(s)") }
         #expect(StateName.count(.needsYou, 2) == "2 个需要你")
-        #expect(StateName.count(.working, 3) == "3 个工作中")
+        #expect(StateName.count(.working, 3) == "3 个进行中")
         #expect(StateName.count(.unread, 1) == "1 个完成未看")
         #expect(StateName.markAllSeen() == "全部标为已看")
         #expect(StateName.markAllSeen(3) == "全部标为已看（3）")
     }
 
-    /// The To-dos list's words for where a to-do stands (#10465, docs/design/proposals/todos-redesign.md 3.11): Working
-    /// is the direction tree's word, which in Chinese is not a session's; Just finished is the one a session shares.
+    /// The To-dos list's words for where a to-do stands (#10465, docs/design/proposals/todos-redesign.md 3.11).
     @Test func areTheToDosWords() {
-        #expect(StateName.todoNeedsYou == "需要你" && StateName.taskWorking == "在做" && StateName.taskWaiting.text == "等待中")
+        #expect(StateName.todoNeedsYou == "需要你" && StateName.working.text == "进行中" && StateName.taskWaiting.text == "等待中")
         #expect(StateName.justFinished.text == "刚做完待看" && StateName.todoToDo == "待做" && StateName.todoToDoChoice == "待做")
         #expect(StateName.todoSomeday == "以后再做" && StateName.todoInactive == "暂无进展")
     }

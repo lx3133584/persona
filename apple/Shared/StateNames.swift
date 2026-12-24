@@ -59,21 +59,32 @@ nonisolated enum StateName: String, CaseIterable, Sendable {
         }
     }
 
-    /// A to-do's state in the hub's direction tree (#4352, `DirectionTree.TaskState`): the owner's own words for the
-    /// work a direction supervises (working / needs you / stuck / to verify), on every platform; an Agent's state keeps
-    /// the names above. Rows draw them on every redraw, so each is resolved once per locale (#6263).
-    static var taskWorking: String {
-        kept("taskWorking") { interfaceText("Task Working [State Names]") } // perf-ok: resolved once per locale
-    }
-    static var taskNeedsYou: String {
-        kept("taskNeedsYou") { interfaceText("Task Needs You [State Names]") } // perf-ok: resolved once per locale
-    }
+    /// The states only a task has, in the words of the web's Tasks page: the Tasks pages, the tray, the to-do lists and
+    /// the hub's direction tree (#4352, `DirectionTree.TaskState`) all say them; working, waiting, needs you, done and
+    /// follow-up are the names above. Rows draw them on every redraw, so each is resolved once per locale (#6263).
     static var taskStuck: String {
         kept("taskStuck") { interfaceText("Stuck [State Names]") } // perf-ok: resolved once per locale
     }
-    /// A piece of a direction no Agent has started yet, the hub's `planned` (#5860).
+    /// No Agent has worked on it yet, a piece of a direction too (the hub's `planned`, #5860).
     static var taskNotStarted: String {
         kept("taskNotStarted") { interfaceText("Task Not Started [State Names]") } // perf-ok: resolved once per locale
+    }
+    static var taskQueued: String {
+        kept("taskQueued") { interfaceText("Queued [State Names]") } // perf-ok: resolved once per locale
+    }
+    /// Its Agent did not start.
+    static var taskFailed: String {
+        kept("taskFailed") { interfaceText("Didn't start [State Names]") } // perf-ok: resolved once per locale
+    }
+    /// Its Agents stopped and nothing brings them back (the lead of `TodoOrphaned.line`).
+    static var taskUnattended: String {
+        kept("taskUnattended") { interfaceText("Nobody is working on this") } // perf-ok: resolved once per locale
+    }
+    static var taskComputerOffline: String {
+        kept("taskComputerOffline") { interfaceText("Computer offline [State Names]") } // perf-ok: resolved once per locale
+    }
+    static var taskCancelled: String {
+        kept("taskCancelled") { interfaceText("Cancelled [State Names]") } // perf-ok: resolved once per locale
     }
     /// The same words as a supervised task awaiting review (`ReviewState.pendingReview`).
     static var taskToVerify: String {
@@ -83,9 +94,8 @@ nonisolated enum StateName: String, CaseIterable, Sendable {
     /// The To-dos list's own words for where a to-do stands (#10465, docs/design/proposals/todos-redesign.md 3.11): a
     /// to-do's Needs you in sentence case, as its section heading and its line say it (DESIGN_SYSTEM 5: headings in
     /// sentence case), the shipped sentence form (`needsYouSentence`); its section bar's choice is a button, in Title
-    /// Case: `needsYou.text`, as the Inbox's bar says it. Working and Waiting are the direction tree's (`taskWorking`,
-    /// `taskWaiting`), whose Chinese words are not a session's. Just finished (finished and not ticked, or closed and not
-    /// seen yet) is the one word a to-do shares with a session: `justFinished.text`.
+    /// Case: `needsYou.text`, as the Inbox's bar says it. Working, Waiting and Just finished (finished and not ticked, or
+    /// closed and not seen yet) are the names above.
     static var todoNeedsYou: String {
         kept("todoNeedsYou") { interfaceText("Needs you [State Names]") } // perf-ok: resolved once per locale
     }

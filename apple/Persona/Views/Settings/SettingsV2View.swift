@@ -200,10 +200,11 @@ struct SettingsV2Home: View {
         let target = SettingsV2Registry.destination(for: category, model: model)
         SettingsListLink(value: target) {
             if category == .devices, !model.isDemo {
-                SettingsV2HubRow(category: category, modified: modified)
+                SettingsV2HubRow(category: category, modified: modified, hint: category.hint(in: model))
             } else {
                 SettingsV2CategoryRowLabel(
                     title: category.title(in: model),
+                    hint: category.hint(in: model),
                     symbol: category.symbol,
                     tint: Theme.accent,
                     modified: modified
@@ -344,11 +345,13 @@ private struct SettingsV2HubRow: View {
     @Environment(AppModel.self) private var model
     let category: SettingsV2Registry.Category
     let modified: Bool
+    var hint: String?
 
     var body: some View {
         let badge = SettingsV2Registry.HubBadge.status(for: model)
         SettingsV2CategoryRowLabel(
             title: category.title(in: model),
+            hint: hint,
             symbol: category.symbol,
             tint: Theme.accent,
             modified: modified
@@ -392,6 +395,8 @@ private struct SettingsV2HubRow: View {
 /// Native Settings v2 category row label adapting cleanly between standard styles and BeautifulUI via `StyleSpec.current`.
 private struct SettingsV2CategoryRowLabel<Trailing: View>: View {
     let title: String
+    /// What is inside, in a line under the title; none in the search results, whose rows say their group instead.
+    var hint: String?
     let symbol: String
     let tint: Color
     var modified: Bool = false
@@ -399,7 +404,7 @@ private struct SettingsV2CategoryRowLabel<Trailing: View>: View {
 
     var body: some View {
         if StyleSpec.current.components == .beautiful {
-            BUIListRow(title) {
+            BUIListRow(title, detail: hint) {
                 IconTile(symbol, tint: tint)
             } trailing: {
                 trailingContent
@@ -407,7 +412,12 @@ private struct SettingsV2CategoryRowLabel<Trailing: View>: View {
         } else {
             HStack(spacing: Theme.Space.s) {
                 Label {
-                    Text(title)
+                    VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                        Text(title)
+                        if let hint {
+                            Text(hint).font(Theme.Font.caption).foregroundStyle(.secondary)
+                        }
+                    }
                 } icon: {
                     ThemedIcon(symbol)
                 }

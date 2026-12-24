@@ -144,18 +144,18 @@ final class DispatchedTaskCardTests: XCTestCase {
             XCTAssertEqual(number(running), rows, "\(running.label) counts the fold's rows")
 
             // These assertions are semantically red before the fix: every not-started row says Starting and carries its mark.
-            XCTAssertTrue(plain.label.contains("未开始"), plain.label)
+            XCTAssertTrue(plain.label.contains("待开始"), plain.label)
             XCTAssertTrue(plain.label.contains("未运行"), "the still/offline mark is missing: \(plain.label)")
             XCTAssertFalse(plain.label.contains("启动中"), plain.label)
-            XCTAssertFalse(plain.label.contains("工作中"), plain.label)
+            XCTAssertFalse(plain.label.contains("进行中"), plain.label)
             XCTAssertEqual(plain.descendants(matching: .any).matching(identifier: "action-tray.starting-mark").count, 0, plain.label)
             XCTAssertEqual(plain.descendants(matching: .any).matching(identifier: "action-tray.working-mark").count, 0, plain.label)
 
             // plan_id is enough while its plan has not loaded; no plan_id does not demote a real working Agent.
             XCTAssertTrue(pending.label.contains("启动中"), pending.label)
-            XCTAssertFalse(pending.label.contains("未开始"), pending.label)
+            XCTAssertFalse(pending.label.contains("待开始"), pending.label)
             XCTAssertEqual(pending.descendants(matching: .any).matching(identifier: "action-tray.starting-mark").count, 1, pending.label)
-            XCTAssertTrue(working.label.contains("工作中"), working.label)
+            XCTAssertTrue(working.label.contains("进行中"), working.label)
             XCTAssertEqual(working.descendants(matching: .any).matching(identifier: "action-tray.working-mark").count, 1, working.label)
 
             try shot(app, "tray-start-in-flight-\(largest ? "largest" : "default")")
@@ -224,8 +224,8 @@ final class DispatchedTaskCardTests: XCTestCase {
         let unstarted = app.descendants(matching: .any)["dispatch.unstarted"].firstMatch
         XCTAssertTrue(unstarted.exists)
         // A start that failed says so in plain words, the raw error ("Unavailable") staying in the task's details (#8348);
-        // with no details to open, the words are 「没开起来」 (#12057).
-        XCTAssertTrue(unstarted.label.contains("未启动的计划任务") && unstarted.label.contains("没开起来"), unstarted.label)
+        // with no details to open, the words are 「启动失败」 (#12057).
+        XCTAssertTrue(unstarted.label.contains("未启动的计划任务") && unstarted.label.contains("启动失败"), unstarted.label)
         XCTAssertFalse(unstarted.label.contains("Unavailable"), "the raw error is on the card: \(unstarted.label)")
         XCTAssertFalse(app.buttons["dispatch.unstarted"].exists, "failed plan slot has an invented target")
         try shot(app, "many")

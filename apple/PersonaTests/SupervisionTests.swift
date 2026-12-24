@@ -125,13 +125,13 @@ struct SupervisionTests {
         #expect(badge("pending_review")?.tone == .caution)
         let rework = badge("rework", round: 1, checks: [.init(criterion: "PR 合并到 master", met: true)])
         #expect(rework?.text == "返工第 1 轮 · 1/2" && rework?.tone == .caution)
-        #expect(badge("needs_user")?.label == "等你决定" && badge("needs_user")?.tone == .danger)
+        #expect(badge("needs_user")?.label == "待你决定" && badge("needs_user")?.tone == .danger)
         #expect(badge("accepted", done: true)?.label == "已验收" && badge("accepted", done: true)?.tone == .positive)
         #expect(badge("cancelled", done: true)?.label == "已取消" && badge("cancelled", done: true)?.tone == .neutral)
         #expect(badge("")?.label == "督办中" && badge("")?.tone == .neutral)
         #expect(badge("a_state_from_later")?.label == "督办中")
         // No criteria: no count.
-        #expect(sup(.init(supervisor: "main", state: "needs_user")).reviewBadge?.text == "等你决定")
+        #expect(sup(.init(supervisor: "main", state: "needs_user")).reviewBadge?.text == "待你决定")
         #expect(TodoItem(id: "t", title: "x").reviewBadge == nil)
     }
 
@@ -179,7 +179,7 @@ struct SupervisionTests {
         reviewed.doneReason = "  不需要了 "
         #expect(reviewed.closedReason == "不需要了")
         // Open: the state's own label, the chip says the rest.
-        #expect(sup(.init(supervisor: "main", state: "rework")).statusLabel(.working) == "工作中")
+        #expect(sup(.init(supervisor: "main", state: "rework")).statusLabel(.working) == "进行中")
     }
 
     // MARK: The checklist
@@ -224,7 +224,7 @@ struct SupervisionTests {
         #expect(ReviewText.verdict("accepted", round: nil) == "已验收")
         #expect(ReviewText.verdict("rework", round: 2) == "返工第 2 轮")
         #expect(ReviewText.verdict("rework", round: nil) == "返工第 1 轮")
-        #expect(ReviewText.verdict("needs_user", round: nil) == "等你决定")
+        #expect(ReviewText.verdict("needs_user", round: nil) == "待你决定")
         #expect(ReviewText.verdict("cancelled", round: nil) == "已取消")
         #expect(ReviewText.verdict("", round: nil) == "验收")
     }

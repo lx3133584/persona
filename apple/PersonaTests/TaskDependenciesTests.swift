@@ -102,9 +102,9 @@ struct TaskDependenciesTests {
 
     /// A blocking task's state is the Tasks page's word for it.
     @Test func aBlockingTasksStateReadsInPlainWords() {
-        #expect(CoreTaskBlockers.statusTitle(.done) == String(localized: "Done [Tasks Kernel]"))
-        #expect(CoreTaskBlockers.statusTitle(.cancelled) == String(localized: "Cancelled [Tasks Kernel]"))
-        #expect(CoreTaskBlockers.statusTitle(.open) == String(localized: "Open [Task Blockers]"))
+        #expect(CoreTaskBlockers.statusTitle(.done) == StateName.done.text)
+        #expect(CoreTaskBlockers.statusTitle(.cancelled) == StateName.taskCancelled)
+        #expect(CoreTaskBlockers.statusTitle(.open) == StateName.taskNotStarted)
         #expect(CoreTaskBlockers.statusTitle(.unknown("later")) == CoreTaskBlockers.statusTitle(nil))
     }
 

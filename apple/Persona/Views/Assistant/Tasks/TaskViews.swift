@@ -16,7 +16,7 @@ struct TaskMark: View {
             ThemedIcon(Theme.Icon.errorFilled)
                 .font(Theme.Font.labelStrong)
                 .foregroundStyle(Theme.danger)
-                .accessibilityLabel("Didn't Start")
+                .accessibilityLabel(StateName.taskFailed)
         } else if state == .done || state == .unread {
             ThemedIcon(Theme.Icon.successFilled)
                 .font(Theme.Font.labelStrong)
@@ -29,7 +29,7 @@ struct TaskMark: View {
 }
 
 extension TaskState {
-    var label: String {
+    nonisolated var label: String {
         switch self {
         case .needsYou: StateName.needsYou.text
         case .working: StateName.working.text
@@ -38,7 +38,7 @@ extension TaskState {
         case .followup: StateName.followUp.text
         case .notStarted: String(localized: "Starting [Task Views d14c3a]")
         case .done: StateName.done.text
-        case .failed: String(localized: "Didn't Start")
+        case .failed: StateName.taskFailed
         }
     }
 

@@ -5771,7 +5771,7 @@ struct ChatView: View {
 
     /// "Working 22 min" while a turn runs (minutes: the work line in the chat has the seconds), else the state's name.
     private func stateWords(_ s: Session, now: Date) -> String {
-        // Its turn ended and a workflow / background work keeps it going (#2935): 「工作中（后台）」, not the turn's time;
+        // Its turn ended and a workflow / background work keeps it going (#2935): 「进行中（后台）」, not the turn's time;
         // or all it runs only waits (#6045): 「后台等待中」.
         if s.isBackgroundWorking || s.waitsInBackground { return s.stateLabel }
         guard s.state == .working, status.isActive, case .turn(let t)? = store.blocks.last, let start = t.startedAt else { return s.state.label }
@@ -7553,7 +7553,7 @@ struct StartingNote: View {
             if let error, coded {
                 ThemedIcon(Theme.Icon.errorFilled).font(Theme.Font.labelStrong).foregroundStyle(Theme.danger)
                 VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                    Text("Didn't Start").font(Theme.Font.secondaryStrong).lineLimit(1)
+                    Text(StateName.taskFailed).font(Theme.Font.secondaryStrong).lineLimit(1)
                     Text(error).font(Theme.Font.secondary).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         .textSelection(.enabled)
                 }

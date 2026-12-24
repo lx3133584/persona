@@ -130,7 +130,7 @@
           },
           {
             "id": "state/working",
-            "title": "工作中",
+            "title": "进行中",
             "rows": [
               "machine-a/d"
             ],
@@ -501,7 +501,7 @@
         "groups": [
           {
             "id": "state/working",
-            "title": "工作中",
+            "title": "进行中",
             "rows": [
               "machine-a/d"
             ],
@@ -1094,7 +1094,7 @@
       },
       "expected": {
         "counts": {"needsYou":0,"unread":0,"working":3,"backgroundWaiting":0},
-        "groups": [{"id":"state/working","title":"工作中","rows":["m/slot-hit","m/space-hit","m/title-hit"],"visible_rows":["m/slot-hit","m/space-hit","m/title-hit"],"folded":false}],
+        "groups": [{"id":"state/working","title":"进行中","rows":["m/slot-hit","m/space-hit","m/title-hit"],"visible_rows":["m/slot-hit","m/space-hit","m/title-hit"],"folded":false}],
         "unread_shown": []
       },
       "derived": true
@@ -1138,7 +1138,7 @@
       },
       "expected": {
         "counts": {"needsYou":0,"unread":0,"working":5,"backgroundWaiting":0},
-        "groups": [{"id":"state/working","title":"工作中","rows":["m/asks-hit","m/goal-hit","m/prose-hit","m/title-hit","m/work-hit"],"visible_rows":["m/asks-hit","m/goal-hit","m/prose-hit","m/title-hit","m/work-hit"],"folded":false}],
+        "groups": [{"id":"state/working","title":"进行中","rows":["m/asks-hit","m/goal-hit","m/prose-hit","m/title-hit","m/work-hit"],"visible_rows":["m/asks-hit","m/goal-hit","m/prose-hit","m/title-hit","m/work-hit"],"folded":false}],
         "unread_shown": []
       },
       "derived": true
@@ -1181,7 +1181,7 @@
       },
       "expected": {
         "counts": {"needsYou":0,"unread":0,"working":4,"backgroundWaiting":0},
-        "groups": [{"id":"state/working","title":"工作中","rows":["m/asks-hit","m/goal-hit","m/title-hit","m/todo-hit"],"visible_rows":["m/asks-hit","m/goal-hit","m/title-hit","m/todo-hit"],"folded":false}],
+        "groups": [{"id":"state/working","title":"进行中","rows":["m/asks-hit","m/goal-hit","m/title-hit","m/todo-hit"],"visible_rows":["m/asks-hit","m/goal-hit","m/title-hit","m/todo-hit"],"folded":false}],
         "unread_shown": []
       },
       "derived": true
@@ -1218,7 +1218,7 @@
       },
       "expected": {
         "counts": {"needsYou":0,"unread":0,"working":2,"backgroundWaiting":0},
-        "groups": [{"id":"state/working","title":"工作中","rows":["m/prose-hit","m/work-hit"],"visible_rows":["m/prose-hit","m/work-hit"],"folded":false}],
+        "groups": [{"id":"state/working","title":"进行中","rows":["m/prose-hit","m/work-hit"],"visible_rows":["m/prose-hit","m/work-hit"],"folded":false}],
         "unread_shown": []
       },
       "derived": true
@@ -1265,7 +1265,7 @@
         "counts": {"needsYou":1,"unread":0,"working":5,"backgroundWaiting":0},
         "groups": [
           {"id":"state/needs","title":"需要你","rows":["m/title-hit"],"visible_rows":["m/title-hit"],"folded":false},
-          {"id":"state/working","title":"工作中","rows":["m/attention-hit","m/failure-hit","m/start-hit","m/turn-hit","m/work-hit"],"visible_rows":["m/attention-hit","m/failure-hit","m/start-hit","m/turn-hit","m/work-hit"],"folded":false}
+          {"id":"state/working","title":"进行中","rows":["m/attention-hit","m/failure-hit","m/start-hit","m/turn-hit","m/work-hit"],"visible_rows":["m/attention-hit","m/failure-hit","m/start-hit","m/turn-hit","m/work-hit"],"folded":false}
         ],
         "unread_shown": []
       },
@@ -1308,7 +1308,7 @@
       },
       "expected": {
         "counts": {"needsYou":0,"unread":0,"working":1,"backgroundWaiting":0},
-        "groups": [{"id":"state/working","title":"工作中","rows":["m/failed"],"visible_rows":["m/failed"],"folded":false}],
+        "groups": [{"id":"state/working","title":"进行中","rows":["m/failed"],"visible_rows":["m/failed"],"folded":false}],
         "unread_shown": []
       },
       "derived": true
@@ -1329,7 +1329,7 @@
       },
       "expected": {
         "counts": {"needsYou":0,"unread":0,"working":1,"backgroundWaiting":0},
-        "groups": [{"id":"state/working","title":"工作中","rows":["m-build/build-hit"],"visible_rows":["m-build/build-hit"],"folded":false}],
+        "groups": [{"id":"state/working","title":"进行中","rows":["m-build/build-hit"],"visible_rows":["m-build/build-hit"],"folded":false}],
         "unread_shown": []
       },
       "derived": true
@@ -1452,7 +1452,7 @@
       },
       "expected": {
         "counts": {"needsYou":0,"unread":0,"working":1,"backgroundWaiting":0},
-        "groups": [{"id":"state/working","title":"工作中","rows":["m/error-hit"],"visible_rows":["m/error-hit"],"folded":false}],
+        "groups": [{"id":"state/working","title":"进行中","rows":["m/error-hit"],"visible_rows":["m/error-hit"],"folded":false}],
         "unread_shown": []
       },
       "derived": true
@@ -1473,7 +1473,7 @@
       },
       "expected": {
         "counts": {"needsYou":0,"unread":0,"working":2,"backgroundWaiting":0},
-        "groups": [{"id":"state/working","title":"工作中","rows":["m/clean-title","m/error-hit"],"visible_rows":["m/clean-title","m/error-hit"],"folded":false}],
+        "groups": [{"id":"state/working","title":"进行中","rows":["m/clean-title","m/error-hit"],"visible_rows":["m/clean-title","m/error-hit"],"folded":false}],
         "unread_shown": []
       },
       "derived": true
@@ -1515,7 +1515,7 @@
       },
       "expected": {
         "counts": {"needsYou":0,"unread":0,"working":1,"backgroundWaiting":0},
-        "groups": [{"id":"state/working","title":"工作中","rows":["m/fresh"],"visible_rows":["m/fresh"],"folded":false}],
+        "groups": [{"id":"state/working","title":"进行中","rows":["m/fresh"],"visible_rows":["m/fresh"],"folded":false}],
         "unread_shown": []
       },
       "derived": true
@@ -1536,7 +1536,7 @@
       },
       "expected": {
         "counts": {"needsYou":0,"unread":0,"working":1,"backgroundWaiting":0},
-        "groups": [{"id":"state/working","title":"工作中","rows":["m/week-hit"],"visible_rows":["m/week-hit"],"folded":false}],
+        "groups": [{"id":"state/working","title":"进行中","rows":["m/week-hit"],"visible_rows":["m/week-hit"],"folded":false}],
         "unread_shown": []
       },
       "derived": true
@@ -1554,7 +1554,7 @@
       },
       "expected": {
         "counts": {"needsYou":0,"unread":0,"working":1,"backgroundWaiting":0},
-        "groups": [{"id":"state/working","title":"工作中","rows":["m/long-window"],"visible_rows":["m/long-window"],"folded":false}],
+        "groups": [{"id":"state/working","title":"进行中","rows":["m/long-window"],"visible_rows":["m/long-window"],"folded":false}],
         "unread_shown": []
       },
       "derived": true
@@ -1603,7 +1603,7 @@
       },
       "expected": {
         "counts": {"needsYou":0,"unread":0,"working":1,"backgroundWaiting":0},
-        "groups": [{"id":"state/working","title":"工作中","rows":["m/parent"],"visible_rows":["m/parent"],"folded":false}],
+        "groups": [{"id":"state/working","title":"进行中","rows":["m/parent"],"visible_rows":["m/parent"],"folded":false}],
         "unread_shown": []
       },
       "derived": true
@@ -1658,7 +1658,7 @@
       },
       "expected": {
         "counts": {"needsYou":0,"unread":0,"working":1,"backgroundWaiting":0},
-        "groups": [{"id":"state/working","title":"工作中","rows":["m/parent"],"visible_rows":["m/parent"],"folded":false}],
+        "groups": [{"id":"state/working","title":"进行中","rows":["m/parent"],"visible_rows":["m/parent"],"folded":false}],
         "unread_shown": []
       },
       "derived": true

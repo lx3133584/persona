@@ -39,6 +39,23 @@ struct SettingsV2RegistryTests {
                  .triage, .agentFollowUp, .autoReview, .standingAuthorizations, .sent, .defaultPermissions])
     }
 
+    /// Every category says in a line what is inside, as the web's settings home does; a demo names no page it hides.
+    @Test(arguments: [false, true]) func everyCategorySaysWhatIsInside(demo: Bool) throws {
+        let model = try makeModel(demo: demo)
+        let hints = Registry.Category.allCases.map { $0.hint(in: model) }
+        #expect(Set(hints).count == Registry.Category.allCases.count, "each its own")
+        for category in Registry.Category.allCases {
+            let hint = category.hint(in: model)
+            #expect(!hint.isEmpty && !hint.contains("\n") && hint != category.title(in: model), "\(category.id)")
+        }
+        let shown = Set(Registry.Category.allCases.flatMap { Registry.entries(in: $0, for: model) }.map(\.page))
+        #expect(shown.contains(.hub) == !demo && shown.contains(.labs) == !demo)
+        let paired = try makeModel(demo: false)
+        for category in [Registry.Category.agents, .devices, .labs] {
+            #expect((category.hint(in: model) == category.hint(in: paired)) == !demo, "\(category.id): a demo has fewer pages")
+        }
+    }
+
     @Test(arguments: [false, true]) func categoryDestinationsAreUnique(demo: Bool) throws {
         let model = try makeModel(demo: demo)
         for category in Registry.Category.allCases {

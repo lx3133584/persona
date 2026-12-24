@@ -1,17 +1,19 @@
 import { needsAnswer } from "./format";
 import { backgroundSupervisorTitle } from "./background-supervisor";
 import { backgroundWork, taskBackgroundWork, type BackgroundWork } from "./background-work";
-import { cardDismissed, cardFiled, cardSent, startFailure, startInFlight, type FeedItem, type TaskPlan } from "./feed";
+import { startInFlight, type FeedItem, type TaskPlan } from "./feed";
 import { cardBucket, taskCardSlots, type TaskCardMetadata } from "./task-cards";
-import { decisionDismissed, linkedParkInteraction, reviewState, withoutParkInteraction } from "./supervision";
+import { decisionDismissed, reviewState } from "./supervision";
 import { isFinishedCleared } from "./finished-cleared";
 import { finishedAt, hubNeedsYou, JUST_DONE_MS, openByView, supersededFailedStarts, triage } from "./todo-triage";
 import { activeDecisionLater, activeSubtaskStatus, awaitsReview, dockAgents, heldDelivery, heldForSupervisor, isAgentTask, isCancelled, isClosedForHistory, isSupersededFailedStart, makeSessionLookup, openAsk, taskReviewDecisionAsk, todoRank, todoStatus, withInteractionLookup, type SessionLookup, type Todo, type TodoStatus } from "./todos";
 import { byTime } from "./times";
-import { homeKey } from "./folded-rows";
 import { sameManager } from "./manager-choice";
 import { trayTaskRoots } from "./parked-task-roots";
+import { decisionLaterKey, entryStatus, messageWaits, openSupervisorNeedsUser, sessionKey, taskRequestRouting } from "./entry-rules";
 import type { Interaction, Session } from "./types";
+
+export { decisionLaterKey, messageWaits, taskRequestRouting };
 
 /**
  * The Assistant's entries above the composer (docs/assistant/unified-entry.md "Needs you and In progress"):
@@ -22,7 +24,9 @@ import type { Interaction, Session } from "./types";
  * however long it has waited. A task is one row whatever its agents: they are not listed on their own. In the main
  * conversation an Agent that belongs to no task (opened by hand) is a row of its own.
  */
-type NeedsYouTask = { kind: "task"; key: string; card?: TaskCardMetadata; todo: Todo; status: TodoStatus; asks: Interaction[]; countsOpen: boolean; steps?: NeedsYouTask[] };
+type NeedsYouTask = { kind: "task"; key: string; card?: TaskCardMetadata; todo: Todo; status: TodoStatus; asks: Interaction[]; countsOpen: boolean; steps?: (NeedsYouTask | UnreadStep)[]; /** It asks with a card this page has not got. */ lacking?: boolean };
+/** A waiting step whose to-do this page has not got: it keeps its place under its task and is read by its id. */
+export interface UnreadStep { kind: "unread"; key: string }
 
 type RankedTask = { item: NeedsYouTask; rank: number; at: string };
 
@@ -115,8 +119,6 @@ export interface AssistantEntriesInput {
 /** Task states that wait on the user: an agent asks, or its turn broke off on an error (a failed start is below). */
 const WAITS_ON_YOU: ReadonlySet<TodoStatus> = new Set(["needs_you", "interrupted"]);
 
-const sessionKey = (mid: string, sid: string) => `${mid}/${sid}`;
-
 /** A task's status when some of its Agents ask under another task (`own`: its status from its own Agents alone): it
  *  does not wait on the user for them, so a Needs you that only those bring is the task at work instead. */
 function withNeeds(all: TodoStatus, own: TodoStatus): TodoStatus {
@@ -177,17 +179,6 @@ export function isInternalPrerequisiteHandoff(todo: Todo, byId: ReadonlyMap<stri
   return target ? unmet.includes(target) : true;
 }
 
-/** A task's status, failed too when only its plan says the start failed (a hub from before #1077). */
-export function entryStatus(todo: Todo, lookup: SessionLookup, plans: Record<string, TaskPlan>): TodoStatus {
-  const st = todoStatus(todo, lookup);
-  return st === "not_started" && startFailure(todo, plans) ? "failed" : st;
-}
-
-/** An open task whose supervisor escalated to `needs_user` and whose current round has not been dismissed. */
-export function openSupervisorNeedsUser(todo: Todo): boolean {
-  return !todo.done_at && !activeDecisionLater(todo) && reviewState(todo) === "needs_user" && !decisionDismissed(todo);
-}
-
 /** The task waits for the user's decision: an open task's ask, or its supervisor's `needs_user` on an open task. A
  *  finished task never does, whatever ask it still carries: the hub's To-dos triage files it with the finished ones
  *  and the tray has nothing to answer, so it would keep the badge up for good (#12974). A `pending_review` is its
@@ -211,73 +202,6 @@ function underReview(todo: Todo, status: TodoStatus): boolean {
   return !todo.done_at && reviewState(todo) === "pending_review" && awaitsReview(todo, status);
 }
 
-/** The message card still waits for Send: not sent, filed, dismissed, or put off. */
-export function messageWaits(it: FeedItem, deferred: Record<string, unknown> = {}): boolean {
-  return it.kind === "message" && !cardSent(it) && !cardFiled(it) && !cardDismissed(it) && !deferred[it.id];
-}
-
-/** The review round, not the task id alone: a later decision must remain visible. */
-export function decisionRound(todo: Todo): string {
-  return todo.supervision?.reviews?.at(-1)?.at || todo.decision_review?.review_at || todo.ask?.asked_at || "";
-}
-
-export function decisionLaterKey(todo: Todo): string {
-  return `decision:${todo.manager || ""}:${todo.id}:${decisionRound(todo)}`;
-}
-
-/** A request's task home is shared by Needs you and the decision pager. */
-export function taskRequestRouting(todos: readonly Todo[], interactions: readonly Interaction[], lookup: SessionLookup, conversation: string, conversationMachine?: string) {
-  const activeAgents = (todo: Todo) => (todo.done_at ? [] : (todo.agents ?? []).filter((a) => !a.released_at && !a.dismissed_at));
-  const homeAgents = (todo: Todo) => {
-    if (todo.done_at) return [];
-    const linked = linkedParkInteraction(todo, interactions);
-    return (todo.agents ?? []).filter((a) => !a.dismissed_at && (!a.released_at ||
-      (linked !== undefined && a.machine_id === linked.machine_id && a.session_id === linked.session_id)));
-  };
-  // One home per request (docs/design/DESIGN_SYSTEM.md 4.8): an Agent several of these tasks list asks under one of them,
-  // the task the hub ties its session to (`todo`), else the first that lists it. The others neither repeat its cards nor
-  // wait on the user for them; they are in progress.
-  const listing = new Map<string, string[]>();
-  for (const todo of todos) {
-    for (const a of homeAgents(todo)) {
-      const k = sessionKey(a.machine_id, a.session_id);
-      const ids = listing.get(k) ?? [];
-      if (!ids.includes(todo.id)) listing.set(k, [...ids, todo.id]);
-    }
-  }
-  const homeOf = (mid: string, sid: string): string | undefined => {
-    const ids = listing.get(sessionKey(mid, sid));
-    const tied = lookup(mid, sid)?.todo?.id;
-    return tied && ids?.includes(tied) ? tied : ids?.[0];
-  };
-  const asksOf = new Map<string, Interaction[]>();
-  const conversationKey = conversationMachine ? sessionKey(conversationMachine, conversation) : undefined;
-  for (const ix of [...interactions].sort((a, b) => byTime(a.created_at, b.created_at) || a.id.localeCompare(b.id))) {
-    // Child requests follow their parent Agent. A task Agent's own request can fold directly under
-    // the supervising conversation and still belongs to the task that lists that Agent.
-    const home = homeKey(ix);
-    const origin = sessionKey(ix.machine_id, ix.session_id);
-    const foldedUnderConversation = conversationKey !== undefined && home === conversationKey && origin !== conversationKey;
-    const key = foldedUnderConversation && !listing.has(home) && listing.has(origin) ? origin : home;
-    asksOf.set(key, [...(asksOf.get(key) ?? []), ix]);
-  }
-  function requestsFor(sourceTodo: Todo) {
-    const candidate = linkedParkInteraction(sourceTodo, interactions);
-    const linkedHome = candidate ? homeOf(candidate.machine_id, candidate.session_id) : undefined;
-    const todo = linkedHome !== undefined && linkedHome !== sourceTodo.id ? withoutParkInteraction(sourceTodo) : sourceTodo;
-    const active = activeAgents(todo);
-    const own = active.filter((a) => homeOf(a.machine_id, a.session_id) === todo.id);
-    const linked = linkedParkInteraction(todo, interactions);
-    // a card the task's supervising conversation holds (delegating) is that conversation's until it passes it up
-    const routed = own.flatMap((a) => asksOf.get(sessionKey(a.machine_id, a.session_id)) ?? []);
-    const ownAsks = routed.filter((ix) => !ix.delegating);
-    const asks = linked && !ownAsks.some((ix) => ix.id === linked.id) ?
-      [...ownAsks, linked].sort((a, b) => byTime(a.created_at, b.created_at) || a.id.localeCompare(b.id)) : ownAsks;
-    return { todo, active, own, linked, routed, ownAsks, asks };
-  }
-  return { asksOf, requestsFor };
-}
-
 /** The open ancestor of `todo` (through `part_of`, cycle-safe) filed under Parked (`parkedIds`), if any. A closed
  *  ancestor ends the walk, as the overview's top-level open root does. */
 export function parkedAncestorId(todo: Todo, byId: ReadonlyMap<string, Todo>, parkedIds: ReadonlySet<string>): string | undefined {
@@ -298,6 +222,15 @@ export function parkedAncestorId(todo: Todo, byId: ReadonlyMap<string, Todo>, pa
  *  work runs. */
 function runsLive(todo: Todo, status: TodoStatus, lookup: SessionLookup): boolean {
   return !isClosedTodo(todo) && (status === "working" || status === "waiting" || Boolean(taskBackgroundWork(todo, lookup)));
+}
+
+/** The hub's view has the task in Needs you only for its Agents' cards or a broken-off turn, and none of that is this
+ *  row's by the live sessions and cards: just answered or continued, or asked under another task (mirrors Go
+ *  tray.askedElsewhere). */
+function askedElsewhere({ view }: Todo, status: TodoStatus, routed: number): boolean {
+  if (view?.section !== "needs_you") return false;
+  if (view.reason === "interrupted") return status === "working" || status === "waiting";
+  return view.reason === "agent_asks" && !routed && status !== "needs_you" && Boolean(view.asks?.length) && view.asks!.every((ask) => ask.home === "run");
 }
 
 /** A visible parent carries its waiting steps even when they were dispatched from another conversation. */
@@ -397,7 +330,8 @@ export function assistantEntries(input: AssistantEntriesInput): AssistantEntries
       (reviewState(todo) === "user_check" ||
         (openSupervisorNeedsUser(todo) && !input.deferred?.[decisionLaterKey(todo)]));
     // The hub's view decides when there is one, so this tray, the To-dos badge and the hub's needs_you agree.
-    const hub = hubNeedsYou(quietOwnerAskHere ? { ...todo, quiet: false } : todo, (id) => carried.has(todo.id) && openOf(id));
+    let hub = hubNeedsYou(quietOwnerAskHere ? { ...todo, quiet: false } : todo, (id) => carried.has(todo.id) && openOf(id));
+    if (hub && active.length && !linked && askedElsewhere(todo, status, routed.length)) hub = false;
     const item: NeedsYouTask = { kind: "task", key, card, todo, status, asks, countsOpen };
     // Only the review decision is hidden; a live Agent question still has its home.
     // A user_check round follows the same Later/Dismiss rules as a decision. Its parent may still carry live
@@ -655,7 +589,8 @@ export function needsYouBySupervisor(items: readonly NeedsYouItem[], conversatio
     let supervisor = conversation;
     if (item.kind === "task") {
       const { todo, asks } = item;
-      const shown = !asks.length && !openAsk(todo) && !taskReviewDecisionAsk(todo) && item.steps?.[0] ? item.steps[0] : item;
+      const step = item.steps?.[0];
+      const shown = !asks.length && !openAsk(todo) && !taskReviewDecisionAsk(todo) && step?.kind === "task" ? step : item;
       const target = shown.todo;
       if (!shown.asks.length && reviewState(target) === "user_check") {
         supervisor = isMain ? conversation : target.supervision?.supervisor || target.origin || conversation;

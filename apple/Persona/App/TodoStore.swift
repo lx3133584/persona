@@ -77,7 +77,7 @@ final class TodoStore {
     @ObservationIgnored private var childrenCells: [String: TodoItemsCell] = [:]
     @ObservationIgnored private var descendantsCells: [String: TodoItemsCell] = [:]
     @ObservationIgnored private var scopedDescendantsCells: [ScopedTodoKey: TodoItemsCell] = [:]
-    @ObservationIgnored private var originActiveAgentCells: [String: TodoOriginAgentRefsCell] = [:]
+    @ObservationIgnored private var conversationActiveAgentCells: [String: TodoAgentsRefsCell] = [:]
     @ObservationIgnored private let sortedTodosCell = TodoItemsCell([])
     @ObservationIgnored private let openOrFailedAllCell = TodoItemsCell([])
     @ObservationIgnored private let activeOriginAgentsCell = TodoIDSetCell([])
@@ -513,8 +513,8 @@ final class TodoStore {
             let items = next.descendants(of: key.id, manager: key.manager, scope: scope)
             if cell.value != items { cell.value = items }
         }
-        for (conversation, cell) in originActiveAgentCells {
-            let items = next.originActiveAgents[conversation] ?? []
+        for (conversation, cell) in conversationActiveAgentCells {
+            let items = next.conversationActiveAgents[conversation] ?? []
             if cell.value != items { cell.value = items }
         }
         if sortedTodosCell.value != next.sortedNewestFirst { sortedTodosCell.value = next.sortedNewestFirst }
@@ -721,12 +721,12 @@ final class TodoStore {
         return cell.value
     }
 
-    /// To-dos originated by one conversation that currently have unreleased agents, projected to `(id, title, activeAgents)`.
-    /// Used by `QuestionDock` and `AssistantActionBar` so unrelated todo fields or other conversations never invalidate them.
-    func originatedActiveAgents(of conversation: String) -> [TodoOriginAgentRef] {
-        if let cell = originActiveAgentCells[conversation] { return cell.value }
-        let cell = TodoOriginAgentRefsCell(todoIndex.originActiveAgents[conversation] ?? [])
-        originActiveAgentCells[conversation] = cell
+    /// To-dos one conversation handed out or supervises now that currently have unreleased agents, projected to
+    /// `(id, title, activeAgents)`. Used by `QuestionDock`, so unrelated todo fields or other conversations never invalidate it.
+    func conversationActiveAgents(of conversation: String) -> [TodoAgentsRef] {
+        if let cell = conversationActiveAgentCells[conversation] { return cell.value }
+        let cell = TodoAgentsRefsCell(todoIndex.conversationActiveAgents[conversation] ?? [])
+        conversationActiveAgentCells[conversation] = cell
         return cell.value
     }
 
@@ -1896,6 +1896,16 @@ final class TodoStore {
         apply(updated)
     }
 
+    /// Sets to-do `id`'s Later in the list, as the hub just answered it; a read already in flight cannot put the old one back.
+    func markLater(_ id: String, _ later: DecisionLater?, manager: String? = nil) {
+        let targetKey = scopedKey(id: id, manager: manager)
+        guard let idx = todos.firstIndex(where: { scopedKey(id: $0.id, manager: $0.manager) == targetKey }) else { return }
+        noteMutation(for: id, manager: manager)
+        var updated = todos
+        updated[idx].decisionLater = later
+        apply(updated)
+    }
+
     func delete(id: String, api injected: APIClient? = nil) async throws {
         guard let api = client(for: id, injected) else { throw APIError(status: 0, message: String(localized: "Not connected to a hub [Todo Store 04f822]")) }
         let targetGeneration = generation
@@ -2244,7 +2254,7 @@ nonisolated struct TodoIndex: Sendable {
     var byConversation: [String: [TodoItem]] = [:]
     var openOrFailedByConversation: [String: [TodoItem]] = [:]
     var openOrFailedAll: [TodoItem] = []
-    var originActiveAgents: [String: [TodoOriginAgentRef]] = [:]
+    var conversationActiveAgents: [String: [TodoAgentsRef]] = [:]
     var childrenByParent: [String: [TodoItem]] = [:]
     var scopedChildrenByParent: [TodoStore.ScopedTodoKey: [TodoItem]] = [:]
     var activeOriginAgentKeys: Set<String> = []
@@ -2299,21 +2309,19 @@ nonisolated struct TodoIndex: Sendable {
             let isOpenOrFailed = todo.doneAt == nil || todo.failedToStart
             if isOpenOrFailed { openOrFailedAll.append(todo) }
             let origin = todo.origin ?? ""
+            let active = todo.activeAgents
+            let agents = active.isEmpty ? nil : TodoAgentsRef(todoID: todo.id, title: todo.title, agents: active)
             if !origin.isEmpty {
                 byOrigin[origin, default: []].append(todo)
                 byConversation[origin, default: []].append(todo)
                 if isOpenOrFailed { openOrFailedByConversation[origin, default: []].append(todo) }
-                let active = todo.activeAgents
-                if !active.isEmpty {
-                    originActiveAgents[origin, default: []].append(
-                        TodoOriginAgentRef(todoID: todo.id, title: todo.title, agents: active)
-                    )
-                }
+                if let agents { conversationActiveAgents[origin, default: []].append(agents) }
             }
             let supervisor = todo.supervision?.supervisor ?? ""
             if !supervisor.isEmpty, supervisor != origin {
                 byConversation[supervisor, default: []].append(todo)
                 if isOpenOrFailed { openOrFailedByConversation[supervisor, default: []].append(todo) }
+                if let agents { conversationActiveAgents[supervisor, default: []].append(agents) }
             }
         }
     }
@@ -2392,15 +2400,15 @@ nonisolated struct TodoIndex: Sendable {
     init(_ value: Set<String>) { self.value = value }
 }
 
-nonisolated struct TodoOriginAgentRef: Equatable, Sendable {
+nonisolated struct TodoAgentsRef: Equatable, Sendable {
     var todoID: String
     var title: String
     var agents: [TodoItem.Agent]
 }
 
-@Observable final class TodoOriginAgentRefsCell {
-    var value: [TodoOriginAgentRef]
-    init(_ value: [TodoOriginAgentRef]) { self.value = value }
+@Observable final class TodoAgentsRefsCell {
+    var value: [TodoAgentsRef]
+    init(_ value: [TodoAgentsRef]) { self.value = value }
 }
 
 @Observable final class TodoLookupStateCell {

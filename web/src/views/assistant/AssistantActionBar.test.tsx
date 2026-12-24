@@ -23,9 +23,11 @@ import { resetClearedFinishedCache } from "../../lib/finished-cleared";
 import { SOURCE_INLINE, SOURCE_NARROW } from "../../lib/task-source";
 import { AssistantActionBar, DOCK_CAPSULE, FeedLineView } from "./Tasks";
 import { TaskDock } from "./TaskRows";
+import { loadLocalTray } from "./use-drawn-tray";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-beforeAll(() => loadPages(), 60_000);
+// the page sorts the trays of a hub that does not (lib/local-tray.ts), loaded on demand
+beforeAll(async () => { await loadPages(); await loadLocalTray(); }, 60_000);
 const at = "2026-11-10T08:00:00Z";
 // "Now" for every case: an hour after the fixtures, not the real clock, by which they would be long shelved
 // (SHELVE_AFTER_MS, lib/todo-triage.ts) and the trays would leave them out (#5531). Only Date is faked: timers stay real.
@@ -396,20 +398,19 @@ describe("Assistant Needs you / In progress trays", () => {
     expect(entry("parked").textContent).toBe(`${label.parked}1`);
   });
 
-  it("draws In progress with no number against a hub without trays, and still opens it (#25810 D5)", async () => {
+  it("counts its own In progress rows against a hub without trays", async () => {
     getFeedState().trays = {};
     trayRunning = undefined;
     await act(async () => loadFeed(conversation));
     expect(getFeedState().trays[conversation]).toBeUndefined();
-    expect(entry("running").textContent).toBe(label.running);
-    // the number goes, the mark stays: a task at work keeps In progress drawn as working, not quiet grey (B)
+    expect(entry("running").textContent).toBe(`${label.running}1`);
     expect(entry("running").classList).not.toContain("text-ink-3");
     expect(entry("running").querySelector('[aria-hidden][data-shape="arc"]')?.getAttribute("data-state")).toBe("working");
     act(() => entry("running").click());
     expect(host.querySelectorAll("[data-task-slot]")).toHaveLength(1);
-    // the manager's next tray brings the number
-    await hubRunning(1);
-    expect(entry("running").textContent).toBe(`${label.running}1`);
+    // the manager's next tray says its own
+    await hubRunning(2);
+    expect(entry("running").textContent).toBe(`${label.running}2`);
   });
 
   it("draws In progress quiet against a hub without trays while none of its rows is at work", async () => {

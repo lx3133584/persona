@@ -1,8 +1,11 @@
 package traytell
 
 import (
+	"context"
 	"encoding/json"
+	"maps"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -18,6 +21,7 @@ type round struct {
 	gen      uint64
 	rows     func() []byte
 	plans    func([]string) []byte
+	waiting  *Waiting
 	in       assistantwire.TrayInput
 	sessions []*proto.Session
 }
@@ -32,7 +36,8 @@ func trayRowsJSON(t testing.TB, rows []assistantwire.TrayTodo) func() []byte {
 }
 
 func (tl *Teller) run(r round) []assistantwire.ConversationTrayEvent {
-	return tl.Round(r.gen, r.rows, r.plans, r.in, r.sessions, time.UTC)
+	tl.waiting = waitingKept{} // read at every round
+	return tl.Round(r.gen, r.rows, r.plans, func(context.Context, time.Time) (*Waiting, error) { return r.waiting, nil }, r.in, r.sessions, time.UTC)
 }
 
 // fixtureRound is the round of one shared tray case (spec/fixtures/entries/tray/cases.json), its to-dos as list rows.
@@ -63,7 +68,7 @@ func fixtureRound(t *testing.T, name string) (round, assistantwire.ConversationT
 		for i := range c.Input.Sessions {
 			sessions[i] = &c.Input.Sessions[i]
 		}
-		return round{gen: 1, rows: trayRowsJSON(t, rows), sessions: sessions,
+		return round{gen: 1, rows: trayRowsJSON(t, rows), sessions: sessions, waiting: &Waiting{},
 			in: assistantwire.TrayInput{Main: c.Input.Main, Interactions: c.Input.Interactions, Now: c.Input.Now}}, c.Expected.Tray
 	}
 	t.Fatalf("no case %s", name)
@@ -118,6 +123,56 @@ func TestATrayIsToldWhenItChangesAndGoesUpARev(t *testing.T) {
 	}
 }
 
+// Needs you also lists what no to-do names: a plan waiting for Start, a message card waiting for Send and a card folded
+// under the conversation, each in the tray of a conversation that has nothing else. Until the plans and message cards
+// were read it is absent, never a number that leaves them out.
+func TestNeedsYouListsWhatNoToDoNames(t *testing.T) {
+	var tl Teller
+	r, _ := fixtureRound(t, "six_tasks_four_of_them_wait")
+	r.waiting = nil
+	told := tl.run(r)
+	if len(told) != 1 || told[0].Tray.Entries.NeedsYou != nil || told[0].Tray.Entries.Running.N != 2 {
+		t.Fatalf("before the plans were read: %+v", told)
+	}
+	if other, known := tl.Of("quiet-chat"); !known || other.Entries.NeedsYou != nil || other.Entries.Running == nil {
+		t.Fatalf("a conversation with nothing in it, before the plans were read: %+v", other.Entries)
+	}
+	at := r.in.Now.Add(-time.Hour)
+	r.waiting = &Waiting{
+		plans:  map[string]assistantwire.TrayPlan{"plan-1": {ID: "plan-1", Conversation: "plan-chat", State: "open", CreatedAt: at}},
+		drafts: map[wireids.ConversationID][]assistantwire.FeedItem{"draft-chat": {{ID: "draft-1", Conversation: "draft-chat", Kind: "message", At: at}}},
+	}
+	r.sessions = append(r.sessions, &proto.Session{MachineID: "hub", SessionID: "side-chat", Assistant: true, State: "idle", Status: "idle"})
+	r.in.Interactions = append(r.in.Interactions, proto.Interaction{ID: "ix-folded", MachineID: "hub", SessionID: "s", FoldedUnder: "side-chat", Kind: "question", CreatedAt: at})
+	got := map[wireids.ConversationID][]string{}
+	for _, ev := range tl.run(r) {
+		n := ev.Tray.Entries.NeedsYou
+		if n == nil || n.N != len(n.Rows) {
+			t.Fatalf("%s: needs_you %+v", ev.Conversation, n)
+		}
+		for _, row := range n.Rows {
+			got[ev.Conversation] = append(got[ev.Conversation], string(row.Key))
+		}
+	}
+	want := map[wireids.ConversationID][]string{
+		"main-chat":  {"task:t-question", "task:t-approve", "plan:plan-1", "task:t-broken", "task:t-unstarted"},
+		"plan-chat":  {"plan:plan-1"},
+		"draft-chat": {"message:draft-1"},
+		"side-chat":  {"card:ix-folded"},
+	}
+	if !maps.EqualFunc(got, want, slices.Equal[[]string]) {
+		t.Fatalf("needs_you rows = %v, want %v", got, want)
+	}
+	// the plan starts and the card is answered: their conversations are told once more, empty
+	r.waiting, r.in.Interactions = &Waiting{}, r.in.Interactions[:len(r.in.Interactions)-1]
+	if told := tl.run(r); len(told) != 4 {
+		t.Fatalf("after they went: %d conversations told, want 4", len(told))
+	}
+	if told := tl.run(r); len(told) != 0 {
+		t.Fatalf("an unchanged round told %+v", told)
+	}
+}
+
 func TestAConversationWhoseTasksWentIsToldOnceEmpty(t *testing.T) {
 	var tl Teller
 	r, _ := fixtureRound(t, "another_conversation_groups_only_its_own_tasks")
@@ -142,7 +197,7 @@ func TestAConversationWhoseTasksWentIsToldOnceEmpty(t *testing.T) {
 	if emptied == nil || emptied.Tray.Rev != 2 || emptied.Tray.Entries.Running.N != 0 || len(emptied.Tray.Entries.Running.Rows) != 0 {
 		t.Fatalf("budget-chat after its tasks went: %+v", emptied)
 	}
-	if conversations := tl.conversations(r.in.Main, r.in.Now); len(conversations) != 1 || conversations[0] != "main-chat" {
+	if conversations := tl.conversations(r.in, nil, nil); len(conversations) != 1 || conversations[0] != "main-chat" {
 		t.Fatalf("still sorted: %v", conversations)
 	}
 	if kept, _ := tl.Of("budget-chat"); kept.Rev != 2 {

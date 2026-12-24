@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { assistantEntries } from "./assistant-entries";
-import { directUserWaiting, directWaitingCount } from "./direct-waiting";
+import { directUserWaiting, directWaitingCount } from "./local-tray";
 import { countsLabel, directionHint, totalCounts, treeLeaders, userCheckLabel } from "./direction-names";
 import { normalizeTree } from "./direction-tree";
 import { ownerBadge } from "./todo-triage";

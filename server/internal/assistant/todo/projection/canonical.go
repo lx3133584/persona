@@ -92,7 +92,69 @@ func (r *reading) awaitsUserCheck() (at time.Time, ok bool) {
 	return cmp.Or(review.At, f.Supervision.UpdatedAt), true
 }
 
+// closedSteps is how many of steps are closed.
+func closedSteps(steps []Facts) int {
+	n := 0
+	for i := range steps {
+		if steps[i].closed() {
+			n++
+		}
+	}
+	return n
+}
+
+// ownerWaits reads what the stored execution cannot say: an open to-do that waits on the owner now, by its runs (an
+// Agent asks the owner, or an unsupervised turn broke off on a model error), its delivery (held for the owner's
+// approval) or a look asked for beside its supervisor's review. Nothing writes these onto the stored state, which keeps
+// running, idle, needs_review or waiting_external meanwhile, so the row would read as Persona at work and be missing
+// from every Needs you. The rules are legacyPlace's rows 2 and 3, read off the same facts, and the look is this one's
+// alone: a list shows it to the owner, while the leader reports, which read the facts without the stored state, still see a
+// review at work and never tell it as stuck. A decision (waiting_owner), a failed start and a stored Agent request keep
+// their own rows.
+func (r *reading) ownerWaits() (placement, bool) {
+	f, state := r.f, r.f.Canonical
+	if state.Lifecycle != "open" || len(f.Agents) == 0 && len(f.Interactions) == 0 && f.Delivery == nil && f.Ask == nil {
+		return placement{}, false
+	}
+	switch state.ExecutionState {
+	case "idle", "queued", "running", "needs_review", "waiting_external":
+	default:
+		return placement{}, false
+	}
+	if r.blockedAsk() != nil {
+		return placement{}, false // its refused answer is the owner's again, with the ask on the row
+	}
+	facts := *f
+	facts.Canonical = nil
+	if r.decisionAsk() != nil {
+		facts.Ask = nil // the stored state is past this decision
+	}
+	live := read(&facts, r.now)
+	p, ok := live.runAsks()
+	if ok && p.Reason == assistantwire.TodoReasonInterrupted && (f.OrphanReason == "closed" || f.OrphanReason == "error") {
+		p, ok = placement{}, false // its Agent is gone: nothing to continue, as unsettledStop reads it
+	}
+	if !ok && f.Delivery != nil && f.Delivery.Owner {
+		p, ok = live.ownerDecides()
+	}
+	if a := live.reviewCheckAsk(); !ok && a != nil {
+		p, ok = live.at(assistantwire.TodoPhaseNeedsYou, assistantwire.TodoListSectionNeedsYou, assistantwire.TodoReasonOwnerDecides), true
+		p.Line, p.Since = line(assistantwire.TodoLineKeyDecision, "text", a.Verdict), utc(a.AskedAt)
+	}
+	if !ok {
+		return placement{}, false
+	}
+	p.boardSection = "needs_you"
+	return p, true
+}
+
 func (r *reading) canonicalPlace() placement {
+	if p, ok := r.ownerWaits(); ok {
+		if n := len(r.f.Steps); n > 0 {
+			p.Steps = &assistantwire.TodoStepCount{Total: n, Done: closedSteps(r.f.Steps)}
+		}
+		return p
+	}
 	f, state := r.f, r.f.Canonical
 	section := string(state.Section)
 	blocker := -1
@@ -154,12 +216,7 @@ func (r *reading) canonicalPlace() placement {
 		p.boardSection = "needs_you"
 	}
 	if len(f.Steps) > 0 {
-		p.Steps = &assistantwire.TodoStepCount{Total: len(f.Steps)}
-		for i := range f.Steps {
-			if f.Steps[i].closed() {
-				p.Steps.Done++
-			}
-		}
+		p.Steps = &assistantwire.TodoStepCount{Total: len(f.Steps), Done: closedSteps(f.Steps)}
 	}
 	if state.ExecutionState == "start_failed" && (f.Superseded || f.cancelledStart()) && section != "cancelled" {
 		at := r.completionTime()

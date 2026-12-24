@@ -47,8 +47,14 @@ same input the same way. Rows and wording are each platform's own; the split and
 - `expected.web_verify` (optional, absent means none; web only, #15638): the rows the web lists under its calm To
   verify entry instead of red Needs you: completed tasks awaiting optional owner verification (`user_check`) with no
   urgent owner decision or interaction card. Android and Apple ignore the field.
-- Not covered here: cards of the conversation's own session (they are always Needs you rows and are added by the
-  screen), message cards the user put off (`later`), Android's inbox drafts, and subtasks: Android leaves an Agent
+- Each to-do has the `view` (and `wait`) the hub lists it with, checked by the hub's own projection
+  (`server/internal/assistant/todo/projection`, `entries_views_test.go`). `view_from`, where a case has it, is the
+  `sessions` and `interactions` that list was read from, older than the case's live ones. `stateless` are the to-dos from
+  before the manager kept their state, which it lists by its older rules.
+- `expected.needs_you` is the rule each client keeps for a hub that does not sort Needs you; `expected.tray.needs_you` is
+  what the hub says and every client draws. They differ on purpose where the hub settled the clients' differences: a
+  review overdue by an hour is its supervisor's, and an optional check is in To verify.
+- Not covered here: message cards the user put off (`later`), Android's inbox drafts, and subtasks: Android leaves an Agent
   another one started out of the Agent rows while the Agent above it is shown (#4769, `TaskDockTest`); iOS and the web
   do not yet.
 - Background activity cases (#3588) additionally carry `expected.activity` keyed by running row: `tasks`, `subagents`,
@@ -56,29 +62,34 @@ same input the same way. Rows and wording are each platform's own; the split and
   workflow summary phase and progress, subagents, mixed counts, a real external wait, user-question precedence,
   hand-opened Agents, and duplicate/non-lead task bindings. Both entry functions derive this from the same wire input.
 - All data is made up.
-- Run: `cd web && npx vitest run src/lib/assistant-entries.test.ts src/lib/assistant-tray-fixture.test.ts`,
-  `cd android && ./gradlew :core:domain:test --tests '*AssistantEntriesFixtureTest*'` and, on Apple,
-  `AssistantEntriesFixtureTests` in `PersonaTests`.
+- Run: `cd web && npx vitest run src/lib/assistant-entries.test.ts src/lib/assistant-tray-fixture.test.ts
+  src/views/assistant/assistant-tray-drawn-fixture.test.tsx`, `cd server && go test ./internal/assistant/tray
+  ./internal/assistant/todo/projection` and, on Apple, `AssistantEntriesFixtureTests` and `HubTrayFixtureTests` in
+  `PersonaTests`.
 
 ## The tray (#25810)
 
-`expected.tray` pins each conversation's tray: the entries the web draws, in the shape of the manager's
+`expected.tray` pins each conversation's tray: the entries every client draws, in the shape of the manager's
 `ConversationTrayEntries` (`schema/wire/conversation-tray.schema.json`, #25810). The manager's sorting
-(`server/internal/assistant/tray`, `TestTheTrayIsTheWebsTray`) and the web (`web/src/lib/assistant-tray-fixture.test.ts`)
-replay it; Apple and Android ignore the field.
+(`server/internal/assistant/tray`, `TestTheTrayIsTheWebsTray`) must come to it, and the web
+(`assistant-tray-drawn-fixture.test.tsx`) and Apple (`HubTrayFixtureTests`) are given it as the hub's and must draw its
+numbers and open onto its rows, through the main conversation's own components and stores. The web's own sorting, for a hub
+that does not sort Needs you, is held to the other entries too (`web/src/lib/assistant-tray-fixture.test.ts`).
 
-- One object per entry: `running` (In progress), `verify` (To verify), `parked` (Parked), `review` (Persona reviewing)
-  and `finished` (Finished), each `{n, rows?, shelved?}`. `rows` and `shelved` are absent when empty. Needs you is not
-  pinned yet: its number goes through the screen's own filter (`directUserWaiting`), the conversation's own cards and
-  Later, which #25810 settles first.
+- One object per entry: `needs_you` (Needs you), `running` (In progress), `verify` (To verify), `parked` (Parked),
+  `review` (Persona reviewing) and `finished` (Finished), each `{n, rows?, shelved?}`. `rows` and `shelved` are absent when
+  empty.
 - `n` is the number on the entry's capsule and tray header:
+  - `needs_you`: its rows; a task and its waiting steps are one;
   - `running`: one per group of related tasks with a counted row, plus one per running Agent opened by hand (#25173);
   - `parked`: one per group;
   - `review`: its rows the To-dos page counts open;
   - `verify`: its rows;
   - `finished`: its rows nobody has opened since they finished.
-- A row is `{key, root?, uncounted?, fresh?}`, in the order the tray lists it:
-  - `key` uses the keys above.
+- A row is `{key, root?, uncounted?, fresh?, asks?, stays?, steps?}`, in the order the tray lists it:
+  - `key` uses the keys above, and `card:<interaction id>` for one of the conversation's own cards or a card on no Agent.
+  - `asks` (Needs you only): the pending cards answered on the row. `stays: true`: it waits for something else too, so
+    answering them does not end it. `steps`: the waiting steps the row carries, each `{key, asks?, stays?}`.
   - `root` is the key of the top-level row it folds under, absent for a top-level row. Tasks fold by `part_of`, through
     tasks the tray does not list; the members of a cycle are listed on their own, and a task below a cycle joins the
     first member it reaches (`trayTaskRoots`).
@@ -87,19 +98,30 @@ replay it; Apple and Android ignore the field.
   - `fresh: true` marks a Finished row nobody has opened since it finished.
 - `shelved` (In progress only) lists the folded rows nobody worked on for 48 hours. They are never counted, but a
   counted step under a shelved parent counts as the parent's group.
-- `tray/cases.json` holds the grouping cases, with `expected.tray` only: steps under their parent, steps whose parent
-  is missing, closed, parked or waiting for the owner, folding through a closed step, cycles, a stale parent, a parked
-  task's idle steps, another conversation's own tasks, and a group with nothing started. It sits in a folder of its own
-  so that Android's `FixtureReader`, which reads every JSON file in `entries/`, and Apple do not replay it until they
-  fold steps under their parents.
+- `tray/cases.json` holds the grouping and Needs you cases, with `expected.tray` only: steps under their parent, steps whose
+  parent is missing, closed, parked or waiting for the owner, folding through a closed step, cycles, a stale parent, a parked
+  task's idle steps, another conversation's own tasks, and a group with nothing started; six tasks of which four wait for the
+  owner (a question, a command to approve, a turn the model broke off, a start that failed), a parent and its asking step on
+  one row, a delivery the owner approves, a review its supervisor holds that asks the owner to look (with a stored state and
+  without), a quiet task's question, the conversation's own cards, and who answers for a review or a broken-off turn in another conversation.
+- `tray/drawn.json` holds what a client draws from a tray that is not all it knows: `tray` is what the hub sent (null: it
+  sends none), `here.answered` the cards answered on this device since, `here.absent` the cards (`card:<id>`), plans and
+  message cards that the hub's whole lists, read since, did not have (which changes no row), `here.deleted` a
+  read of the plans and message cards answered with 410 `conversation_deleted`, and `expected` each entry's number `n`, its
+  top-level `rows` in order, the to-dos still `unread` (listed by the hub, not on this device: read by id, each keeping its
+  place), what is to be read of its cards, plans and message cards (`reads`, with the keys of their rows) and the Finished
+  rows drawn new (`fresh`). It covers a hub that does not sort Needs you, one without trays, rows this device has not got,
+  the same rows once read and once the hub's lists leave them out, tasks whose cards those lists leave out, an Agent with one of its two cards here, a start that failed
+  again, a finished task opened here, a decision put off on another device, a card answered here, a task handed out here,
+  and `composer`, the cards over the composer.
 - `tray/number.json` pins the In progress number a client writes on the entry while trays come and go. Each case has the
   conversation's `todos` and `sessions` and `steps`, in order: `feed` (the tray of a feed answer; null from a hub without
   trays), `push` (an `assistant_tray` message, late when `hub`, the tray a read after it gets, is another), `offline` (the connection dropped, nothing came), `reconnect` (it came
   back without the events missed, so the client reads the feed by itself; its value is that answer's tray; with `resumed`
   it brought them, and only a push left unconfirmed is asked for again) or `race` (a read was out: `push` came first, then
   its `answer`; `hub` as above). `fails` is how many of the step's own reads the hub cannot answer: the client asks a few
-  times more, not for ever, and shows what it had until one is answered. `number` is what the entry then writes, whole however long, and the open tray's header after its title; null for none (0 writes none
-  either). The web (`assistant-tray-number-fixture.test.tsx`) and iOS (`RunningTrayNumberTests`) replay them through
+  times more, not for ever, and shows what it had until one is answered. `number` is what the entry then writes, whole however long, and the open tray's header after its title (0 writes none);
+  while the hub sends no tray it is the device's own rows. The web (`assistant-tray-number-fixture.test.tsx`) and iOS (`RunningTrayNumberTests`) replay them through
   their own feed reading, reconnecting, push handling, entry and header, reading the feed whole and by its tail.
 - `tray/views.json` holds whole trays as the manager sends them (`ConversationTray`: `epoch`, `rev`, `as_of` and the
   entries), the wire schema's samples (`scripts/test/test_wire_schema.py`). An entry the manager does not sort is

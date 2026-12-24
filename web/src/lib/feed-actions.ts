@@ -7,8 +7,8 @@ import {
   currentCard, draftHeaders, field, getFeedState, markDraftSent, receiveFeedItems, recordPlanDecision,
   later, loadFeed, routeTodoId, setFeedActionBusy, setRoute, type FeedItem, type PlanStartOptions, type PlanTask, type TaskPlan,
 } from "./feed";
-import { messageWaits } from "./assistant-entries";
 import { draftBlank } from "./draft-blank";
+import { messageWaits } from "./entry-rules";
 import { getInbox, itemPath, loadRoutedItem } from "./inbox";
 import { MANAGER_HEADER, managerHeaderFor, sameManager, stampedHeaders } from "./manager-choice";
 import { closePanel, getPanel } from "./panel";

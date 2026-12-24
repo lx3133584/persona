@@ -76,17 +76,26 @@ func TestTheTrayIsTheWebsTray(t *testing.T) {
 					w, _ := json.Marshal(c.Expected.Tray)
 					t.Errorf("tray\n got  %s\n want %s", g, w)
 				}
+				// Needs you's number is the rows it opens
+				if n := got.NeedsYou; n.N != len(n.Rows)+n.More {
+					t.Errorf("needs_you says %d and lists %d", n.N, len(n.Rows)+n.More)
+				}
 			})
 		}
 	}
 }
 
-// TestTheSplitIsTheWebsSplit replays the cases' entries as the web reads them: Needs you, In progress and its shelved
-// rows without what the web lists under Persona reviewing, Parked and To verify, and Finished.
+// TestTheSplitIsTheWebsSplit replays the cases' entries as the web reads them from an older hub, whose to-dos carry no
+// view: Needs you, In progress and its shelved rows without what the web lists under Persona reviewing, Parked and To
+// verify, and Finished.
 func TestTheSplitIsTheWebsSplit(t *testing.T) {
 	for _, c := range readCases(t, entriesCases) {
 		t.Run(c.Name, func(t *testing.T) {
 			in := c.Input
+			in.Todos = slices.Clone(in.Todos)
+			for i := range in.Todos {
+				in.Todos[i].View = nil
+			}
 			b := newBook(pointers(in.Sessions), in.Interactions, in.Now, in.SideFold)
 			e := b.splitAnalysis(&in, time.UTC, Analyze(in.Todos, in.Now))
 			web := slices.Concat(c.Expected.Review, c.Expected.Parked, c.Expected.Verify)

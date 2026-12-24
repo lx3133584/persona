@@ -1,6 +1,7 @@
 // The time line of a Needs you row (#18758): when it started waiting for the owner and, when it has one, its deadline.
 import { formatDate, t } from "../i18n";
-import { decisionRound, type NeedsYouItem } from "./assistant-entries";
+import type { NeedsYouItem } from "./assistant-entries";
+import { decisionRound } from "./entry-rules";
 import { ago, clock } from "./format";
 import { reviewState } from "./supervision";
 import { openAsk } from "./todos";

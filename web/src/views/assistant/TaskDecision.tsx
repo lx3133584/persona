@@ -5,7 +5,7 @@ import { openTask } from "../../lib/handoff";
 import { lazy, Suspense, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { api, credentialOwner, enc, errorText } from "../../lib/api";
-import { decisionLaterKey, decisionRound } from "../../lib/assistant-entries";
+import { decisionLaterKey, decisionRound } from "../../lib/entry-rules";
 import { askRow } from "../../lib/brief-rows";
 import { blockedChoice } from "../../lib/answer-taken";
 import { later } from "../../lib/feed";

@@ -61,7 +61,7 @@ func BenchmarkRoundNewList(b *testing.B) {
 				var tl Teller
 				gen := uint64(1)
 				load := func([]string) []byte { return plans }
-				tl.Round(gen, func() []byte { return lists[0] }, load, in, nil, time.UTC)
+				tl.Round(gen, func() []byte { return lists[0] }, load, nil, in, nil, time.UTC)
 				b.ReportAllocs()
 				for i := 0; b.Loop(); i++ {
 					gen++
@@ -69,7 +69,7 @@ func BenchmarkRoundNewList(b *testing.B) {
 					if change == "one" {
 						rows = lists[i%2]
 					}
-					tl.Round(gen, func() []byte { return rows }, load, in, nil, time.UTC)
+					tl.Round(gen, func() []byte { return rows }, load, nil, in, nil, time.UTC)
 				}
 			})
 		}

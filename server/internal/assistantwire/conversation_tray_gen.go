@@ -3,6 +3,10 @@
 
 package assistantwire
 
+import (
+	"github.com/nwverse/persona/server/internal/wireids"
+)
+
 // ConversationTray: one conversation's tray. A tray with a new epoch replaces the one kept; within an epoch a lower
 // rev loses to a higher one.
 type ConversationTray struct {
@@ -25,6 +29,9 @@ func (v ConversationTrayEpoch) String() string { return string(v) }
 // ConversationTrayEntries: each entry the manager sorts, by name. An entry the manager does not sort (a build from
 // before it) is absent, which means unknown, never empty.
 type ConversationTrayEntries struct {
+	// Needs you: everything of the conversation that waits on the owner now. n is its rows, the ones past the cap
+	// included: a task and the waiting steps it carries are one row, and each card of the conversation's own is one.
+	NeedsYou *ConversationTrayEntry `json:"needs_you,omitempty"`
 	// In progress: n counts each group of related tasks with a counted row once, and each running Agent opened by hand
 	// once (#25173). Its shelved rows are folded under one line and never counted.
 	Running *ConversationTrayEntry `json:"running,omitempty"`
@@ -71,6 +78,22 @@ type ConversationTrayRow struct {
 	Uncounted bool `json:"uncounted,omitempty"`
 	// Finished only: nobody has opened it since it finished, so it is drawn as new. Absent when it was opened.
 	Fresh bool `json:"fresh,omitempty"`
+	// Needs you only: the pending cards answered on the row, oldest first; absent when none.
+	Asks []wireids.InteractionID `json:"asks,omitempty"`
+	// Needs you only: the row waits for more than its asks and steps (a decision, a failed start), so answering them
+	// does not end it. Absent on a row with asks or steps: once every one is answered on a device, that device may leave
+	// the row out and count one less until the next tray.
+	Stays bool `json:"stays,omitempty"`
+	// Needs you only: the waiting steps the task's row carries, in order. They are no rows of their own and are not
+	// counted; the row waits as long as one of them does. Absent when none.
+	Steps []ConversationTrayStep `json:"steps,omitempty"`
+}
+
+// ConversationTrayStep: one waiting step on its parent's Needs you row; asks and stays read as on a row.
+type ConversationTrayStep struct {
+	Key   ConversationTrayRowKey  `json:"key"`
+	Asks  []wireids.InteractionID `json:"asks,omitempty"`
+	Stays bool                    `json:"stays,omitempty"`
 }
 
 // ConversationTrayRowKey: A row as the shared fixtures key it: task:<to-do id>, agent:<machine>/<session> for an
@@ -86,4 +109,5 @@ var conversationTrayDefs = map[string]func() any{
 	"ConversationTrayEntries": func() any { return new(ConversationTrayEntries) },
 	"ConversationTrayEntry":   func() any { return new(ConversationTrayEntry) },
 	"ConversationTrayRow":     func() any { return new(ConversationTrayRow) },
+	"ConversationTrayStep":    func() any { return new(ConversationTrayStep) },
 }

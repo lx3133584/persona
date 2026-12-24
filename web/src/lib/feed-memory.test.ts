@@ -10,6 +10,12 @@ describe("feed memory bounds", () => {
     expect(kept.map((it) => it.id)).toEqual(["b", "c"]);
   });
 
+  it("keeps an old message card that still waits for Send, and evicts one that was sent, filed or dismissed", () => {
+    const message = (id: string, over = ""): FeedItem => ({ ...item(id), kind: "message", ref: `item-${id}`, body: { text: id, ...(over && { [over]: "2026-12-06T11:00:00Z" }) } });
+    const kept = capFeedItems([message("draft"), message("sent", "sent_at"), message("filed", "filed_at"), message("dismissed", "dismissed_at"), item("a"), item("b")], 2, Number.POSITIVE_INFINITY);
+    expect(kept.map((it) => it.id)).toEqual(["draft", "a", "b"]);
+  });
+
   it("evicts old cards by estimated JSON characters and always retains the newest", () => {
     const items = [item("old", "x".repeat(100)), item("new", "y".repeat(100))];
     const kept = capFeedItems(items, 10, feedItemChars(items[0]) + 1);

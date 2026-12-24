@@ -11,7 +11,7 @@ vi.hoisted(() => {
 import { initI18n, t } from "../i18n";
 import { assistantEntries } from "../lib/assistant-entries";
 import { asBackgroundSupervisorCard } from "../lib/background-supervisor";
-import { directUserWaiting, directWaitingCount } from "../lib/direct-waiting";
+import { directUserWaiting, directWaitingCount } from "../lib/local-tray";
 import { resetDirectionNames } from "../lib/direction-names";
 import { getFeedState, type TaskPlan } from "../lib/feed";
 import { resetManagerChoice } from "../lib/manager-choice";

@@ -213,3 +213,29 @@ func TestToldLater(t *testing.T) {
 		t.Fatalf("told of %+v, left %v", h.pushed, left)
 	}
 }
+
+// The cards that wait for Send are those neither dismissed nor sent, about an item that still takes a reply, by
+// conversation in the feed's order; what else a feed holds is none.
+func TestWaiting(t *testing.T) {
+	note := Item{ID: "note", Conversation: "conv1", At: t0, Kind: "task", Ref: "todo-1"}
+	put := func(id, ref string) Item { return item(id, ref, t0.Add(time.Minute), Card{Draft: "See you at nine"}) }
+	away := put("dismissed", "in-3")
+	away.Body = json.RawMessage(`{"draft":"See you at nine","dismissed_at":"2026-01-01T00:00:00Z"}`)
+	other := put("other", "in-6")
+	other.Conversation = "conv2"
+	h := newHost(note, put("first", "in-1"), put("second", "in-2"), away, put("sent", "in-4"), put("filed", "in-5"), put("again", "in-7"))
+	h.feeds["conv2"] = []Item{other}
+	h.sent = map[string]time.Time{"in-4": t0.Add(time.Hour), "in-7": t0} // in-7: an earlier reply, before the card
+	h.closed = map[string]time.Time{"in-5": t0.Add(time.Hour)}
+	got, err := New(h).Waiting(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || !slices.Equal(ids(got["conv1"]), []string{"first", "second", "again"}) || !slices.Equal(ids(got["conv2"]), []string{"other"}) {
+		t.Errorf("waiting: conv1 %q, conv2 %q", ids(got["conv1"]), ids(got["conv2"]))
+	}
+	h.feeds = map[string][]Item{"conv1": {note, away}}
+	if got, err := New(h).Waiting(t.Context()); err != nil || len(got) != 0 {
+		t.Errorf("nothing waits: %v, %v", got, err)
+	}
+}

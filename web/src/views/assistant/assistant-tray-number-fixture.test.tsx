@@ -8,6 +8,7 @@ import { loadPages } from "../../lib/lazy-page";
 import { setRoster } from "../../lib/managers";
 import { refresh, refreshTodos, reset } from "../../lib/store";
 import { AssistantActionBar } from "./Tasks";
+import { loadLocalTray } from "./use-drawn-tray";
 
 // spec/fixtures/entries/tray/number.json, which iOS replays too (RunningTrayNumberTests): the In progress number over the
 // composer is the hub's while trays arrive with the feed and as pushes, across a dropped connection, a restarted hub,
@@ -39,7 +40,7 @@ let fails = 0; // how many of the next feed reads the hub cannot answer
 let asked = 0;
 let held: { answer: unknown; asked: () => void; sent: Promise<void> } | undefined; // the next feed answer, kept back
 
-beforeAll(() => loadPages(), 60_000);
+beforeAll(async () => { await loadPages(); await loadLocalTray(); }, 60_000);
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(fixture.now));

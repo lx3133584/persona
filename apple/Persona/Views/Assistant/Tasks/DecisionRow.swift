@@ -796,7 +796,11 @@ struct DecisionRow: View {
                 withAnimation(Theme.Motion.state) { TasksStore.shared.laterDecision(todo) }
             } label: {
                 Text("Later [Task Views 9d2ca2]")
-                Text("Hide it here for now; nothing is sent [Decision Menu]")
+                if TasksStore.shared.hubKeepsLater, todo.laterRound != nil {
+                    Text("Show this again in 2 hours [Decision Menu]")
+                } else {
+                    Text("Hide it here for now; nothing is sent [Decision Menu]")
+                }
             }
             .disabled(TasksStore.shared.busyDecisions.contains(todo.id))
         }

@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"slices"
 	"sync"
 	"time"
@@ -58,7 +59,7 @@ func (s *Service) tellCounts(v assistantwire.CountsView) {
 		t.epoch, t.enc = assistantwire.CountsEpoch(rand.Text()), json.NewEncoder(&t.next)
 	}
 	if t.todos.kept().IsNone() {
-		s.todosCountSoon() // this run has not counted its to-dos yet, or could not: no change may push them for a while
+		s.todosCountSoon(todosCountSettle) // this run has not counted its to-dos yet, or could not: no change may push them for a while
 	}
 	t.next.Reset()
 	t.part = countsPart{Counts: v.Counts, Totals: v.Totals}
@@ -95,7 +96,7 @@ func (s *Service) tellCounts(v assistantwire.CountsView) {
 }
 
 // tellTrays tells the apps each conversation's tray that changed this round (traytell, #25810): sorted from the to-dos
-// as the list last read them, this round's agents (quiet tasks' too) and cards, and the plans the to-dos name.
+// as the list last read them, this round's agents (quiet tasks' too) and cards, the plans the to-dos name, and trayWaiting.
 func (s *Service) tellTrays(agents, quiet []fleetlive.Input, ixs []proto.Interaction) {
 	ctx, t := context.Background(), &s.fleet.live.counts.todos
 	t.mu.Lock()
@@ -111,9 +112,29 @@ func (s *Service) tellTrays(agents, quiet []fleetlive.Input, ixs []proto.Interac
 		b, _ := json.Marshal(plans)
 		return b
 	}
-	for _, ev := range s.fleet.live.trays.Round(gen, rows, plans, in, traytell.Sessions(agents, quiet), zoneOf(cfg.Timezone)) {
+	for _, ev := range s.fleet.live.trays.Round(gen, rows, plans, s.trayWaiting, in, traytell.Sessions(agents, quiet), zoneOf(cfg.Timezone)) {
 		s.conversationEvent(ctx, string(ev.Conversation), assistantwire.ConversationTrayEvent{Type: assistantwire.ConversationTrayChanged, Conversation: ev.Conversation, Tray: ev.Tray})
 	}
+}
+
+// trayWaiting reads what waits on the owner beside the to-dos: the plans waiting for Start and the message cards waiting
+// for Send, of the conversations that still show.
+func (s *Service) trayWaiting(ctx context.Context, now time.Time) (*traytell.Waiting, error) {
+	plans, plansErr := s.openTaskPlans(ctx)
+	drafts, draftsErr := draftsOf(s).Waiting(ctx)
+	shown, shownErr := s.conversationsShown(ctx)
+	if err := errors.Join(plansErr, draftsErr, shownErr); err != nil {
+		s.logf("trays: the plans and message cards that wait could not be read: %v", err)
+		return nil, err
+	}
+	return traytell.NewWaiting(s.shownPlans(ctx, plans, shown), drafts, func(conversation string, items []FeedItem) ([]FeedItem, error) {
+		window, err := s.feedClearWindow(ctx, conversation, false, now)
+		if err != nil || !shown(conversation) {
+			return nil, err
+		}
+		items = slices.DeleteFunc(items, func(it FeedItem) bool { return window.at != nil && !it.At.After(*window.at) })
+		return s.logicalHistory().FilterArchivedFeed(ctx, conversation, items, true)
+	})
 }
 
 // countsTodos is the to-do list's counts the view carries as todos_needs_you (docs/protocol/counts.md): the Counts() of
@@ -139,6 +160,7 @@ type countsTodos struct {
 // todosCountSettle is how long the manager waits after a {"type":"todos"} for an app's read of the list, which counts
 // it, before it reads the list itself.
 const todosCountSettle = time.Second
+const todosCountPrompt = 200 * time.Millisecond // that wait for a to-do just made or deleted: its tray shows it at once
 
 // kept is the to-do list's counts the view carries: the last kept, or none before the to-dos were first counted.
 func (t *countsTodos) kept() opt.Option[assistantwire.TodoCounts] {
@@ -166,10 +188,10 @@ func (s *Service) todosCounted(gen uint64, p todoProjection, list []listedTodo) 
 	}
 }
 
-// todosCountSoon has the manager count the to-dos itself once todosCountSettle passed (todosRecount), unless a recount
-// waits or reads already. Only a running manager that carries the fleet counts them: one without it tells no view, and
-// before Run (a test on the real clock) nothing would stop the timer.
-func (s *Service) todosCountSoon() {
+// todosCountSoon has the manager count the to-dos itself once wait (todosCountSettle, todosCountPrompt) passed
+// (todosRecount), unless a recount waits or reads already. Only a running manager that carries the fleet counts them:
+// one without it tells no view, and before Run (a test on the real clock) nothing would stop the timer.
+func (s *Service) todosCountSoon(wait time.Duration) {
 	if !s.fleetOn() {
 		return
 	}
@@ -182,11 +204,11 @@ func (s *Service) todosCountSoon() {
 	t.armed = true
 	if after := t.after; after != nil {
 		t.mu.Unlock()
-		after(todosCountSettle, s.todosRecount)
+		after(wait, s.todosRecount)
 		return
 	}
 	t.runs.Add(1)
-	t.timer = time.AfterFunc(todosCountSettle, func() {
+	t.timer = time.AfterFunc(wait, func() {
 		defer t.runs.Done()
 		s.todosRecount()
 	})
@@ -212,7 +234,7 @@ func (s *Service) todosRecount() {
 	t.armed = false
 	t.mu.Unlock()
 	if s.todoViewGen() > gen { // read once armed is let go: a push from here on arms its own recount
-		s.todosCountSoon()
+		s.todosCountSoon(todosCountSettle)
 	}
 }
 

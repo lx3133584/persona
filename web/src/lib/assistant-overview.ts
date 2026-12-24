@@ -65,6 +65,8 @@ export interface RunningTrayInput {
   sessions: readonly Session[];
   plans?: Record<string, TaskPlan>;
   now?: number;
+  /** The hub sorted these rows: every one in `running` stays there, whatever this page makes of it. */
+  sorted?: boolean;
 }
 
 export interface QueuedRunningTask {
@@ -384,7 +386,7 @@ function stepOrder(state: OverviewStep["state"]): number {
 /**
  * Partitions the top-level In progress rows, preserving order within each group and attaching prerequisite hints.
  */
-export function partitionRunningDetails({ running, shelved = [], backlog = [], todos, sessions, plans, now,
+export function partitionRunningDetails({ running, shelved = [], backlog = [], todos, sessions, plans, now, sorted = false,
   roots = trayTaskRoots([...running, ...shelved], todos),
   backlogRoots = trayTaskRoots(backlog, todos),
 }: RunningTrayInput): RunningDetailsPartition {
@@ -416,6 +418,9 @@ export function partitionRunningDetails({ running, shelved = [], backlog = [], t
         waitingOnTitles,
         waitingAfter: formatWaitingAfter(waitingOnTitles),
       });
+      if (sorted) working.push(item);
+    } else if (sorted) {
+      working.push(item);
     } else if (isNotStartedTask(item, byId, plans)) {
       notStarted.push(item);
     } else {
@@ -437,7 +442,7 @@ export function partitionRunningDetails({ running, shelved = [], backlog = [], t
       pushBacklog(item);
     }
   }
-  for (const entry of queued) pushBacklog(entry.item);
+  if (!sorted) for (const entry of queued) pushBacklog(entry.item);
   for (const item of notStarted) pushBacklog(item);
   for (const item of shelvedTop) pushBacklog(item);
 

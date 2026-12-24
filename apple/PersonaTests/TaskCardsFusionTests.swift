@@ -212,6 +212,59 @@ struct TaskCardsFusionTests {
         #expect(hub.requests.isEmpty)
     }
 
+    /// Later is the hub's (`decision_later`): the row leaves on every device, and Undo gives back the receipt.
+    @Test func laterIsKeptByTheHubAndUndoneByItsReceipt() async throws {
+        let hub = FakeHub()
+        var toasts: [Toast] = []
+        let t = todo(manager: "owner")
+        let todos = TodoStore(cachedTodos: [t], cacheWriter: nil, hubListChanged: {}, read: { _, _ in TodosPage(list: nil) })
+        defer { todos.forget() }
+        let store = TasksStore(todoStore: todos, toast: { toasts.append($0) })
+        let round = "2026-11-12T01:02:03.456789Z", path = "/api/v1/todos/t1/decision-later"
+        let until = ISO8601DateFormatter().string(from: .now + 7200)
+        hub.on("PUT", path, json: #"{"round_at":"\#(round)","later_until":"\#(until)","receipt":"later_1"}"#)
+        hub.on("DELETE", path, json: "{}")
+        #expect(t.laterRound == round)
+        #expect(await store.putOffDecision(t, round: round, api: hub.client))
+        let put = try #require(hub.sent("PUT", path).first)
+        #expect(try JSONSerialization.jsonObject(with: #require(put.body)) as? [String: String] == ["round_at": round])
+        // kept on the to-do as the hub's list will say it, not on this device
+        #expect(store.laterDecisions.isEmpty)
+        let later = try #require(todos.byID["t1"]?.decisionLater)
+        #expect(later == DecisionLater(roundAt: round, laterUntil: until, receipt: "later_1"))
+        #expect(store.decisionHidden(try #require(todos.byID["t1"])))
+        #expect(toasts.last?.action != nil)
+        #expect(await store.resumeDecision(t, later: later, receipt: "later_1", api: hub.client))
+        let undo = try #require(hub.sent("DELETE", path).first)
+        #expect(try JSONSerialization.jsonObject(with: #require(undo.body)) as? [String: String] == ["round_at": round, "receipt": "later_1"])
+        #expect(!store.decisionHidden(try #require(todos.byID["t1"])))
+    }
+
+    @Test func laterTheHubRefusesBringsTheRowBack() async {
+        let hub = FakeHub()
+        var toasts: [Toast] = []
+        let store = TasksStore(toast: { toasts.append($0) })
+        hub.on("PUT", "/api/v1/todos/t1/decision-later") { _ in throw APIError(status: 409, message: "the decision changed") }
+        hub.on("GET", "/api/v1/todos", json: #"{"todos":[]}"#)
+        #expect(await !store.putOffDecision(todo(), round: "2026-11-12T01:02:03.456789Z", api: hub.client))
+        #expect(!store.decisionHidden(todo()))
+        #expect(toasts.last?.style == .error)
+    }
+
+    @Test func laterOnAnotherDeviceHidesItsOwnRoundUntilItsTime() {
+        func later(_ round: String, until: Double, dismissal: String? = nil) -> TodoItem {
+            var t = todo(dismissal: dismissal)
+            t.decisionLater = DecisionLater(roundAt: round, laterUntil: ISO8601DateFormatter().string(from: .now + until), receipt: "later_1")
+            return t
+        }
+        let store = TasksStore(toast: { _ in })
+        #expect(store.decisionHidden(later("2026-11-12T01:02:03.456789Z", until: 600)))
+        #expect(!store.decisionHidden(later("2026-11-12T01:02:03.456789Z", until: -1)))
+        #expect(!store.decisionHidden(later("2026-11-12T00:00:00Z", until: 600)))
+        // Don't handle took the round out: there is none left to name
+        #expect(later("2026-11-12T01:02:03.456789Z", until: 600, dismissal: "d1").laterRound == nil)
+    }
+
     // MARK: Brief
 
     @Test func aPlanTaskDecodesItsBriefAndNeverSendsItBack() throws {

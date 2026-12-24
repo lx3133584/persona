@@ -331,7 +331,7 @@ func hubNeedsYou(t *todo, open func(wireids.TodoID) bool) (needs, ok bool) {
 	if !viewKnown(t) {
 		return false, false
 	}
-	if t.View.Section != assistantwire.TodoListSectionNeedsYou || t.Quiet || closedForHistory(t) {
+	if !viewNeedsYou(t) || t.Quiet || closedForHistory(t) {
 		return false, true
 	}
 	return !(t.PartOf != "" && t.PartOf != t.ID && !strings.HasPrefix(string(t.ID), "todo_od_") && open(t.PartOf)), true

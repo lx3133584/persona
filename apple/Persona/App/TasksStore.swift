@@ -55,8 +55,9 @@ final class TasksStore {
     /// Feed cards the hub refused because the draft itself is gone (settled on another device, or a newer draft took its
     /// place), whatever their Inbox item says.
     private(set) var goneMessages: Set<String> = []
-    /// Decision rounds put off with Later, for this session only (`decisionKey`), and the ones Don't handle took out of
-    /// Needs You, with their receipts, until the hub's list says so itself.
+    /// Decision rounds put off with Later on this device alone (`decisionKey`): while the hub is being told, and for this
+    /// session with a hub that does not keep Later. And the ones Don't handle took out of Needs You, with their receipts,
+    /// until the hub's list says so itself.
     private(set) var laterDecisions: Set<String> = []
     private(set) var dismissedDecisions: [String: String] = [:]
     /// Tasks whose decision is being dismissed or restored, and whose retry is out (their buttons take no second tap).
@@ -135,7 +136,21 @@ final class TasksStore {
     @ObservationIgnored private var runningReloadTasks: [String: Task<Void, Never>] = [:]
     @ObservationIgnored private let showToast: (Toast) -> Void
     @ObservationIgnored private let sessionLookup: (@MainActor (SessionKey) -> Session?)?
+    /// Reads the cards, plans and messages the trays list in Needs You and this device has not got.
+    @ObservationIgnored private lazy var trayContents = TrayContents(
+        link: { [weak self] in self?.trayConnection(for: $0) },
+        retell: { [weak self] in await self?.rereadTray($0, without: $1) }
+    ) { [weak self] lane, conversation in
+        guard let self else { return false }
+        if lane == .feed { return try await readPendingFeed(conversation) }
+        guard let api = feedAPIs[conversation] ?? trayAPIs[conversation] else { return false }
+        return try await refreshCardsHandler(api)
+    }
     @ObservationIgnored private let refreshSessionsHandler: @MainActor (APIClient?) async -> Void
+    /// Reads the hub's pending cards again; false when the answer was not used.
+    @ObservationIgnored private let refreshCardsHandler: @MainActor (APIClient) async throws -> Bool
+    /// The connection the hub with this group has now, by number; nil while there is none.
+    @ObservationIgnored private let connectionHandler: @MainActor (String) -> Int?
     @ObservationIgnored private let openTodoHandler: (@MainActor (String) -> Void)?
     @ObservationIgnored private let openURLHandler: (@MainActor (URL) -> Void)?
     @ObservationIgnored private let todoStore: TodoStore
@@ -149,6 +164,8 @@ final class TasksStore {
          toast: @escaping (Toast) -> Void = { AppModel.shared.toast = $0 },
          sessionLookup: (@MainActor (SessionKey) -> Session?)? = nil,
          refreshSessions: (@MainActor (APIClient?) async -> Void)? = nil,
+         refreshCards: (@MainActor (APIClient) async throws -> Bool)? = nil,
+         connection: (@MainActor (String) -> Int?)? = nil,
          openTodo: (@MainActor (String) -> Void)? = nil,
          openURL: (@MainActor (URL) -> Void)? = nil) {
         self.todoStore = todoStore
@@ -157,6 +174,10 @@ final class TasksStore {
         self.sessionLookup = sessionLookup
         self.refreshSessionsHandler = refreshSessions ?? { api in
             await AppModel.shared.refreshRunningSessions(api: api)
+        }
+        self.refreshCardsHandler = refreshCards ?? { try await AppModel.shared.refreshInteractions($0.group) }
+        self.connectionHandler = connection ?? { group in
+            AppModel.shared.link(group).flatMap { $0.live.state == .connected ? $0.live.generation : nil }
         }
         self.openTodoHandler = openTodo
         self.openURLHandler = openURL
@@ -170,6 +191,7 @@ final class TasksStore {
         for task in runningReloadTasks.values { task.cancel() }
         runningReloadTasks = [:]
         for cell in runningReloadCells.values where cell.value { cell.value = false }
+        trayContents.forget()
         viewStore.forget()
         plans = [:]
         for task in historyLoads.values { task.cancel() }
@@ -1174,6 +1196,63 @@ final class TasksStore {
         }
     }
 
+    /// Whether the last read of this Needs You row, by key, came back without what it asks with.
+    func trayContentFailed(_ key: String, for conversation: String) -> Bool { trayContents.shown(conversation).failed.contains(key) }
+
+    /// Whether the hub said that the conversation, whose tray this is, is deleted.
+    func trayDeleted(_ conversation: String) -> Bool { trayContents.shown(conversation).deleted }
+
+    /// The connection the conversation's hub has now, by number; nil while there is none.
+    func trayConnection(for conversation: String) -> Int? {
+        (feedAPIs[conversation] ?? trayAPIs[conversation]).flatMap { connectionHandler($0.group) }
+    }
+
+    /// Whether the hub's whole list, read since, did not have this card (`card:<id>`), plan or message card: it only says how
+    /// such a row reads.
+    func trayContentOver(_ key: String, for conversation: String) -> Bool { trayContents.shown(conversation).over.contains(key) }
+
+    /// Reads what the tray lists in Needs You and this device has not got (`ActionTrayContent.toRead`, `TrayContents`).
+    /// When to look again while it is still missing; nil when nothing more is read by itself.
+    @discardableResult
+    func readTrayContents(for conversation: String, keys: [String], force: Bool = false) async -> Date? {
+        await trayContents.read(conversation, keys: keys, tray: tray(for: conversation)?.stamp, force: force)
+    }
+
+    /// Has the hub's tray once more, for a card the hub's whole list does not have.
+    private func rereadTray(_ conversation: String, without keys: Set<String>) async {
+        guard let api = feedAPIs[conversation], keys.contains(where: {
+            $0.hasPrefix("card:") && !AppModel.shared.hasInteraction(String($0.dropFirst("card:".count)), group: api.group)
+        }) else { return }
+        let ticket = generation, window = feedWindows[conversation], fence = beginRead()
+        defer { reads[fence.id] = nil }
+        guard let tray = try? await api.feed(conversation: conversation, read: .tail(1)).tray,
+              current(conversation, api, ticket, window) else { return }
+        answered(tray: tray, conversation: conversation, api: api, fence: fence)
+    }
+
+    /// The feed's pending lane; whether it was read to its end. The newest item is only in `items`, as the timeline's: it
+    /// is kept when it is a message card. Neither the timeline nor the watermark moves.
+    private func readPendingFeed(_ conversation: String) async throws -> Bool {
+        guard let api = feedAPIs[conversation] else { return false }
+        let ticket = generation, window = feedWindows[conversation], floor = feedFloors[conversation]
+        let fence = beginRead()
+        defer { reads[fence.id] = nil }
+        var read = APIClient.FeedRead.tail(1), seen: Set<String> = []
+        while true {
+            let page = try await api.feed(conversation: conversation, read: read)
+            guard current(conversation, api, ticket, window), floor == feedFloors[conversation], page.clearFloorAt == floor else { return false }
+            if let tray = page.tray { answered(tray: tray, conversation: conversation, api: api, fence: fence) }
+            applyPlans(page, conversation: conversation, fence: fence)
+            let pending = (page.items.filter { $0.kind == .message } + (page.pendingItems ?? []))
+                .filter { $0.conversation == conversation && !fence.messages.contains($0.id) }
+            for item in pending { viewStore.receive(item, group: api.group) }
+            merge([], into: conversation, pending: pending)
+            guard let next = page.pendingCursor, !next.isEmpty else { return true }
+            guard seen.insert(next).inserted else { return false }
+            read = .pending(next)
+        }
+    }
+
     func feed(_ conversation: String, includeBeforeClear: Bool = false) -> [FeedItem] {
         let current = feedBuffer(for: conversation)?.rows ?? []
         guard includeBeforeClear else { return current }
@@ -1268,6 +1347,11 @@ final class TasksStore {
         let resolvedGroup = group ?? model.hub?.group ?? ""
         let lookup = sessionLookup ?? { model.session($0) }
         return todo.activeAgents.compactMap { lookup(SessionKey(group: resolvedGroup, machineID: $0.machineID, sessionID: $0.sessionID)) }
+    }
+
+    /// One Agent's session as a task's status reads it (per-session cell, P5).
+    func statusSession(_ key: SessionKey, model: AppModel = .shared) -> Session? {
+        sessionLookup.map { $0(key) } ?? model.session(key)
     }
 
     /// Calm superseded info when a failed start is covered by a related active or finished to-do, or marked superseded
@@ -1414,17 +1498,18 @@ final class TasksStore {
         return result
     }
 
-    /// Pending task interaction cards originated by `conversation`, backed by `TodoStore`'s per-conversation active-agent
-    /// projection and `AppModel`'s per-session interaction cells (shared by `QuestionDock` and `AssistantActionBar`, P5).
+    /// The cards over `conversation`'s composer: its own, and those of the tasks it handed out or supervises now, once their
+    /// supervisor passed them on. Backed by `TodoStore`'s per-conversation active-agent projection and `AppModel`'s
+    /// per-session interaction cells (shared by `QuestionDock` and `AssistantActionBar`, P5).
     func dockCards(own: [DockCard], conversation: String, model: AppModel = .shared) -> [DockCard] {
         let group = model.hub?.group ?? ""
         var tasks: [String: DockCard] = [:]
         var items: [QuestionDockLogic.Item] = []
-        for ref in todoStore.originatedActiveAgents(of: conversation) {
+        for ref in todoStore.conversationActiveAgents(of: conversation) {
             for agent in ref.agents {
                 let key = SessionKey(group: group, machineID: agent.machineID, sessionID: agent.sessionID)
                 if let sessionLookup, sessionLookup(key) == nil { continue }
-                for ix in model.aggregateInteractions(for: key) where tasks[ix.id] == nil {
+                for ix in model.aggregateInteractions(for: key) where tasks[ix.id] == nil && ix.delegating != true {
                     tasks[ix.id] = DockCard(interaction: ix, from: ref.title, task: true)
                     items.append(.init(id: ix.id, createdAt: ix.createdAt))
                 }
@@ -1623,6 +1708,10 @@ final class TasksStore {
     /// Put off with Later, by the card's own id: Needs You and the chat's feed both ask this, so a card whose Inbox item
     /// (`ref`) differs from its id leaves both (#6002).
     func isLater(_ card: FeedItem) -> Bool { laterMessages.contains(card.id) }
+    /// A message card this device no longer has was put off, sent or closed here.
+    func messageOver(_ id: String) -> Bool {
+        laterMessages.contains(id) || sentMessages.contains(id) || filedMessages.contains(id) || goneMessages.contains(id)
+    }
     /// A card put off with Later, opened again (a hand-off card's one line, #5932).
     func unlater(_ cardID: String) { laterMessages.remove(cardID) }
 
@@ -1649,11 +1738,74 @@ final class TasksStore {
         return "decision:\(todo.manager ?? ""):\(todo.id):\(round)"
     }
 
-    /// Later puts the round off until the app starts again; nothing is written. Always possible: a to-do with no round
-    /// to name is put off by an empty one, as the web keys it.
+    /// Whether the hub keeps Later for every device (`DecisionLater`).
+    var hubKeepsLater: Bool { AppModel.shared.hubFeatures.contains(DecisionLater.feature) }
+
+    /// Later: the hub leaves the round out on every device for a while (`putOffDecision`). One that does not keep Later, or
+    /// a to-do with no round to name, is put off here until the app starts again, by an empty round as the web keys it.
     func laterDecision(_ todo: TodoItem) {
-        laterDecisions.insert(Self.laterKey(todo))
+        guard hubKeepsLater, let round = todo.laterRound else {
+            laterDecisions.insert(Self.laterKey(todo))
+            Haptics.tap()
+            return
+        }
+        Task { await putOffDecision(todo, round: round) }
+    }
+
+    /// Later, kept by the hub (`PUT /tasks/{id}/decision-later`): the row leaves at once, and a toast says when it shows again
+    /// and offers Undo. A failure brings the row back; 409: the round moved on, so the list is read again.
+    @discardableResult
+    func putOffDecision(_ todo: TodoItem, round: String, api injected: APIClient? = nil) async -> Bool {
+        guard !busyDecisions.contains(todo.id),
+              let api = (injected ?? AppModel.shared.api)?.manager(todoStore.named(todo.id)) else { return false }
+        let key = Self.laterKey(todo), ticket = generation
+        busyDecisions.insert(todo.id)
+        laterDecisions.insert(key)
         Haptics.tap()
+        defer { if generation == ticket { busyDecisions.remove(todo.id) } }
+        do {
+            let later = try await api.putOffDecision(todo.id, roundAt: round)
+            guard generation == ticket else { return false }
+            todoStore.markLater(todo.id, later, manager: todo.manager)
+            laterDecisions.remove(key)
+            reloadTodos(api: injected)
+            let time = JSON.parseDate(later.laterUntil)?.formatted(date: .omitted, time: .shortened) ?? ""
+            showToast(Toast(String(localized: "Shows again at \(time) [Decision Later]"), style: .success,
+                            action: later.receipt.map { receipt in
+                                Toast.Action(title: String(localized: "Undo")) { [weak self] in
+                                    Task { await self?.resumeDecision(todo, later: later, receipt: receipt, api: api, expectedGeneration: ticket) }
+                                }
+                            }, duration: Theme.Motion.draftUndo))
+            return true
+        } catch {
+            guard generation == ticket else { return false }
+            laterDecisions.remove(key)
+            showToast(Toast(String(localized: "Couldn't save for later: \(error.localizedDescription) [Decision Later]"), style: .error))
+            if let e = error as? APIError, e.status == 409 { reloadTodos(api: injected) }
+            return false
+        }
+    }
+
+    /// Undo of Later: the round is back on every device, unless it moved on (409: the list is read again).
+    @discardableResult
+    func resumeDecision(_ todo: TodoItem, later: DecisionLater, receipt: String, api: APIClient, expectedGeneration: UInt? = nil) async -> Bool {
+        guard !busyDecisions.contains(todo.id), expectedGeneration == nil || generation == expectedGeneration else { return false }
+        busyDecisions.insert(todo.id)
+        let ticket = generation
+        defer { if generation == ticket { busyDecisions.remove(todo.id) } }
+        do {
+            try await api.resumeDecision(todo.id, roundAt: later.roundAt, receipt: receipt)
+            guard generation == ticket else { return false }
+            todoStore.markLater(todo.id, nil, manager: todo.manager)
+            reloadTodos()
+            Haptics.tap()
+            return true
+        } catch {
+            guard generation == ticket else { return false }
+            showToast(Toast(String(localized: "Couldn't restore: \(error.localizedDescription)"), style: .error))
+            if let e = error as? APIError, e.status == 409 { reloadTodos() }
+            return false
+        }
     }
 
     /// `decisionKey`, or the web's key for a to-do with no round (`decisionLaterKey`, an empty round).
@@ -1661,10 +1813,11 @@ final class TasksStore {
         decisionKey(todo) ?? "decision:\(todo.manager ?? ""):\(todo.id):"
     }
 
-    /// Whether Needs You leaves this decision out: put off, or dismissed (here, or elsewhere: the hub's `dismissal_id`).
+    /// Whether Needs You leaves this decision out: put off or dismissed, here or on another device (the hub's
+    /// `decision_later` and `dismissal_id`).
     func decisionHidden(_ todo: TodoItem) -> Bool {
         let key = Self.laterKey(todo)
-        return laterDecisions.contains(key) || dismissedDecisions[key] != nil || todo.decisionDismissed
+        return laterDecisions.contains(key) || dismissedDecisions[key] != nil || todo.decisionDismissed || todo.decisionPutOff(now: .now)
     }
 
     /// Don't handle: the hub keeps the round dismissed and the task open (`POST /todos/{id}/decision-dismiss`); a toast

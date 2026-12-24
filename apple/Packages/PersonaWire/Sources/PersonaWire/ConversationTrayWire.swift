@@ -65,6 +65,9 @@ public nonisolated struct ConversationTrayEpoch: RawRepresentable, Codable, Hash
 /// Each entry the manager sorts, by name. An entry the manager does not sort (a build from before it) is absent,
 /// which means unknown, never empty.
 public nonisolated struct ConversationTrayEntries: Codable, Hashable, Sendable {
+    /// Needs you: everything of the conversation that waits on the owner now. n is its rows, the ones past the cap
+    /// included: a task and the waiting steps it carries are one row, and each card of the conversation's own is one.
+    public var needsYou: ConversationTrayEntry?
     /// In progress: n counts each group of related tasks with a counted row once, and each running Agent opened by
     /// hand once (#25173). Its shelved rows are folded under one line and never counted.
     public var running: ConversationTrayEntry?
@@ -79,7 +82,8 @@ public nonisolated struct ConversationTrayEntries: Codable, Hashable, Sendable {
     /// the rows nobody has opened since they finished (fresh).
     public var finished: ConversationTrayEntry?
 
-    public init(running: ConversationTrayEntry? = nil, verify: ConversationTrayEntry? = nil, parked: ConversationTrayEntry? = nil, review: ConversationTrayEntry? = nil, finished: ConversationTrayEntry? = nil) {
+    public init(needsYou: ConversationTrayEntry? = nil, running: ConversationTrayEntry? = nil, verify: ConversationTrayEntry? = nil, parked: ConversationTrayEntry? = nil, review: ConversationTrayEntry? = nil, finished: ConversationTrayEntry? = nil) {
+        self.needsYou = needsYou
         self.running = running
         self.verify = verify
         self.parked = parked
@@ -88,6 +92,7 @@ public nonisolated struct ConversationTrayEntries: Codable, Hashable, Sendable {
     }
 
     enum CodingKeys: String, CodingKey {
+        case needsYou = "needs_you"
         case running
         case verify
         case parked
@@ -97,6 +102,7 @@ public nonisolated struct ConversationTrayEntries: Codable, Hashable, Sendable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.needsYou = try? c.decodeIfPresent(ConversationTrayEntry.self, forKey: .needsYou)
         self.running = try? c.decodeIfPresent(ConversationTrayEntry.self, forKey: .running)
         self.verify = try? c.decodeIfPresent(ConversationTrayEntry.self, forKey: .verify)
         self.parked = try? c.decodeIfPresent(ConversationTrayEntry.self, forKey: .parked)
@@ -163,12 +169,24 @@ public nonisolated struct ConversationTrayRow: Codable, Hashable, Sendable {
     public var uncounted: Bool?
     /// Finished only: nobody has opened it since it finished, so it is drawn as new. Absent when it was opened.
     public var fresh: Bool?
+    /// Needs you only: the pending cards answered on the row, oldest first; absent when none.
+    public var asks: [InteractionID]?
+    /// Needs you only: the row waits for more than its asks and steps (a decision, a failed start), so answering them
+    /// does not end it. Absent on a row with asks or steps: once every one is answered on a device, that device may
+    /// leave the row out and count one less until the next tray.
+    public var stays: Bool?
+    /// Needs you only: the waiting steps the task's row carries, in order. They are no rows of their own and are not
+    /// counted; the row waits as long as one of them does. Absent when none.
+    public var steps: [ConversationTrayStep]?
 
-    public init(key: ConversationTrayRowKey = ConversationTrayRowKey(""), root: ConversationTrayRowKey? = nil, uncounted: Bool? = nil, fresh: Bool? = nil) {
+    public init(key: ConversationTrayRowKey = ConversationTrayRowKey(""), root: ConversationTrayRowKey? = nil, uncounted: Bool? = nil, fresh: Bool? = nil, asks: [InteractionID]? = nil, stays: Bool? = nil, steps: [ConversationTrayStep]? = nil) {
         self.key = key
         self.root = root
         self.uncounted = uncounted
         self.fresh = fresh
+        self.asks = asks
+        self.stays = stays
+        self.steps = steps
     }
 
     enum CodingKeys: String, CodingKey {
@@ -176,6 +194,9 @@ public nonisolated struct ConversationTrayRow: Codable, Hashable, Sendable {
         case root
         case uncounted
         case fresh
+        case asks
+        case stays
+        case steps
     }
 
     public init(from decoder: Decoder) throws {
@@ -184,6 +205,35 @@ public nonisolated struct ConversationTrayRow: Codable, Hashable, Sendable {
         self.root = try? c.decodeIfPresent(ConversationTrayRowKey.self, forKey: .root)
         self.uncounted = try? c.decodeIfPresent(Bool.self, forKey: .uncounted)
         self.fresh = try? c.decodeIfPresent(Bool.self, forKey: .fresh)
+        self.asks = try? c.decodeIfPresent([InteractionID].self, forKey: .asks)
+        self.stays = try? c.decodeIfPresent(Bool.self, forKey: .stays)
+        self.steps = try? c.decodeIfPresent([ConversationTrayStep].self, forKey: .steps)
+    }
+}
+
+/// One waiting step on its parent's Needs you row; asks and stays read as on a row.
+public nonisolated struct ConversationTrayStep: Codable, Hashable, Sendable {
+    public var key: ConversationTrayRowKey
+    public var asks: [InteractionID]?
+    public var stays: Bool?
+
+    public init(key: ConversationTrayRowKey = ConversationTrayRowKey(""), asks: [InteractionID]? = nil, stays: Bool? = nil) {
+        self.key = key
+        self.asks = asks
+        self.stays = stays
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case key
+        case asks
+        case stays
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.key = (try? c.decodeIfPresent(ConversationTrayRowKey.self, forKey: .key)) ?? ConversationTrayRowKey("")
+        self.asks = try? c.decodeIfPresent([InteractionID].self, forKey: .asks)
+        self.stays = try? c.decodeIfPresent(Bool.self, forKey: .stays)
     }
 }
 

@@ -34,11 +34,13 @@ import {
   retryRunningTodosList,
   subscribeTodoLookups,
 } from "../../../lib/todo-lookup";
-import { openAsk, personalVerificationAsk } from "../../../lib/todos";
+import { readTrayContents, subscribeTrayContents, trayContentFailed } from "../../../lib/tray-contents";
+import { heldDelivery, openAsk, personalVerificationAsk } from "../../../lib/todos";
 import { latestReview, reviewState } from "../../../lib/supervision";
 import { acceptanceRecheckText } from "../../assistant/acceptance-recheck";
 import { useCachedDirectionNames } from "../../../lib/direction-names";
 import { useInbox, type InboxItem } from "../../../lib/inbox";
+import type { DrawnTray } from "../../../lib/tray-rows";
 import type { Interaction, Session } from "../../../lib/types";
 import { Button, cx, IconButton, Loading, pillClass, toast } from "../../../ui/atoms";
 import { askConfirm } from "../../../ui/confirm";
@@ -130,7 +132,7 @@ function NeedsYouTimeLine({ time }: { time: NeedsYouTime }) {
 function openKey(item: NeedsYouItem): string {
   if (item.kind === "task") {
     const round = item.todo.supervision?.reviews?.at(-1)?.at || item.todo.decision_review?.review_at || openAsk(item.todo)?.asked_at || item.asks.map((ix) => ix.id).join(",");
-    return `${item.key}@${round}${item.steps?.map(openKey).join(",") ?? ""}`;
+    return `${item.key}@${round}${item.steps?.map((step) => step.kind === "task" ? openKey(step) : step.key).join(",") ?? ""}`;
   }
   if (item.kind === "agent") return `${item.key}@${item.asks.map((ix) => ix.id).join(",")}`;
   return item.key;
@@ -174,8 +176,11 @@ function NeedsYouRow({ item, conversation, manager, group, open, onToggle, onOpe
   }, [open]);
   const steps = item.kind === "task" ? item.steps : undefined;
   const firstStep = steps?.[0];
-  const showStep = firstStep && item.kind === "task" && !item.asks.length && !openAsk(item.todo) && !isDecision(item.todo);
+  const showStep = firstStep?.kind === "task" && item.kind === "task" && !item.asks.length && !openAsk(item.todo) && !isDecision(item.todo);
   const shown = showStep ? firstStep : item;
+  // it waits for a card that is not here, and for nothing else this page knows of
+  const lacking = item.kind === "task" && item.lacking && ![item, ...steps ?? []].some((row) =>
+    row.kind === "task" && (row.asks.length > 0 || openAsk(row.todo) || isDecision(row.todo) || heldDelivery(row.todo)?.unblock === "user"));
   // where the task the row shows came from (#18618), unless the Needs you group heading it sits under names that one
   const source = shown.kind === "task" ? taskSourceId(shown.todo, conversation) : undefined;
   const sourceTodo = shown.kind === "task" && source && source !== group ? shown.todo : undefined;
@@ -277,11 +282,12 @@ function NeedsYouRow({ item, conversation, manager, group, open, onToggle, onOpe
       data-choice-start={choiceStart || undefined} tabIndex={choiceStart ? -1 : undefined}
       onKeyDown={choiceStart ? moveDecisionFocus : undefined} className="group/question flex scroll-m-2 flex-col gap-1">
       {head}
+      {lacking && <UnreadRow id={item.key} conversation={conversation} manager={manager} lacking />}
       <NeedsYouBody item={shown} nested calmVerify={verify} onOpenChat={onOpenChat} tray />
       {rolesOn && shown.kind === "task" && shown.todo.role_pipeline && (
         <div className="px-3 pb-1"><Suspense fallback={null}><RolePipelineMiniRail todo={shown.todo} manager={rowManager} /></Suspense></div>
       )}
-      {steps?.filter((step) => step !== shown).map((step) => (
+      {steps?.filter((step) => step !== shown).map((step) => step.kind === "unread" ? <UnreadRow key={step.key} id={step.key.slice(5)} conversation={conversation} manager={manager} /> : (
         <div key={openKey(step)} className="flex min-w-0 flex-col gap-1">
           <OpenEntry title={step.todo.title} onOpen={() => {
             const m = taskOpenManager(step.todo.manager, manager, step.todo.id);
@@ -472,6 +478,25 @@ function VerifyPicker({ items, selected, onSelect, conversation }: { items: Assi
   );
 }
 
+/** A row the hub lists whose to-do (lib/todo-lookup.ts) or card, plan or message card (`content`: lib/tray-contents.ts, by
+ *  the row's key) is still being read, or could not be. One the hub's whole list does not have is likely handled: the row
+ *  says so until the hub's next tray. `lacking`: under the title of a task that is here. */
+function UnreadRow({ id, conversation, manager, lacking = false }: { id: string; conversation: string; manager?: string; lacking?: boolean }) {
+  const content = lacking || /^(card|agent|plan|message):/.test(id);
+  const over = useFeed((s) => content && Boolean(s.trayOver[conversation]?.includes(id)));
+  const failed = useSyncExternalStore(content ? subscribeTrayContents : subscribeTodoLookups,
+    () => content ? trayContentFailed(conversation, id) : getTodoLookupStatus([id], manager) === "failed", () => false);
+  const retry = () => content ? readTrayContents(conversation, [id], { force: true }) : lookUpRunningTodos([id], { force: true, manager });
+  return (
+    <div {...(lacking ? { "data-tray-lacking": id } : { "data-tray-unread": id })} className="flex items-center justify-between gap-2 px-3 py-3 text-sm text-ink-2">
+      {failed ? <>
+        <span>{over ? t("assistant-tasks.tray_item_over") : content ? t("assistant-tasks.tray_failed_item") : t("assistant-tasks.tray_failed_row")}</span>
+        <Button size="sm" onClick={retry} className="shrink-0">{over ? t("assistant-tasks.tray_refresh") : t("assistant-tasks.retry")}</Button>
+      </> : <Loading />}
+    </div>
+  );
+}
+
 function ClearSeenButton({ items, onClear }: { items: AssistantEntries["finished"]; onClear: () => void }) {
   const seen = items.filter((item) => !item.fresh);
   if (!seen.length) return null;
@@ -523,8 +548,8 @@ function useTrayDismiss(panel: React.RefObject<HTMLElement | null>, close: () =>
 
 /** The tray loads when one of the assistant's capsules is opened. */
 export function AssistantTrayContents({ tray, id, label, count, openTodos, close,
-                                       conversation, entries, waiting, directWaiting, needsCount, ownAsks, openRows,
-                                       toggleRow, openOwn, showShelved, toggleShelved, clearerReview, replying, wrapUp, summary, missingRunning, manager: managerProp }: {
+                                       conversation, entries, directWaiting, ownAsks, openRows,
+                                       toggleRow, openOwn, showShelved, toggleShelved, clearerReview, replying, wrapUp, summary, missing, unread: unreadContents, manager: managerProp }: {
   tray: AssistantTray;
   id: string;
   label: string;
@@ -534,9 +559,8 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
   close: () => void;
   conversation: string;
   entries: AssistantEntries;
-  waiting: readonly NeedsYouItem[];
   directWaiting: boolean;
-  needsCount: number;
+  /** The conversation's own cards in Needs you, answered in the chat. */
   ownAsks: readonly Interaction[];
   openRows: ReadonlySet<string>;
   toggleRow: (key: string) => void;
@@ -549,13 +573,16 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
   wrapUp?: readonly InboxItem[];
   /** The progress summary the Summary entry opens (#25535): the hub's card, drawn in its pinned look. */
   summary?: AssistantView;
-  /** Top-level/nested running task IDs listed by the hub tray that are missing from the local todo cache. */
-  missingRunning?: readonly string[];
+  /** The to-dos the hub's tray lists that the local cache lacks, by entry: each keeps its row until it is read. */
+  missing?: DrawnTray["missing"];
+  /** The Needs you rows whose card, plan or message card it lacks, by key: the same. */
+  unread?: DrawnTray["unread"];
   /** Explicit owning manager of `conversation`, overriding the sidebar's shown manager when opened via link. */
   manager?: string;
 }) {
   const panel = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
+  const waiting = entries.needsYou;
   useTrayDismiss(panel, close);
   // a waiting draft whose item was filed (in the Inbox, on another device) leaves the tray without a reload
   const inboxItems = useInbox((s) => s.items, false), inboxHistory = useInbox((s) => s.history, false);
@@ -598,6 +625,7 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
   );
   const plans = useFeed((s) => s.plans);
   const hubTray = useFeed((s) => s.trays[conversation]);
+  const sorted = Boolean(hubTray?.entries.needs_you); // the hub's rows, drawn as they are
   const todosLoaded = useStore((s) => s.todosLoaded);
   const conn = useStore((s) => s.conn);
   const shownManager = useShownManager();
@@ -630,7 +658,7 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
     [todos, manager],
   );
   const running = tray === "running";
-  const missingRunningIds = missingRunning ?? EMPTY_IDS;
+  const missingRunningIds = missing?.running ?? EMPTY_IDS;
   const missingRunningKey = missingRunningIds.join(" ");
   const runningLookupStatus = useSyncExternalStore(
     subscribeTodoLookups,
@@ -654,7 +682,7 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
       todos: scopedTodos,
       sessions: manager ? sessions.filter((session) => sameManager(session.manager, manager)) : sessions,
     };
-    const details = partitionRunningDetails(input);
+    const details = partitionRunningDetails({ ...input, sorted });
     const steps = buildRowSteps(input);
     const parkedRoots = parkedTaskRoots(entries.parked, scopedTodos);
     const seen = new Set(details.backlog.map((item) => item.todo.id));
@@ -669,7 +697,7 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
     }
     const foldedCount = Math.max(Math.max(entries.backlogCount, details.backlog.length) + extraParked, folded.length);
     return { details, steps, folded, foldedCount };
-  }, [running, entries.running, entries.shelved, entries.backlog, entries.backlogCount, entries.parked, entries.runningRoots, entries.backlogRoots, manager, scopedTodos, sessions, plans]);
+  }, [running, entries.running, entries.shelved, entries.backlog, entries.backlogCount, entries.parked, entries.runningRoots, entries.backlogRoots, manager, scopedTodos, sessions, plans, sorted]);
   const runningDetails = progress?.details;
   const runningSyncState: "ready" | "syncing" | "failed" =
     !running || !count || (runningDetails?.working.length ?? 0) > 0
@@ -725,6 +753,9 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
     const key = openKey(item);
     return <NeedsYouRow key={item.key} item={item} conversation={conversation} manager={manager} group={group} open={openRows.has(key)} onToggle={() => toggleRow(key)} onOpenChat={close} />;
   };
+  // In progress says so for the whole tray (runningSyncState); in the others each row still to be read has its place
+  const unreadIds = running || tray === "wrapup" || tray === "summary" ? EMPTY_IDS : [...missing?.[tray] ?? EMPTY_IDS, ...(tray === "needs" && unreadContents || EMPTY_IDS)];
+  const unread = unreadIds.length > 0 && unreadIds.map((row) => <UnreadRow key={row} id={row} conversation={conversation} manager={manager} />);
   return (
     // The header stays visible while the list and its sticky actions scroll below it.
     <section ref={panel} id={id} aria-label={label} data-assistant-tray={tray} data-verify-drawer-preview={verifyPreview || undefined} className={cx("assistant-action-tray flex min-h-0 flex-col overflow-hidden rounded-card bg-surface shadow-card", verifyPreview && "border border-line")}>
@@ -802,7 +833,8 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
           <LiveCard conversation={conversation} id={summary.id} first={summary} pinned />
         </div> : <p className="p-3 text-sm text-ink-2">{t("assistant-tasks.tray_empty_summary")}</p>)}
         {tray === "finished" && <div data-tray-finished className="divide-y divide-line">
-          <Suspense fallback={<Loading />}><FinishedTasks items={entries.finished} conversation={conversation} manager={manager} /></Suspense>
+          {(entries.finished.length > 0 || !unread) && <Suspense fallback={<Loading />}><FinishedTasks items={entries.finished} conversation={conversation} manager={manager} /></Suspense>}
+          {unread}
         </div>}
 
         {tray === "review" && <div className="divide-y divide-line">
@@ -810,7 +842,8 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
           {entries.review.map((item) => item.kind === "task" && (clearerReview
             ? <AssistantReviewRow key={item.key} item={item} manager={item.todo.manager ?? manager} waitingForReply={Boolean(replying && item.todo.supervision?.supervisor === conversation)} />
             : <ProgressTaskRow key={item.key} card={item.card} manager={item.todo.manager ?? manager} conversation={conversation} countsOpen={item.countsOpen} supervisorReview />))}
-          {!entries.review.length && <p className="px-3 py-3 text-sm text-ink-2">{t("assistant-tasks.tray_empty_review")}</p>}
+          {unread}
+          {!entries.review.length && !unread && <p className="px-3 py-3 text-sm text-ink-2">{t("assistant-tasks.tray_empty_review")}</p>}
         </div>}
         {tray === "wrapup" && <div data-tray-wrapup className="divide-y divide-line">
           <Suspense fallback={<Loading />}><WrapUpTasks items={wrapUp ?? []} /></Suspense>
@@ -818,7 +851,8 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
         </div>}
         {tray === "parked" && <div className="divide-y divide-line">
           <Suspense fallback={<Loading />}><ParkedTasks items={entries.parked} todos={scopedTodos} manager={manager} /></Suspense>
-          {!entries.parked.length && <p className="px-3 py-3 text-sm text-ink-2">{t("assistant-tasks.tray_empty_parked")}</p>}
+          {unread}
+          {!entries.parked.length && !unread && <p className="px-3 py-3 text-sm text-ink-2">{t("assistant-tasks.tray_empty_parked")}</p>}
         </div>}
         {tray === "needs" && <div data-tray-decisions className="flex flex-col gap-2 p-2">
           {asking.map((item) => needsRow(item))}
@@ -833,14 +867,16 @@ export function AssistantTrayContents({ tray, id, label, count, openTodos, close
               </section>
             );
           })}
-          {!needsCount && <p className="px-1 py-2 text-sm text-ink-2">{t("assistant-tasks.tray_empty_pending")}</p>}
+          {unread}
+          {!count && <p className="px-1 py-2 text-sm text-ink-2">{t("assistant-tasks.tray_empty_pending")}</p>}
         </div>}
         {tray === "verify" && <div data-tray-verify className="flex flex-col gap-2 p-2">
           {entries.verify.map((item) => {
             const key = openKey(item);
             return <NeedsYouRow key={item.key} item={item} conversation={conversation} manager={manager} open={openRows.has(key)} onToggle={() => toggleRow(key)} verify />;
           })}
-          {!entries.verify.length && <p className="px-1 py-2 text-sm text-ink-2">{t("assistant-tasks.tray_empty_verify")}</p>}
+          {unread}
+          {!count && <p className="px-1 py-2 text-sm text-ink-2">{t("assistant-tasks.tray_empty_verify")}</p>}
           {directWaiting && <div className="flex justify-end empty:hidden"><AcceptAllButton conversation={conversation} rows={entries.verify} manager={manager} /></div>}
         </div>}
       </div>}

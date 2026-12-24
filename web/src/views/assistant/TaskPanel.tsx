@@ -8,7 +8,7 @@ import { openTask, taskChatAgents } from "../../lib/handoff";
 import { supersededSummary } from "../../lib/todo-details";
 import { supersededFailedStartTargets } from "../../lib/todo-triage";
 import { reviewReportLab, subscribeReviewReportLab, useSidebarDerivedNav } from "../../lib/labs";
-import { decisionLaterKey } from "../../lib/assistant-entries";
+import { decisionLaterKey } from "../../lib/entry-rules";
 import { statusWord } from "../../lib/todo-wait-reason";
 import { TodoAskLine } from "../TodoAsk";
 import { decisionDismissed, progressLine, reportText, reviewState } from "../../lib/supervision";

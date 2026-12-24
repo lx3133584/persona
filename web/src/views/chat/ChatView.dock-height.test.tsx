@@ -29,8 +29,10 @@ vi.mock("../assistant/Persona", () => ({ usePersona: () => ({ name: "Persona" })
 const { ChatView } = await import("../shell/chat/ChatView");
 const { getState, reset, upsertSession } = await import("../../lib/store");
 const { loadPages } = await import("../../lib/lazy-page");
+const { loadLocalTray } = await import("../assistant/use-drawn-tray");
 const { t } = await import("../../i18n");
 await loadPages();
+await loadLocalTray();
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 let host: HTMLDivElement;

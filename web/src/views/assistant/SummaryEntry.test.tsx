@@ -14,9 +14,10 @@ import { loadPages } from "../../lib/lazy-page";
 import { reset } from "../../lib/store";
 import { openedSummary, requestSummaryTray, summaryCard, summaryCount, summaryIsNew, summaryStatus } from "../../lib/summary-card";
 import { AssistantActionBar, FeedLineView } from "./Tasks";
+import { loadLocalTray } from "./use-drawn-tray";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-beforeAll(() => loadPages(), 60_000);
+beforeAll(async () => { await loadPages(); await loadLocalTray(); }, 60_000);
 
 const conversation = "summary-demo";
 const at = "2026-12-08T09:00:00Z";

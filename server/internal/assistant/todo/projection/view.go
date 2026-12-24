@@ -547,10 +547,22 @@ func (r *reading) pendingReviewWaiting() bool {
 	return reviewState(r.f) == reviewPending && !r.settled() && openAsk(r.f) == nil
 }
 
+// reviewCheckAsk is the open "please check it" (an ask with no outcome) of a task whose supervisor is still reviewing,
+// unless the owner put its round off or chose Don't handle; nil otherwise. The review is Persona's, the look asked for
+// is the owner's. An accepted review's optional check (user_check) is not one: it stays calm under To verify.
+func (r *reading) reviewCheckAsk() *Ask {
+	a := openAsk(r.f)
+	if a == nil || a.Outcome != "" || reviewState(r.f) != reviewPending || r.settled() || r.decisionHidden() {
+		return nil
+	}
+	return a
+}
+
 // ---- row 3: the owner decides ----
 
-// ownerDecides: open, and its review waits for the owner's decision (needs_user) or its ask is a decision or says it
-// cannot be done. A dismissed decision is out, and a decision that can wait is row 4's. Personal verification
+// ownerDecides: open, and its review waits for the owner's decision (needs_user), its ask is a decision or says it
+// cannot be done, or its delivery is held for the owner's approval. A look asked for during its supervisor's review is
+// ownerWaits' alone. A dismissed decision is out, and a decision that can wait is row 4's. Personal verification
 // (user_check) is deliberately not placed here: #15680 (#15638) keeps that optional "to verify" layer calm and out of
 // Needs you on every surface, so it falls through to its review/rest placement; clients report counts.user_check.
 func (r *reading) ownerDecides() (placement, bool) {

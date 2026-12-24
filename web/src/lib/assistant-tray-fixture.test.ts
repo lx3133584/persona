@@ -10,15 +10,16 @@ import type { Todo } from "./todos";
 import type { Interaction, Session } from "./types";
 
 // The tray of spec/fixtures/entries (#25810, its README "The tray"), which the manager sorts and sends
-// (server/internal/assistant/tray replays the same cases). The web draws In progress from the manager's tray; it still
-// sorts the other entries and the rows it draws, so its own sorting must agree with the manager's, and the manager's
-// In progress applied to the web's entries must give the rows the case expects.
+// (server/internal/assistant/tray replays the same cases; views/assistant/assistant-tray-drawn-fixture.test.tsx draws
+// them). Against a hub that does not sort Needs you the web sorts the entries itself (lib/local-tray.ts), so its own
+// sorting of the others must agree with the manager's, and the manager's In progress applied to the web's entries must
+// give the rows the case expects.
 
 type Input = { conversation: string; main: string; now: string; todos: Todo[]; sessions: Session[]; interactions: Interaction[]; plans: Record<string, TaskPlan>; feed: FeedItem[] };
 type Row = { key: string; root?: string; uncounted?: true; fresh?: true };
 type Entry = { n: number; rows?: Row[]; shelved?: Row[]; backlog?: Row[]; backlog_n?: number };
 type Tray = Record<"running" | "verify" | "parked" | "review" | "finished", Entry>;
-type Case = { name: string; input: unknown; expected: { tray: Tray } };
+type Case = { name: string; input: unknown; expected: { tray: Tray & { needs_you: Entry } } };
 
 /** The tray the web's own entries draw. In progress's number is the manager's (`hubRunning`): the web counts none. */
 function trayOf(input: Input, got: AssistantEntries, hubRunning: number): Tray {
@@ -55,12 +56,18 @@ function groupsOf(rows: readonly Row[] | undefined): number {
   return groups.size;
 }
 
+/** What only the hub places, so this sort is not held to it (assistant-tray-drawn-fixture.test.tsx draws them): against a
+ *  hub that does not sort Needs you, the main conversation's page leaves a quiet task's question and an ordinary permission
+ *  out of every entry (lib/local-tray.ts directUserWaiting). */
+const HUB_ONLY = new Set(["a_quiet_task_asks_its_supervisor_first", "an_agent_opened_by_hand_asks",
+  "a_quiet_task_the_owner_must_act_on", "a_look_during_the_review_of_an_older_task", "a_quiet_steps_question_beside_its_parents_approval"]);
+
 for (const [file, list] of [["cases.json", cases.cases], ["tray/cases.json", trayCases.cases]] as const) {
   describe(`the tray in spec/fixtures/entries/${file}`, () => {
-    for (const c of list as unknown as Case[]) {
+    for (const c of (list as unknown as Case[]).filter((c) => !HUB_ONLY.has(c.name))) {
       it(c.name, () => {
         const input = c.input as Input;
-        const want = c.expected.tray;
+        const { needs_you: _, ...want } = c.expected.tray;
         const own = assistantEntries({ ...input, now: Date.parse(input.now) });
         // the web sorts as the manager does
         expect(trayOf(input, own, want.running.n)).toEqual(want);

@@ -3,7 +3,7 @@
 // to, which opens that Agent's own page, never a side panel and never the whole In progress tray.
 import { act, StrictMode } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.hoisted(() => {
   globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} } as unknown as typeof ResizeObserver;
@@ -36,6 +36,7 @@ import {
 import { handoffAgents, handoffLiveBucket, TASK_LINE_SLACK_MS, taskHandoffs } from "./HandoffGroup";
 import { todoID } from "../../lib/ids-wire";
 import { AssistantActionBar, FeedLineView } from "./Tasks";
+import { loadLocalTray } from "./use-drawn-tray";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 const at = "2026-11-10T08:00:00Z";
@@ -56,6 +57,7 @@ const opened = () => location.pathname + location.search;
 const tray = () => host.querySelector<HTMLButtonElement>('[data-tray-entry="running"]')!;
 const cards = () => [...host.querySelectorAll<HTMLElement>("[data-handoff-card]")];
 
+beforeAll(loadLocalTray);
 beforeEach(() => {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     // one to-do's own read, as the hub answers it: the row, or 404 once it is deleted

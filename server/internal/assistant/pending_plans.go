@@ -106,29 +106,38 @@ func (s *Service) feedMainPendingPlans(ctx context.Context, tail bool, ids []str
 }
 
 func (s *Service) filterMainPendingPlans(ctx context.Context, plans []*TaskPlan) ([]*TaskPlan, error) {
+	shown, err := s.conversationsShown(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(s.shownPlans(ctx, plans, shown), func(p *TaskPlan) bool { return p.Space == SpaceHealth }), nil
+}
+
+// shownPlans are those of plans whose conversation is shown, each with its conversation's space where that is known.
+func (s *Service) shownPlans(ctx context.Context, plans []*TaskPlan, shown func(string) bool) []*TaskPlan {
 	ids := make([]string, 0, len(plans))
 	for _, p := range plans {
 		ids = append(ids, p.Conversation)
 	}
 	spaces := s.conversationSpaces(ctx, ids)
+	for _, p := range plans {
+		if told := spaces[p.Conversation]; told.known {
+			p.Space = told.space
+		}
+	}
+	return slices.DeleteFunc(plans, func(p *TaskPlan) bool { return !shown(p.Conversation) })
+}
+
+// conversationsShown says which conversations still show: neither archived nor gone.
+func (s *Service) conversationsShown(ctx context.Context) (func(conversation string) bool, error) {
 	archived, ready := s.archivedSet()
 	if !ready {
 		return nil, errors.New("pending plans: archive state unavailable")
 	}
-	out := make([]*TaskPlan, 0, len(plans))
-	for _, p := range plans {
-		if space := spaces[p.Conversation]; space.known && space.space == SpaceHealth {
-			continue
-		}
-		if _, hidden := archived[p.Conversation]; hidden {
-			continue
-		}
-		if err := s.conversationIDAvailable(ctx, p.Conversation); err != nil {
-			continue
-		}
-		out = append(out, p)
-	}
-	return out, nil
+	return func(conversation string) bool {
+		_, hidden := archived[conversation]
+		return !hidden && s.conversationIDAvailable(ctx, conversation) == nil
+	}, nil
 }
 
 func todoHasStartedAgent(todo Todo) bool {

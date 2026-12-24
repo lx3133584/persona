@@ -13,7 +13,7 @@ const rowsMost = 200
 
 // Sort sorts one conversation's tray from its inputs at in.Now: each entry's rows in order, the top-level row each
 // folds under, and its number (docs/assistant/unified-entry.md "Needs you and In progress", #25810). loc is the
-// owner's zone, where a due date ends. Needs you is not sorted here yet (#25810 phase 4).
+// owner's zone, where a due date ends.
 func Sort(in assistantwire.TrayInput, loc *time.Location) assistantwire.ConversationTrayEntries {
 	return SortWith(in, pointers(in.Sessions), loc)
 }
@@ -90,8 +90,9 @@ func sortWithAnalysis(in assistantwire.TrayInput, sessions []*proto.Session, loc
 		finished.Rows = append(finished.Rows, w)
 	}
 
-	out := assistantwire.ConversationTrayEntries{Running: running, Verify: verify, Parked: parked, Review: review, Finished: finished}
-	for _, entry := range []*assistantwire.ConversationTrayEntry{running, verify, parked, review, finished} {
+	needsYou := needsYouEntry(e.needsYou)
+	out := assistantwire.ConversationTrayEntries{NeedsYou: needsYou, Running: running, Verify: verify, Parked: parked, Review: review, Finished: finished}
+	for _, entry := range []*assistantwire.ConversationTrayEntry{needsYou, running, verify, parked, review, finished} {
 		bound(entry)
 	}
 	return out

@@ -7,7 +7,7 @@ import { defaultManager, sameManager, LinkManager, MANAGER_HEADER, useShownManag
 import { ReviewSourceContext } from "../../../ui/review-source-context";
 import { taskInConversation } from "../../../lib/task-cards";
 import { byTime } from "../../../lib/times";
-import { decisionLaterKey } from "../../../lib/assistant-entries";
+import { decisionLaterKey } from "../../../lib/entry-rules";
 import { usePromptCacheExpired } from "../../../lib/prompt-cache";
 import { lazy, memo, Suspense, useCallback, useContext, useEffect, useEffectEvent, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
 import { createPortal } from "react-dom";

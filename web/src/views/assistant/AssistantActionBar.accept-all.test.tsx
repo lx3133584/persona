@@ -9,6 +9,7 @@ import { getState, reset, refresh, refreshTodos } from "../../lib/store";
 import type { Todo } from "../../lib/todos";
 import type { ConfirmRequest } from "../../ui/confirm";
 import { AssistantActionBar } from "./Tasks";
+import { loadLocalTray } from "./use-drawn-tray";
 
 const confirmAnswer = vi.hoisted(() => ({ ok: true, asked: [] as ConfirmRequest[] }));
 vi.mock("../../ui/confirm", () => ({
@@ -19,7 +20,7 @@ vi.mock("../../ui/confirm", () => ({
 }));
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-beforeAll(() => loadPages(), 60_000);
+beforeAll(async () => { await loadPages(); await loadLocalTray(); }, 60_000);
 
 const at = "2026-12-03T13:00:00Z";
 const now = new Date("2026-12-03T13:20:00Z");

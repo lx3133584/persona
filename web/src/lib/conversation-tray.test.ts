@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { AssistantEntries, FinishedItem, NeedsYouItem, RunningItem } from "./assistant-entries";
-import { newerTray, withTrayFinished, withTrayRunning } from "./conversation-tray";
+import { withTrayFinished, withTrayRunning } from "./conversation-tray";
+import { newerTray } from "./feed";
 import type { ConversationTray, ConversationTrayEntry } from "./conversation-tray-wire";
-import { directUserWaiting } from "./direct-waiting";
+import { directUserWaiting } from "./local-tray";
 import type { Todo } from "./todos";
 import type { Interaction } from "./types";
 

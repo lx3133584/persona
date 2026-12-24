@@ -58,7 +58,7 @@ describe("feed and card credential isolation", () => {
 
     if (mode === "logout") setToken("");
     else setPairedToken("test");
-    expect(getFeedState()).toEqual({ feeds: {}, beforeClearFeeds: {}, plans: {}, taskCards: {}, trays: {}, routes: {}, busy: {}, later: {} });
+    expect(getFeedState()).toEqual({ feeds: {}, beforeClearFeeds: {}, plans: {}, taskCards: {}, trays: {}, trayOver: {}, trayDeleted: {}, routes: {}, busy: {}, later: {} });
     expect(getCards()).toEqual({ hub: "", conversations: {}, drafts: {} });
   });
 
@@ -108,7 +108,7 @@ describe("feed and card credential isolation", () => {
     setToken("");
     response.resolve(Response.json({ item: { ...card, body: { dismissed_at: "2026-12-14T01:00:00Z", dismissal_id: "receipt" } }, dismissal_id: "receipt" }));
     expect(await dismissed).toBeUndefined();
-    expect(getFeedState()).toEqual({ feeds: {}, beforeClearFeeds: {}, plans: {}, taskCards: {}, trays: {}, routes: {}, busy: {}, later: {} });
+    expect(getFeedState()).toEqual({ feeds: {}, beforeClearFeeds: {}, plans: {}, taskCards: {}, trays: {}, trayOver: {}, trayDeleted: {}, routes: {}, busy: {}, later: {} });
   });
   it("does not post a routed reply after its click credential retires", async () => {
     const conversation = "route-after-logout";

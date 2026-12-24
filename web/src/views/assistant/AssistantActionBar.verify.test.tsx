@@ -13,9 +13,10 @@ import type { Todo } from "../../lib/todos";
 import type { Session } from "../../lib/types";
 import { DirectionCountsText } from "../DirectionMarks";
 import { AssistantActionBar } from "./Tasks";
+import { loadLocalTray } from "./use-drawn-tray";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-beforeAll(() => loadPages(), 60_000);
+beforeAll(async () => { await loadPages(); await loadLocalTray(); }, 60_000);
 
 const at = "2026-11-25T13:00:00Z";
 const now = new Date("2026-11-25T13:20:00Z");

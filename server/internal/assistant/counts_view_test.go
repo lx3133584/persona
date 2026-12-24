@@ -399,7 +399,7 @@ func TestCountsViewFollowsTheToDoList(t *testing.T) {
 		Tray *assistantwire.ConversationTray
 	}
 	_ = json.Unmarshal(e.must("GET", "/api/v1/assistant/conversations/main/feed", "").Body.Bytes(), &feed)
-	if _, running, err := (ownerWordsHost{s, s}).TaskViews(ctx, map[string]bool{failed.ID: true}); !strings.Contains(f.eventTypes(), "assistant_tray") || feed.Tray == nil || feed.Tray.Rev != 1 || feed.Tray.Entries.Running == nil || err != nil || running == nil || running.N != feed.Tray.Entries.Running.N {
+	if _, running, err := (ownerWordsHost{s, s}).TaskViews(ctx, map[string]bool{failed.ID: true}); !strings.Contains(f.eventTypes(), "assistant_tray") || feed.Tray == nil || feed.Tray.Rev != 1 || feed.Tray.Entries.Running == nil || feed.Tray.Entries.NeedsYou == nil || feed.Tray.Entries.NeedsYou.N != 1 || err != nil || running == nil || running.N != feed.Tray.Entries.Running.N {
 		t.Fatalf("trays: events %s, feed %+v, host running %+v (err=%v)", f.eventTypes(), feed.Tray, running, err)
 	}
 	// The run's first view asked for a recount, but the read since counted the list: it reads nothing, so another
@@ -503,4 +503,36 @@ func TestCountsViewRecountsOneReadAtATime(t *testing.T) {
 	if v := told[len(told)-1]; v.Counts.TodosNeedsYou == nil || v.Counts.TodosNeedsYou.N != 0 {
 		t.Fatalf("the last view %s; want the empty list's todos_needs_you 0", raw[len(raw)-1])
 	}
+}
+
+// A plan waiting for Start and a message card waiting for Send are listed in their conversation's tray once the apps
+// were told of them, and leave it the same way.
+func TestCountsViewTraysListPlansAndMessageCards(t *testing.T) {
+	s, ctx, now := newFleetTestNoStore(t).s, context.Background(), time.Now()
+	s.fleet.live.counts.todos.rows = func() []byte { return []byte("[]") }
+	listed := func(step string, want ...string) {
+		t.Helper()
+		var got []string
+		s.tellTrays(nil, nil, nil)
+		if tray, told := s.fleet.live.trays.Of("chat"); told {
+			for _, r := range tray.Entries.NeedsYou.Rows {
+				got = append(got, string(r.Key))
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s: Needs you lists %q, want %q", step, got, want)
+		}
+	}
+	listed("nothing waits")
+	plan := &TaskPlan{ID: "plan-1", Conversation: "chat", State: planOpen, CreatedAt: now, UpdatedAt: now, Tasks: []PlanTask{{Title: "Book the hotel"}}}
+	s.tasks.plans[plan.ID] = plan
+	s.publishTaskPlan(ctx, plan)
+	listed("the plan was told", "plan:plan-1")
+	if _, _, err := s.appendFeedItem(ctx, "draft-1", false, "chat", feedMessage, "inbox-1", map[string]any{"draft": "See you at nine"}, now); err != nil {
+		t.Fatal(err)
+	}
+	listed("the message card was told", "plan:plan-1", "message:draft-1")
+	s.tasks.feed["chat"][0].Body = json.RawMessage(`{"draft":"See you at nine","dismissed_at":"2026-01-01T00:00:00Z"}`)
+	s.broadcastEvent(ctx, assistantwire.FeedEvent{Conversation: "chat", Item: s.tasks.feed["chat"][0], Type: assistantwire.FeedItemChanged})
+	listed("the message card was dismissed", "plan:plan-1")
 }

@@ -57,6 +57,17 @@ func (d *DB) FeedOpen(ctx context.Context, conversation string, after, before ti
 	return scanFeed(rows)
 }
 
+// FeedDrafts is every conversation's message cards neither sent nor dismissed, oldest first in each: what the manager's
+// trays list for Send. Its rows are assistant_feed_pending_cards' message rows.
+func (d *DB) FeedDrafts(ctx context.Context) ([]FeedRow, error) {
+	rows, err := d.pool.Query(ctx, `SELECT f.id, f.conversation, f.at, f.kind, f.ref, f.body FROM assistant_feed f
+		WHERE `+feedDraftOpen+` ORDER BY f.conversation, f.at, f.id`)
+	if err != nil {
+		return nil, err
+	}
+	return scanFeed(rows)
+}
+
 const feedDraftOpen = `f.kind = 'message' AND f.sent_at IS NULL AND f.body->>'dismissed_at' IS NULL`
 const feedTodoOpen = `EXISTS (SELECT 1 FROM todos t WHERE t.id = f.ref AND t.done_at IS NULL)`
 

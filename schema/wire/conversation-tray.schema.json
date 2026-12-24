@@ -44,6 +44,10 @@
       "description": "Each entry the manager sorts, by name. An entry the manager does not sort (a build from before it) is absent, which means unknown, never empty.",
       "type": "object",
       "properties": {
+        "needs_you": {
+          "$ref": "#/$defs/ConversationTrayEntry",
+          "description": "Needs you: everything of the conversation that waits on the owner now. n is its rows, the ones past the cap included: a task and the waiting steps it carries are one row, and each card of the conversation's own is one."
+        },
         "running": {
           "$ref": "#/$defs/ConversationTrayEntry",
           "description": "In progress: n counts each group of related tasks with a counted row once, and each running Agent opened by hand once (#25173). Its shelved rows are folded under one line and never counted."
@@ -131,6 +135,45 @@
         "fresh": {
           "type": "boolean",
           "description": "Finished only: nobody has opened it since it finished, so it is drawn as new. Absent when it was opened."
+        },
+        "asks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "x-id": "InteractionID"
+          },
+          "description": "Needs you only: the pending cards answered on the row, oldest first; absent when none."
+        },
+        "stays": {
+          "type": "boolean",
+          "description": "Needs you only: the row waits for more than its asks and steps (a decision, a failed start), so answering them does not end it. Absent on a row with asks or steps: once every one is answered on a device, that device may leave the row out and count one less until the next tray."
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/ConversationTrayStep"
+          },
+          "description": "Needs you only: the waiting steps the task's row carries, in order. They are no rows of their own and are not counted; the row waits as long as one of them does. Absent when none."
+        }
+      }
+    },
+    "ConversationTrayStep": {
+      "description": "One waiting step on its parent's Needs you row; asks and stays read as on a row.",
+      "type": "object",
+      "required": ["key"],
+      "properties": {
+        "key": {
+          "$ref": "#/$defs/ConversationTrayRowKey"
+        },
+        "asks": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "x-id": "InteractionID"
+          }
+        },
+        "stays": {
+          "type": "boolean"
         }
       }
     },

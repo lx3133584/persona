@@ -1,4 +1,5 @@
-import { taskRequestRouting, type AssistantEntriesInput } from "./assistant-entries";
+import type { AssistantEntriesInput } from "./assistant-entries";
+import { taskRequestRouting } from "./entry-rules";
 import { sameManager } from "./manager-choice";
 import { taskCardSlots, taskInConversation } from "./task-cards";
 import { byTime } from "./times";

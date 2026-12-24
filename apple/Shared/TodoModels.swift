@@ -99,6 +99,21 @@ nonisolated extension TodoItem {
         return supervision?.latestReview?.at == nil && JSON.parseDate(review.reviewAt) == nil
     }
 
+    /// The round Later names, in the hub's own words (the web's `laterRound`): the open ask's, else the review's. Nil without
+    /// one, and once Don't handle took the round out.
+    var laterRound: String? {
+        guard (decisionReview?.dismissalID ?? "").isEmpty else { return nil }
+        return [ask?.askedAt, decisionReview?.reviewAt].compactMap { $0 }.first { !$0.isEmpty }
+    }
+
+    /// Later was pressed for this very round, on any device, and its time has not come.
+    func decisionPutOff(now: Date) -> Bool {
+        guard let later = decisionLater, let round = laterRound, let until = JSON.parseDate(later.laterUntil) else { return false }
+        if later.roundAt == round { return until > now }
+        guard let put = JSON.parseDate(later.roundAt), let current = JSON.parseDate(round) else { return false }
+        return until > now && put == current
+    }
+
     /// An open task its supervisor accepted, reopened by the hub when its agent got more work, with nothing of it
     /// running or asking now: it reads Accepted, not Follow Up (#3156, docs/assistant/todo-status-sop.md "Accepted tasks").
     /// An open concern still waits for its report, so acceptance gives it neither that word nor Done styling (#3582).

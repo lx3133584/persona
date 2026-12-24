@@ -7,6 +7,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/feedwindow"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -152,6 +153,38 @@ func refs(items []Item, skip func(state) bool) (ids []string) {
 		}
 	}
 	return ids
+}
+
+// Waiting is the message cards that still wait for Send, by conversation, oldest first: not settled, not sent by the
+// Inbox's record, and with an item that still takes a reply. It says what Show would, and writes nothing.
+func (c *Component) Waiting(ctx context.Context) (map[string][]Item, error) {
+	var items []Item
+	if st := c.h.Store(); st == nil {
+		c.h.Kept(func(feeds map[string][]Item) { items = slices.Concat(slices.Collect(maps.Values(feeds))...) })
+	} else if reader, ok := st.(interface {
+		FeedDrafts(context.Context) ([]db.FeedRow, error)
+	}); ok {
+		rows, err := reader.FeedDrafts(ctx)
+		if err != nil {
+			return nil, err
+		}
+		for _, r := range rows {
+			items = append(items, feedwindow.FeedItemOfRow(r))
+		}
+	}
+	ids := refs(items, state.settled)
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	sent, closed := c.h.SentAt(ctx, ids), c.h.ClosedAt(ctx, ids)
+	out := map[string][]Item{}
+	for _, it := range items {
+		at, ok := sent[it.Ref]
+		if _, filed := closed[it.Ref]; it.Kind == feedMessage && !stateOf(it).settled() && !filed && (!ok || at.Before(it.At)) {
+			out[it.Conversation] = append(out[it.Conversation], it)
+		}
+	}
+	return out, nil
 }
 
 // Show works out what the message cards among items say when they are read: a missing send time from the Inbox's send

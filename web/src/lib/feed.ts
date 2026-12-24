@@ -24,7 +24,6 @@ import { stripToolResultTimestampHeaders, type ChatLine } from "./turns";
 import { sameValue } from "./stable-lines";
 import type { Item } from "./types";
 import { upsertTaskCards, type TaskCardMetadata } from "./task-cards";
-import { newerTray } from "./conversation-tray";
 import type { ConversationTray } from "./conversation-tray-wire";
 import { timeNs } from "./times";
 import { MountReferences } from "./mount-references";
@@ -465,6 +464,11 @@ interface FeedState {
   taskCards: Record<string, TaskCardMetadata[]>;
   /** Each conversation's tray as the manager sorted it (#25810): from its feed answer and each assistant_tray. */
   trays: Record<string, ConversationTray>;
+  /** By conversation, what its tray lists in Needs you and the hub's whole list, read since, did not have
+   *  (lib/tray-contents.ts). It only says how such a row reads: the rows and their number are the tray's. */
+  trayOver: Record<string, readonly string[]>;
+  /** The conversations the hub answered such a read of with that they are deleted. */
+  trayDeleted: Record<string, boolean>;
   /** Conversation → the task the next message goes to ("Tell "xx""). */
   routes: Record<string, string | { todoId: string; askedAt: string }>;
   busy: Record<string, boolean>;
@@ -472,7 +476,7 @@ interface FeedState {
   later: Record<string, boolean>;
 }
 
-const emptyFeedState = (): FeedState => ({ feeds: {}, beforeClearFeeds: {}, plans: {}, taskCards: {}, trays: {}, routes: {}, busy: {}, later: {} });
+const emptyFeedState = (): FeedState => ({ feeds: {}, beforeClearFeeds: {}, plans: {}, taskCards: {}, trays: {}, trayOver: {}, trayDeleted: {}, routes: {}, busy: {}, later: {} });
 let st: FeedState = emptyFeedState();
 export interface FeedTail {
   manager: string;
@@ -562,7 +566,8 @@ export function feedItemChars(item: FeedItem): number {
   return 64 + (item.ref?.length ?? 0) + JSON.stringify(item.body ?? null).length;
 }
 
-/** Drops the oldest cards, never the newest item, when a conversation exceeds its count or JSON-character budget. */
+/** Drops the oldest cards, never the newest item or a message card still to be sent, when a conversation exceeds its count
+ *  or JSON-character budget. */
 export function capFeedItems(items: FeedItem[], maxItems = MAX_FEED_ITEMS, maxChars = MAX_FEED_CHARS): FeedItem[] {
   let chars = items.reduce((sum, item) => sum + feedItemChars(item), 0);
   let start = 0;
@@ -570,7 +575,7 @@ export function capFeedItems(items: FeedItem[], maxItems = MAX_FEED_ITEMS, maxCh
     chars -= feedItemChars(items[start]);
     start++;
   }
-  return start ? items.slice(start) : items;
+  return start ? [...items.slice(0, start).filter((it) => it.kind === "message" && !cardSent(it) && !cardFiled(it) && !cardDismissed(it)), ...items.slice(start)] : items;
 }
 
 export function capPlans(plans: Record<string, TaskPlan>, max = MAX_PLANS): Record<string, TaskPlan> {
@@ -917,6 +922,11 @@ function applyFeedPage(conversation: string, res: FeedPage, readingAt: number, o
   if (!beforeClear && !history) answeredTray(conversation, res.tray ?? undefined, readingAt);
 }
 
+/** Whether next replaces the tray kept: a new epoch (the manager restarted), or a rev at least as high in the same one. */
+export function newerTray(kept: ConversationTray | undefined, next: ConversationTray): boolean {
+  return !kept || kept.epoch !== next.epoch || next.rev >= kept.rev;
+}
+
 function keepTray(conversation: string, tray: ConversationTray | undefined, mark: TrayMark) {
   trayMarks.set(conversation, mark);
   if (tray ? !newerTray(st.trays[conversation], tray) : !st.trays[conversation]) return;
@@ -1006,6 +1016,23 @@ async function readFeedTail(conversation: string, manager: string, tailSize: num
   feedReads.set(conversation, { manager, watermark: first.watermark, older: first.older_cursor, oldest: oldest ? Date.parse(oldest) : undefined });
   applyFeedPage(conversation, { ...first, items, plans, task_cards: taskCards, pending_plan_ids: hasPendingIDs ? [...pendingIDs] : undefined }, readingAt, manager);
   return true;
+}
+
+export function setTrayRead(conversation: string, over: readonly string[], deleted: boolean) {
+  if (over.join() !== (st.trayOver[conversation] ?? []).join()) set({ trayOver: { ...st.trayOver, [conversation]: over } });
+  if (deleted !== Boolean(st.trayDeleted[conversation])) set({ trayDeleted: { ...st.trayDeleted, [conversation]: deleted } });
+}
+
+/** What lib/tray-contents.ts reads a conversation's open plans and unsent message cards with: they join what is held. */
+export function pendingFeedReader(conversation: string) {
+  const scope = conversationDeletionScope(), epoch = feedGeneration(), manager = feedReads.get(conversation)?.manager ?? conversationManager(conversation);
+  const floor = feedClearFloor(conversation);
+  return {
+    endpoint: feedEndpoint(conversation), headers: stampedHeaders(manager), revision: () => feedRevision,
+    current: () => canApplyFeed(conversation, scope, epoch) && floor === feedClearFloor(conversation), // not of before a clear
+    apply: (page: FeedPage, readingAt: number) => applyFeedPage(conversation, page, readingAt, manager, { history: true }),
+    applyTray: (page: FeedPage, readingAt: number) => { if (page.tray) answeredTray(conversation, page.tray, readingAt); },
+  };
 }
 
 /** Fill the timeline back to the transcript's oldest loaded time. Multiple readers share the same cursor. */

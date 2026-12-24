@@ -4,7 +4,7 @@ import { assistantEntries, decisionLaterKey, needsYouBySupervisor, taskRequestRo
 import { buildRowSteps } from "./assistant-overview";
 import { parkedTaskRoots } from "./parked-task-roots";
 import { backgroundSupervisorTitle } from "./background-supervisor";
-import { directUserWaiting } from "./direct-waiting";
+import { directUserWaiting } from "./local-tray";
 import { ownerBadge, triageTodos } from "./todo-triage";
 import { isAgentTask, makeSessionLookup } from "./todos";
 import type { FeedItem, TaskPlan } from "./feed";

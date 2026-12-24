@@ -3,16 +3,9 @@ import type { ConversationTray, ConversationTrayRow } from "./conversation-tray-
 import { trayTaskRoots } from "./parked-task-roots";
 import { isClosedForHistory, type Todo } from "./todos";
 
-// A conversation's tray as the manager sorts it (#25810, docs/protocol/protocol.md "Conversation tray"): the hub sends
-// it with the feed and as assistant_tray, and the web draws In progress from it. The web counts nothing itself: In
-// progress's number is the tray's, and against a hub without trays the entry shows no number and still opens
-// (#25810 D5). Finished follows (#32793): the hub picks it by close time over every to-do, so a task closed today that
-// the bounded list leaves out is still listed. The other entries keep the web's own sorting until they move too.
-
-/** Whether next replaces the tray kept: a new epoch (the manager restarted), or a rev at least as high in the same one. */
-export function newerTray(kept: ConversationTray | undefined, next: ConversationTray): boolean {
-  return !kept || kept.epoch !== next.epoch || next.rev >= kept.rev;
-}
+// The tray of a hub that does not sort Needs you yet (#25810), laid over this page's own sorting: In progress and its
+// number are the tray's, and so is Finished (#32793), which the hub picks by close time over every to-do. Only
+// lib/local-tray.ts uses it; the tray of a hub that sorts Needs you is drawn row by row (lib/tray-rows.ts).
 
 /** What the tray says of In progress, applied to the web's own entries: the rows the hub lists, in its order and folded
  *  under its roots, and its number. A row is drawn from the web's own item for the same key, wherever the web filed it

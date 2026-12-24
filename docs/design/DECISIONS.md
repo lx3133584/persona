@@ -30,6 +30,11 @@ The history of the rules in `docs/design/DESIGN_SYSTEM.md`: what was decided, wh
   handy across devices without changing task supervision. Existing directions stay directions. Pin actions use
   the selected manager's `conversation_pins_supported` capability, with no Labs switch.
 
+- **12-24 Needs you is in the conversation's tray; clients draw every entry's rows** (#25810 D3 and D4): the manager sorts
+  Needs you with the rest and sends its rows, their cards and steps, and its number; the web and the Apple clients draw them
+  and add only what happened on the device since. Later on a decision or a check is the hub's `decision_later` on both.
+  Replaces D5's In progress without a number against a hub without trays: the number is then the device's own rows, as
+  every other entry's. Each client's own sorting stays only for a hub that does not sort Needs you.
 - **12-08 The manager sorts each conversation's tray; clients draw it** (#25810, the owner chose the recommended
   option C and the six recommended points D1 to D6): which entry above the composer each task, Agent opened by hand,
   plan and message card is in, its order, the top-level row it folds under and each entry's number are the manager's

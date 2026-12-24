@@ -69914,6 +69914,29 @@
         }
       }
     },
+    "Couldn't load this task [Action Bar]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't load this task"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このタスクを読み込めませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时无法加载这个任务"
+          }
+        }
+      }
+    },
     "Couldn't load voices": {
       "comment": "The voice chat's Voice row: the list of voices could not be read",
       "extractionState": "manual",
@@ -72479,6 +72502,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "文件夹设置保存失败：%1$@"
+          }
+        }
+      }
+    },
+    "Couldn't save for later: %@ [Decision Later]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't save for later: %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "あとで対応にできませんでした：%1$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法设为稍后处理：%1$@"
           }
         }
       }
@@ -125711,6 +125757,29 @@
         }
       }
     },
+    "Loading this task… [Action Bar]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading this task…"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このタスクを読み込み中…"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在加载这个任务…"
+          }
+        }
+      }
+    },
     "Loading timed out": {
       "localizations": {
         "en": {
@@ -135553,6 +135622,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "主配置"
+          }
+        }
+      }
+    },
+    "Probably handled already, waiting for an update [Action Bar]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Probably handled already, waiting for an update"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "対応済みの可能性があります。更新を待っています"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可能已经处理，等待更新"
           }
         }
       }
@@ -215378,6 +215470,29 @@
         }
       }
     },
+    "Show this again in 2 hours [Decision Menu]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show this again in 2 hours"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2 時間後にもう一度表示します"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2 小时后再显示"
+          }
+        }
+      }
+    },
     "Show to the End of the File": {
       "localizations": {
         "en": {
@@ -215591,6 +215706,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "この画面に表示"
+          }
+        }
+      }
+    },
+    "Shows again at %@ [Decision Later]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Shows again at %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ にもう一度表示します"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将在 %1$@ 再次显示"
           }
         }
       }

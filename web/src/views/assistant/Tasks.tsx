@@ -5,14 +5,9 @@
 // dock and the tasks' questions are in TaskRows.tsx, which only lazy parts load: the chat reaches this file from the
 // first screen, so nothing here may import it.
 import { lazy, memo, Suspense, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, Component, type ErrorInfo, type ReactNode } from "react";
-import { assistantEntries, entryStatus } from "../../lib/assistant-entries";
-import { withTrayFinished, withTrayRunning } from "../../lib/conversation-tray";
+import { entryStatus } from "../../lib/entry-rules";
 import { tellHubOfKeptRestores } from "../../lib/todo-restore";
-import {  type TaskCardMetadata } from "../../lib/task-cards";
-import { directUserInteraction, directUserWaiting, projectDirectWaiting, takeDirectWaitingRequest } from "../../lib/direct-waiting";
-import { useRestoredTodos } from "../../lib/todo-restore";
-import { parkedTaskRoots } from "../../lib/parked-task-roots";
-import { useClearedFinished } from "../../lib/finished-cleared";
+import { directUserInteraction, takeDirectWaitingRequest } from "../../lib/direct-waiting";
 import { reviewReportLab, subscribeReviewReportLab } from "../../lib/labs";
 import {
   answeredItems,
@@ -89,7 +84,8 @@ import { isChunkError } from "../PageBoundary";
 import { interactionAskLine, useInbox, useInboxRoster } from "../../lib/inbox";
 import { conversationWrapUps } from "../../lib/handoff-card";
 import { useScope } from "../../lib/current-assistant";
-import { answeredLookup, answeredSessions } from "./answered-lookup";
+import { answeredLookup } from "./answered-lookup";
+import { useDrawnTray, useMinute, useTaskLookup } from "./use-drawn-tray";
 import { lazyPage } from "../../lib/lazy-page";
 import type { RootOverlay } from "../shell/root-overlays";
 const AssistantPlanCard = lazyPage(() => import("./AssistantPlanCard").then((m) => m.PlanCardView));
@@ -133,15 +129,7 @@ export class AssistantCardBoundary extends Component<{ kind: "plan" | "today"; i
 
 // ── what a task is now ──
 
-export function useTaskLookup() {
-  const sessions = useStore((s) => s.sessions);
-  const sessionSummaries = useStore((s) => s.sessionSummaries);
-  const taskRows = useStore((s) => s.taskRows);
-  const interactions = useStore((s) => s.interactions);
-  const answered = useStore((s) => s.answered);
-  return useMemo(() => answeredLookup(taskSessionLookup({ sessions, sessionSummaries, taskRows }), interactions, answered),
-    [sessions, sessionSummaries, taskRows, interactions, answered]);
-}
+export { useTaskLookup };
 
 // The cards in the conversation do not take the whole session list, the pending cards or the machines: their store
 // selectors work out what each one draws (its status, lead agent, question, place), so a push about another agent
@@ -615,8 +603,6 @@ export type AssistantTray = "needs" | "verify" | "running" | "parked" | "review"
  *  is the user's (#8678); Finished is the green of a finished row's check (#10922). An open entry keeps its mark
  *  (#24551). */
 const TRAY_DOT: Record<AssistantTray, string> = { needs: "bg-status-needs", verify: "bg-orange", running: "bg-orange", parked: "bg-ink-3", review: "bg-ink-3", finished: "bg-green", wrapup: "bg-ink-3", summary: "bg-(--hue-purple)" };
-const EMPTY_FEED: FeedItem[] = [];
-const EMPTY_CARDS: TaskCardMetadata[] = [];
 
 /** The conversation's upward trays (#3387): Needs you, everything waiting on the user, and In progress, everything
  *  running that does not; each thing in one of them only (lib/assistant-entries). What finished in the last 24 hours is
@@ -693,17 +679,11 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
   const revealDecision = useRef<((id: string) => boolean) | null>(null);
   const shownManager = useShownManager();
   const linkManager = useLinkManager();
-  const plans = useFeed((s) => s.plans);
-  const feed = useFeed((s) => s.feeds[conversation] ?? EMPTY_FEED);
-  const metadata = useFeed((s) => s.taskCards[conversation] ?? EMPTY_CARDS);
-  const deferred = useFeed((s) => s.later);
   const todos = useStore((s) => s.todos);
   const sessionRows = useStoreRows<Session>((s) => s.features.includes("sessions_list") ? s.sessionSummaries : Object.values(s.sessions).flat());
   const sessionManager = sessionRows.find((s) => s.session_id === conversation)?.manager;
   const rosterMainOwner = useSyncExternalStore(subscribeManagerAssistant, () => rosterManagerForMain(conversation), () => undefined);
   const manager = managerProp ?? linkManager ?? sessionManager ?? conversationOwnerManager(conversation) ?? rosterMainOwner ?? shownManager;
-  const interactions = useStore((s) => s.interactions);
-  const answered = useStore((s) => s.answered);
   const conn = useStore((s) => s.conn);
   const shownAssistant = useStore((s) => s.assistant);
   const shownMatchesConversation = sameManager(manager, shownAssistant?.manager ?? shownManager);
@@ -724,85 +704,38 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
     }
   }, [shownMatchesConversation, manager, conn, hasManagerAssistant]);
   const backgroundSupervisor = managerAssistant?.background_supervisor;
-  const lookup = useTaskLookup();
-  const [restored] = useRestoredTodos();
-  const clearedFinished = useClearedFinished();
-  // a minute's tick moves tasks across the 48 h shelving line while nothing else changes, as on the To-dos page
-  const [tick, setTick] = useState(0);
-  useEffect(() => {
-    const id = window.setInterval(() => setTick((n) => n + 1), 60_000);
-    return () => window.clearInterval(id);
-  }, []);
-  // In progress as the manager sorted it (#25810): its rows, groups and number; without a tray, the web's rows and no number
-  const hubTray = useFeed((s) => s.trays[conversation]);
+  const tick = useMinute();
   // restores this browser kept before the hub did go to the hub once, so its tray reads them too (#25810 D4)
   const todosLoaded = todos.length > 0;
   useEffect(() => { if (todosLoaded) tellHubOfKeptRestores(); }, [todosLoaded]);
-  const own = useMemo(
-    () => assistantEntries({ conversation, main, backgroundSupervisor, manager, todos, sessions: answeredSessions(sessionRows, interactions, answered), interactions, plans, feed, cards: metadata, deferred, lookup, restored, clearedFinished, now: Date.now() }),
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- tick: re-read the clock once a minute
-    [conversation, main, backgroundSupervisor, manager, todos, sessionRows, interactions, answered, plans, feed, metadata, deferred, lookup, restored, clearedFinished, tick],
-  );
   const directWaiting = main === conversation;
-  const waiting = useMemo(() => directWaiting ? directUserWaiting(own.needsYou, deferred) : own.needsYou, [directWaiting, own.needsYou, deferred]);
-  const scopedTodos = useMemo(
-    () => (manager ? todos.filter((todo) => sameManager(todo.manager, manager)) : todos),
-    [todos, manager],
-  );
-  const { entries, running: runningCount, finished: finishedCount, unknownRunning, unknownFinished } = useMemo(() => {
-    const ran = withTrayRunning(own, hubTray, waiting, scopedTodos);
-    const fin = withTrayFinished(ran.entries, hubTray);
-    return {
-      entries: fin.entries,
-      running: ran.running,
-      backlogCount: ran.backlogCount,
-      finished: fin.finished,
-      unknownRunning: ran.unknown,
-      unknownFinished: fin.unknown,
-    };
-  }, [own, hubTray, waiting, scopedTodos]);
-  // In-progress rows the hub lists whose to-dos the local cache lacks read each row by id (lib/todo-lookup.ts)
-  // with dedupe, bounded concurrency and failure cooldown, loaded off the first screen.
-  // Depend on hubTray, conn, and tick so same-ID tray pushes, reconnects, and periodic ticks retry automatically
-  // once failure cooldown expires while remaining throttled inside cooldown.
-  const knownTodoIds = useMemo(() => new Set(scopedTodos.map((todo) => todo.id)), [scopedTodos]);
-  const missingRunning = useMemo(() => unknownRunning.filter((id) => !knownTodoIds.has(id)), [unknownRunning, knownTodoIds]);
-  const missingRunningKey = missingRunning.join(" ");
-  useEffect(() => {
-    if (!missingRunningKey) return;
-    const ids = missingRunningKey.split(" ");
-    void import("../../lib/todo-lookup").then(({ lookUpRunningTodos }) => { lookUpRunningTodos(ids, { manager }); }, () => {});
-  }, [missingRunningKey, manager, hubTray, conn, tick]);
-  // a Finished row the hub lists whose to-do the bounded list lacks (closed today, made long ago) reads its own row
-  // once (lib/todo-lookup.ts, #32793), loaded off the first screen as the hand-off cards' reads are
-  const missingFinished = useMemo(
-    () => unknownFinished.filter((id) => !knownTodoIds.has(id)).join(" "),
-    [unknownFinished, knownTodoIds],
-  );
-  useEffect(() => {
-    if (!missingFinished) return;
-    void import("../../lib/todo-lookup").then(({ lookUpTodo }) => { for (const id of missingFinished.split(" ")) lookUpTodo(id, manager); }, () => {});
-  }, [missingFinished, manager]);
-  const direct = useMemo(() => directWaiting ? projectDirectWaiting(waiting, ownAsks) : undefined, [directWaiting, waiting, ownAsks]);
   const countedOwnAsks = useMemo(() => directWaiting ? ownAsks.filter(directUserInteraction) : ownAsks, [directWaiting, ownAsks]);
+  const hubTray = useFeed((s) => s.trays[conversation]);
+  const { entries, counts: numbers, missing, unread, toRead, ownAsks: listedAsks } = useDrawnTray({ conversation, manager, main, backgroundSupervisor, ownAsks: countedOwnAsks, tick });
+  // Rows the hub lists whose to-dos the local cache lacks are read by id (lib/todo-lookup.ts) with dedupe, bounded
+  // concurrency and failure cooldown, loaded off the first screen. Depend on hubTray, conn, and tick so same-ID tray
+  // pushes, reconnects, and periodic ticks retry automatically once failure cooldown expires while remaining throttled
+  // inside cooldown.
+  const missingKey = [...new Set(Object.values(missing).flat())].join(" ");
+  useEffect(() => {
+    if (!missingKey) return;
+    void import("../../lib/todo-lookup").then(({ lookUpRunningTodos }) => { lookUpRunningTodos(missingKey.split(" "), { manager }); }, () => {});
+  }, [missingKey, manager, hubTray, conn, tick]);
+  const toReadKey = toRead.join("\n"); // the same for cards, plans and message cards (lib/tray-contents.ts)
+  useEffect(() => {
+    if (toReadKey) void import("../../lib/tray-contents").then(({ readTrayContents }) => readTrayContents(conversation, toReadKey.split("\n"), { tray: hubTray && `${hubTray.epoch}:${hubTray.rev}` }), () => {});
+  }, [toReadKey, conversation, hubTray, conn, tick]);
   const stackedAsks = useMemo(() => {
     const paged = new Set([...turnAsks.map(decisionKey), ...taskDecisions.map(({ interaction }) => decisionKey(interaction))]);
     return countedOwnAsks.filter((ix) => !paged.has(decisionKey(ix)));
   }, [turnAsks, taskDecisions, countedOwnAsks]);
-  // The badge and the rows it opens share directUserWaiting: current direct questions, owner-only decisions,
-  // explicit acceptance, and escalated or hub-projected task cards. Unstarted/failed work, unescalated Agent
-  // permissions/terminal dialogs, delegating cards and generic retries stay out.
-  // In progress counts groups in assistantEntries and Waiting counts its visible roots.
-  const badgeOf = (items: { kind: string; countsOpen?: boolean }[]) =>
-    items.reduce((n, item) => n + (item.kind === "task" ? (item.countsOpen ? 1 : 0) : 1), 0);
-  const parkedCount = useMemo(() => new Set(parkedTaskRoots(entries.parked, todos).values()).size, [entries.parked, todos]);
   // the Inbox items handed to this conversation that still want a write-back (#24989): the same list the Wrap up
   // chips drew over the composer, now the Wrap up entry's own, so the capsule row is the one row of entries
   const scope = useScope("installed");
   const wrapUpShown = directWaiting && trayAllowed("wrapup");
   useInboxRoster(scope.id, wrapUpShown ? "handoffs" : undefined);
   const wrapUp = useInbox((s) => wrapUpShown ? conversationWrapUps(s.items, s.history, scope, conversation) : [], false);
-  const counts: Record<AssistantTray, number> = { needs: direct?.count ?? (countedOwnAsks.length + badgeOf(waiting)), verify: entries.verify.length, running: runningCount ?? 0, parked: parkedCount, review: badgeOf(entries.review), finished: finishedCount ?? entries.finished.filter((item) => item.fresh).length, wrapup: wrapUp.length, summary: summaryCount(summary) };
+  const counts: Record<AssistantTray, number> = { ...numbers, wrapup: wrapUp.length, summary: summaryCount(summary) };
   const openOwn = (id: string, keepBar = false) => {
     setTray(null);
     if (revealDecision.current?.(id)) return;
@@ -860,10 +793,9 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
   // (`user_check`) sits beside In progress as a calm non-attention entry while present. Finished comes last, as what
   // just finished comes after the unfinished work on the To-dos page (#10922).
   const eligible = new Set<AssistantTray>(["needs", "running"]);
-  if (entries.verify.length > 0 || tray === "verify") eligible.add("verify");
-  if (entries.parked.length > 0 || tray === "parked") eligible.add("parked");
-  if (entries.review.length > 0 || tray === "review") eligible.add("review");
-  if (entries.finished.length > 0 || tray === "finished") eligible.add("finished");
+  for (const key of ["verify", "parked", "review", "finished"] as const) {
+    if (entries[key].length > 0 || missing[key]?.length || tray === key) eligible.add(key);
+  }
   if (directWaiting && (wrapUp.length > 0 || tray === "wrapup")) eligible.add("wrapup");
   if (summary || tray === "summary") eligible.add("summary");
   const entryKeys: AssistantTray[] = trayPlacements.showBar
@@ -881,10 +813,10 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
           clearTray();
           navigate({ name: "todos", view: "list", ...(main !== conversation && { conversation, manager }) });
         }} close={clearTray}
-        conversation={conversation} entries={entries} waiting={waiting} directWaiting={directWaiting} wrapUp={wrapUp}
-        needsCount={counts.needs} ownAsks={direct?.ownAsks ?? countedOwnAsks} openRows={openRows} toggleRow={toggleRow}
+        conversation={conversation} entries={entries} directWaiting={directWaiting} wrapUp={wrapUp}
+        ownAsks={listedAsks} openRows={openRows} toggleRow={toggleRow}
         openOwn={openOwn} showShelved={showShelved} toggleShelved={() => setShowShelved((value) => !value)}
-        clearerReview={clearerReview} replying={replying} missingRunning={missingRunning} manager={manager} />
+        clearerReview={clearerReview} replying={replying} missing={missing} unread={unread} manager={manager} />
     </Suspense>
   );
   const showNextOwn = stackedAsks.length > 0 && !directWaiting;
@@ -899,9 +831,7 @@ export const AssistantActionBar = memo(function AssistantActionBar({ conversatio
       {entryKeys.map((key) => {
         const open = activeTray === key;
         // An empty entry is drawn quiet (grey), Needs you and In progress alike, and still opens its "nothing here" line.
-        // Against a hub without trays In progress has no number; it is quiet only while none of its rows is at work
-        // (#25810 D5, the owner chose B: the number goes, the mark stays).
-        const quiet = key === "running" && runningCount === undefined ? !entries.running.some((item) => item.kind === "agent" || item.status !== "not_started") : !counts[key];
+        const quiet = !counts[key];
         // the summary is new while the hub says it still needs the owner's look (needs_look, #24076): a ring and a dot
         const fresh = key === "summary" && summaryIsNew(summary);
         return (

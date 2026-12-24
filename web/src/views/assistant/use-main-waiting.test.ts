@@ -34,6 +34,11 @@ it("uses the older main session's scalar when individual waiting cards are unava
   expect(mainDirectionCounts(secretary, waiting)).toEqual({ needs_you: 3, running: true, user_check: 1 });
 });
 
+it("counts a row the hub lists that this page has not read yet, unless the tree already has its task", () => {
+  const waiting = { waiting: [], ownAsks: [], count: 3, unreadRows: ["garden", "plan:pond", "message:reply"] };
+  expect(mainDirectionCounts(secretary, waiting)).toEqual({ needs_you: 4, running: true, user_check: 1 });
+});
+
 it("keeps ordinary chat tasks and plans in their sidebar homes while the main tray still gathers them", () => {
   const garden = { id: "garden", title: "Choose the planters", created_at: "2026-12-09T10:00:00Z", updated_at: "2026-12-09T10:00:00Z" };
   const own = { ...secretary, counts: { ...secretary.counts, needs_you: 0 }, tasks: [] };

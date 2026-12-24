@@ -767,6 +767,19 @@ nonisolated struct DecisionReview: Codable, Hashable, Sendable {
     enum CodingKeys: String, CodingKey { case reviewAt = "review_at", dismissalID = "dismissal_id" }
 }
 
+/// A decision or check put off with Later (`decision_later`, docs/protocol/protocol.md): kept by the hub, so every device
+/// leaves the round `roundAt` out until `laterUntil`. `receipt` is what Undo sends back.
+nonisolated struct DecisionLater: Codable, Hashable, Sendable {
+    /// The hub keeps Later; one without it leaves it to each device.
+    static let feature = "todo_decision_later"
+
+    var roundAt: String
+    var laterUntil: String
+    var receipt: String?
+
+    enum CodingKeys: String, CodingKey { case roundAt = "round_at", laterUntil = "later_until", receipt }
+}
+
 /// What the hub last read of one pull request (`pr_status` / `other_prs`, docs/protocol/protocol.md "Tasks and the chat feed").
 nonisolated struct TodoPRStatus: Codable, Hashable, Sendable {
     var url: String
@@ -1016,6 +1029,8 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
     var manager: String?
     /// The round of a decision that waits on the owner (`decision_review`): what Later / Don't handle on its row refer to.
     var decisionReview: DecisionReview?
+    /// Its decision or check put off with Later on some device, until when; nil when it is not, and from older hubs.
+    var decisionLater: DecisionLater?
     /// The knowledge-base project it belongs to (#2581, docs/assistant/todos.md "Project"): its slug; nil for none.
     var project: String?
     /// The hub's completion check of its last stretch of work (#3180, docs/assistant/todos.md "Automatic completion"):
@@ -1043,7 +1058,7 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
         case id, title, notes, origin, kind, agents, spaces, quiet, stage, supervision, priority, ask, delivery, lineage, manager, orphaned, project, check, after, wait
         case prerequisites
         case audience, brief
-        case decisionReview = "decision_review", itemType = "item_type", goalReview = "goal_review"
+        case decisionReview = "decision_review", decisionLater = "decision_later", itemType = "item_type", goalReview = "goal_review"
         case doneAt = "done_at", createdAt = "created_at", updatedAt = "updated_at", reopenedAt = "reopened_at", seenAt = "seen_at", planID = "plan_id", startError = "start_error",
              doneBy = "done_by", doneReason = "done_reason", cancelledAt = "cancelled_at", cancelledReason = "cancelled_reason", prURL = "pr_url", dueAt = "due_at", dueDate = "due_date",
              prStatus = "pr_status", otherPRs = "other_prs", remindAt = "remind_at", remindedAt = "reminded_at", partOf = "part_of", restoredAt = "restored_at",
@@ -1168,6 +1183,7 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
         manager = (try? c.decodeIfPresent(String.self, forKey: .manager)) ?? nil
         // New: only on an open task whose latest review needs the owner; one that does not decode is as if there were none.
         decisionReview = (try? c.decodeIfPresent(DecisionReview.self, forKey: .decisionReview)) ?? nil
+        decisionLater = (try? c.decodeIfPresent(DecisionLater.self, forKey: .decisionLater)) ?? nil
         // New (#3618): absent from older hubs; one that does not decode is as if there were none.
         orphaned = (try? c.decodeIfPresent(TodoOrphaned.self, forKey: .orphaned)) ?? nil
         // New (#2581): absent with none and from older hubs; "" is none too.
@@ -1500,6 +1516,14 @@ nonisolated struct DockAgent: Hashable, Identifiable, Sendable {
         self.todoID = todoID
         self.activity = activity
         self.backgroundWaiting = backgroundWaiting
+    }
+
+    /// The Agent a tray row names (`agent:<machine>/<session>`), from its session; nil while this device has not got it.
+    static func listed(_ machineID: String, _ sessionID: String, group: String, lookup: TodosLogic.SessionLookup) -> DockAgent? {
+        guard let session = lookup(machineID, sessionID) else { return nil }
+        return DockAgent(key: SessionKey(group: group, machineID: machineID, sessionID: sessionID), title: session.displayTitle,
+                         state: session.state, since: session.stateSince, todoID: session.todo?.id,
+                         activity: AssistantTrayActivity(sessions: [session]), backgroundWaiting: session.backgroundWaiting)
     }
 
     /// The agents going on in a session list (Persona's own conversations are not agents): waiting for the user
@@ -2035,6 +2059,33 @@ nonisolated extension APIClient {
             try await post("/api/v1/tasks/\(Self.pathPart(id))/decision-undo-dismiss", body: body)
         } legacy: {
             try await post("/api/v1/todos/\(Self.pathPart(id))/decision-undo-dismiss", body: body)
+        }
+    }
+
+    private struct DecisionLaterBody: Encodable {
+        var roundAt: String
+        var receipt: String?
+        enum CodingKeys: String, CodingKey { case roundAt = "round_at", receipt }
+    }
+
+    /// Later on a decision or a check (`decision_later`): every device leaves the round `roundAt` out until the time the hub
+    /// answers. A 409 means that round is over.
+    func putOffDecision(_ id: String, roundAt: String) async throws -> DecisionLater {
+        let body = DecisionLaterBody(roundAt: roundAt)
+        return try await TaskRouteFallback.write(canonical: taskWriteRoutes) {
+            try await put("/api/v1/tasks/\(Self.pathPart(id))/decision-later", body: body, as: DecisionLater.self)
+        } legacy: {
+            try await put("/api/v1/todos/\(Self.pathPart(id))/decision-later", body: body, as: DecisionLater.self)
+        }
+    }
+
+    /// Undo of Later: only the one this receipt names.
+    func resumeDecision(_ id: String, roundAt: String, receipt: String) async throws {
+        let body = DecisionLaterBody(roundAt: roundAt, receipt: receipt)
+        _ = try await TaskRouteFallback.write(canonical: taskWriteRoutes) {
+            try await request("DELETE", "/api/v1/tasks/\(Self.pathPart(id))/decision-later", body: body)
+        } legacy: {
+            try await request("DELETE", "/api/v1/todos/\(Self.pathPart(id))/decision-later", body: body)
         }
     }
 

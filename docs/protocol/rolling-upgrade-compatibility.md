@@ -1253,9 +1253,10 @@ and lists the feature `assistant_tray` always. No route, column or stored field 
 | Pair | What happens |
 | --- | --- |
 | New client, new hub and manager | The client draws its tray's rows, groups and numbers from `tray` and each newer `assistant_tray` (the highest `rev` of an epoch; a new epoch replaces it). |
-| New client, older hub or manager (no `tray` in the feed answer) | The client sorts the tray itself as before, a frozen fallback, and draws In progress with no number; it still opens (#25810 D5, as the Summary entry does without `entry_count`). Needs you keeps the client's own number. |
+| New client, a manager whose `tray` has no `needs_you` | Absent is unknown: the client sorts Needs you itself, a frozen fallback that follows the hub's `todos[].view` where there is one, and lays the entries the tray has over it (`tray/drawn.json`, `a_hub_that_does_not_sort_needs_you`). |
+| New client, older hub or manager (no `tray` in the feed answer) | The client sorts the whole tray itself, and every number is its own rows, In progress's too (`a_hub_without_trays`). |
 | New client, the manager has not read its to-dos yet since it started | No `tray` yet: as with an older manager, until the first `assistant_tray` arrives and the feed, read again, carries it. A tray kept from before is dropped with the first answer that has none, unless a push came after that read went out. |
-| Older client, new manager | The older client ignores `tray` and `assistant_tray` and sorts and counts as before. |
+| Older client, new manager | The older client ignores `tray` and `assistant_tray`, or the `needs_you` entry and the `asks`, `stays` and `steps` of its rows, and sorts and counts what it does not take from the tray as before; the entries it knows gain no field (`TestAnOlderClientReadsItsFiveEntries`). |
 | Older hub, new manager | The hub drops `assistant_tray`, a type it does not list; feed answers still carry `tray`, so a new client draws the tray when it opens the conversation and the fallback rule never mixes two numbers in one entry. |
 
 Clients adopt the tray entry by entry (#25810 phases 2 to 4); the fallback goes once a floor release is stable, on

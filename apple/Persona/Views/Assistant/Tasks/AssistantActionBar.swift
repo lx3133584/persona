@@ -331,6 +331,31 @@ nonisolated enum AssistantEntries {
         return hasBackgroundWork || reviewPending || starting
     }
 
+    /// Why each open to-do of a started plan waits to be placed on a computer, by its id.
+    static func placementWaits(_ plans: [String: TaskPlan], todo: (String) -> TodoItem?) -> [String: String] {
+        var waits: [String: String] = [:]
+        for plan in plans.values where plan.state == .started {
+            for task in plan.tasks {
+                guard let id = task.todoID, let todo = todo(id), todo.doneAt == nil, todo.planID == nil || todo.planID == plan.id,
+                      let reason = task.placementWait, !reason.isEmpty else { continue }
+                waits[id] = reason
+            }
+        }
+        return waits
+    }
+
+    /// The hub's view counts the task in Needs You, whatever it waits for: a command to approve, a turn the model broke off, a
+    /// start that failed (the web's `hubNeedsYou` and `askedElsewhere`). A quiet task is its supervisor's, a step is on its
+    /// waiting parent's row, and a view from before the card was answered, or whose card another task holds, counts nothing.
+    static func hubNeedsYou(_ todo: TodoItem, view: TodoSummary?, status: Status, routed: Int, parentView: TodoSummary?) -> Bool {
+        guard let view, view.section == .needsYou, !todo.quiet, !todo.isCancelled, todo.doneAt == nil || todo.failedToStart else { return false }
+        if let parentView, parentView.section == .needsYou, parentView.steps != nil { return false }
+        guard !todo.activeAgents.isEmpty else { return true }
+        if view.reason == .interrupted { return status != .working && status != .waiting }
+        let asks = view.asks ?? []
+        return !(view.reason == .agentAsks && routed == 0 && status != .needsYou && !asks.isEmpty && asks.allSatisfy { $0.home == OwnerAskHome.run })
+    }
+
     /// Splits a conversation's things into the two entries (the web's `assistantEntries`). `main`: the main
     /// conversation's id (it watches every task and the Agents opened by hand); `messageWaits`: whether a message card
     /// still waits for Send (the app adds the inbox's word and Later); `decisionHidden`: a decision put off with Later or
@@ -355,8 +380,9 @@ nonisolated enum AssistantEntries {
         // A function, not a closure value: Swift 6.2.4 (Xcode 26.3) rejects capturing a closure value in the `listed`
         // closure below ("sending 'pair' risks causing data races").
         func pair(_ m: String, _ s: String) -> String { m + "/" + s }
-        var asksOf: [String: [Interaction]] = [:]
+        var asksOf: [String: [Interaction]] = [:], routedTo: [String: Int] = [:]
         for ix in interactions.sorted(by: { ($0.createdAt ?? .distantPast, $0.id) < ($1.createdAt ?? .distantPast, $1.id) }) {
+            routedTo[pair(ix.machineID, ix.sessionID), default: 0] += 1
             if directAttention && !Supervision.directUserRequest(ix) { continue }
             asksOf[pair(ix.machineID, ix.sessionID), default: []].append(ix)
         }
@@ -400,14 +426,7 @@ nonisolated enum AssistantEntries {
             }
         }
 
-        var placementWaits: [String: String] = [:]
-        for plan in plans.values where plan.state == .started {
-            for task in plan.tasks {
-                guard let id = task.todoID, let todo = byID[id], todo.doneAt == nil, todo.planID == nil || todo.planID == plan.id,
-                      let reason = task.placementWait, !reason.isEmpty else { continue }
-                placementWaits[id] = reason
-            }
-        }
+        let placementWaits = placementWaits(plans) { byID[$0] }
         typealias Ranked = (row: Row, rank: Double, at: Date)
         typealias OpenEntry = (row: Row, todo: TodoItem, rank: Double, at: Date, active: Bool)
         /// The agents of the tasks listed as rows: folded into them, never rows of their own, whoever made the to-do.
@@ -450,7 +469,8 @@ nonisolated enum AssistantEntries {
             let taskSessions = active.compactMap { lookup($0.machineID, $0.sessionID) }
             let hasBackgroundWork = AssistantTrayActivity(sessions: taskSessions).isActive
             // First keep the legacy slot. Direct-user filtering removes rows from Needs You only; it never moves an
-            // excluded permission, retry, failed start or supervisor review into In Progress.
+            // excluded permission, retry, failed start or supervisor review into In Progress. What the hub's view counts in
+            // Needs You is not excluded: the To-dos page counts it too.
             let legacyWaits = status == .failed ? bucket == .open && !supervised
                 : !isSuperseded && todo.doneAt == nil && (status == .needsYou || status == .interrupted) && !held
             let legacyDecision = !isSuperseded && awaitsDecision(todo, now: now)
@@ -461,14 +481,18 @@ nonisolated enum AssistantEntries {
                 && !isInternalPrerequisiteHandoff(todo, byID: byID, todoOf: todoOf)
                 && (todo.wait != nil || todo.supervision?.state == "parked" || triage.section == .pr)
                 && status != .working && !hasBackgroundWork
-            let waits = !directAttention && legacyWaits
+            let hubWaits = directAttention && !isSuperseded && hubNeedsYou(
+                todo, view: views[todo.id], status: status, routed: own.reduce(0) { $0 + (routedTo[pair($1.machineID, $1.sessionID)] ?? 0) },
+                parentView: todo.partOf.flatMap { $0 == todo.id || at[$0] == nil ? nil : views[$0] })
+            let waits = directAttention ? hubWaits : legacyWaits
             let decision = directAttention ? (status != .failed && !isSuperseded && directUserDecision(todo)) : legacyDecision
             let deliveryApproval = (!directAttention || status != .failed) && legacyDelivery
             if !asks.isEmpty, !directAttention || status != .failed { asking.append((row, asks.map { $0.createdAt ?? .distantPast }.min())); listed() }
-            else if legacyWaits || legacyDecision || legacyDelivery {
+            else if legacyWaits || legacyDecision || legacyDelivery || hubWaits {
                 if waits || decision || deliveryApproval {
                     // Delivery acceptance is its own gate. A dismissed direct decision leaves; a live direct question stays.
-                    let hidden = directAttention ? decisionHidden(todo) : (status != .needsYou && decision && decisionHidden(todo))
+                    let hidden = directAttention ? (!waits || views[todo.id]?.reason == .ownerDecides) && decisionHidden(todo)
+                        : (status != .needsYou && decision && decisionHidden(todo))
                     if deliveryApproval || !hidden {
                         let needsStatus: Status = deliveryApproval && status != .interrupted ? .needsYou : status
                         deciding.append((.task(id: todo.id, status: needsStatus, agents: active.count), rank(todo, status), when))
@@ -603,15 +627,27 @@ nonisolated struct ActionTrayContent: Equatable, Sendable {
     struct Ask: Equatable, Sendable, Identifiable {
         var id: String
         var title: String
+
+        init(id: String, title: String) {
+            self.id = id
+            self.title = title
+        }
+
+        @MainActor init(_ card: Interaction) {
+            self.init(id: card.id, title: card.askLine(includeToolName: false) ?? card.title)
+        }
     }
 
     enum Row: Equatable, Sendable, Identifiable {
         case ask(Ask)
+        /// A card on no Agent (`personad ask` from a script): answered in its row.
+        case card(Ask)
         case entry(AssistantEntries.Row)
 
         var id: String {
             switch self {
             case .ask(let a): "ask:" + a.id
+            case .card(let a): "card:" + a.id
             case .entry(let r): r.id
             }
         }
@@ -654,7 +690,21 @@ nonisolated struct ActionTrayContent: Equatable, Sendable {
         case failed
     }
 
-    /// Server-authoritative capsule counts when `applyServerTray` bound a `ConversationTray`.
+    /// Needs You: the waiting steps each task row carries, by the row's id. They are answered from it and not counted.
+    var steps: [String: [String]] = [:]
+    /// Rows the hub lists whose to-do, Agent, card, plan or message this device has not got, by `Row.id`: each keeps its
+    /// place and is counted while it is read by its id.
+    var unread: Set<String> = []
+    /// Those rows' to-dos, by entry.
+    var missing: [ActionTray: [String]] = [:]
+    /// What `TasksStore.readTrayContents` reads for Needs You: the rows whose card, plan or message is not all here, by key,
+    /// and each card missing by `card:<id>`.
+    var toRead: [String] = []
+    /// The Needs You tasks here that wait for a card this device has not got, and for none it has, by `Row.id`.
+    var lacking: Set<String> = []
+
+    /// Server-authoritative capsule counts when `applyServerTray` or `init(hub:from:)` bound a `ConversationTray`.
+    var serverNeedsYouCount: Int?
     var serverRunningCount: Int?
     var serverVerifyCount: Int?
     var serverParkedCount: Int?
@@ -712,15 +762,8 @@ nonisolated struct ActionTrayContent: Equatable, Sendable {
         case .parked: serverParkedCount ?? parked.count
         case .review: serverReviewCount ?? review.count
         case .finished: serverFinishedCount ?? finished.filter(\.fresh).count
-        case .needsYou: needsYou.count
+        case .needsYou: serverNeedsYouCount ?? needsYou.count
         }
-    }
-
-    /// What its entry and its header write. In Progress's number is the hub's alone, as on the web: while no tray has come
-    /// (an older hub, or one still starting) it is unknown, so none is written and the entry still opens
-    /// (docs/protocol/rolling-upgrade-compatibility.md, "Conversation tray").
-    func number(_ tray: ActionTray) -> Int? {
-        tray == .running ? serverRunningCount : count(tray)
     }
 
     /// The entries the bar shows: Needs You and In Progress always; To Verify, Waiting (parked) and Persona Reviewing
@@ -764,7 +807,7 @@ nonisolated struct ActionTrayContent: Equatable, Sendable {
         rebuildFoldedBacklog()
     }
 
-    private mutating func rebuildFoldedBacklog(serverBacklogN: Int? = nil, serverParkedTruncated: Int = 0) {
+    mutating func rebuildFoldedBacklog(serverBacklogN: Int? = nil, serverParkedTruncated: Int = 0) {
         var seen: Set<String> = []
         var merged: [AssistantEntries.Row] = []
         for item in backlog where seen.insert(item.id).inserted {
@@ -819,12 +862,7 @@ nonisolated struct ActionTrayContent: Equatable, Sendable {
                 guard let slash = rest.firstIndex(of: "/") else { return nil }
                 let machineID = String(rest[..<slash])
                 let sessionID = String(rest[rest.index(after: slash)...])
-                guard let session = lookup(machineID, sessionID) else { return nil }
-                let dock = DockAgent(key: SessionKey(group: group, machineID: machineID, sessionID: sessionID),
-                                     title: session.displayTitle, state: session.state, since: session.stateSince,
-                                     todoID: session.todo?.id, activity: AssistantTrayActivity(sessions: [session]),
-                                     backgroundWaiting: session.backgroundWaiting)
-                return .agent(dock)
+                return DockAgent.listed(machineID, sessionID, group: group, lookup: lookup).map(AssistantEntries.Row.agent)
             }
             return nil
         }
@@ -1076,8 +1114,6 @@ nonisolated struct ActionTrayContent: Equatable, Sendable {
 nonisolated struct ActionBarSummary: Equatable, Sendable {
     var needsYouCount = 0
     var runningCount = 0
-    /// In Progress's number as the hub counts it; nil while no tray says it (`ActionTrayContent.number`).
-    var runningNumber: Int?
     var verifyCount = 0
     var parkedCount = 0
     var reviewCount = 0
@@ -1089,6 +1125,21 @@ nonisolated struct ActionBarSummary: Equatable, Sendable {
     /// unsuperseded failed-start 48h shelve, or legacy hub without server tray).
     var needsClockTick = false
 
+    init() {}
+
+    init(_ content: ActionTrayContent, summary: ExtensionAssistantView?, needsClockTick: Bool) {
+        needsYouCount = content.count(.needsYou)
+        runningCount = content.count(.running)
+        verifyCount = content.count(.verify)
+        parkedCount = content.count(.parked)
+        reviewCount = content.count(.review)
+        hasVerify = !content.verify.isEmpty
+        hasParked = !content.parked.isEmpty
+        hasReview = !content.review.isEmpty
+        self.summary = summary
+        self.needsClockTick = needsClockTick
+    }
+
     func count(_ tray: ActionTray) -> Int {
         switch tray {
         case .summary: SummaryCard.count(summary)
@@ -1099,10 +1150,6 @@ nonisolated struct ActionBarSummary: Equatable, Sendable {
         case .review: reviewCount
         case .finished: 0
         }
-    }
-
-    func number(_ tray: ActionTray) -> Int? {
-        tray == .running ? runningNumber : count(tray)
     }
 
     func entries() -> [ActionTray] {
@@ -1156,6 +1203,8 @@ struct AssistantActionBar: View {
     var dock: QuestionDockState? = nil
     /// The conversation's own cards the pager holds (with its tasks' questions, read here).
     var dockOwn: [DockCard] = []
+    /// How many times Retry read what a Needs You row lacks.
+    @State private var trayRetries = 0
     @State private var open: ActionTray?
     /// The open tray's rows, measured and tagged with its tray identity so switching trays never reads stale height
     /// or races `.onChange(of: open)` against `.onGeometryChange`.
@@ -1234,9 +1283,7 @@ struct AssistantActionBar: View {
                         }
                     }
                     ForEach(entries.filter { $0 != .summary }) { trayKind in
-                        let count = expandedContent?.count(trayKind) ?? collapsed?.count(trayKind) ?? 0
-                        let number = expandedContent?.number(trayKind) ?? collapsed?.number(trayKind)
-                        entry(trayKind, quiet: count == 0, number: number)
+                        entry(trayKind, number: expandedContent?.count(trayKind) ?? collapsed?.count(trayKind) ?? 0)
                     }
                     if inMain {
                         WrapUpEntry(conversation: conversation, open: wrapUpOpen) {
@@ -1248,8 +1295,8 @@ struct AssistantActionBar: View {
                     }
                     // The progress summary, last, so the row's places never move for it (#25535).
                     if entries.contains(.summary) {
-                        let summaryCount = expandedContent?.count(.summary) ?? collapsed?.count(.summary) ?? 0
-                        entry(.summary, quiet: summaryCount == 0, number: summaryCount, new: SummaryCard.isNew(summaryCard))
+                        entry(.summary, number: expandedContent?.count(.summary) ?? collapsed?.count(.summary) ?? 0,
+                              new: SummaryCard.isNew(summaryCard))
                     }
                     // A Mac the model operates (the screen-share module's pill), as the entries.
                     ForEach(Modules.registry.views(at: .chatFooter).filter { $0.shows(.init(activity: computer)) }) {
@@ -1513,6 +1560,9 @@ struct AssistantActionBar: View {
         viewStore: AssistantViewsStore = .shared
     ) -> ActionBarSummary {
         let main = mainOverride ?? model.assistantMain?.sessionID
+        if let content = hubContent(conversation, key: key, main: main, includeFinished: false, now: now, store: store, model: model) {
+            return ActionBarSummary(content, summary: summary(conversation, key: key, model: model, viewStore: viewStore), needsClockTick: false)
+        }
         let isMain = !(main ?? "").isEmpty && conversation == main
         let group = key?.group ?? model.hub?.group ?? ""
         let convManager = Self.conversationManager(conversation, key: key, store: store, model: model)
@@ -1549,11 +1599,7 @@ struct AssistantActionBar: View {
             conversation: conversation, main: main, group: group, todos: candidates,
             sessions: taskSessions, interactions: interactions, plans: scopedPlans,
             feed: messages, now: now, restored: TodoRestores.load(), going: going, views: views,
-            messageWaits: { item in
-                guard item.kind == .message, let id = item.ref,
-                      item.sentAt == nil, item.dismissedAt == nil, !store.isLater(item) else { return false }
-                return store.messageState(item, itemID: id) == .open
-            },
+            messageWaits: { messageWaits($0, store: store) },
             decisionHidden: { store.decisionHidden($0) }, directUserOnly: isMain,
             taskRefDates: taskRefDates,
             precomputedSuperseded: supersededIDs,
@@ -1566,7 +1612,7 @@ struct AssistantActionBar: View {
         let asks = (key.map { model.interactions(for: $0) } ?? [])
             .filter { !isMain || Supervision.directUserRequest($0) }
             .sorted { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
-        var content = ActionTrayContent(entries, asks: asks.map { .init(id: $0.id, title: $0.askLine(includeToolName: false) ?? $0.title) })
+        var content = ActionTrayContent(entries, asks: asks.map(ActionTrayContent.Ask.init(_:)))
         if serverTray?.entries.running == nil || serverTray?.entries.parked == nil {
             content.foldRunning { todosByID[$0]?.partOf ?? store.todoNow($0, manager: convManager)?.partOf }
         }
@@ -1578,19 +1624,67 @@ struct AssistantActionBar: View {
             }
             content.applyServerTray(serverTray, todos: todosByID, going: going, lookup: lookup, plans: scopedPlans, group: group)
         }
-        return ActionBarSummary(
-            needsYouCount: content.count(.needsYou),
-            runningCount: content.count(.running),
-            runningNumber: content.number(.running),
-            verifyCount: content.count(.verify),
-            parkedCount: content.count(.parked),
-            reviewCount: content.count(.review),
-            hasVerify: !content.verify.isEmpty,
-            hasParked: !content.parked.isEmpty,
-            hasReview: !content.review.isEmpty,
-            summary: summary(conversation, key: key, model: model, viewStore: viewStore),
-            needsClockTick: needsClockTick
-        )
+        return ActionBarSummary(content, summary: summary(conversation, key: key, model: model, viewStore: viewStore), needsClockTick: needsClockTick)
+    }
+
+    /// The message card still waits for Send: the hub's fields, the inbox's word on the item, and Later.
+    private static func messageWaits(_ item: FeedItem, store: TasksStore) -> Bool {
+        guard item.kind == .message, let id = item.ref,
+              item.sentAt == nil, item.dismissedAt == nil, !store.isLater(item) else { return false }
+        return store.messageState(item, itemID: id) == .open
+    }
+
+    /// The tray as the hub sorts it (`ActionTrayContent.init(hub:from:)`), its rows looked up one by one, so only what they
+    /// name redraws the bar (P5); nil for a hub that does not sort Needs You. The open to-dos are read for one handed out
+    /// since the tray.
+    private static func hubContent(_ conversation: String, key: SessionKey?, main: String?, includeFinished: Bool, now: Date,
+                                   store: TasksStore, model: AppModel) -> ActionTrayContent? {
+        guard let tray = store.tray(for: conversation), let needs = tray.entries.needsYou else { return nil }
+        let isMain = !(main ?? "").isEmpty && conversation == main
+        let group = key?.group ?? model.hub?.group ?? ""
+        let manager = conversationManager(conversation, key: key, store: store, model: model)
+        let lookup: TodosLogic.SessionLookup = { store.statusSession(SessionKey(group: group, machineID: $0, sessionID: $1), model: model) }
+
+        // the cards the rows ask with: the conversation's own, and those of the rows' Agents
+        var cards = Dictionary((key.map { model.interactions(for: $0) } ?? []).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        func read(_ key: String) {
+            let sessions: [SessionKey]
+            if key.hasPrefix("task:") {
+                sessions = (store.todo(String(key.dropFirst("task:".count)), manager: manager)?.activeAgents ?? [])
+                    .map { SessionKey(group: group, machineID: $0.machineID, sessionID: $0.sessionID) }
+            } else if key.hasPrefix("agent:"), let slash = key.firstIndex(of: "/") {
+                let machine = key[..<slash].dropFirst("agent:".count)
+                sessions = [SessionKey(group: group, machineID: String(machine), sessionID: String(key[key.index(after: slash)...]))]
+            } else { return }
+            for session in sessions { for card in model.aggregateInteractions(for: session) { cards[card.id] = card } }
+        }
+        for row in needs.rows ?? [] {
+            if row.asks != nil { read(row.key.rawValue) }
+            for step in row.steps ?? [] where step.asks != nil { read(step.key.rawValue) }
+            let id = String(row.key.rawValue.dropFirst("card:".count))
+            // a card on no Agent has no session to read it by
+            if row.key.rawValue.hasPrefix("card:"), cards[id] == nil {
+                cards[id] = model.pendingInteractions.first { $0.id == id && $0.group == group && $0.isSessionless }
+            }
+        }
+        let messages = Dictionary(store.messageItems(for: conversation).map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        return ActionTrayContent(hub: tray, from: HubTraySource(
+            conversation: conversation, main: main, group: group, now: now,
+            todo: { store.todo($0, manager: manager) },
+            gone: { store.todoLookupState($0, manager: manager) == .gone },
+            view: { store.todoView($0, manager: manager) },
+            open: (isMain ? store.openOrFailedTodosAll : store.openOrFailedTodos(of: conversation))
+                .filter { store.matchesManager($0.manager, conversationManager: manager) },
+            lookup: lookup, going: isMain ? model.goingAgents : [], plans: store.plans(for: conversation),
+            card: { cards[$0] }, holds: { model.hasInteraction($0, group: group) }, ended: { model.hasEndedInteraction($0, group: group) },
+            deleted: store.trayDeleted(conversation),
+            message: { id in
+                guard let item = messages[id] else { return store.messageOver(id) ? .over : .unread }
+                guard let ref = item.ref, messageWaits(item, store: store) else { return .over }
+                return .row(.message(feedID: id, itemID: ref))
+            },
+            decisionHidden: { store.decisionHidden($0) }
+        ), includeFinished: includeFinished)
     }
 
     static func content(
@@ -1605,6 +1699,42 @@ struct AssistantActionBar: View {
         viewStore: AssistantViewsStore = .shared
     ) -> ActionTrayContent {
         let main = mainOverride ?? model.assistantMain?.sessionID
+        let isMain = !(main ?? "").isEmpty && conversation == main
+        let convManager = Self.conversationManager(conversation, key: key, store: store, model: model)
+        var content = hubContent(conversation, key: key, main: main, includeFinished: true, now: now, store: store, model: model)
+            ?? sortedHere(conversation, key: key, main: main, now: now, store: store, model: model)
+        if includeVerificationBatch, model.api != nil {
+            let group = key?.group ?? model.hub?.group ?? ""
+            var todos: [String: TodoItem] = [:]
+            for case .entry(.task(let id, _, _)) in content.verify { todos[id] = store.todo(id, manager: convManager) }
+            content.verificationBatch = AcceptAllVerifications.request(conversation: conversation, main: main, group: group, rows: content.verify,
+                todos: todos, interactions: scopedInteractions(for: Array(todos.values), going: [], group: group, model: model))
+        }
+        // The main conversation, while it folds background rounds, groups Needs You by supervising conversation.
+        content.groupNeedsYou(isMain && model.mainBackgroundFolded,
+                              conversation: conversation, origin: { store.todo($0, manager: convManager)?.origin },
+                              title: { id in
+                                  if let name = model.directionNames[id] { return name }
+                                  let title = model.assistantConfig?.conversations.first(where: { $0.sessionID == id })?.title
+                                  return title == "Claude Code" ? nil : title
+                              })
+        content.summary = summary(conversation, key: key, model: model, viewStore: viewStore)
+        if includeRunningSyncState {
+            content.runningSyncState = ActionTrayContent.resolveRunningSyncState(
+                runningCount: content.count(.running),
+                visibleRunningRows: content.running.count,
+                missingTaskIDs: content.missingRunningTaskIDs,
+                lookupState: { store.todoLookupState($0, manager: convManager) },
+                isReloading: { store.isReloadingRunningTasks(for: conversation) || !store.hasLoadedTodosOnce }
+            )
+        }
+        return content
+    }
+
+    /// The tray against a hub that does not sort Needs You: this app sorts the entries itself (`AssistantEntries.split`) and
+    /// lays what the hub does say over them.
+    private static func sortedHere(_ conversation: String, key: SessionKey?, main: String?, now: Date,
+                                   store: TasksStore, model: AppModel) -> ActionTrayContent {
         let isMain = !(main ?? "").isEmpty && conversation == main
         let group = key?.group ?? model.hub?.group ?? ""
         let convManager = Self.conversationManager(conversation, key: key, store: store, model: model)
@@ -1637,12 +1767,7 @@ struct AssistantActionBar: View {
             interactions: interactions, plans: scopedPlans,
             feed: messages, now: now, restored: TodoRestores.load(), going: going,
             views: views,
-            // the hub's fields, the inbox's word on the item, and Later
-            messageWaits: { item in
-                guard item.kind == .message, let id = item.ref,
-                      item.sentAt == nil, item.dismissedAt == nil, !store.isLater(item) else { return false }
-                return store.messageState(item, itemID: id) == .open
-            },
+            messageWaits: { messageWaits($0, store: store) },
             decisionHidden: { store.decisionHidden($0) }, directUserOnly: isMain,
             taskRefDates: taskRefDates,
             precomputedSuperseded: supersededIDs,
@@ -1654,20 +1779,7 @@ struct AssistantActionBar: View {
         let asks = (key.map { model.interactions(for: $0) } ?? [])
             .filter { !isMain || Supervision.directUserRequest($0) }
             .sorted { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
-        var content = ActionTrayContent(entries, asks: asks.map { .init(id: $0.id, title: $0.askLine(includeToolName: false) ?? $0.title) })
-        if includeVerificationBatch, model.api != nil {
-            content.verificationBatch = AcceptAllVerifications.request(conversation: conversation, main: main,
-                group: group, rows: content.verify, todos: todosByID, interactions: interactions)
-        }
-        // The main conversation, while it folds background rounds, groups Needs You by supervising conversation.
-        content.groupNeedsYou(isMain && model.mainBackgroundFolded,
-                              conversation: conversation, origin: { todosByID[$0]?.origin },
-                              title: { id in
-                                  if let name = model.directionNames[id] { return name }
-                                  let title = model.assistantConfig?.conversations.first(where: { $0.sessionID == id })?.title
-                                  return title == "Claude Code" ? nil : title
-                              })
-        content.summary = summary(conversation, key: key, model: model, viewStore: viewStore)
+        var content = ActionTrayContent(entries, asks: asks.map(ActionTrayContent.Ask.init(_:)))
         content.foldRunning { todosByID[$0]?.partOf ?? store.todo($0, manager: convManager)?.partOf }
         let taskLookup = TodosLogic.makeSessionLookup(taskSessions)
         let lookup: TodosLogic.SessionLookup = { machineID, sessionID in
@@ -1676,15 +1788,6 @@ struct AssistantActionBar: View {
         }
         content.applyServerTray(serverTray, todos: todosByID, going: going,
                                 lookup: lookup, plans: scopedPlans, group: group)
-        if includeRunningSyncState {
-            content.runningSyncState = ActionTrayContent.resolveRunningSyncState(
-                runningCount: content.count(.running),
-                visibleRunningRows: content.running.count,
-                missingTaskIDs: content.missingRunningTaskIDs,
-                lookupState: { store.todoLookupState($0, manager: convManager) },
-                isReloading: { store.isReloadingRunningTasks(for: conversation) || !store.hasLoadedTodosOnce }
-            )
-        }
         return content
     }
 
@@ -1701,9 +1804,9 @@ struct AssistantActionBar: View {
 
     /// `new`: Summary's card still needs the owner's look (`needs_look`, #24076): a purple ring inside the capsule and a
     /// dot after its number, nothing breathing; VoiceOver says New.
-    /// `quiet`: nothing in it, its mark faded; `number`: what it writes beside its name, nil when it is unknown.
-    private func entry(_ tray: ActionTray, quiet: Bool, number: Int?, new: Bool = false) -> some View {
-        let selected = open == tray
+    /// `number`: what it writes beside its name; at zero its mark is faded and nothing is written.
+    private func entry(_ tray: ActionTray, number: Int, new: Bool = false) -> some View {
+        let selected = open == tray, quiet = number == 0
         // As the web's entries (#24551; #26826, the owner's 7a): the open one is the segmented control's raised segment,
         // each leads with its mark (faded while empty), and what waits on the owner or runs is in the ink. Needs You stands
         // out by its blue mark and its count, on the same fill as the rest (it was the only blue capsule, #16165).
@@ -1744,13 +1847,13 @@ struct AssistantActionBar: View {
         .accessibilityIdentifier("action-bar.\(tray.rawValue)")
     }
 
-    /// A tray's number as its entry writes it: whole, as the web's, never "99+"; nothing at zero or while it is unknown.
-    nonisolated static func entryText(_ number: Int?) -> String? {
-        number.flatMap { $0 > 0 ? "\($0)" : nil }
+    /// A tray's number as its entry writes it: whole, as the web's, never "99+"; nothing at zero.
+    nonisolated static func entryText(_ number: Int) -> String? {
+        number > 0 ? "\(number)" : nil
     }
 
     /// The same number after the open tray's title.
-    nonisolated static func headerText(_ number: Int?) -> String {
+    nonisolated static func headerText(_ number: Int) -> String {
         entryText(number).map { " · \($0)" } ?? ""
     }
 
@@ -1770,7 +1873,7 @@ struct AssistantActionBar: View {
     @ViewBuilder private func trayHeader(_ title: String, tray: ActionTray, content: ActionTrayContent) -> some View {
         // The count uses the quiet ink that still reads at 4.5:1 (#25573).
         let heading = (Text(title).foregroundStyle(.primary)
-            + Text(Self.headerText(content.number(tray))).foregroundStyle(Theme.Reply.secondaryInk))
+            + Text(Self.headerText(content.count(tray))).foregroundStyle(Theme.Reply.secondaryInk))
             .font(Theme.Font.sectionHeader).monospacedDigit().lineLimit(1)
             .accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("action-tray.title")
@@ -1848,7 +1951,7 @@ struct AssistantActionBar: View {
                         StatusDot(state: .unread, size: Theme.Size.dot)
                     }
                     Text(ActionTray.finished.title)
-                    if let text = Self.entryText(content.number(.finished)) { Text(text).monospacedDigit() }
+                    if let text = Self.entryText(content.count(.finished)) { Text(text).monospacedDigit() }
                 }
                 .dockCapsule()
                 .fixedSize()
@@ -1915,6 +2018,10 @@ struct AssistantActionBar: View {
         let hasFoldedBacklog = tray == .running && (!content.foldedBacklog.isEmpty || content.backlogCount > 0)
         let runningStatus = tray == .running ? content.runningSyncState : .ready
         let empty = tray == .summary ? content.summary == nil : rows.isEmpty && !hasFoldedBacklog && runningStatus == .ready
+        // what the open tray lists and this device has not got; In Progress's fold draws the waiting tasks too
+        let missing = tray == .running ? (content.missing[.running] ?? content.missingRunningTaskIDs) + (content.missing[.parked] ?? [])
+            : content.missing[tray] ?? []
+        let toRead = tray == .needsYou ? content.toRead : []
         return VStack(alignment: .leading, spacing: 0) {
             trayHeader(title, tray: tray, content: content)
                 .tapTargetHeight()
@@ -1963,10 +2070,10 @@ struct AssistantActionBar: View {
                                         .accessibilityAddTraits(.isHeader)
                                         .accessibilityIdentifier("action-tray.group")
                                 }
-                                ForEach(group.rows) { row($0, starting: content.starting, placementWaits: content.placementWaits) }
+                                ForEach(group.rows) { row($0, in: content) }
                             }
                         } else if tray == .finished {
-                            ForEach(content.finished) { finishedRow($0) }
+                            ForEach(content.finished) { finishedRow($0, in: content) }
                         } else if tray == .summary, let card = content.summary {
                             summaryBody(card)
                         } else {
@@ -1985,7 +2092,7 @@ struct AssistantActionBar: View {
                                         .padding(.vertical, Theme.Space.s)
                                 }
                             } else {
-                                ForEach(rows) { row($0, starting: content.starting, placementWaits: content.placementWaits, allowDirectAgent: tray == .running) }
+                                ForEach(rows) { row($0, in: content, allowDirectAgent: tray == .running) }
                             }
                         }
                         if hasFoldedBacklog { waitingAndTodosFold(content) }
@@ -2024,9 +2131,17 @@ struct AssistantActionBar: View {
                 }
             }
         }
-        .task(id: tray == .running ? content.missingRunningTaskIDs : []) {
-            guard tray == .running, !content.missingRunningTaskIDs.isEmpty else { return }
-            store.syncMissingRunningTasks(for: conversation, ids: content.missingRunningTaskIDs, force: false)
+        .task(id: missing) {
+            guard !missing.isEmpty else { return }
+            store.syncMissingRunningTasks(for: conversation, ids: missing, force: false)
+        }
+        .task(id: TrayReading(keys: toRead, tray: tray == .needsYou ? store.tray(for: conversation)?.stamp : nil,
+                               link: tray == .needsYou ? store.trayConnection(for: conversation) : nil, retries: trayRetries)) {
+            guard tray == .needsYou else { return }
+            // again while the tray is open and a row still has not got its content, until the hub's whole list is read without it
+            while !Task.isCancelled, let next = await store.readTrayContents(for: conversation, keys: toRead) {
+                try? await Task.sleep(for: .seconds(max(1, next.timeIntervalSinceNow)))
+            }
         }
         .surface(in: .rect(cornerRadius: Theme.Radius.panel, style: .continuous))
         .accessibilityElement(children: .contain)
@@ -2075,8 +2190,10 @@ struct AssistantActionBar: View {
         }
     }
 
-    @ViewBuilder private func row(_ row: ActionTrayContent.Row, starting: Set<String>, placementWaits: [String: String], allowDirectAgent: Bool = false) -> some View {
+    @ViewBuilder private func row(_ row: ActionTrayContent.Row, in content: ActionTrayContent, allowDirectAgent: Bool = false) -> some View {
         switch row {
+        case _ where content.unread.contains(row.id):
+            unreadRow(row.id, content: content.toRead.contains(row.id))
         case .ask(let ask):
             // The card itself is right below the bar: the row closes the tray to show it.
             Button {
@@ -2091,8 +2208,92 @@ struct AssistantActionBar: View {
             }
             .buttonStyle(.plain)
             .accessibilityIdentifier("action-tray.ask")
+        case .card(let ask):
+            // on no Agent, so in no chat: answered right here
+            if let card = AppModel.shared.pendingInteractions.first(where: { $0.id == ask.id && $0.isSessionless }) {
+                opening(row.id, title: ask.title, detail: StateName.needsYou.text, subtitle: card.placeLine(machine: nil),
+                        mark: { ThemedIcon(Theme.Icon.askFirst).font(Theme.Font.labelStrong).foregroundStyle(AgentState.needsYou.tone.text) }) {
+                    InteractionPanel(interaction: card)
+                        .disabled(!AppModel.shared.canAnswer(card))
+                        .padding(.horizontal, Theme.Space.s)
+                        .padding(.bottom, Theme.Space.s)
+                        .accessibilityIdentifier("action-tray.card")
+                }
+            }
         case .entry(let entry):
-            self.entry(entry, starting: starting, placementWaits: placementWaits, allowDirectAgent: allowDirectAgent)
+            self.entry(entry, in: content, allowDirectAgent: allowDirectAgent)
+        }
+    }
+
+    /// A row the hub lists that this device has not got: it keeps its place, so the rows are as many as the number, and is
+    /// read by its id (`syncMissingRunningTasks`; `content`: its card, plan or message, `readTrayContents`); Retry when
+    /// that failed. One the hub's whole list does not have is likely handled: the row says so until the hub's next tray.
+    @ViewBuilder private func unreadRow(_ id: String, content: Bool = false) -> some View {
+        let taskID = id.hasPrefix("task:") ? String(id.dropFirst("task:".count)) : nil
+        let failed = content ? store.trayContentFailed(id, for: conversation)
+            : taskID.map { store.todoLookupState($0, manager: Self.conversationManager(conversation, key: key, store: store, model: .shared)) == .failed }
+            ?? !store.isReloadingRunningTasks(for: conversation)
+        let over = content && store.trayContentOver(id, for: conversation)
+        let retry = {
+            Haptics.tap()
+            if content {
+                Task {
+                    await store.readTrayContents(for: conversation, keys: [id], force: true)
+                    trayRetries += 1
+                }
+            } else {
+                store.syncMissingRunningTasks(for: conversation, ids: taskID.map { [$0] } ?? [], force: true, hasMissingAgents: taskID == nil)
+            }
+        }
+        HStack(spacing: Theme.Space.s) {
+            if failed {
+                Text(over ? "Probably handled already, waiting for an update [Action Bar]"
+                    : content ? "Couldn't Load Item [Tasks Kernel]" : "Couldn't load this task [Action Bar]").font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(2)
+                Spacer(minLength: Theme.Space.s)
+                Button(action: retry) {
+                    Text(over ? "Refresh" : "Retry").font(Theme.Font.captionMedium).lineLimit(1).dockCapsule().fixedSize().tapTargetHeight().contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("action-tray.unread-retry")
+            } else {
+                ProgressView().controlSize(.small).accessibilityHidden(true)
+                Text(content ? "Loading…" : "Loading this task… [Action Bar]").font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(2)
+            }
+        }
+        .padding(.horizontal, Theme.Space.m)
+        .tapTargetHeight()
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: failed ? .contain : .combine)
+        .accessibilityIdentifier("action-tray.unread")
+    }
+
+    /// A row that puts the tray away and opens the details of its task or of its Agent.
+    private func detailsRow<Line: View>(task: String? = nil, agent: SessionKey? = nil, @ViewBuilder line: () -> Line) -> some View {
+        Button {
+            open = nil
+            if let task { store.detailTask = task }
+            if let agent { store.detailAgent = agent }
+        } label: {
+            line()
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// The waiting steps a Needs You task carries, under its opened row: each opens its own details, where it is answered.
+    @ViewBuilder private func waitingSteps(_ row: AssistantEntries.Row, in content: ActionTrayContent) -> some View {
+        let manager = Self.conversationManager(conversation, key: key, store: store, model: .shared)
+        ForEach(content.steps[row.id] ?? [], id: \.self) { id in
+            if let step = store.todo(id, manager: manager) {
+                detailsRow(task: id) {
+                    line(title: step.title, detail: StateName.needsYou.text, tint: AgentState.needsYou.tone.text,
+                         subtitle: TaskAsk.line(store.interactions(step)) ?? step.openAsk?.verdict, trail: .open) {
+                        TaskMark(state: .needsYou)
+                    }
+                }
+                .accessibilityIdentifier("action-tray.waiting-step")
+            } else {
+                unreadRow("task:" + id)
+            }
         }
     }
 
@@ -2182,13 +2383,16 @@ struct AssistantActionBar: View {
         .id(id)
     }
 
-    @ViewBuilder private func entry(_ row: AssistantEntries.Row, starting: Set<String>, placementWaits: [String: String], allowDirectAgent: Bool = false) -> some View {
+    @ViewBuilder private func entry(_ row: AssistantEntries.Row, in content: ActionTrayContent, allowDirectAgent: Bool = false) -> some View {
         let convManager = Self.conversationManager(conversation, key: key, store: store, model: .shared)
+        let placementWaits = content.placementWaits
         switch row {
+        case _ where content.unread.contains(row.id):
+            unreadRow(row.id)
         case .task(let id, let status, let agents):
             if let todo = store.todo(id, manager: convManager) {
                 let state = status.taskState
-                let isStarting = starting.contains(id)
+                let isStarting = content.starting.contains(id)
                 let activity = AssistantTrayActivity(sessions: store.sessions(todo))
                 if AssistantEntries.isCalmUserCheck(todo) {
                     // Calm To Verify row (#23511): warm indicator dot, real conclusion subtitle, shared DisclosureChevron,
@@ -2216,9 +2420,12 @@ struct AssistantActionBar: View {
                     let brief = ask.row(for: todo)
                     opening(row.id, title: todo.title, detail: brief.isDecision ? String(localized: "Decision") : String(localized: "To Verify"),
                             subtitle: ask.verdict, mark: { TaskMark(state: .needsYou) }) {
-                        TodoAskRow(todo: todo, ask: ask, group: AppModel.shared.hub?.group ?? "", deferrable: true, showsTitle: false,
-                                   openedChat: { open = nil })
-                            .padding(.horizontal, Theme.Space.m)
+                        VStack(alignment: .leading, spacing: 0) {
+                            TodoAskRow(todo: todo, ask: ask, group: AppModel.shared.hub?.group ?? "", deferrable: true, showsTitle: false,
+                                       openedChat: { open = nil })
+                                .padding(.horizontal, Theme.Space.m)
+                            waitingSteps(row, in: content)
+                        }
                     }
                 } else if open == .needsYou {
                     // One shape for every Needs You row (as the web's since #24685): a waiting task and a start that failed
@@ -2245,6 +2452,8 @@ struct AssistantActionBar: View {
                                     .padding(.bottom, Theme.Space.s)
                                     .accessibilityIdentifier("action-tray.wait-line")
                             }
+                            if content.lacking.contains(row.id), todo.delivery?.waitsForOwner != true { unreadRow(row.id, content: true) }
+                            waitingSteps(row, in: content)
                             actions(todo, status: status, lead: lead)
                             // finished work held for the owner's OK: nothing here approves it, Mark Done closes the task
                             if todo.delivery?.waitsForOwner == true, todo.doneAt == nil, status != .interrupted {
@@ -2325,10 +2534,7 @@ struct AssistantActionBar: View {
                 }
             }
         case .agent(let agent):
-            Button {
-                open = nil
-                store.detailAgent = agent.key
-            } label: {
+            detailsRow(agent: agent.key) {
                 line(title: agent.title,
                      detail: agent.isWaiting ? StateName.needsYou.text : (agent.backgroundWaiting && !agent.activity.isActive ? StateName.taskWaiting.text : StateName.working.text),
                      tint: agent.isWaiting ? AgentState.needsYou.tone.text : nil, trail: .open, activity: agent.activity) {
@@ -2340,7 +2546,6 @@ struct AssistantActionBar: View {
                     }
                 }
             }
-            .buttonStyle(.plain)
             .accessibilityIdentifier("action-tray.agent")
         case .plan(let id):
             // folded to a line; opened it is the plan card itself: Start, Edit and Don't Start are right there
@@ -2396,7 +2601,7 @@ struct AssistantActionBar: View {
         .accessibilityIdentifier("action-tray.waiting-and-todos")
         if showFoldedBacklog {
             ForEach(content.foldedBacklog) { item in
-                entry(item, starting: content.starting, placementWaits: content.placementWaits, allowDirectAgent: false)
+                entry(item, in: content)
             }
             Button {
                 open = nil
@@ -2559,9 +2764,11 @@ struct AssistantActionBar: View {
     /// A Finished row (#10922; under In Progress as Just Finished until then, #8237): the done mark, the title, Done and
     /// what it did. One nobody opened since it finished is new: Just Finished's word and the finished-unseen green dot,
     /// as the To-dos page names it. Opening it shows its details and counts as seeing it (#5707): it stays, as Done.
-    @ViewBuilder private func finishedRow(_ item: AssistantEntries.Finished) -> some View {
+    @ViewBuilder private func finishedRow(_ item: AssistantEntries.Finished, in content: ActionTrayContent) -> some View {
         let convManager = Self.conversationManager(conversation, key: key, store: store, model: .shared)
-        if case .task(let id, _, _) = item.row, let todo = store.todo(id, manager: convManager) {
+        if content.unread.contains(item.id) {
+            unreadRow(item.row.id)
+        } else if case .task(let id, _, _) = item.row, let todo = store.todo(id, manager: convManager) {
             Button {
                 open = nil
                 store.detailTask = id
@@ -2614,6 +2821,15 @@ struct AssistantActionBar: View {
         return TaskRowLine(title: title, detail: detail, tint: tint, subtitle: subtitle, subtitleTint: subtitleTint,
                            subtitleLines: subtitleLines, trail: trail, activity: activity, mark: { shown })
     }
+}
+
+/// What an open tray has read (`TasksStore.readTrayContents`): begun again for other rows, for another tray, on another
+/// connection and after Retry.
+private struct TrayReading: Equatable {
+    var keys: [String]
+    var tray: String?
+    var link: Int?
+    var retries: Int
 }
 
 /// A task whose Agent is on its way up: a hollow circle with the caution dot in it.

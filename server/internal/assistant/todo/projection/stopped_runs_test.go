@@ -130,11 +130,15 @@ func TestCanonicalRunningWithStoppedRunsReadsAsItsRuns(t *testing.T) {
 		noAgent := taskWithRuns("todo_no_agent", runningRecord(), stoppedAt)
 		external := taskWithRuns("todo_external", runningRecord(), stoppedAt, [2]string{"run-1", proto.StateUnread})
 		external.ExternalRun = &assistantwire.TodoExternalRun{Source: "muse", RunID: "run-x", Status: assistantwire.TodoExternalRunStatusRunning, UpdatedAt: stoppedAt}
-		for _, f := range []Facts{supervised, unlisted, asks, starting, noAgent, external} {
+		for _, f := range []Facts{supervised, unlisted, starting, noAgent, external} {
 			row := readRows([]Facts{f}, now)[0]
 			if row.board != "working" {
 				t.Errorf("%s = %s/%+v, want working as recorded", f.ID, row.board, row.view)
 			}
+		}
+		// an Agent that asks has not stopped either, and its question is the owner's
+		if row := readRows([]Facts{asks}, now)[0]; row.board != "needs_you" || row.view.Reason != assistantwire.TodoReasonAgentAsks {
+			t.Errorf("%s = %s/%+v, want needs_you/agent_asks", asks.ID, row.board, row.view)
 		}
 	})
 

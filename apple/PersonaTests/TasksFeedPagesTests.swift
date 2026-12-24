@@ -130,6 +130,79 @@ struct TasksFeedPagesTests {
         #expect(tasks.feed("conversation").map(\.kind) == [.notice])
     }
 
+    /// What the tray lists and this device has not got (`ActionTrayContent.toRead`): plans and message cards come from the
+    /// pending lane, however old, and cards from the hub's own list. The timeline and the watermark stay where they were.
+    @Test func readsWhatTheTrayListsAndIsNotHere() async throws {
+        var cards = 0
+        let hub = FakeHub(), tasks = TasksStore(todoStore: TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: {}),
+                                               viewStore: AssistantViewsStore(), toast: { _ in }, refreshCards: { _ in cards += 1; return true }, connection: { _ in 1 })
+        var listed = false, asked: [[String: String]] = []
+        hub.on("GET", Self.route) { request in
+            asked.append(request.query)
+            guard listed else { return Data(#"{"items":[{"id":"recent","conversation":"conversation","kind":"notice","at":"2026-05-01T00:00:00Z"}],"watermark":"2026-06-01T00:00:00Z","pending_plan_ids":[]}"#.utf8) }
+            if request.query["pending_cursor"] == nil {
+                return Data(#"{"items":[{"id":"newest","conversation":"conversation","kind":"notice","at":"2026-06-02T00:00:00Z"}],"watermark":"2026-06-02T00:00:00Z","pending_cursor":"more","pending_plan_ids":["trip"],"plans":{"trip":{"id":"trip","conversation":"conversation","state":"open","tasks":[]}}}"#.utf8)
+            }
+            return Data(#"{"items":[],"pending_items":[{"id":"draft","conversation":"conversation","kind":"message","ref":"item","at":"2026-01-01T00:00:00Z"}]}"#.utf8)
+        }
+        await tasks.showFeed("conversation", owner: UUID(), api: hub.client, main: false, tail: true, refreshTodos: false)?.value
+        listed = true
+        asked = []
+        await tasks.readTrayContents(for: "conversation", keys: ["message:draft", "plan:trip"])
+        #expect(asked.map { $0["tail"] ?? $0["pending_cursor"] } == ["1", "more"] && cards == 0)
+        #expect(tasks.messageItems(for: "conversation").map(\.id) == ["draft"])
+        #expect(tasks.plans(for: "conversation")["trip"]?.state == .open)
+        #expect(!tasks.feed("conversation").contains { $0.id == "newest" })
+        await tasks.readTrayContents(for: "conversation", keys: ["card:gone"])
+        // the hub's whole list does not have it: its row says so, and the feed's answer brings the hub's tray again
+        #expect(cards == 1 && asked.count == 3 && asked.last?["tail"] == "1")
+        #expect(tasks.trayContentOver("card:gone", for: "conversation") && !tasks.trayContentOver("card:other", for: "conversation"))
+        await tasks.load("conversation", refreshTodos: false, api: hub.client)?.value
+        #expect(asked.last?["since"] == "2026-06-01T00:00:00Z")
+    }
+
+    /// The hub has the newest draft in `items` alone. It is read there, once, and neither the timeline's place nor its
+    /// watermark moves.
+    @Test func readsTheNewestDraftTheTrayLists() async throws {
+        let tasks = store(), hub = FakeHub()
+        var listed = false, asked: [[String: String]] = []
+        hub.on("GET", Self.route) { request in
+            asked.append(request.query)
+            guard listed else { return Data(#"{"items":[],"watermark":"2026-06-01T00:00:00Z","pending_plan_ids":[]}"#.utf8) }
+            let draft = #"{"id":"draft","conversation":"conversation","kind":"message","ref":"item","at":"2026-06-02T00:00:00Z"}"#
+            return Data(#"{"items":[\#(draft)],"pending_items":[\#(draft)],"watermark":"2026-06-02T00:00:00Z","older_cursor":"history","pending_plan_ids":[]}"#.utf8)
+        }
+        await tasks.showFeed("conversation", owner: UUID(), api: hub.client, main: false, tail: true, refreshTodos: false)?.value
+        listed = true
+        await tasks.readTrayContents(for: "conversation", keys: ["message:draft"])
+        #expect(tasks.messageItems(for: "conversation").map(\.id) == ["draft"])
+        #expect(tasks.olderCursor("conversation") == nil, "the timeline's cursor is another read's")
+        await tasks.load("conversation", refreshTodos: false, api: hub.client)?.value
+        #expect(asked.last?["since"] == "2026-06-01T00:00:00Z")
+    }
+
+    /// The hub refuses the conversation: its rows offer Retry and are not read again by themselves.
+    @Test(arguments: [403, 404])
+    func stopsReadingWhatTheHubRefuses(_ status: Int) async throws {
+        let tasks = store(), hub = FakeHub()
+        var refuses = false, asked = 0
+        hub.on("GET", Self.route) { _ in
+            asked += 1
+            if refuses { throw APIError(status: status, message: "no") }
+            return Data(#"{"items":[],"watermark":"2026-06-01T00:00:00Z","pending_plan_ids":[]}"#.utf8)
+        }
+        await tasks.showFeed("conversation", owner: UUID(), api: hub.client, main: false, tail: true, refreshTodos: false)?.value
+        refuses = true
+        asked = 0
+        #expect(await tasks.readTrayContents(for: "conversation", keys: ["plan:trip"]) == nil)
+        #expect(asked == 1 && tasks.trayContentFailed("plan:trip", for: "conversation"))
+        #expect(!tasks.trayContentOver("plan:trip", for: "conversation"))
+        #expect(await tasks.readTrayContents(for: "conversation", keys: ["plan:trip"]) == nil)
+        #expect(asked == 1)
+        await tasks.readTrayContents(for: "conversation", keys: ["plan:trip"], force: true)
+        #expect(asked == 2)
+    }
+
     @Test func managerSwitchRejectsARequestAlreadyInFlightAndScopesOtherPlans() async throws {
         let tasks = store(), hub = FakeHub(), owner = UUID()
         let first = hub.client.manager("first"), second = hub.client.manager("second")

@@ -633,14 +633,18 @@ const todosSettle = 100 * time.Millisecond
 // todosPush is the {"type":"todos"} scheduler; its timing and generation live in todopush.
 type todosPush = todopush.Scheduler
 
-func (s *Service) todosPushSoon() { s.tpush.Schedule(todosSettle, false, s.sendTodos) }
+func (s *Service) todosPushSoon() {
+	s.tpush.Schedule(todosSettle, false, func() { s.sendTodos(todosCountSettle) })
+}
 
 // todosPushNow sends without the settle delay, taking over a delayed notification already armed.
-func (s *Service) todosPushNow() { s.tpush.Schedule(0, true, s.sendTodos) }
+func (s *Service) todosPushNow() {
+	s.tpush.Schedule(0, true, func() { s.sendTodos(todosCountPrompt) })
+}
 
-func (s *Service) sendTodos() {
-	s.todoViewPushed() // every app reads the list again from here (todo_view_push.go)
-	s.todosCountSoon() // and the counts view's to-dos follow, read by the manager if no app does (counts_view.go)
+func (s *Service) sendTodos(count time.Duration) {
+	s.todoViewPushed()      // every app reads the list again from here (todo_view_push.go)
+	s.todosCountSoon(count) // and the counts view's to-dos follow, read by the manager if no app does (counts_view.go)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	s.broadcastEvent(ctx, assistantwire.ChangedEvent{Type: assistantwire.TodosChanged})

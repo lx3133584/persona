@@ -4604,20 +4604,23 @@ final class AppModel {
 
     /// `link`'s pending interactions as its hub has them now; nothing once the link is no longer its group's. Two reads of
     /// a link can be out at once, and an answer asked before the one shown does not replace it. `sharing`: the read that is
-    /// out will do, as for a snapshot, which a new link's first hello asks for along with the catch-up.
-    func rereadInteractions(_ link: HubLink, sharing: Bool = false) async throws {
+    /// out will do, as for a snapshot, which a new link's first hello asks for along with the catch-up. Whether its answer
+    /// is the one shown.
+    @discardableResult
+    func rereadInteractions(_ link: HubLink, sharing: Bool = false) async throws -> Bool {
         if sharing, let out = link.interactionsRead { return try await out.value }
         link.interactionsAsked += 1
         let read = link.interactionsAsked, asked = Date.now
         let task = Task {
             defer { if read == link.interactionsAsked { link.interactionsRead = nil } }
             let ixs = try await link.api.interactions()
-            guard self.link(link.group) === link, read > link.interactionsShown else { return }
+            guard self.link(link.group) === link, read > link.interactionsShown else { return false }
             link.interactionsShown = read
             replaceInteractions(link.group, ixs, askedAt: asked)
+            return true
         }
         link.interactionsRead = task
-        try await task.value
+        return try await task.value
     }
 
     private func occurrence(_ ix: Interaction) -> InteractionOccurrence {
@@ -4645,6 +4648,16 @@ final class AppModel {
         guard let ended = endedInteractionOccurrences[ix.uid] else { return false }
         return !laterOccurrence(occurrence(ix), than: ended)
     }
+
+    /// The card with this id in one hub's group is over here: answered on this device, or taken back by the hub. Unobserved:
+    /// a card that ends leaves `aggregateInteractions`, which its readers follow.
+    func hasEndedInteraction(_ id: String, group: String) -> Bool {
+        let uid = group.isEmpty ? id : group + "|" + id
+        return endedInteractionIDs.contains(uid) || endedInteractionOccurrences[uid] != nil
+    }
+
+    /// The hub still lists the card with this id, as far as this device knows.
+    func hasInteraction(_ id: String, group: String) -> Bool { interactions[group.isEmpty ? id : group + "|" + id] != nil }
 
     private func markEndedInteraction(_ ix: Interaction) {
         markEndedOccurrence(ix.uid, occurrence(ix))
@@ -4717,10 +4730,13 @@ final class AppModel {
     }
 
     /// One group's pending interactions (the other groups' stay). `askedAt`: when the hub was asked for this list; the
-    /// pushes delivered before then that it does not have are over (#3513).
+    /// pushes delivered before then that it does not have are over (#3513), and a card that came after then stays: the
+    /// list may be from before it.
     func replaceInteractions(_ group: String, _ list: [Interaction], askedAt: Date? = nil) {
         let sourceObservedAt = askedAt ?? .now
-        var all = interactions.filter { $0.value.group != group }
+        var all = interactions.filter { uid, ix in
+            ix.group != group || interactionSourceObservedAt[uid].map { $0 > sourceObservedAt } == true
+        }
         for ix in list where !endedInteraction(ix) {
             // The current group was filtered out of `all`: compare with the displayed value too, or an older
             // snapshot would look like a new card and replace the newer occurrence already installed.
@@ -8336,6 +8352,14 @@ final class AppModel {
         applySessions(byMachine, complete: false)
     }
 
+    /// Reads one hub's pending cards again: a tray lists one this device has not got. False when the answer tells nothing
+    /// of what the hub has now: it was another login's, an older one than is shown, or of the connection before this one.
+    func refreshInteractions(_ group: String) async throws -> Bool {
+        guard let link = link(group) else { return false }
+        let connection = link.live.generation
+        return try await rereadInteractions(link) && self.link(group) === link && link.live.generation == connection
+    }
+
     /// One group's machines, sessions and interactions.
     private func readSnapshot(_ link: HubLink) async {
         let api = link.api, group = link.group
@@ -8344,7 +8368,7 @@ final class AppModel {
             async let m = api.machines()
             let page = sessionLists.list(link, model: self)
             async let s: Void = page.refresh()
-            async let i: Void = rereadInteractions(link, sharing: true)
+            async let i = rereadInteractions(link, sharing: true)
             let (machines, _, _) = try await (m, s, i)
             guard self.link(group) === link else { return } // removed meanwhile
             if removalRevision == machineRemovalRevision[group] { replaceMachines(group, machines) }

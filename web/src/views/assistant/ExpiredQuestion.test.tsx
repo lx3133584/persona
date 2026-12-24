@@ -4,6 +4,8 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { assistantEntries } from "../../lib/assistant-entries";
+import { decisionLaterKey } from "../../lib/entry-rules";
+import { getFeedState } from "../../lib/feed";
 import { getState, reset } from "../../lib/store";
 import type { Todo } from "../../lib/todos";
 import * as atoms from "../../ui/atoms";
@@ -73,6 +75,27 @@ afterEach(() => {
 });
 
 describe("expired ask_user questions", () => {
+  const putOff = () => [...host.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === t("assistant-task-actions.later"))!;
+
+  it("puts the question off on the hub, for every device", async () => {
+    getState().features = ["todo_decision_later"];
+    mount();
+    await submitAnswer(() => putOff().click());
+    await flush();
+    const put = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === "PUT")!;
+    expect(String(put[0])).toContain(`/todos/${todo.id}/decision-later`);
+    expect(JSON.parse(String(put[1]!.body))).toEqual({ round_at: at });
+    expect(getFeedState().later[decisionLaterKey(todo)]).toBeFalsy(); // the hub keeps it, not this page
+  });
+
+  it("puts the question off on this device alone when the hub cannot keep it", async () => {
+    getState().features = [];
+    mount();
+    await submitAnswer(() => putOff().click());
+    expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === "PUT")).toBe(false);
+    expect(getFeedState().later[decisionLaterKey(todo)]).toBe(true);
+  });
+
   it("puts an origin-less question in Needs you once, not In progress", () => {
     const entries = assistantEntries({
       conversation: "main", main: "main", todos: [todo], sessions: [], interactions: [], plans: {}, feed: [],

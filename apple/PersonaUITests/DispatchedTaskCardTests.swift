@@ -100,6 +100,23 @@ final class DispatchedTaskCardTests: XCTestCase {
         app.trayTasks.matching(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
     }
 
+    /// The number an entry's button says.
+    @MainActor private func number(_ entry: XCUIElement) -> Int? {
+        entry.label.split(whereSeparator: { !$0.isNumber }).first.flatMap { Int($0) }
+    }
+
+    /// Waits until the open tray's rows stay the same for a second: tasks, sessions and states come in separate pulls.
+    @MainActor private func waitForStillRows(_ app: XCUIApplication, timeout: TimeInterval = 20) {
+        var last = -1
+        let deadline = Date.now.addingTimeInterval(timeout)
+        while Date.now < deadline {
+            let rows = app.trayRows.count + app.trayAgents.count
+            if rows == last { return }
+            last = rows
+            usleep(1_000_000)
+        }
+    }
+
     /// todo_create has no dispatch: its one open row is Not started/offline, never Starting or working (#7552). The
     /// unloaded-plan and live-Agent controls keep their old presentation. Run against light/dark for tray evidence.
     @MainActor func testPlainTodoIsStillAndPendingDispatchStartsInProgressTray() throws {
@@ -109,10 +126,22 @@ final class DispatchedTaskCardTests: XCTestCase {
             let plain = taskRow(app, "记录发布决定")
             let pending = taskRow(app, "检查启动状态")
             let working = taskRow(app, "修小组件横屏崩溃")
-            XCTAssertTrue(plain.waitForExistence(timeout: 20), app.debugDescription)
+            // the task just handed out is a row of its own from the first, before its plan or its Agent is here
             XCTAssertTrue(pending.waitForExistence(timeout: 20), app.debugDescription)
             XCTAssertTrue(working.waitForExistence(timeout: 20), app.debugDescription)
+            waitForStillRows(app)
+
+            // This hub sends no tray, as one from before trays: the number is that of the rows this app sorted itself, and
+            // a to-do nobody works on is under Waiting & to-dos, not counted.
+            XCTAssertFalse(plain.exists, "a plain to-do is among the tasks in progress:\n\(app.debugDescription)")
+            let rows = app.trayRows.count + app.trayAgents.count
+            XCTAssertEqual(number(running), rows, "\(running.label) and \(rows) rows")
+            let fold = app.buttons["action-tray.waiting-and-todos"]
+            XCTAssertTrue(fold.waitForExistence(timeout: 5), app.debugDescription)
+            fold.tap()
+            XCTAssertTrue(plain.waitForExistence(timeout: 5), app.debugDescription)
             XCTAssertEqual(app.trayTasks.matching(NSPredicate(format: "label CONTAINS %@", "记录发布决定")).count, 1, app.debugDescription)
+            XCTAssertEqual(number(running), rows, "\(running.label) counts the fold's rows")
 
             // These assertions are semantically red before the fix: every not-started row says Starting and carries its mark.
             XCTAssertTrue(plain.label.contains("未开始"), plain.label)
@@ -129,8 +158,6 @@ final class DispatchedTaskCardTests: XCTestCase {
             XCTAssertTrue(working.label.contains("工作中"), working.label)
             XCTAssertEqual(working.descendants(matching: .any).matching(identifier: "action-tray.working-mark").count, 1, working.label)
 
-            // This hub sends no tray, as one from before trays: every row is listed and In Progress writes no number.
-            XCTAssertFalse(running.label.contains(where: \.isNumber), "\(running.label) says a number no hub sent")
             try shot(app, "tray-start-in-flight-\(largest ? "largest" : "default")")
             app.terminate()
         }

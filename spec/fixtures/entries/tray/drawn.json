@@ -1,0 +1,3965 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "a_hub_that_does_not_sort_needs_you",
+      "description": "An older hub sorts five entries and leaves Needs you out: absent is unknown, so the device sorts that entry itself, and still says 4 with four rows.",
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-12-03T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-question",
+            "title": "Pick the export format",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-question",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "agent_asks",
+              "line": {
+                "key": "agent_asks",
+                "args": {
+                  "run": "w-question"
+                }
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 2,
+              "asks": [
+                {
+                  "id": "run:mac/w-question@2026-12-03T08:00:00Z",
+                  "kind": "question",
+                  "home": "run",
+                  "run": {
+                    "machine_id": "mac",
+                    "session_id": "w-question",
+                    "title": "w-question"
+                  },
+                  "risk": "safe",
+                  "lockscreen": "answer",
+                  "interaction": "ix-question"
+                }
+              ]
+            }
+          },
+          {
+            "id": "t-approve",
+            "title": "Publish the package",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-approve",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "agent_asks",
+              "line": {
+                "key": "agent_asks",
+                "args": {
+                  "run": "w-approve"
+                }
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0,
+              "asks": [
+                {
+                  "id": "run:mac/w-approve@2026-12-03T08:00:00Z",
+                  "kind": "tool",
+                  "home": "run",
+                  "run": {
+                    "machine_id": "mac",
+                    "session_id": "w-approve",
+                    "title": "w-approve"
+                  },
+                  "risk": "open",
+                  "lockscreen": "open_only",
+                  "interaction": "ix-approve"
+                }
+              ]
+            }
+          },
+          {
+            "id": "t-broken",
+            "title": "Refresh the docs",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-broken",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "interrupted",
+              "line": {
+                "key": "interrupted",
+                "args": {
+                  "run": "w-broken"
+                }
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 1
+            }
+          },
+          {
+            "id": "t-unstarted",
+            "title": "Update the changelog",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [],
+            "start_error": "The computer is offline",
+            "done_at": "2026-12-03T08:00:00Z",
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "failed_start",
+              "line": {
+                "key": "failed_start",
+                "args": {
+                  "error": "The computer is offline"
+                }
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "next_change_at": "2026-12-05T08:00:00Z",
+              "rank": 3,
+              "asks": [
+                {
+                  "id": "todo:retry@2026-12-03T08:00:00Z",
+                  "kind": "retry",
+                  "home": "todo",
+                  "risk": "safe",
+                  "lockscreen": "answer"
+                }
+              ]
+            }
+          },
+          {
+            "id": "t-run-1",
+            "title": "Translate the guide",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-run-1",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "agent_running",
+              "line": {
+                "key": "working",
+                "args": {
+                  "run": "w-run-1"
+                }
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-run-2",
+            "title": "Tidy the tests",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-run-2",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "agent_running",
+              "line": {
+                "key": "working",
+                "args": {
+                  "run": "w-run-2"
+                }
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 1
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-question",
+            "title": "w-question",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z",
+            "pending_interactions": 1
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-approve",
+            "title": "w-approve",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z",
+            "pending_interactions": 1
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-broken",
+            "title": "w-broken",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z",
+            "turn_error": "API Error: 503 Service Unavailable",
+            "turn_error_kind": "transient"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-run-1",
+            "title": "w-run-1",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-run-2",
+            "title": "w-run-2",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z"
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-question",
+            "machine_id": "mac",
+            "session_id": "w-question",
+            "kind": "question",
+            "created_at": "2026-12-03T08:00:00Z",
+            "questions": [
+              {
+                "question": "Which one should it use?",
+                "options": [
+                  {
+                    "label": "The first"
+                  },
+                  {
+                    "label": "The second"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "ix-approve",
+            "machine_id": "mac",
+            "session_id": "w-approve",
+            "kind": "permission",
+            "created_at": "2026-12-03T08:05:00Z",
+            "tool_name": "Bash",
+            "tool_input": {
+              "command": "npm publish"
+            }
+          }
+        ],
+        "plans": {},
+        "feed": []
+      },
+      "tray": {
+        "epoch": "2026-12-03T06:00:00Z-1",
+        "rev": 3,
+        "as_of": 1796288390000,
+        "entries": {
+          "running": {
+            "n": 2,
+            "rows": [
+              {
+                "key": "task:t-run-1"
+              },
+              {
+                "key": "task:t-run-2"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
+      },
+      "expected": {
+        "needs_you": {
+          "n": 4,
+          "rows": [
+            "task:t-question",
+            "task:t-approve",
+            "task:t-broken",
+            "task:t-unstarted"
+          ]
+        },
+        "running": {
+          "n": 2,
+          "rows": [
+            "task:t-run-1",
+            "task:t-run-2"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a_hub_without_trays",
+      "description": "A hub that sends no tray at all: every number is the device's own rows, In progress's too, its groups counted once.",
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-12-03T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-trip",
+            "title": "Plan the trip",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-trip",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "agent_running",
+              "line": {
+                "key": "agent_running",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-hotel",
+            "title": "Book the hotel",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-hotel",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "part_of": "t-trip",
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "agent_running",
+              "line": {
+                "key": "agent_running",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-guide",
+            "title": "Translate the guide",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T07:30:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-guide",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "agent_running",
+              "line": {
+                "key": "agent_running",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-ask",
+            "title": "Pick the format",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-ask",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "agent_asks",
+              "line": {
+                "key": "agent_asks",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-trip",
+            "title": "w-trip",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-hotel",
+            "title": "w-hotel",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-guide",
+            "title": "w-guide",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-ask",
+            "title": "w-ask",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z",
+            "pending_interactions": 1
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-ask",
+            "machine_id": "mac",
+            "session_id": "w-ask",
+            "kind": "question",
+            "created_at": "2026-12-03T08:00:00Z",
+            "questions": [
+              {
+                "question": "Which one should it use?",
+                "options": [
+                  {
+                    "label": "The first"
+                  },
+                  {
+                    "label": "The second"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "plans": {},
+        "feed": []
+      },
+      "tray": null,
+      "expected": {
+        "needs_you": {
+          "n": 1,
+          "rows": [
+            "task:t-ask"
+          ]
+        },
+        "running": {
+          "n": 2,
+          "rows": [
+            "task:t-trip",
+            "task:t-guide"
+          ]
+        }
+      }
+    },
+    {
+      "name": "rows_this_device_has_not_read",
+      "description": "The hub lists two rows in each of To verify, Parked, Persona reviewing and Finished, and the device's own list has one of each. The number is 2 and so are the rows: the other is read by its id and keeps its place until then.",
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-12-03T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-verify-1",
+            "title": "Rename the folder",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "user_check",
+              "updated_at": "2026-12-03T08:00:00Z",
+              "reviews": [
+                {
+                  "at": "2026-12-03T08:00:00Z",
+                  "verdict": "user_check"
+                }
+              ]
+            },
+            "view": {
+              "phase": "todo",
+              "section": "todo",
+              "reason": "verify",
+              "line": {
+                "key": "verify",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-parked-1",
+            "title": "Update the lock file",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "parked",
+              "updated_at": "2026-12-03T08:00:00Z",
+              "parked": {
+                "reason": "Waits for the vendor",
+                "at": "2026-12-03T08:00:00Z"
+              }
+            },
+            "view": {
+              "phase": "waiting",
+              "section": "waiting",
+              "reason": "parked",
+              "line": {
+                "key": "parked",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            },
+            "wait": {
+              "kind": "parked"
+            }
+          },
+          {
+            "id": "t-review-1",
+            "title": "Fix the header",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "pending_review",
+              "updated_at": "2026-12-03T08:00:00Z",
+              "pending_since": "2026-12-03T08:00:00Z"
+            },
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "persona_working",
+              "line": {
+                "key": "persona_working",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-finished-1",
+            "title": "Send the invite",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [],
+            "done_at": "2026-12-03T07:00:00Z",
+            "view": {
+              "phase": "done",
+              "section": "just_finished",
+              "reason": "closed_unseen",
+              "line": {
+                "key": "closed_unseen",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          }
+        ],
+        "sessions": [],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "tray": {
+        "epoch": "2026-12-03T06:00:00Z-1",
+        "rev": 3,
+        "as_of": 1796288390000,
+        "entries": {
+          "needs_you": {
+            "n": 0
+          },
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 2,
+            "rows": [
+              {
+                "key": "task:t-verify-1"
+              },
+              {
+                "key": "task:t-verify-2"
+              }
+            ]
+          },
+          "parked": {
+            "n": 2,
+            "rows": [
+              {
+                "key": "task:t-parked-1"
+              },
+              {
+                "key": "task:t-parked-2"
+              }
+            ]
+          },
+          "review": {
+            "n": 2,
+            "rows": [
+              {
+                "key": "task:t-review-1"
+              },
+              {
+                "key": "task:t-review-2"
+              }
+            ]
+          },
+          "finished": {
+            "n": 2,
+            "rows": [
+              {
+                "key": "task:t-finished-1",
+                "fresh": true
+              },
+              {
+                "key": "task:t-finished-2",
+                "fresh": true
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "verify": {
+          "n": 2,
+          "rows": [
+            "task:t-verify-1"
+          ],
+          "unread": [
+            "t-verify-2"
+          ]
+        },
+        "parked": {
+          "n": 2,
+          "rows": [
+            "task:t-parked-1"
+          ],
+          "unread": [
+            "t-parked-2"
+          ]
+        },
+        "review": {
+          "n": 2,
+          "rows": [
+            "task:t-review-1"
+          ],
+          "unread": [
+            "t-review-2"
+          ]
+        },
+        "finished": {
+          "n": 2,
+          "rows": [
+            "task:t-finished-1"
+          ],
+          "unread": [
+            "t-finished-2"
+          ]
+        }
+      }
+    },
+    {
+      "name": "rows_read_by_their_id",
+      "description": "The same tray once those rows were read.",
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-12-03T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-verify-1",
+            "title": "Rename the folder",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "user_check",
+              "updated_at": "2026-12-03T08:00:00Z",
+              "reviews": [
+                {
+                  "at": "2026-12-03T08:00:00Z",
+                  "verdict": "user_check"
+                }
+              ]
+            },
+            "view": {
+              "phase": "todo",
+              "section": "todo",
+              "reason": "verify",
+              "line": {
+                "key": "verify",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-parked-1",
+            "title": "Update the lock file",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "parked",
+              "updated_at": "2026-12-03T08:00:00Z",
+              "parked": {
+                "reason": "Waits for the vendor",
+                "at": "2026-12-03T08:00:00Z"
+              }
+            },
+            "view": {
+              "phase": "waiting",
+              "section": "waiting",
+              "reason": "parked",
+              "line": {
+                "key": "parked",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            },
+            "wait": {
+              "kind": "parked"
+            }
+          },
+          {
+            "id": "t-review-1",
+            "title": "Fix the header",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "pending_review",
+              "updated_at": "2026-12-03T08:00:00Z",
+              "pending_since": "2026-12-03T08:00:00Z"
+            },
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "persona_working",
+              "line": {
+                "key": "persona_working",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-finished-1",
+            "title": "Send the invite",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [],
+            "done_at": "2026-12-03T07:00:00Z",
+            "view": {
+              "phase": "done",
+              "section": "just_finished",
+              "reason": "closed_unseen",
+              "line": {
+                "key": "closed_unseen",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-verify-2",
+            "title": "Rename the folder again",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "user_check",
+              "updated_at": "2026-12-03T08:00:00Z",
+              "reviews": [
+                {
+                  "at": "2026-12-03T08:00:00Z",
+                  "verdict": "user_check"
+                }
+              ]
+            },
+            "view": {
+              "phase": "todo",
+              "section": "todo",
+              "reason": "verify",
+              "line": {
+                "key": "verify",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-parked-2",
+            "title": "Update the lock file again",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "parked",
+              "updated_at": "2026-12-03T08:00:00Z",
+              "parked": {
+                "reason": "Waits for the vendor",
+                "at": "2026-12-03T08:00:00Z"
+              }
+            },
+            "view": {
+              "phase": "waiting",
+              "section": "waiting",
+              "reason": "parked",
+              "line": {
+                "key": "parked",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            },
+            "wait": {
+              "kind": "parked"
+            }
+          },
+          {
+            "id": "t-review-2",
+            "title": "Fix the header again",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "pending_review",
+              "updated_at": "2026-12-03T08:00:00Z",
+              "pending_since": "2026-12-03T08:00:00Z"
+            },
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "persona_working",
+              "line": {
+                "key": "persona_working",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-finished-2",
+            "title": "Send the invite again",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [],
+            "done_at": "2026-12-03T07:00:00Z",
+            "view": {
+              "phase": "done",
+              "section": "just_finished",
+              "reason": "closed_unseen",
+              "line": {
+                "key": "closed_unseen",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          }
+        ],
+        "sessions": [],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "tray": {
+        "epoch": "2026-12-03T06:00:00Z-1",
+        "rev": 3,
+        "as_of": 1796288390000,
+        "entries": {
+          "needs_you": {
+            "n": 0
+          },
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 2,
+            "rows": [
+              {
+                "key": "task:t-verify-1"
+              },
+              {
+                "key": "task:t-verify-2"
+              }
+            ]
+          },
+          "parked": {
+            "n": 2,
+            "rows": [
+              {
+                "key": "task:t-parked-1"
+              },
+              {
+                "key": "task:t-parked-2"
+              }
+            ]
+          },
+          "review": {
+            "n": 2,
+            "rows": [
+              {
+                "key": "task:t-review-1"
+              },
+              {
+                "key": "task:t-review-2"
+              }
+            ]
+          },
+          "finished": {
+            "n": 2,
+            "rows": [
+              {
+                "key": "task:t-finished-1",
+                "fresh": true
+              },
+              {
+                "key": "task:t-finished-2",
+                "fresh": true
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "verify": {
+          "n": 2,
+          "rows": [
+            "task:t-verify-1",
+            "task:t-verify-2"
+          ]
+        },
+        "parked": {
+          "n": 2,
+          "rows": [
+            "task:t-parked-1",
+            "task:t-parked-2"
+          ]
+        },
+        "review": {
+          "n": 2,
+          "rows": [
+            "task:t-review-1",
+            "task:t-review-2"
+          ]
+        },
+        "finished": {
+          "n": 2,
+          "rows": [
+            "task:t-finished-1",
+            "task:t-finished-2"
+          ]
+        }
+      }
+    },
+    {
+      "name": "cards_plans_and_messages_not_here_yet",
+      "description": "The hub lists a card of the conversation, an Agent that asks, a plan and a message card, and this device has got none of their contents (an old draft may be past what its feed read brings). The number is 4 and so are the rows: each keeps its place until its content is read.",
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-12-03T09:00:00Z",
+        "todos": [],
+        "sessions": [],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "tray": {
+        "epoch": "2026-12-03T06:00:00Z-1",
+        "rev": 3,
+        "as_of": 1796288390000,
+        "entries": {
+          "needs_you": {
+            "n": 4,
+            "rows": [
+              {
+                "key": "agent:mac/w-hand",
+                "asks": [
+                  "ix-hand"
+                ]
+              },
+              {
+                "key": "card:ix-own",
+                "asks": [
+                  "ix-own"
+                ]
+              },
+              {
+                "key": "plan:p-trip"
+              },
+              {
+                "key": "message:f-reply"
+              }
+            ]
+          },
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
+      },
+      "expected": {
+        "needs_you": {
+          "n": 4,
+          "rows": [],
+          "unread": [
+            "agent:mac/w-hand",
+            "card:ix-own",
+            "plan:p-trip",
+            "message:f-reply"
+          ]
+        }
+      }
+    },
+    {
+      "name": "cards_plans_and_messages_read",
+      "description": "The same tray once their contents were read.",
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-12-03T09:00:00Z",
+        "todos": [],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-hand",
+            "title": "w-hand",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z",
+            "pending_interactions": 1
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-own",
+            "machine_id": "mac",
+            "session_id": "main-chat",
+            "kind": "question",
+            "created_at": "2026-12-03T08:00:00Z",
+            "questions": [
+              {
+                "question": "Which one should it use?",
+                "options": [
+                  {
+                    "label": "The first"
+                  },
+                  {
+                    "label": "The second"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "ix-hand",
+            "machine_id": "mac",
+            "session_id": "w-hand",
+            "kind": "question",
+            "created_at": "2026-12-03T08:00:00Z",
+            "questions": [
+              {
+                "question": "Which one should it use?",
+                "options": [
+                  {
+                    "label": "The first"
+                  },
+                  {
+                    "label": "The second"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "plans": {
+          "p-trip": {
+            "id": "p-trip",
+            "conversation": "main-chat",
+            "state": "open",
+            "created_at": "2026-12-03T08:00:00Z",
+            "tasks": [
+              {
+                "title": "Book the hotel",
+                "prompt": "Book it",
+                "machine": "mac",
+                "cwd": "/home/user/project"
+              }
+            ]
+          }
+        },
+        "feed": [
+          {
+            "id": "f-reply",
+            "conversation": "main-chat",
+            "at": "2026-12-03T08:00:00Z",
+            "kind": "message",
+            "ref": "in-1",
+            "body": {
+              "to": "Sam",
+              "draft": "Noon works."
+            }
+          }
+        ]
+      },
+      "tray": {
+        "epoch": "2026-12-03T06:00:00Z-1",
+        "rev": 3,
+        "as_of": 1796288390000,
+        "entries": {
+          "needs_you": {
+            "n": 4,
+            "rows": [
+              {
+                "key": "agent:mac/w-hand",
+                "asks": [
+                  "ix-hand"
+                ]
+              },
+              {
+                "key": "card:ix-own",
+                "asks": [
+                  "ix-own"
+                ]
+              },
+              {
+                "key": "plan:p-trip"
+              },
+              {
+                "key": "message:f-reply"
+              }
+            ]
+          },
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
+      },
+      "expected": {
+        "needs_you": {
+          "n": 4,
+          "rows": [
+            "agent:mac/w-hand",
+            "card:ix-own",
+            "plan:p-trip",
+            "message:f-reply"
+          ]
+        }
+      }
+    },
+    {
+      "name": "an_agent_with_a_second_card_not_here",
+      "description": "An Agent asks with two cards and the device has one. The row is drawn with that one and counted once, and the other is read.",
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-12-03T09:00:00Z",
+        "todos": [],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-hand",
+            "title": "w-hand",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z",
+            "pending_interactions": 1
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-hand",
+            "machine_id": "mac",
+            "session_id": "w-hand",
+            "kind": "question",
+            "created_at": "2026-12-03T08:00:00Z",
+            "questions": [
+              {
+                "question": "Which one should it use?",
+                "options": [
+                  {
+                    "label": "The first"
+                  },
+                  {
+                    "label": "The second"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "plans": {},
+        "feed": []
+      },
+      "tray": {
+        "epoch": "2026-12-03T06:00:00Z-1",
+        "rev": 3,
+        "as_of": 1796288390000,
+        "entries": {
+          "needs_you": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "agent:mac/w-hand",
+                "asks": [
+                  "ix-hand",
+                  "ix-second"
+                ]
+              }
+            ]
+          },
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
+      },
+      "expected": {
+        "needs_you": {
+          "n": 1,
+          "rows": [
+            "agent:mac/w-hand"
+          ],
+          "reads": [
+            "agent:mac/w-hand",
+            "card:ix-second"
+          ]
+        }
+      }
+    },
+    {
+      "name": "cards_plans_and_messages_the_hubs_lists_leave_out",
+      "description": "The device read the hub's whole lists, and what these rows ask with is in none of them: over, or a card the hub does not send this connection. That tells nothing of the rows. The number and each row's place stay the tray's, and a row says that it may be handled until the next tray.",
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-12-03T09:00:00Z",
+        "todos": [],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-hand",
+            "title": "w-hand",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z",
+            "pending_interactions": 1
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-hand",
+            "machine_id": "mac",
+            "session_id": "w-hand",
+            "kind": "question",
+            "created_at": "2026-12-03T08:00:00Z",
+            "questions": [
+              {
+                "question": "Which one should it use?",
+                "options": [
+                  {
+                    "label": "The first"
+                  },
+                  {
+                    "label": "The second"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "plans": {},
+        "feed": []
+      },
+      "tray": {
+        "epoch": "2026-12-03T06:00:00Z-1",
+        "rev": 3,
+        "as_of": 1796288390000,
+        "entries": {
+          "needs_you": {
+            "n": 5,
+            "rows": [
+              {
+                "key": "agent:mac/w-hand",
+                "asks": [
+                  "ix-hand",
+                  "ix-second"
+                ]
+              },
+              {
+                "key": "agent:mac/w-gone",
+                "asks": [
+                  "ix-gone"
+                ]
+              },
+              {
+                "key": "card:ix-own",
+                "asks": [
+                  "ix-own"
+                ]
+              },
+              {
+                "key": "plan:p-trip"
+              },
+              {
+                "key": "message:f-reply"
+              }
+            ]
+          },
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
+      },
+      "expected": {
+        "needs_you": {
+          "n": 5,
+          "rows": [
+            "agent:mac/w-hand"
+          ],
+          "unread": [
+            "agent:mac/w-gone",
+            "card:ix-own",
+            "plan:p-trip",
+            "message:f-reply"
+          ]
+        }
+      },
+      "here": {
+        "absent": [
+          "card:ix-second",
+          "card:ix-gone",
+          "card:ix-own",
+          "plan:p-trip",
+          "message:f-reply"
+        ]
+      }
+    },
+    {
+      "name": "plans_and_messages_of_a_deleted_conversation",
+      "description": "The hub answers the read of this conversation's plans and message cards with 410 conversation_deleted: they wait no more and leave with their count. An Agent whose card is not here keeps its row. What left is still named as to be read, so that the answer is kept and not asked for again.",
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-12-03T09:00:00Z",
+        "todos": [],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-hand",
+            "title": "w-hand",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z",
+            "pending_interactions": 1
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-hand",
+            "machine_id": "mac",
+            "session_id": "w-hand",
+            "kind": "question",
+            "created_at": "2026-12-03T08:00:00Z",
+            "questions": [
+              {
+                "question": "Which one should it use?",
+                "options": [
+                  {
+                    "label": "The first"
+                  },
+                  {
+                    "label": "The second"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "plans": {},
+        "feed": []
+      },
+      "tray": {
+        "epoch": "2026-12-03T06:00:00Z-1",
+        "rev": 3,
+        "as_of": 1796288390000,
+        "entries": {
+          "needs_you": {
+            "n": 3,
+            "rows": [
+              {
+                "key": "agent:mac/w-hand",
+                "asks": [
+                  "ix-hand",
+                  "ix-second"
+                ]
+              },
+              {
+                "key": "plan:p-trip"
+              },
+              {
+                "key": "message:f-reply"
+              }
+            ]
+          },
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
+      },
+      "expected": {
+        "needs_you": {
+          "n": 1,
+          "rows": [
+            "agent:mac/w-hand"
+          ],
+          "reads": [
+            "agent:mac/w-hand",
+            "card:ix-second",
+            "plan:p-trip",
+            "message:f-reply"
+          ]
+        }
+      },
+      "here": {
+        "absent": [
+          "plan:p-trip",
+          "message:f-reply"
+        ],
+        "deleted": true
+      }
+    },
+    {
+      "name": "tasks_whose_cards_the_hubs_list_leaves_out",
+      "description": "The device read the hub's whole list of cards, and some that these tasks ask with are not in it. Each keeps its row and the number stays until the next tray: whether it asks nothing else, waits for an approval too, has another card here, or asks in a step. So do a task whose delivery the to-do list has waiting for the owner since the tray, and one that list already has at work.",
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-12-03T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-gone",
+            "title": "Label the boxes",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-gone",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "agent_asks",
+              "line": {
+                "key": "agent_asks",
+                "args": {
+                  "run": "w-gone"
+                }
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0,
+              "asks": [
+                {
+                  "id": "run:mac/w-gone@2026-12-03T08:00:00Z",
+                  "kind": "question",
+                  "home": "run",
+                  "run": {
+                    "machine_id": "mac",
+                    "session_id": "w-gone",
+                    "title": "w-gone"
+                  },
+                  "risk": "safe",
+                  "lockscreen": "answer",
+                  "interaction": "ix-gone"
+                }
+              ]
+            }
+          },
+          {
+            "id": "t-ship",
+            "title": "Send the parcel",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-ship",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "agent_asks",
+              "line": {
+                "key": "agent_asks",
+                "args": {
+                  "run": "w-ship"
+                }
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0,
+              "asks": [
+                {
+                  "id": "run:mac/w-ship@2026-12-03T08:00:00Z",
+                  "kind": "question",
+                  "home": "run",
+                  "run": {
+                    "machine_id": "mac",
+                    "session_id": "w-ship",
+                    "title": "w-ship"
+                  },
+                  "risk": "safe",
+                  "lockscreen": "answer",
+                  "interaction": "ix-ship"
+                }
+              ]
+            }
+          },
+          {
+            "id": "t-two",
+            "title": "Choose the paint",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-two",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "agent_asks",
+              "line": {
+                "key": "agent_asks",
+                "args": {
+                  "run": "w-two"
+                }
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0,
+              "asks": [
+                {
+                  "id": "run:mac/w-two@2026-12-03T08:00:00Z",
+                  "kind": "question",
+                  "home": "run",
+                  "run": {
+                    "machine_id": "mac",
+                    "session_id": "w-two",
+                    "title": "w-two"
+                  },
+                  "risk": "safe",
+                  "lockscreen": "answer",
+                  "interaction": "ix-two-b"
+                }
+              ]
+            }
+          },
+          {
+            "id": "t-party",
+            "title": "Prepare the party",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-party",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "agent_running",
+              "line": {
+                "key": "working",
+                "args": {
+                  "run": "w-party"
+                }
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0,
+              "steps": {
+                "done": 0,
+                "total": 2
+              }
+            }
+          },
+          {
+            "id": "t-cake",
+            "title": "Order the cake",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-cake",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "agent_asks",
+              "line": {
+                "key": "agent_asks",
+                "args": {
+                  "run": "w-cake"
+                }
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0,
+              "asks": [
+                {
+                  "id": "run:mac/w-cake@2026-12-03T08:00:00Z",
+                  "kind": "question",
+                  "home": "run",
+                  "run": {
+                    "machine_id": "mac",
+                    "session_id": "w-cake",
+                    "title": "w-cake"
+                  },
+                  "risk": "safe",
+                  "lockscreen": "answer",
+                  "interaction": "ix-cake"
+                }
+              ]
+            },
+            "part_of": "t-party"
+          },
+          {
+            "id": "t-music",
+            "title": "Pick the music",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-music",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "agent_asks",
+              "line": {
+                "key": "agent_asks",
+                "args": {
+                  "run": "w-music"
+                }
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0,
+              "asks": [
+                {
+                  "id": "run:mac/w-music@2026-12-03T08:00:00Z",
+                  "kind": "question",
+                  "home": "run",
+                  "run": {
+                    "machine_id": "mac",
+                    "session_id": "w-music",
+                    "title": "w-music"
+                  },
+                  "risk": "safe",
+                  "lockscreen": "answer",
+                  "interaction": "ix-music"
+                }
+              ]
+            },
+            "part_of": "t-party"
+          },
+          {
+            "id": "t-move",
+            "title": "Plan the move",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-move",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "agent_running",
+              "line": {
+                "key": "working",
+                "args": {
+                  "run": "w-move"
+                }
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0,
+              "steps": {
+                "done": 0,
+                "total": 1
+              }
+            }
+          },
+          {
+            "id": "t-van",
+            "title": "Rent a van",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-van",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "agent_asks",
+              "line": {
+                "key": "agent_asks",
+                "args": {
+                  "run": "w-van"
+                }
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0,
+              "asks": [
+                {
+                  "id": "run:mac/w-van@2026-12-03T08:00:00Z",
+                  "kind": "question",
+                  "home": "run",
+                  "run": {
+                    "machine_id": "mac",
+                    "session_id": "w-van",
+                    "title": "w-van"
+                  },
+                  "risk": "safe",
+                  "lockscreen": "answer",
+                  "interaction": "ix-van"
+                }
+              ]
+            },
+            "part_of": "t-move"
+          },
+          {
+            "id": "t-gate",
+            "title": "Merge the calendar change",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T09:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-gate",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "owner_decides",
+              "line": {
+                "key": "owner_decides"
+              },
+              "since": "2026-12-03T09:00:00Z",
+              "rank": 0
+            },
+            "delivery": {
+              "state": "pr",
+              "unblock": "user",
+              "text": "The owner approves the merge."
+            }
+          },
+          {
+            "id": "t-form",
+            "title": "Fill in the booking form",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T09:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-form",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "agent_running",
+              "line": {
+                "key": "working",
+                "args": {
+                  "run": "w-form"
+                }
+              },
+              "since": "2026-12-03T09:00:00Z",
+              "rank": 0
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-gone",
+            "title": "w-gone",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z",
+            "pending_interactions": 1
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-ship",
+            "title": "w-ship",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z",
+            "pending_interactions": 1
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-two",
+            "title": "w-two",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z",
+            "pending_interactions": 1
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-party",
+            "title": "w-party",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-cake",
+            "title": "w-cake",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z",
+            "pending_interactions": 1
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-music",
+            "title": "w-music",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z",
+            "pending_interactions": 1
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-move",
+            "title": "w-move",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-van",
+            "title": "w-van",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z",
+            "pending_interactions": 1
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-gate",
+            "title": "w-gate",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z",
+            "pending_interactions": 1
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-form",
+            "title": "w-form",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z",
+            "pending_interactions": 1
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-two-b",
+            "machine_id": "mac",
+            "session_id": "w-two",
+            "kind": "question",
+            "created_at": "2026-12-03T08:00:00Z",
+            "questions": [
+              {
+                "question": "Which one should it use?",
+                "options": [
+                  {
+                    "label": "The first"
+                  },
+                  {
+                    "label": "The second"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "ix-music",
+            "machine_id": "mac",
+            "session_id": "w-music",
+            "kind": "question",
+            "created_at": "2026-12-03T08:00:00Z",
+            "questions": [
+              {
+                "question": "Which one should it use?",
+                "options": [
+                  {
+                    "label": "The first"
+                  },
+                  {
+                    "label": "The second"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "plans": {},
+        "feed": []
+      },
+      "tray": {
+        "epoch": "2026-12-03T06:00:00Z-1",
+        "rev": 3,
+        "as_of": 1796288390000,
+        "entries": {
+          "needs_you": {
+            "n": 7,
+            "rows": [
+              {
+                "key": "task:t-two",
+                "asks": [
+                  "ix-two-a",
+                  "ix-two-b"
+                ]
+              },
+              {
+                "key": "task:t-gone",
+                "asks": [
+                  "ix-gone"
+                ]
+              },
+              {
+                "key": "task:t-ship",
+                "asks": [
+                  "ix-ship"
+                ],
+                "stays": true
+              },
+              {
+                "key": "task:t-party",
+                "steps": [
+                  {
+                    "key": "task:t-cake",
+                    "asks": [
+                      "ix-cake"
+                    ]
+                  },
+                  {
+                    "key": "task:t-music",
+                    "asks": [
+                      "ix-music"
+                    ]
+                  }
+                ]
+              },
+              {
+                "key": "task:t-move",
+                "steps": [
+                  {
+                    "key": "task:t-van",
+                    "asks": [
+                      "ix-van"
+                    ]
+                  }
+                ]
+              },
+              {
+                "key": "task:t-gate",
+                "asks": [
+                  "ix-gate"
+                ]
+              },
+              {
+                "key": "task:t-form",
+                "asks": [
+                  "ix-form"
+                ]
+              }
+            ]
+          },
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
+      },
+      "expected": {
+        "needs_you": {
+          "n": 7,
+          "rows": [
+            "task:t-two",
+            "task:t-gone",
+            "task:t-ship",
+            "task:t-party",
+            "task:t-move",
+            "task:t-gate",
+            "task:t-form"
+          ]
+        },
+        "running": {
+          "n": 0,
+          "rows": []
+        }
+      },
+      "here": {
+        "absent": [
+          "card:ix-gone",
+          "card:ix-ship",
+          "card:ix-two-a",
+          "card:ix-cake",
+          "card:ix-van",
+          "card:ix-gate",
+          "card:ix-form"
+        ]
+      }
+    },
+    {
+      "name": "tasks_closed_before_a_tray_of_an_older_list",
+      "description": "The hub sorted this tray after the tasks closed, but from a list read before that. The device knows they are closed, so neither comes back. A start that failed stays for its retry, though it has an end.",
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-12-03T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-decide",
+            "title": "Pick the venue",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:30:00Z",
+            "agents": [],
+            "view": {
+              "phase": "done",
+              "section": "just_finished",
+              "reason": "closed_unseen",
+              "line": {
+                "key": "closed_unseen",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            },
+            "done_at": "2026-12-03T08:30:00Z"
+          },
+          {
+            "id": "t-retry",
+            "title": "Book the hall",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:30:00Z",
+            "agents": [],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "failed_start",
+              "line": {
+                "key": "failed_start",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            },
+            "start_error": "The computer is offline",
+            "done_at": "2026-12-03T08:30:00Z"
+          },
+          {
+            "id": "t-ended",
+            "title": "Write the guide",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:30:00Z",
+            "agents": [],
+            "view": {
+              "phase": "done",
+              "section": "just_finished",
+              "reason": "closed_unseen",
+              "line": {
+                "key": "closed_unseen",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            },
+            "done_at": "2026-12-03T08:30:00Z"
+          }
+        ],
+        "sessions": [],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "tray": {
+        "epoch": "2026-12-03T06:00:00Z-1",
+        "rev": 3,
+        "as_of": 1796288390000,
+        "entries": {
+          "needs_you": {
+            "n": 2,
+            "rows": [
+              {
+                "key": "task:t-retry"
+              },
+              {
+                "key": "task:t-decide"
+              }
+            ]
+          },
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-ended"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
+      },
+      "expected": {
+        "needs_you": {
+          "n": 1,
+          "rows": [
+            "task:t-retry"
+          ]
+        },
+        "running": {
+          "n": 0,
+          "rows": []
+        }
+      }
+    },
+    {
+      "name": "a_start_that_failed_again_since_the_tray",
+      "description": "The task was tried again and failed again after the hub sorted the tray, which says the same as before and so is not sent again. It stays for its retry; one that was cancelled goes.",
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-12-03T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-retry",
+            "title": "Book the hall",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:59:55Z",
+            "agents": [],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "failed_start",
+              "line": {
+                "key": "failed_start",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            },
+            "start_error": "The computer is offline",
+            "done_at": "2026-12-03T08:59:55Z"
+          },
+          {
+            "id": "t-cancelled",
+            "title": "Book the band",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:59:55Z",
+            "agents": [],
+            "view": {
+              "phase": "done",
+              "section": "just_finished",
+              "reason": "canceled",
+              "line": {
+                "key": "canceled",
+                "args": {}
+              },
+              "since": "2026-12-03T08:59:55Z",
+              "rank": 0
+            },
+            "start_error": "The computer is offline",
+            "done_at": "2026-12-03T08:59:55Z",
+            "cancelled_at": "2026-12-03T08:59:55Z",
+            "done_by": "cancelled"
+          }
+        ],
+        "sessions": [],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "tray": {
+        "epoch": "2026-12-03T06:00:00Z-1",
+        "rev": 3,
+        "as_of": 1796288390000,
+        "entries": {
+          "needs_you": {
+            "n": 2,
+            "rows": [
+              {
+                "key": "task:t-retry"
+              },
+              {
+                "key": "task:t-cancelled"
+              }
+            ]
+          },
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
+      },
+      "expected": {
+        "needs_you": {
+          "n": 1,
+          "rows": [
+            "task:t-retry"
+          ]
+        },
+        "running": {
+          "n": 0,
+          "rows": []
+        }
+      }
+    },
+    {
+      "name": "an_older_task_to_look_at_changed_since_the_tray",
+      "description": "A to-do from before the hub kept its state changed after the tray. Its view says finished, which is no reason to take the look it asks of the owner away.",
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-12-03T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-look",
+            "title": "Add the export button",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:59:55Z",
+            "agents": [],
+            "quiet": true,
+            "supervision": {
+              "supervisor": "side-chat",
+              "state": "pending_review",
+              "updated_at": "2026-12-03T08:00:00Z",
+              "pending_since": "2026-12-03T08:00:00Z"
+            },
+            "ask": {
+              "verdict": "The export button is live; please check it",
+              "asked_at": "2026-12-03T08:00:00Z"
+            },
+            "view": {
+              "phase": "ready",
+              "section": "just_finished",
+              "reason": "finished_unseen",
+              "line": {
+                "key": "finished"
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          }
+        ],
+        "sessions": [],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "tray": {
+        "epoch": "2026-12-03T06:00:00Z-1",
+        "rev": 3,
+        "as_of": 1796288390000,
+        "entries": {
+          "needs_you": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-look"
+              }
+            ]
+          },
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
+      },
+      "expected": {
+        "needs_you": {
+          "n": 1,
+          "rows": [
+            "task:t-look"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a_finished_task_opened_here",
+      "description": "A finished task opened on this device since the tray is new no longer: the hub's number less that one, its row still listed.",
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-12-03T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-finished-1",
+            "title": "Send the invite",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [],
+            "done_at": "2026-12-03T07:00:00Z",
+            "view": {
+              "phase": "done",
+              "section": "just_finished",
+              "reason": "closed_unseen",
+              "line": {
+                "key": "closed_unseen",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-finished-2",
+            "title": "Send the menu",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [],
+            "done_at": "2026-12-03T07:00:00Z",
+            "view": {
+              "phase": "done",
+              "section": "just_finished",
+              "reason": "closed_unseen",
+              "line": {
+                "key": "closed_unseen",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            },
+            "seen_at": "2026-12-03T08:59:55Z"
+          }
+        ],
+        "sessions": [],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "tray": {
+        "epoch": "2026-12-03T06:00:00Z-1",
+        "rev": 3,
+        "as_of": 1796288390000,
+        "entries": {
+          "needs_you": {
+            "n": 0
+          },
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 2,
+            "rows": [
+              {
+                "key": "task:t-finished-1",
+                "fresh": true
+              },
+              {
+                "key": "task:t-finished-2",
+                "fresh": true
+              }
+            ]
+          }
+        }
+      },
+      "expected": {
+        "finished": {
+          "n": 1,
+          "rows": [
+            "task:t-finished-1",
+            "task:t-finished-2"
+          ],
+          "fresh": [
+            "task:t-finished-1"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a_decision_put_off_on_another_device",
+      "description": "Later is kept on the hub, so a decision and a check put off on one device leave Needs you and To verify on the other too, before the next tray.",
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-12-03T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-plan",
+            "title": "Choose the plan",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "needs_user",
+              "updated_at": "2026-12-03T08:00:00Z",
+              "reviews": [
+                {
+                  "at": "2026-12-03T08:00:00Z",
+                  "verdict": "needs_user",
+                  "reason": "Which plan?"
+                }
+              ]
+            },
+            "decision_review": {
+              "review_at": "2026-12-03T08:00:00Z"
+            },
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "owner_decides",
+              "line": {
+                "key": "owner_decides",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            },
+            "decision_later": {
+              "round_at": "2026-12-03T08:00:00Z",
+              "later_until": "2026-12-04T01:00:00Z",
+              "receipt": "receipt-1"
+            }
+          },
+          {
+            "id": "t-venue",
+            "title": "Choose the venue",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "needs_user",
+              "updated_at": "2026-12-03T08:00:00Z",
+              "reviews": [
+                {
+                  "at": "2026-12-03T08:00:00Z",
+                  "verdict": "needs_user",
+                  "reason": "Which plan?"
+                }
+              ]
+            },
+            "decision_review": {
+              "review_at": "2026-12-03T08:00:00Z"
+            },
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "owner_decides",
+              "line": {
+                "key": "owner_decides",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-verify-1",
+            "title": "Rename the folder",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "user_check",
+              "updated_at": "2026-12-03T08:00:00Z",
+              "reviews": [
+                {
+                  "at": "2026-12-03T08:00:00Z",
+                  "verdict": "user_check"
+                }
+              ]
+            },
+            "decision_review": {
+              "review_at": "2026-12-03T08:00:00Z"
+            },
+            "decision_later": {
+              "round_at": "2026-12-03T08:00:00Z",
+              "later_until": "2026-12-04T01:00:00Z",
+              "receipt": "receipt-1"
+            },
+            "view": {
+              "phase": "todo",
+              "section": "todo",
+              "reason": "verify",
+              "line": {
+                "key": "verify",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-verify-2",
+            "title": "Rename the file",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "user_check",
+              "updated_at": "2026-12-03T08:00:00Z",
+              "reviews": [
+                {
+                  "at": "2026-12-03T08:00:00Z",
+                  "verdict": "user_check"
+                }
+              ]
+            },
+            "decision_review": {
+              "review_at": "2026-12-03T08:00:00Z"
+            },
+            "view": {
+              "phase": "todo",
+              "section": "todo",
+              "reason": "verify",
+              "line": {
+                "key": "verify",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          }
+        ],
+        "sessions": [],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "tray": {
+        "epoch": "2026-12-03T06:00:00Z-1",
+        "rev": 3,
+        "as_of": 1796288390000,
+        "entries": {
+          "needs_you": {
+            "n": 2,
+            "rows": [
+              {
+                "key": "task:t-plan"
+              },
+              {
+                "key": "task:t-venue"
+              }
+            ]
+          },
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 2,
+            "rows": [
+              {
+                "key": "task:t-verify-1"
+              },
+              {
+                "key": "task:t-verify-2"
+              }
+            ]
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
+      },
+      "expected": {
+        "needs_you": {
+          "n": 1,
+          "rows": [
+            "task:t-venue"
+          ]
+        },
+        "verify": {
+          "n": 1,
+          "rows": [
+            "task:t-verify-2"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a_question_answered_here",
+      "description": "The owner answered on this device and the next tray is not here yet: the row leaves Needs you for In progress at once, and both numbers follow their rows.",
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-12-03T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-ask",
+            "title": "Pick the format",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-ask",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "agent_asks",
+              "line": {
+                "key": "agent_asks",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-guide",
+            "title": "Translate the guide",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-guide",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "agent_running",
+              "line": {
+                "key": "agent_running",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-ask",
+            "title": "w-ask",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z",
+            "pending_interactions": 1
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-guide",
+            "title": "w-guide",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z"
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-ask",
+            "machine_id": "mac",
+            "session_id": "w-ask",
+            "kind": "question",
+            "created_at": "2026-12-03T08:00:00Z",
+            "questions": [
+              {
+                "question": "Which one should it use?",
+                "options": [
+                  {
+                    "label": "The first"
+                  },
+                  {
+                    "label": "The second"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "plans": {},
+        "feed": []
+      },
+      "here": {
+        "answered": [
+          "ix-ask"
+        ]
+      },
+      "tray": {
+        "epoch": "2026-12-03T06:00:00Z-1",
+        "rev": 3,
+        "as_of": 1796288390000,
+        "entries": {
+          "needs_you": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-ask",
+                "asks": [
+                  "ix-ask"
+                ]
+              }
+            ]
+          },
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-guide"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
+      },
+      "expected": {
+        "needs_you": {
+          "n": 0,
+          "rows": []
+        },
+        "running": {
+          "n": 2,
+          "rows": [
+            "task:t-guide",
+            "task:t-ask"
+          ]
+        }
+      }
+    },
+    {
+      "name": "one_of_two_questions_answered_here",
+      "description": "A parent and its step both asked and only the parent's question was answered here: the one row stays, as the step still waits.",
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-12-03T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-trip",
+            "title": "Plan the trip",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-trip",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "agent_asks",
+              "line": {
+                "key": "agent_asks",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-hotel",
+            "title": "Book the hotel",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-hotel",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "part_of": "t-trip",
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "agent_asks",
+              "line": {
+                "key": "agent_asks",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-trip",
+            "title": "w-trip",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z",
+            "pending_interactions": 1
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-hotel",
+            "title": "w-hotel",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z",
+            "pending_interactions": 1
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-trip",
+            "machine_id": "mac",
+            "session_id": "w-trip",
+            "kind": "question",
+            "created_at": "2026-12-03T08:00:00Z",
+            "questions": [
+              {
+                "question": "Which one should it use?",
+                "options": [
+                  {
+                    "label": "The first"
+                  },
+                  {
+                    "label": "The second"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "ix-hotel",
+            "machine_id": "mac",
+            "session_id": "w-hotel",
+            "kind": "question",
+            "created_at": "2026-12-03T08:00:00Z",
+            "questions": [
+              {
+                "question": "Which one should it use?",
+                "options": [
+                  {
+                    "label": "The first"
+                  },
+                  {
+                    "label": "The second"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "plans": {},
+        "feed": []
+      },
+      "here": {
+        "answered": [
+          "ix-trip"
+        ]
+      },
+      "tray": {
+        "epoch": "2026-12-03T06:00:00Z-1",
+        "rev": 3,
+        "as_of": 1796288390000,
+        "entries": {
+          "needs_you": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-trip",
+                "asks": [
+                  "ix-trip"
+                ],
+                "steps": [
+                  {
+                    "key": "task:t-hotel",
+                    "asks": [
+                      "ix-hotel"
+                    ]
+                  }
+                ]
+              }
+            ]
+          },
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
+      },
+      "expected": {
+        "needs_you": {
+          "n": 1,
+          "rows": [
+            "task:t-trip"
+          ]
+        },
+        "running": {
+          "n": 0,
+          "rows": []
+        }
+      }
+    },
+    {
+      "name": "an_answer_that_leaves_a_decision",
+      "description": "The row asks a question and waits for a decision too (stays): answering the question here does not take it off.",
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-12-03T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-plan",
+            "title": "Choose the plan",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-plan",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "main-chat",
+              "state": "needs_user",
+              "updated_at": "2026-12-03T08:00:00Z",
+              "reviews": [
+                {
+                  "at": "2026-12-03T08:00:00Z",
+                  "verdict": "needs_user",
+                  "reason": "Which plan?"
+                }
+              ]
+            },
+            "decision_review": {
+              "review_at": "2026-12-03T08:00:00Z"
+            },
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "owner_decides",
+              "line": {
+                "key": "owner_decides",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-plan",
+            "title": "w-plan",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z",
+            "pending_interactions": 1
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-plan",
+            "machine_id": "mac",
+            "session_id": "w-plan",
+            "kind": "question",
+            "created_at": "2026-12-03T08:00:00Z",
+            "questions": [
+              {
+                "question": "Which one should it use?",
+                "options": [
+                  {
+                    "label": "The first"
+                  },
+                  {
+                    "label": "The second"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "plans": {},
+        "feed": []
+      },
+      "here": {
+        "answered": [
+          "ix-plan"
+        ]
+      },
+      "tray": {
+        "epoch": "2026-12-03T06:00:00Z-1",
+        "rev": 3,
+        "as_of": 1796288390000,
+        "entries": {
+          "needs_you": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-plan",
+                "asks": [
+                  "ix-plan"
+                ],
+                "stays": true
+              }
+            ]
+          },
+          "running": {
+            "n": 0
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
+      },
+      "expected": {
+        "needs_you": {
+          "n": 1,
+          "rows": [
+            "task:t-plan"
+          ]
+        },
+        "running": {
+          "n": 0,
+          "rows": []
+        }
+      }
+    },
+    {
+      "name": "a_task_just_handed_out",
+      "description": "A task handed out since the tray is In progress at once, and counted: the hub's number and the one that is new here.",
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-12-03T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-guide",
+            "title": "Translate the guide",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-guide",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "agent_running",
+              "line": {
+                "key": "agent_running",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-new",
+            "title": "Tidy the tests",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:59:55Z",
+            "updated_at": "2026-12-03T08:59:55Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-new",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "agent_running",
+              "line": {
+                "key": "agent_running",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-guide",
+            "title": "w-guide",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-new",
+            "title": "w-new",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z"
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "tray": {
+        "epoch": "2026-12-03T06:00:00Z-1",
+        "rev": 3,
+        "as_of": 1796288390000,
+        "entries": {
+          "needs_you": {
+            "n": 0
+          },
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-guide"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
+      },
+      "expected": {
+        "running": {
+          "n": 2,
+          "rows": [
+            "task:t-guide",
+            "task:t-new"
+          ]
+        }
+      }
+    },
+    {
+      "name": "a_step_just_handed_out",
+      "description": "A step handed out under a task In progress folds under it: the group is counted once.",
+      "input": {
+        "conversation": "main-chat",
+        "main": "main-chat",
+        "now": "2026-12-03T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-trip",
+            "title": "Plan the trip",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-trip",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "agent_running",
+              "line": {
+                "key": "agent_running",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-hotel",
+            "title": "Book the hotel",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:59:55Z",
+            "updated_at": "2026-12-03T08:59:55Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-hotel",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "part_of": "t-trip",
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "agent_running",
+              "line": {
+                "key": "agent_running",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-trip",
+            "title": "w-trip",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-hotel",
+            "title": "w-hotel",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z"
+          }
+        ],
+        "interactions": [],
+        "plans": {},
+        "feed": []
+      },
+      "tray": {
+        "epoch": "2026-12-03T06:00:00Z-1",
+        "rev": 3,
+        "as_of": 1796288390000,
+        "entries": {
+          "needs_you": {
+            "n": 0
+          },
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-trip"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
+      },
+      "expected": {
+        "running": {
+          "n": 1,
+          "rows": [
+            "task:t-trip"
+          ]
+        }
+      }
+    },
+    {
+      "name": "the_cards_over_the_composer",
+      "description": "The cards over a conversation's composer are those of the tasks it handed out and of the tasks it supervises now, once their supervisor passed them on. Another conversation's task and a card its supervisor still holds are not.",
+      "input": {
+        "conversation": "side-chat",
+        "main": "main-chat",
+        "now": "2026-12-03T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-sent",
+            "title": "Compare the vendors",
+            "origin": "side-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-sent",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "agent_asks",
+              "line": {
+                "key": "agent_asks",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-given",
+            "title": "Draft the summary",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-given",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "side-chat",
+              "state": "working",
+              "updated_at": "2026-12-03T08:00:00Z"
+            },
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "agent_asks",
+              "line": {
+                "key": "agent_asks",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-held",
+            "title": "Import the photos",
+            "origin": "side-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-held",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "side-chat",
+              "state": "working",
+              "updated_at": "2026-12-03T08:00:00Z"
+            },
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "agent_running",
+              "line": {
+                "key": "agent_running",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-elsewhere",
+            "title": "Import the videos",
+            "origin": "main-chat",
+            "created_at": "2026-12-03T08:00:00Z",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-elsewhere",
+                "linked_at": "2026-12-03T08:00:00Z"
+              }
+            ],
+            "view": {
+              "phase": "needs_you",
+              "section": "needs_you",
+              "reason": "agent_asks",
+              "line": {
+                "key": "agent_asks",
+                "args": {}
+              },
+              "since": "2026-12-03T08:00:00Z",
+              "rank": 0
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-sent",
+            "title": "w-sent",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z",
+            "pending_interactions": 1
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-given",
+            "title": "w-given",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z",
+            "pending_interactions": 1
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-held",
+            "title": "w-held",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z",
+            "pending_interactions": 1
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-elsewhere",
+            "title": "w-elsewhere",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "status": "blocked",
+            "updated_at": "2026-12-03T08:00:00Z",
+            "state_since": "2026-12-03T08:00:00Z",
+            "pending_interactions": 1
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-sent",
+            "machine_id": "mac",
+            "session_id": "w-sent",
+            "kind": "question",
+            "created_at": "2026-12-03T08:00:00Z",
+            "questions": [
+              {
+                "question": "Which one should it use?",
+                "options": [
+                  {
+                    "label": "The first"
+                  },
+                  {
+                    "label": "The second"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "ix-given",
+            "machine_id": "mac",
+            "session_id": "w-given",
+            "kind": "question",
+            "created_at": "2026-12-03T08:05:00Z",
+            "questions": [
+              {
+                "question": "Which one should it use?",
+                "options": [
+                  {
+                    "label": "The first"
+                  },
+                  {
+                    "label": "The second"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "id": "ix-held",
+            "machine_id": "mac",
+            "session_id": "w-held",
+            "kind": "question",
+            "created_at": "2026-12-03T08:00:00Z",
+            "questions": [
+              {
+                "question": "Which one should it use?",
+                "options": [
+                  {
+                    "label": "The first"
+                  },
+                  {
+                    "label": "The second"
+                  }
+                ]
+              }
+            ],
+            "delegating": true
+          },
+          {
+            "id": "ix-elsewhere",
+            "machine_id": "mac",
+            "session_id": "w-elsewhere",
+            "kind": "question",
+            "created_at": "2026-12-03T08:00:00Z",
+            "questions": [
+              {
+                "question": "Which one should it use?",
+                "options": [
+                  {
+                    "label": "The first"
+                  },
+                  {
+                    "label": "The second"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "plans": {},
+        "feed": []
+      },
+      "tray": {
+        "epoch": "2026-12-03T06:00:00Z-1",
+        "rev": 3,
+        "as_of": 1796288390000,
+        "entries": {
+          "needs_you": {
+            "n": 2,
+            "rows": [
+              {
+                "key": "task:t-sent",
+                "asks": [
+                  "ix-sent"
+                ]
+              },
+              {
+                "key": "task:t-given",
+                "asks": [
+                  "ix-given"
+                ]
+              }
+            ]
+          },
+          "running": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-held"
+              }
+            ]
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 0
+          },
+          "review": {
+            "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
+      },
+      "expected": {
+        "needs_you": {
+          "n": 2,
+          "rows": [
+            "task:t-sent",
+            "task:t-given"
+          ]
+        },
+        "running": {
+          "n": 1,
+          "rows": [
+            "task:t-held"
+          ]
+        },
+        "composer": [
+          "ix-sent",
+          "ix-given"
+        ]
+      }
+    }
+  ]
+}

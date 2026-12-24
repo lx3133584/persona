@@ -461,6 +461,68 @@ struct NavigationCountsTests {
         #expect(Set(model.interactions.keys) == ["new"])
     }
 
+    /// What came while the cards were being read stays: the hub may have listed them before it.
+    @Test func whatCameWhileTheCardsWereReadStays() async throws {
+        let model = try await app([try paired("home")]), hub = listing(), read = Held()
+        func card(_ id: String, terminalOnly: Bool? = nil) -> Interaction {
+            var card = Interaction(id: id, machineID: "desk", sessionID: "s", kind: .question)
+            card.terminalOnly = terminalOnly
+            return card
+        }
+        hub.onAsync("GET", "/api/v1/interactions") { _ in
+            await read.wait()
+            return Self.cards("listed", "changed", "answered")
+        }
+        try #require(model.link("")).transportForTests = hub.client.transport
+        model.replaceInteractions("", [card("changed"), card("answered"), card("over")])
+        let reading = Task { try await model.refreshInteractions("") }
+        await read.asked()
+        model.handle(.interaction(card("new")), group: "")
+        model.handle(.interaction(card("changed", terminalOnly: true)), group: "")
+        model.handle(.interactionResolved("answered", assistant: nil), group: "")
+        read.release()
+        #expect(try await reading.value)
+        #expect(Set(model.interactions.keys) == ["listed", "changed", "new"])
+        #expect(model.interactions["changed"]?.terminalOnly == true)
+        // the next list was asked after it: a card it does not have is over
+        hub.onAsync("GET", "/api/v1/interactions") { _ in Self.cards("listed") }
+        #expect(try await model.refreshInteractions(""))
+        #expect(Set(model.interactions.keys) == ["listed"])
+    }
+
+    /// Two trays read the cards at once: the answer asked first comes last, is not shown, and tells nothing of what is gone.
+    @Test func aTraysOlderReadOfTheCardsTellsNothing() async throws {
+        let model = try await app([try paired("home")]), hub = listing(), first = Held()
+        hub.onAsync("GET", "/api/v1/interactions") { [unowned hub] _ in
+            guard hub.sent("GET", "/api/v1/interactions").count == 1 else { return Self.cards("new") }
+            await first.wait()
+            return Self.cards()
+        }
+        try #require(model.link("")).transportForTests = hub.client.transport
+        let older = Task { try await model.refreshInteractions("") }
+        await first.asked()
+        #expect(try await model.refreshInteractions(""))
+        first.release()
+        #expect(try await !older.value)
+        #expect(Set(model.interactions.keys) == ["new"])
+    }
+
+    /// A tray's read of the cards that is still out when the credential changes: its answer is another login's.
+    @Test func aTraysReadOfTheCardsGoesWithItsCredential() async throws {
+        let pairing = try paired("home"), model = try await app([pairing]), hub = listing(), read = Held()
+        hub.onAsync("GET", "/api/v1/interactions") { _ in
+            await read.wait()
+            return Self.cards("old")
+        }
+        try #require(model.link("")).transportForTests = hub.client.transport
+        let reading = Task { try await model.refreshInteractions("") }
+        await read.asked()
+        pairAgain(pairing, in: model)
+        read.release()
+        #expect(try await !reading.value)
+        #expect(model.interactions.isEmpty)
+    }
+
     /// The hub of a new link answers the same assistants as the last one's: its list is still asked by assistant, though
     /// the roster comes after what the hello itself asked by the kept one.
     @Test func theSameAssistantsOnANewLinkScopeItsList() async throws {

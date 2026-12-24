@@ -95,9 +95,7 @@ describe("In progress tray: one list whose rows open onto their steps (#24551)",
           close={close}
           conversation="main"
           entries={entries}
-          waiting={[]}
           directWaiting={true}
-          needsCount={0}
           ownAsks={[]}
           openRows={new Set()}
           toggleRow={() => {}}

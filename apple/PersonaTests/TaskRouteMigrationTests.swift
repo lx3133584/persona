@@ -74,6 +74,8 @@ struct TaskRouteMigrationTests {
         hub.on("POST", "/api/v1/tasks/t1/accept", json: #"{"ok":true}"#)
         hub.on("POST", "/api/v1/tasks/t1/decision-dismiss", json: #"{"review_at":"\#(round)","dismissal_id":"d1"}"#)
         hub.on("POST", "/api/v1/tasks/t1/decision-undo-dismiss", json: #"{"review_at":"\#(round)"}"#)
+        hub.on("PUT", "/api/v1/tasks/t1/decision-later", json: #"{"round_at":"\#(round)","later_until":"\#(round)","receipt":"l1"}"#)
+        hub.on("DELETE", "/api/v1/tasks/t1/decision-later", json: "{}")
         hub.on("POST", "/api/v1/tasks/t1/retry", json: #"{"todo":{"id":"t1","title":"After"}}"#)
         hub.on("POST", "/api/v1/tasks/t1/start/answer", json: #"{"todo":{"id":"t1","title":"After"}}"#)
         hub.on("POST", "/api/v1/tasks/t1/asks/ask%2F1/answer", json: #"{"ask":"ask/1","outcome":"answered"}"#)
@@ -89,6 +91,8 @@ struct TaskRouteMigrationTests {
         _ = try await api.acceptTodo("t1", askedAt: round)
         _ = try await api.dismissDecision("t1", reviewAt: round)
         try await api.undoDecisionDismissal("t1", reviewAt: round, receipt: "d1")
+        _ = try await api.putOffDecision("t1", roundAt: round)
+        try await api.resumeDecision("t1", roundAt: round, receipt: "l1")
         _ = try await api.retryTodo("t1")
         _ = try await api.answerTaskStart("t1", choice: "y")
         _ = try await api.answerAsk(todo: "t1", ask: "ask/1", TodoAskAnswer(option: "Yes"), opID: UUID())
@@ -105,6 +109,8 @@ struct TaskRouteMigrationTests {
             ("POST", "/api/v1/tasks/t1/accept"),
             ("POST", "/api/v1/tasks/t1/decision-dismiss"),
             ("POST", "/api/v1/tasks/t1/decision-undo-dismiss"),
+            ("PUT", "/api/v1/tasks/t1/decision-later"),
+            ("DELETE", "/api/v1/tasks/t1/decision-later"),
             ("POST", "/api/v1/tasks/t1/retry"),
             ("POST", "/api/v1/tasks/t1/start/answer"),
             ("POST", "/api/v1/tasks/t1/asks/ask%2F1/answer"),

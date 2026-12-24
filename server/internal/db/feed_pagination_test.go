@@ -207,6 +207,10 @@ func TestFeedOpenKeepsOnlyCardsThatStillAsk(t *testing.T) {
 	if got := ids(d.FeedOpen(ctx, "window-chat", old, since, 500)); got != "" {
 		t.Fatalf("cards at the clear floor are after it: %q", got)
 	}
+	// Every conversation's message cards that wait for Send, whatever their age: the manager's trays list them.
+	if got := ids(d.FeedDrafts(ctx)); got != "l-other-chat k-before-floor f-draft j-recent" {
+		t.Fatalf("message cards neither sent nor dismissed: %q", got)
+	}
 }
 
 // A message card is among what changed once its Inbox item is stored as closed, or as open again, and not before: the

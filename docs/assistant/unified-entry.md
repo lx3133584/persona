@@ -150,8 +150,11 @@ retire, while the checkout is retained (`docs/integrations/engines.md` "Task wor
 
 **Who sorts it (#25810).** The manager sorts each conversation's tray by the rules below and sends it with the feed
 and on every change ([protocol.md](../protocol/protocol.md), "Conversation tray"); `spec/fixtures/entries` pins it, and
-`server/internal/assistant/tray` and the clients replay the same cases. Clients move to drawing it entry by entry, In
-progress first; until then each sorts its own as described here, and against a hub without it keeps doing so.
+`server/internal/assistant/tray` and the clients replay the same cases. The web and the Apple clients draw every entry,
+Needs you included, row for row as it says (`web/src/lib/tray-rows.ts`,
+`apple/Persona/Views/Assistant/Tasks/HubTray.swift`): a number and the rows it opens are always the same rows. Each keeps
+sorting the tray itself only against a hub that does not sort Needs you (`web/src/lib/local-tray.ts`,
+`AssistantEntries.split`), as described here.
 
 Above the Assistant's composer, **Needs you** lists the user's turn and **In progress** the work that does not need
 them. On the web, **Parked** is their peer for external waits, including ready review/merge waits (#9325), not a fold
@@ -168,6 +171,12 @@ rule below. Native clients keep their existing two-entry presentation until they
   badge up for good while the list the owner opened showed none of them. On the web, a task review's current owner
   decision is answerable in the supervising conversation's tray and in the main tray, where a direction's decision is
   grouped under its supervisor. A quiet task's decision can appear there while the global To-dos badge still skips it.
+  A quiet task's question is its supervisor's first: it is here once the supervisor passes it on, and until then on no
+  row, its parent's neither. A delivery that needs the owner's approval, and a review its supervisor holds that asks the
+  owner to look, are here too, of a quiet task as well, and that look also of a task from before the hub kept its state.
+  It is only shown: it is no stall, and no leader report or briefing tells it (`leader_reports.go`). A task and its
+  waiting steps are one row, which opens onto the steps. In a conversation with a supervisor, a turn that broke off is the
+  supervisor's.
 - **A supervisor's review is not the owner's.** A supervised task judged finished waits in `pending_review` for its
   supervisor (the background supervisor, a leader, or the conversation that handed it out; "Supervision" and
   "Background supervisor" below), who closes it with `task_review`. That review is Persona's to do, so the Needs you
@@ -191,9 +200,9 @@ rule below. Native clients keep their existing two-entry presentation until they
     “Supervisor reviewing” regardless of the review's age, whether an older hub supplies its start time, or whether
     a PR is open. An Agent question, a delivery approval, an explicit verification request or a decision for the owner
     takes precedence and puts the task in Needs you.
-  - **Apple**: the review stays in **In progress** for its first hour. At one hour, or when the hub omits
-    `supervision.pending_since`, it moves to Needs you (`AssistantEntries.reviewOverdueAfter`). The app rechecks
-    the clock once a minute. The shared examples in `spec/fixtures/entries` cover each client's placement.
+  - **Apple**: Persona reviewing, as the hub's tray has it, however long the review has waited. Only against a hub that
+    does not sort Needs you does a review move there at one hour, or when the hub omits `supervision.pending_since`
+    (`AssistantEntries.reviewOverdueAfter`).
 - **Parked** (web only, #9325): explicit supervisor holds and ready review/merge waits share one peer group. A fresh,
   matching open non-draft PR with nothing active or awaiting the owner keeps the existing `pr_open` rule, now displayed
   inside Parked. Generic person-reply holds do not become merge waits. The To-dos status list and All board use the
@@ -343,9 +352,9 @@ iOS does the same since #25668 (`RowSteps` / `RowStepsView` in `apple/Persona/Vi
 else from its checklist, or "Subtasks n/m", then the hub's `activity_summary`; a row with subtasks, a checklist or an
 original opens in place with Open Task, else it opens the task. It folds a subtask into its parent's In progress row as
 the web does since #25173 (`ActionTrayContent.foldRunning`), but only the rows: the entry and the tray's header write the
-hub's number of groups (the conversation's `tray`, #25810), and no number while none has come (an older hub, one still
-starting), as the web (`ActionTrayContent.number`). It is written whole, past 99 too. A feed answer without a tray takes the
-number away, and nothing late takes a newer one back: an answer to a read from before a push, or a push of the run before
+hub's number of groups (the conversation's `tray`, #25810), and the groups this device lists itself while none has come
+(an older hub, one still starting), as the web. It is written whole, past 99 too. A feed answer without a tray goes back to
+the device's own, and nothing late takes a newer one back: an answer to a read from before a push, or a push of the run before
 a restart (`TasksStore.answered`, the web's `answeredTray` and `pushedTray`). `spec/fixtures/entries/tray/number.json`
 holds both clients to it across pushes, a dropped connection, a restart and an older hub. Mock: `MOCK_ROW_STEPS=1`
 (`scripts/mock/row_steps_mock.py`); `RunningRowsUITests`.

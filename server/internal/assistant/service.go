@@ -82,6 +82,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/todolist"
 	"github.com/nwverse/persona/server/internal/assistant/tooltelemetry"
 	"github.com/nwverse/persona/server/internal/assistant/topics"
+	"github.com/nwverse/persona/server/internal/assistant/traytell"
 	"github.com/nwverse/persona/server/internal/assistant/turnchanges"
 	"github.com/nwverse/persona/server/internal/assistant/uiplacements/uiplacementshttp"
 	"github.com/nwverse/persona/server/internal/assistant/urgentcall"
@@ -1507,6 +1508,9 @@ func (s *Service) currentHub() Hub {
 }
 
 func (s *Service) broadcastEvent(ctx context.Context, ev any) {
+	if traytell.Told[*TaskPlan](&s.fleet.live.trays, ev) {
+		s.liveChanged(false)
+	}
 	if hub := s.currentHub(); hub != nil {
 		if raw, err := json.Marshal(ev); err == nil {
 			hub.Broadcast(ctx, Broadcast{Message: raw})

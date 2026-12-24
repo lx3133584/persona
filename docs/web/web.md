@@ -85,10 +85,11 @@ conversations count only the tasks they handed out. What needs the user sorts fi
 with its status mark (`TaskMark`). In progress folds subtasks under their highest visible ancestor (#25122), with
 each descendant's status, progress and task link available when the row opens. A task whose ancestors are all outside
 the tray keeps its own row. The capsule and header show the number the manager sends with the conversation's tray
-(`tray.entries.running.n`, #25810, `lib/conversation-tray.ts`), which counts each group containing open work once;
+(`tray.entries.running.n`, #25810, `lib/tray-rows.ts`), which counts each group containing open work once;
 untouched personal to-dos under Not started and inactive tasks under Shelved do not contribute to it. The rows, their
-order and their groups are the tray's too; the web counts no In progress itself, and against a hub without trays
-draws its own rows and no number, and the entry still opens (#25810 D5). A restore from Shelved is sent to the hub
+order and their groups are the tray's too, in every entry, Needs you included. A row whose to-do the page has not got holds
+its place and is read by its id. Against a hub that does not sort Needs you the page loads its own sorting
+(`lib/local-tray.ts`, off the first screen) and writes its own rows' number where the hub sends none. A restore from Shelved is sent to the hub
 (`PUT /api/v1/todos/{id}/restored`) as well as kept in the browser, so the tray reads it. Rows that are no to-do
 (a hand-opened Agent, a plan waiting for Start, a draft card, the chat's own ask card) remain one item each as before.
 Plan tasks waiting for Start are no to-dos yet: neither Progress nor the To-dos page lists or counts them. While a plan waits

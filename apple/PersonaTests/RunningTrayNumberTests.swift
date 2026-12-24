@@ -7,7 +7,8 @@ import UIKit
 
 /// Replays spec/fixtures/entries/tray/number.json, which the web replays too (assistant-tray-number-fixture.test.tsx): the
 /// In Progress number over the composer is the hub's while trays arrive with the feed and as pushes, across a dropped
-/// connection, a restarted hub, answers and pushes that arrive late, and a hub without trays. Only the hub is faked.
+/// connection, a restarted hub, answers and pushes that arrive late, and the device's own rows with a hub without trays.
+/// Only the hub is faked.
 @MainActor
 struct RunningTrayNumberTests {
     private struct Fixture: Decodable {
@@ -37,11 +38,11 @@ struct RunningTrayNumberTests {
         var fails: Int
         /// The connection that came back brought what was missed.
         var resumed: Bool
-        var number: Int?
+        var number: Int
 
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
-            number = try c.decodeIfPresent(Int.self, forKey: .number)
+            number = try c.decode(Int.self, forKey: .number)
             fails = try c.decodeIfPresent(Int.self, forKey: .fails) ?? 0
             resumed = try c.decodeIfPresent(Bool.self, forKey: .resumed) ?? false
             kind = if let push = try c.decodeIfPresent(ConversationTray.self, forKey: .push) {
@@ -111,8 +112,8 @@ struct RunningTrayNumberTests {
         }
 
         let title = ActionTray.running.title
-        let unknown = try await said("action-bar.running", title)
-        #expect(unknown.contains(title) && digits(unknown).isEmpty, "\(unknown)")
+        let idle = try await said("action-bar.running", title)
+        #expect(idle.contains(title) && digits(idle).isEmpty, "\(idle)")
         store.received(tray: try tray(120, rev: 1), conversation: conversation)
         var entry = try await said("action-bar.running", "120")
         #expect(digits(entry) == "120", "\(entry)")
@@ -227,12 +228,10 @@ struct RunningTrayNumberTests {
             let folded = AssistantActionBar.collapsedSummary(conversation, now: now, store: tasks, model: model, viewStore: views)
             let open = AssistantActionBar.content(conversation, now: now, store: tasks, model: model, viewStore: views)
             // The words drawn: the entry's digits, and the open tray's after its title.
-            let digits = step.number.flatMap { $0 > 0 ? String($0) : nil }
-            #expect(folded.number(.running) == step.number, "\(c.name), step \(i + 1): the entry")
-            #expect(AssistantActionBar.entryText(folded.number(.running)) == digits, "\(c.name), step \(i + 1): the entry")
-            #expect(AssistantActionBar.headerText(open.number(.running)) == (digits.map { " · \($0)" } ?? ""), "\(c.name), step \(i + 1): the open tray's header")
-            // Without a number the work is still listed, and the entry's mark still says some is under way.
-            if step.number == nil { #expect(open.running.count == c.todos.count && folded.count(.running) > 0, "\(c.name), step \(i + 1)") }
+            let digits = step.number > 0 ? String(step.number) : nil
+            #expect(folded.count(.running) == step.number, "\(c.name), step \(i + 1): the entry")
+            #expect(AssistantActionBar.entryText(folded.count(.running)) == digits, "\(c.name), step \(i + 1): the entry")
+            #expect(AssistantActionBar.headerText(open.count(.running)) == (digits.map { " · \($0)" } ?? ""), "\(c.name), step \(i + 1): the open tray's header")
         }
     }
 }

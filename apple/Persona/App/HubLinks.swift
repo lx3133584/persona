@@ -144,7 +144,7 @@ final class HubLink: Identifiable {
     /// answer is shown, and the last asked itself while it is out.
     @ObservationIgnored var interactionsAsked = 0
     @ObservationIgnored var interactionsShown = 0
-    @ObservationIgnored var interactionsRead: Task<Void, any Error>?
+    @ObservationIgnored var interactionsRead: Task<Bool, any Error>?
     @ObservationIgnored var countsHello: (generation: Int, key: String)?
     @ObservationIgnored var routePreferences = HubRoute.Preferences()
     @ObservationIgnored var routeRechecks: Task<Void, Never>?

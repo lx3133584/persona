@@ -74,9 +74,7 @@ describe("tray row and fold shapes (#24596)", () => {
           close={() => {}}
           conversation="main"
           entries={entries}
-          waiting={waiting}
           directWaiting
-          needsCount={waiting.length}
           ownAsks={[]}
           openRows={openRows}
           toggleRow={toggleRow}

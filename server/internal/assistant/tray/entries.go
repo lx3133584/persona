@@ -25,8 +25,9 @@ type row struct {
 	// rank and at order the row in its entry: its status's rank and its slot's anchor.
 	rank int
 	at   time.Time
-	// steps are the waiting steps a Needs you row carries.
+	// steps are the waiting steps a Needs you row carries; stays: it waits for more than its asks.
 	steps []*row
+	stays bool
 	// fresh and ended: a Finished row nobody has opened since it finished, and when it finished (ms).
 	fresh bool
 	ended int64
@@ -74,6 +75,27 @@ func (b *book) entryStatus(t *todo, plans map[string]assistantwire.TrayPlan) str
 // openSupervisorNeedsUser says an open task's supervisor escalated to needs_user and its round is not dismissed.
 func openSupervisorNeedsUser(t *todo) bool {
 	return t.DoneAt.IsZero() && reviewState(t) == reviewNeedsUser && !decisionHidden(t)
+}
+
+// lookDuringReview says the task asks the owner to look at its result while its supervisor still reviews it.
+func lookDuringReview(t *todo) bool {
+	a := openAsk(t)
+	return t.DoneAt.IsZero() && a != nil && a.Outcome == "" && reviewState(t) == reviewPending && !decisionHidden(t)
+}
+
+// viewNeedsYou says the manager's view puts the to-do in Needs you. A look asked for during a review is there whatever the
+// view says: only a to-do with a stored state has it in its view, as the leader reports read the view of one without
+// and must not take the look for a stall.
+func viewNeedsYou(t *todo) bool {
+	return t.View != nil && (t.View.Section == assistantwire.TodoListSectionNeedsYou || lookDuringReview(t))
+}
+
+// ownersOwn says something of the to-do is explicitly the owner's to do, so that a quiet task shows it too: a delivery
+// held for their approval, a look asked for during a review, a check handed to them, or a decision its supervisor passed
+// on. A question of a quiet task's Agent is not: it is the supervisor's until passed on (mainAsks).
+func ownersOwn(t *todo) bool {
+	d := heldDelivery(t)
+	return d != nil && d.Unblock == "user" || lookDuringReview(t) || reviewState(t) == reviewUserCheck || openSupervisorNeedsUser(t)
 }
 
 // taskAwaitsDecision says the task waits for the owner's decision: an open task's ask, or its supervisor's
@@ -210,9 +232,9 @@ func (b *book) runsLive(t *todo, status string) bool {
 
 // visibleWaitingParent is the parent that carries a waiting step, "" when none: a visible parent carries its steps
 // even when another conversation dispatched them.
-func visibleWaitingParent(step *todo, slotIDs map[wireids.TodoID]bool, byID map[wireids.TodoID]*todo, open func(wireids.TodoID) bool) wireids.TodoID {
+func visibleWaitingParent(step *todo, slotIDs map[wireids.TodoID]bool, byID map[wireids.TodoID]*todo, open func(wireids.TodoID) bool, here func(*todo) *todo) wireids.TodoID {
 	id := step.PartOf
-	if id == "" || id == step.ID || !slotIDs[id] || step.View == nil || step.View.Section != assistantwire.TodoListSectionNeedsYou ||
+	if id == "" || id == step.ID || !slotIDs[id] || !viewNeedsYou(step) ||
 		strings.HasPrefix(string(step.ID), "todo_od_") {
 		return ""
 	}
@@ -220,7 +242,7 @@ func visibleWaitingParent(step *todo, slotIDs map[wireids.TodoID]bool, byID map[
 	if parent == nil || parent.View == nil || parent.View.Steps == nil {
 		return ""
 	}
-	if needs, _ := hubNeedsYou(parent, open); needs {
+	if needs, _ := hubNeedsYou(here(parent), open); needs {
 		return id
 	}
 	return ""
@@ -236,9 +258,11 @@ func byAsked(a, b *proto.Interaction) int {
 
 // routing is where each pending card is homed: one task per card (lib/assistant-entries.ts taskRequestRouting).
 type routing struct {
-	b       *book
-	listing map[string][]wireids.TodoID
-	asksOf  map[string][]*proto.Interaction
+	b *book
+	// conversationKey is the conversation's own session, "" when its computer is not known.
+	conversationKey string
+	listing         map[string][]wireids.TodoID
+	asksOf          map[string][]*proto.Interaction
 	// askOrder is asksOf's keys in the order their first card came, as the web's Map keeps them.
 	askOrder []string
 }
@@ -273,6 +297,7 @@ func (b *book) taskRequestRouting(todos []*todo, conversation, conversationMachi
 	if conversationMachine != "" {
 		conversationKey = sessionKey(conversationMachine, conversation)
 	}
+	r.conversationKey = conversationKey
 	sorted := make([]*proto.Interaction, len(b.interactions))
 	for i := range b.interactions {
 		sorted[i] = &b.interactions[i]
@@ -487,6 +512,16 @@ func (b *book) splitAnalysis(in *assistantwire.TrayInput, loc *time.Location, an
 	folded := map[string]bool{}
 	slots := taskSlots(conversation, in.Cards, in.Feed, in.Plans, todos, byID, isMain)
 	openOf := openByView(byID)
+	// here is the to-do as this conversation counts it: a quiet one that is explicitly the owner's is not held back.
+	here := func(t *todo) *todo {
+		supervises := t.Supervision != nil && t.Supervision.Supervisor == conversation
+		if !t.Quiet || (!isMain && !supervises) || !ownersOwn(t) {
+			return t
+		}
+		c := *t
+		c.Quiet = false
+		return &c
+	}
 	// The hub counts a parent once: its waiting steps are its rows, even from another conversation.
 	carried := map[wireids.TodoID]wireids.TodoID{}
 	stepRows := map[wireids.TodoID][]*row{}
@@ -496,7 +531,7 @@ func (b *book) splitAnalysis(in *assistantwire.TrayInput, loc *time.Location, an
 		slotIDs[s.todo] = true
 	}
 	for _, step := range todos {
-		parent := visibleWaitingParent(step, slotIDs, byID, openOf)
+		parent := visibleWaitingParent(step, slotIDs, byID, openOf, here)
 		if parent == "" {
 			continue
 		}
@@ -552,28 +587,29 @@ func (b *book) splitAnalysis(in *assistantwire.TrayInput, loc *time.Location, an
 		d := heldDelivery(t)
 		deliveryApproval := d != nil && d.Unblock == "user"
 		userCheck := t.DoneAt.IsZero() && reviewState(t) == reviewUserCheck
-		supervisesHere := t.Supervision != nil && t.Supervision.Supervisor == conversation
-		quietOwnerAskHere := t.Quiet && (isMain || supervisesHere) && (reviewState(t) == reviewUserCheck || openSupervisorNeedsUser(t))
-		viewed := t
-		if quietOwnerAskHere {
-			c := *t
-			c.Quiet = false
-			viewed = &c
+		// own: the to-do is the owner's here by itself; hub: and has a row of its own, its parent's not carrying it.
+		own, hubKnown := hubNeedsYou(here(t), func(wireids.TodoID) bool { return false })
+		own = own && !askedElsewhere(t, status, &q)
+		parent, isStep := carried[t.ID]
+		hub := own && (!isStep || !openOf(parent))
+		asks := q.asks
+		if isMain {
+			asks = mainAsks(t, own, hubKnown, asks)
 		}
-		_, isCarried := carried[t.ID]
-		hub, hubKnown := hubNeedsYou(viewed, func(id wireids.TodoID) bool { return isCarried && openOf(id) })
-		item := &row{key: key, task: t, status: status, asks: q.asks, countsOpen: countsOpen, rank: todoRank(t, status), at: card.at}
-		if len(q.asks) > 0 {
-			item.firstAsk = q.asks[0].CreatedAt
+		item := &row{key: key, task: t, status: status, asks: asks, countsOpen: countsOpen, rank: todoRank(t, status), at: card.at,
+			stays: staysAfterAsks(t, status)}
+		if len(asks) > 0 {
+			item.firstAsk = asks[0].CreatedAt
 		}
 		hiddenDecision := !deliveryApproval && status != statusNeedsYou && (decision || userCheck) && decisionHidden(t)
 		reviewNow := reviewState(t)
-		switch parent, isStep := carried[t.ID]; {
-		case isStep:
-			if len(q.asks) > 0 || (!hiddenDecision && (waits || decision || deliveryApproval || userCheck)) {
+		switch {
+		// a quiet step nobody passed to the owner is no part of its parent's row: it is listed as any task of its own
+		case isStep && (!isMain || !t.Quiet || own || len(asks) > 0):
+			if len(asks) > 0 || (!hiddenDecision && (waits || decision || deliveryApproval || userCheck)) {
 				stepRows[parent] = append(stepRows[parent], item)
 			}
-		case len(q.asks) > 0 && !closedForHistory(t):
+		case len(asks) > 0 && !closedForHistory(t):
 			asking = append(asking, item)
 		case (hubKnown && hub) || (!hubKnown && (waits || decision || deliveryApproval)):
 			if !hiddenDecision {
@@ -704,13 +740,13 @@ func (b *book) splitAnalysis(in *assistantwire.TrayInput, loc *time.Location, an
 				userAsks = append(userAsks, ix)
 			}
 		}
+		userAsks = slices.DeleteFunc(userAsks, func(ix *proto.Interaction) bool { return !directAsk(ix) })
 		it := &row{key: "agent:" + sk, session: s, asks: userAsks}
-		if dock.state == stateNeedsYou && (len(agentAsks) == 0 || len(userAsks) > 0) {
-			if len(userAsks) > 0 {
-				it.firstAsk = userAsks[0].CreatedAt
-			}
+		if dock.state == stateNeedsYou && len(userAsks) > 0 {
+			it.firstAsk = userAsks[0].CreatedAt
 			agentsAsking = append(agentsAsking, it)
-		} else {
+		} else { // an ordinary permission or a dialog of its own is answered on its own page
+			it.asks = nil
 			agentsRunning = append(agentsRunning, it)
 		}
 	}
@@ -754,8 +790,12 @@ func (b *book) splitAnalysis(in *assistantwire.TrayInput, loc *time.Location, an
 	askingAll := append(slices.Clone(asking), agentsAsking...)
 	slices.SortStableFunc(askingAll, func(a, c *row) int { return sign(byTime(a.firstAsk, c.firstAsk)) })
 	slices.SortStableFunc(deciding, newest)
-	var needsYou []*row
-	for _, it := range slices.Concat(askingAll, plansWaiting, deciding, messages) {
+	asked := len(askingAll) // each keeps its row: it has cards of its own
+	var needsYou, sessionless []*row
+	if isMain {
+		sessionless = b.sessionlessCards()
+	}
+	for _, it := range slices.Concat(askingAll, sessionless, plansWaiting, deciding, messages) {
 		if it.task != nil {
 			if steps, ok := stepRows[it.task.ID]; ok {
 				it.steps = steps
@@ -767,6 +807,15 @@ func (b *book) splitAnalysis(in *assistantwire.TrayInput, loc *time.Location, an
 		}
 		needsYou = append(needsYou, it)
 	}
+	listed := map[string]bool{}
+	for _, it := range needsYou {
+		for _, part := range append([]*row{it}, it.steps...) {
+			for _, ix := range part.asks {
+				listed[ix.ID] = true
+			}
+		}
+	}
+	needsYou = slices.Insert(needsYou, asked, route.ownCards(conversation, route.conversationKey, isMain, listed)...)
 
 	slices.SortStableFunc(open, newest)
 	slices.SortStableFunc(shelved, byAnchor)

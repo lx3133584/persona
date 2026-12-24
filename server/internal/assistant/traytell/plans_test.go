@@ -166,7 +166,7 @@ func TestRoundKeepsWhatAFreshDecodeReads(t *testing.T) {
 		gen++
 		rows, _ := json.Marshal(todos)
 		raw, _ := json.Marshal(plans)
-		tl.Round(gen, func() []byte { return rows }, func([]string) []byte { return raw }, in, nil, time.UTC)
+		tl.Round(gen, func() []byte { return rows }, func([]string) []byte { return raw }, nil, in, nil, time.UTC)
 		var wantTodos []assistantwire.TrayTodo
 		var wantPlans map[string]assistantwire.TrayPlan
 		_ = json.Unmarshal(rows, &wantTodos)
@@ -197,7 +197,7 @@ func TestRoundKeepsWhatAFreshDecodeReads(t *testing.T) {
 	round("a plan dropped")
 	// A list this build cannot read keeps what was told; the next good list is read whole.
 	gen++
-	tl.Round(gen, func() []byte { return []byte(`[{"id":1}]`) }, nil, in, nil, time.UTC)
+	tl.Round(gen, func() []byte { return []byte(`[{"id":1}]`) }, nil, nil, in, nil, time.UTC)
 	round("after an unreadable list")
 }
 

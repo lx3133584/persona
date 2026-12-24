@@ -4,7 +4,7 @@
 // input under the options, and the answers that are no option in the ⋯ menu. An ask without options keeps the row it had.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { setToken } from "../../lib/api";
 import { getFeedState, loadFeed, setRoute, type FeedItem, type TaskPlan } from "../../lib/feed";
@@ -20,6 +20,7 @@ import { getState, putTodo, refresh, refreshTodos, reset } from "../../lib/store
 import type { Todo, TodoAsk, TodoDecisionLaterReceipt } from "../../lib/todos";
 import { DecisionRow } from "./DecisionRow";
 import { AssistantActionBar } from "./Tasks";
+import { loadLocalTray } from "./use-drawn-tray";
 import * as atoms from "../../ui/atoms";
 import { conversationID, machineID, sessionID } from "../../lib/ids-wire";
 
@@ -141,6 +142,7 @@ async function mount() {
   }
 }
 
+beforeAll(loadLocalTray);
 beforeEach(() => {
   resetSignedURLCache();
   setToken("tok-test");

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { decisionLaterKey, type NeedsYouItem } from "./assistant-entries";
-import { directUserInteraction, directUserWaiting, directWaitingCount } from "./direct-waiting";
+import { directUserInteraction } from "./direct-waiting";
+import { directUserWaiting, directWaitingCount } from "./local-tray";
 import type { FeedItem } from "./feed";
 import { hubNeedsYou } from "./todo-triage";
 import { interactionID } from "./ids-wire";

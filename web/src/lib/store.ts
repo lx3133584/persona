@@ -1403,6 +1403,7 @@ function onMessage(msg: Record<string, unknown>, refreshOnHello: () => Promise<v
   cursor = msg.type === "hello" ? afterHello(cursor, msg) : afterEvent(cursor, msg);
   switch (msg.type) {
     case "hello": {
+      hellos++;
       resetOtherAssistants("hello");
       receiptOwner = msg.message_send_state === 1 ? credentialOwner() : undefined;
       setPublishedImageLimits(msg.image_limits);
@@ -2089,6 +2090,33 @@ export function mergeInteractions(snapshot: Interaction[], before: number): Inte
   return [...out.values()];
 }
 
+/** The reads of the whole list of pending cards, by number: the last asked, and the one whose answer is shown. */
+const cardReads = { asked: 0, shown: 0 };
+
+/** Whether the answer to read `read` is to be shown: not once a read asked after it is. */
+function showCardRead(read: number): boolean {
+  if (read <= cardReads.shown) return false;
+  cardReads.shown = read;
+  return true;
+}
+
+/** Which live connection this page has now, by number; 0 while it has none the hub said hello on. */
+export const liveConnection = () => appSocketReady() ? hellos : 0;
+let hellos = 0;
+
+/** Reads the pending cards alone, for a tray that lists one this page has not got (lib/tray-contents.ts); false when the
+ *  answer is not shown: it is another login's, or older than the one here. */
+export async function readPendingCards(): Promise<boolean> {
+  const before = ixRev, owner = credentialOwner(), read = ++cardReads.asked;
+  const res = await api<{ interactions: Interaction[] }>("/interactions", { dedupe: false });
+  if (!Array.isArray(res.interactions) || owner !== credentialOwner() || !showCardRead(read)) return false;
+  set({ interactions: mergeInteractions(res.interactions, before) });
+  return true;
+}
+
+/** Whether a card is over as far as this page knows: ended here, or withdrawn by the hub. */
+export const cardEnded = (id: string) => endedHere.has(id) || resolvedSeen.has(id);
+
 const ANSWERED_MS = 20_000;
 
 // Cards this page ended (answered, found over, handed back), keyed by the occurrence's creation time. Until the node
@@ -2373,7 +2401,7 @@ async function refreshState(readAssistant: () => Promise<unknown> = refreshAssis
   const gen = ++refreshes.asked;
   const machinesAt = machinesRev;
   const sessionsAt = sessionsRev;
-  const before = ixRev;
+  const before = ixRev, cardRead = ++cardReads.asked;
   // the answers count only if this page changes nothing while they are on their way, and had no change out when they left
   const mutesAt = mutesSaves.out ? -1 : mutesSaves.rev;
   const pinsAt = pinsSaves.out ? -1 : pinsSaves.rev;
@@ -2398,7 +2426,7 @@ async function refreshState(readAssistant: () => Promise<unknown> = refreshAssis
   if (sessions.status === "fulfilled" && sessions.value) {
     patch.sessions = mergeSessionsSnapshot(sessions.value.sessions, sessionsAt);
   }
-  if (interactions.status === "fulfilled") patch.interactions = mergeInteractions(interactions.value.interactions ?? [], before);
+  if (interactions.status === "fulfilled" && showCardRead(cardRead)) patch.interactions = mergeInteractions(interactions.value.interactions ?? [], before);
   if (machines.status === "fulfilled" && machinesAt === machinesRev) patch.machines = receivedMachines(machines.value.machines ?? null);
   if (mutes.status === "fulfilled" && mutesAt === mutesSaves.rev) patch.mutes = { spaces: mutes.value.spaces ?? [], sessions: mutes.value.sessions ?? [], allowed: mutes.value.allowed ?? [] };
   if (pins.status === "fulfilled" && pinsAt === pinsSaves.rev) patch.pins = pinsOf(pins.value);
@@ -3354,6 +3382,7 @@ export function reset() {
   pinsSaves.rev++;
   // a refresh() still on its way belongs to the old login too
   refreshes.applied = ++refreshes.asked;
+  cardReads.shown = ++cardReads.asked;
   sessionsPushed.clear();
   askedForUnlisted.clear(); // the conversations asked about were the old login's
   resetAgents();

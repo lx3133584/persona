@@ -16,9 +16,10 @@ import { HandoffFeedRun, PlanHandoffs } from "./HandoffGroup";
 import RolePipelineMiniRail from "./RolePipelineMiniRail";
 import { AssistantActionBar } from "./Tasks";
 import { TaskWaitInfo } from "./TaskWaitInfo";
+import { loadLocalTray } from "./use-drawn-tray";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
-beforeAll(() => loadPages(), 60_000);
+beforeAll(async () => { await loadPages(); await loadLocalTray(); }, 60_000);
 
 const at = "2026-12-22T02:00:00Z";
 const now = new Date("2026-12-22T02:14:00Z");

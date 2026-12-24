@@ -2703,11 +2703,12 @@ The entries above the Assistant's composer are sorted by the manager, one tray p
 them: which entry each task, Agent opened by hand, plan and message card is in, in what order, the top-level row each
 row folds under, and each entry's number. The tray is `ConversationTray` in `schema/wire/conversation-tray.schema.json`;
 its rules are the shared cases of `spec/fixtures/entries` (`expected.tray`) and `spec/fixtures/entries/tray`, which
-`server/internal/assistant/tray` replays. Needs you is not in it yet; the entries it carries are In progress (`running`,
-with its `shelved` rows), To verify, Parked, Persona reviewing and Finished.
+`server/internal/assistant/tray` replays. The entries it carries are Needs you (`needs_you`), In progress (`running`,
+with its `backlog` and `shelved` rows), To verify, Parked, Persona reviewing and Finished.
 
 - **The tray.** `{epoch, rev, as_of, entries}`. `epoch` is the manager's run, `rev` goes up with each change of that
-  conversation's tray within the epoch, and `as_of` (Unix ms) is only for diagnostics. A client keeps the tray with the
+  conversation's tray within the epoch, and `as_of` (Unix ms) is the time the manager sorted it at: what a client knows
+  from after it is newer than the tray (next bullets). A client keeps the tray with the
   highest `rev` of an epoch; a new epoch replaces it. Epochs have no order of their own: a feed answer of another epoch
   than a tray pushed after that read went out does not replace it, and neither does a push of another epoch than the
   last answer's, or after an answer with no tray, until a push of the answer's own epoch has come (pushes come in order,
@@ -2719,6 +2720,40 @@ with its `shelved` rows), To verify, Parked, Persona reviewing and Finished.
   `message:<feed item id>` or `card:<interaction id>`; `root` the top-level row the row folds under; `uncounted` a row
   listed but not counted; `fresh` a Finished row nobody has opened since it finished. An entry the manager does not
   sort is absent, which is unknown, never empty.
+- **Needs you.** One row per thing the owner has to do, and `n` is its rows: a task, an Agent opened by hand, a plan, a
+  message card, a card on no Agent and each of the conversation's own cards. A task's row carries its waiting steps
+  (`steps`, each `{key, asks?, stays?}`), which are no rows of their own. `asks` lists the pending cards answered on the
+  row; `stays` says the row waits for something else too (a decision, a failed start), so answering them does not end it.
+  In the main conversation a quiet task's question is its supervisor's until passed on: until then it is on no row, its
+  parent's neither. A quiet task that waits for the owner itself (its delivery's approval, a check, a look asked for
+  during its supervisor's review, a review handed to the owner) is a row like any other. That look is one for a to-do from
+  before the manager kept its state too, whose `view` says it finished. An Agent opened by hand is here for a question
+  only.
+- **What a client adds until the next tray.** It draws the tray and what happened on this device since `as_of`, and moves
+  the number with the rows: a row whose every card was answered here, or ended by an `interaction_resolved`, leaves Needs
+  you (unless it `stays` or a step still waits) for In progress, a decision put off, dismissed or closed leaves, a task just
+  handed out is In progress, and a
+  Finished row opened here is new no longer. A task the client knows is closed is not drawn again from a tray sorted
+  over an older list; a start that failed stays for its retry, also when it failed again after `as_of`. A row the client
+  has not got the content of keeps its place, so an entry that says 2 has 2 rows, and is read meanwhile: a to-do by its id
+  (`GET /api/v1/todos/{id}`), a card from `GET /api/v1/interactions`, a plan or a message card from the feed's pending
+  lane (`?tail=1`, then `pending_cursor`), which has every open one however old, the newest one in `items`. A row that has
+  one of its cards here has the others read too.
+- **What a list read says of a row.** Nothing: Needs you's rows and number are the tray's. A card, plan or message that
+  the hub's whole list does not have keeps its row and its count, and the row says that it may be handled already, until
+  the hub's next tray. The list may leave out a card that waits: a form reaches only a client whose live connection
+  declared `elicitation`. Before that tray only these take a row away: a card's own end, a task closed or gone, a plan
+  started, a message sent, a decision or message put off by the owner, and a 410 `conversation_deleted` (for that
+  conversation's plans and message cards).
+- **When a client stops reading.** A read that failed is made again after 15, 30 and then 60 seconds. One the hub refused
+  (401, 403, 404, 410) is made again only when the user asks. A list read to its end is read once for a tray, and
+  again for a later one. For the same tray the cards are also read once more after a read while no live connection stood,
+  and once on another connection; a client that still lacks one then reads the feed's `tray` again (`?tail=1`). Of two reads of the cards
+  the one asked last counts: an older answer is not shown.
+- **Known limits.** A card can reach a client a moment before the tray that lists it: the entry is right again with that
+  tray, which the card's own round sends. A task just closed whose step has yet to be answered can keep its row until the
+  next tray. An iPhone that moves to another of its hub's addresses while it reads the cards can show the answer of the
+  one before until its next read; no row leaves for it. Beyond 200 rows an entry says its whole number and lists the first 200.
 - **Scope.** The main conversation's tray has every task and the Agents opened by hand; another conversation's has the
   tasks it handed out and the reviews it supervises, and no Agent rows (`docs/assistant/unified-entry.md`).
 - **Feed answer.** `GET /api/v1/assistant/conversations/{id}/feed` answers with `tray`, the conversation's tray as the
@@ -2727,13 +2762,15 @@ with its `shelved` rows), To verify, Parked, Persona reviewing and Finished.
   Otherwise every page of an answer carries it, so a client that gets one without drops the tray it kept (a failed
   request or a dropped connection keeps it).
 - **Changes.** The manager sorts the trays in its live round, from the to-dos as its last whole-list read left them,
-  the round's agents and cards, and the plans the to-dos name, and sends `assistant_tray`
+  the round's agents and cards, the open plans and the message cards that wait for Send. An answered card and a changed
+  to-do start a round at once, and a to-do changed while no client reads the list is read again after 200 ms. It sends `assistant_tray`
   (`{"type":"assistant_tray","conversation":"<id>","tray":{…}}`) for each conversation whose tray changed, to the
   clients that get that conversation's `assistant_feed`. A deleted conversation's tray goes to nobody.
-- **What stays on the device** (#25810 D4): Later on a card or decision, a Finished row cleared with its ×, and, until
-  a client sends it (`PUT /api/v1/todos/{id}/restored`), a restore from shelved. A client may move a row it just
-  answered, by key, until the next `rev`; it counts nothing itself.
-- **Older hubs.** Without `tray`, a client sorts its tray itself as before and draws In progress without a number
+- **What stays on the device** (#25810 D4): Later on a message card, a Finished row cleared with its ×, and, until a
+  client sends it (`PUT /api/v1/todos/{id}/restored`), a restore from shelved. Later on a decision or a check is the
+  hub's (`decision_later`, `PUT /api/v1/todos/{id}/decision-later`), on every client.
+- **Older hubs.** Without `needs_you`, a client sorts the tray itself as before and lays the entries the hub does sort
+  over it; without `tray` every number is its own rows
   ([rolling-upgrade-compatibility.md](rolling-upgrade-compatibility.md), "Conversation tray").
 
 ## REST (App → hub)

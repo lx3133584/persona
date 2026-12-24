@@ -1,6 +1,6 @@
 {
   "name": "schedule_routine",
-  "description": "Create/edit routine (`id`: list_followups). `time`+`weekdays` or 5-field `cron` in the user's zone (\u003e=5m; aliases; 0/7=Sun; Vixie OR; no seconds/@every/TZ=; check next runs).\n\nInherits Main launcher/model/effort (or `tier`). `fresh_each_run`: separate run chat + note. `todo_id`: supervised to-do (\"\"=clear; tracks progress/stalls). `page_id`: immutable dashboard; options enforced. Routine writes apply directly without a card (high-risk `run_if` still needs approval).",
+  "description": "Create/edit routine (`id`: list_followups). `time`+`weekdays` or 5-field `cron` in the user's zone (\u003e=5m; @daily etc.; 0/7=Sun; Vixie OR; no seconds/@every/TZ=; check next runs).\n\nInherits Main launcher/model/effort (or `tier`). `fresh_each_run`: separate run chat + note. `todo_id`: supervised to-do (\"\"=clear; tracks progress/stalls). `page_id`: immutable dashboard. Writes need no card, except `run_if` and a wider `permission_mode`.",
   "input_schema": {
     "type": "object",
     "properties": {
@@ -15,8 +15,7 @@
         "type": "boolean"
       },
       "user_requested": {
-        "type": "boolean",
-        "description": "optional; no confirmation card needed"
+        "type": "boolean"
       },
       "id": {
         "type": "string"
@@ -28,7 +27,7 @@
           "maxLength": 64
         },
         "maxItems": 16,
-        "description": "Trim; dedupe in order; omit=keep, []=clear."
+        "description": "[]=clear"
       },
       "title": {
         "type": "string"
@@ -50,8 +49,7 @@
         "description": "1=Mon-7=Sun; omit=daily"
       },
       "cron": {
-        "type": "string",
-        "description": "5-field cron or @hourly/@daily/@weekly/@monthly/@yearly"
+        "type": "string"
       },
       "enabled": {
         "type": "boolean"
@@ -66,7 +64,7 @@
           "every",
           "asked"
         ],
-        "description": "asked=watches only (default); every=push/run"
+        "description": "asked=watches (default); every=each run"
       },
       "inbox": {
         "type": "string",
@@ -75,16 +73,16 @@
           "worthy",
           "every"
         ],
-        "description": "off (default)/worthy/every"
+        "description": "default off"
       },
       "inbox_source": {
         "type": "string",
         "maxLength": 24,
-        "description": "label (\"\"=Scheduled Tasks; omit=keep)"
+        "description": "label (\"\"=Scheduled Tasks)"
       },
       "inbox_folder": {
         "type": "string",
-        "description": "folder (\"\"=default; omit=keep)"
+        "description": "\"\"=default"
       },
       "delivery": {
         "type": [
@@ -119,7 +117,7 @@
           "object",
           "null"
         ],
-        "description": "owner-approved pre-run shell check (0 runs/1 skips; null removes)",
+        "description": "pre-run shell check (0 runs/1 skips; null removes)",
         "properties": {
           "command": {
             "type": "string",
@@ -156,15 +154,31 @@
         "type": "integer",
         "minimum": 0,
         "maximum": 1440,
-        "description": "daily/cron: max late minutes (0=30m; 30-1440); one latest run only; omit=keep"
+        "description": "max late minutes (0=30m, else 30-1440)"
+      },
+      "machine": {
+        "type": "string",
+        "description": "computer name/id; \"\"=auto"
+      },
+      "cwd": {
+        "type": "string",
+        "description": "\"\"=default"
+      },
+      "permission_mode": {
+        "type": "string",
+        "description": "plan/default (asks)/acceptEdits/auto/bypassPermissions; \"\"=its chat's last pick or Main's"
+      },
+      "run_now": {
+        "type": "boolean",
+        "description": "run once now"
       },
       "launcher": {
         "type": "string",
-        "description": "own launcher; empty=Main"
+        "description": "\"\"=Main"
       },
       "model": {
         "type": "string",
-        "description": "model id; empty=default"
+        "description": "\"\"=default"
       },
       "effort": {
         "type": "string",

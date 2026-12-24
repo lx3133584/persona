@@ -6,6 +6,7 @@ import { formatDate, t } from "../i18n";
 import { agentName } from "./agent-kind";
 import { shortPath } from "./format";
 import { launcherTitle, type Named } from "./provider-names";
+import { permissionModes } from "./session-actions";
 import { splitSkillDraft } from "./skill-mentions";
 
 export type Repeat = "once" | "daily" | "interval" | "cron";
@@ -364,15 +365,13 @@ export interface ModeOption {
   detail: string;
 }
 
-/** Besides "Default" (""): the hub's permission modes (proto.PermissionModes). */
+/**
+ * Besides "Follow Assistant" (""): the chat's modes (session-actions.ts), but its "Default permissions" is named for what
+ * it does, as next to "Follow Assistant" the two read the same. Translate when read, after the catalog arrives.
+ */
 export function permissionModeOptions(): ModeOption[] {
-  // the same names as the chat's ⋯ menu (session-actions.ts); translate when read, after the catalog arrives
-  return [
-    { id: "acceptEdits", title: t("lib-session-actions.mode_accept_edits"), detail: t("lib-session-actions.mode_accept_edits_detail") },
-    { id: "plan", title: t("lib-session-actions.mode_plan"), detail: t("lib-session-actions.mode_plan_detail") },
-    { id: "auto", title: t("lib-session-actions.mode_auto"), detail: t("lib-session-actions.mode_auto_detail") },
-    { id: "bypassPermissions", title: t("lib-session-actions.mode_bypass_permissions"), detail: t("lib-routines.bypass_detail") },
-  ];
+  const own: Record<string, Partial<ModeOption>> = { default: { title: t("lib-routines.mode_ask") }, [BYPASS]: { detail: t("lib-routines.bypass_detail") } };
+  return permissionModes().map((m) => ({ ...m, ...own[m.id] }));
 }
 
 export function effortOptions(): ModeOption[] {
@@ -381,9 +380,9 @@ export function effortOptions(): ModeOption[] {
 
 export const BYPASS = "bypassPermissions";
 
-/** "Auto-edit" for a known mode, the raw value otherwise; "" for the default. */
+/** "Auto-edit" for a known mode, the raw value otherwise; "" for none. */
 export function modeLabel(id?: string): string {
-  if (!id || id === "default") return "";
+  if (!id) return "";
   return permissionModeOptions().find((m) => m.id === id)?.title ?? id;
 }
 

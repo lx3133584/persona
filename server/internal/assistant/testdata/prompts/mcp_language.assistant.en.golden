@@ -215,7 +215,7 @@
   },
   {
     "name": "schedule_followup",
-    "description": "`at` wakes once; prefer task_review on tasks. Wakes reset hops ≤1/10m. `at`: RFC3339/30m/2h/1d. Repeat via `every` (5m-7d) or 5-field `cron` (user zone, ≥5m; aliases, 0/7=Sun, day OR); never chain. `until`: no bare clock time.\n\nMain model/permissions; overrides need `new_conversation`. `fresh_each_run`: new chat/run + state note.\n\nLink with `todo_id` (omit=keep, \"\"=clear); recurring runs track its progress and ask on stalls. `stall_policy: keep_waiting` needs external `waiting_kind` (≤72h). Recurring and one-off changes apply directly without a phone card.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "description": "`at` wakes once; prefer task_review on tasks. Wakes reset hops ≤1/10m. `at`: RFC3339/30m/2h/1d. Repeat via `every` (5m-7d) or 5-field `cron` (user zone, ≥5m; aliases, 0/7=Sun, day OR); never chain. `until`: no bare clock time.\n\nMain model/permissions; overrides and `run_now` need `new_conversation`. The owner confirms a wider `permission_mode`. `fresh_each_run`: new chat/run + state note.\n\nLink with `todo_id` (omit=keep, \"\"=clear); recurring runs track its progress and ask on stalls. `stall_policy: keep_waiting` needs external `waiting_kind` (≤72h). Other changes need no card.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
     "input_schema": {
       "type": "object",
       "required": [
@@ -237,20 +237,17 @@
           "type": "boolean"
         },
         "user_requested": {
-          "type": "boolean",
-          "description": "optional; no confirmation card needed"
+          "type": "boolean"
         },
         "at": {
           "type": "string",
           "description": "every starts after one interval"
         },
         "every": {
-          "type": "string",
-          "description": "e.g. 30m"
+          "type": "string"
         },
         "cron": {
-          "type": "string",
-          "description": "e.g. */30 9-18 * * 1-5"
+          "type": "string"
         },
         "prompt": {
           "type": "string"
@@ -262,7 +259,7 @@
             "maxLength": 64
           },
           "maxItems": 16,
-          "description": "Trim; dedupe in order; omit=keep, []=clear."
+          "description": "[]=clear"
         },
         "title": {
           "type": "string"
@@ -272,7 +269,7 @@
         },
         "wake_on": {
           "type": "object",
-          "description": "one-off: wake on a chat reply, else at `at`",
+          "description": "one-off: a chat reply wakes it before `at`",
           "required": [
             "source",
             "chat"
@@ -309,7 +306,7 @@
             "every",
             "asked"
           ],
-          "description": "asked=watches only (recurring default); every=push/run (one-shot default); omit=keep"
+          "description": "asked=watches only (repeat default); every=push/run (one-off default)"
         },
         "inbox": {
           "type": "string",
@@ -323,11 +320,11 @@
         "inbox_source": {
           "type": "string",
           "maxLength": 24,
-          "description": "label (\"\"=Scheduled Tasks; omit=keep)"
+          "description": "label (\"\"=Scheduled Tasks)"
         },
         "inbox_folder": {
           "type": "string",
-          "description": "folder (\"\"=default; omit=keep)"
+          "description": "\"\"=default"
         },
         "delivery": {
           "type": "object",
@@ -365,19 +362,34 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 1440,
-          "description": "daily/cron: max late minutes (0=30m; 30-1440); one latest run only; omit=keep"
+          "description": "max late minutes (0=30m, else 30-1440)"
         },
         "tier": {
           "type": "string",
           "description": "role; replaces launcher/model/effort"
         },
+        "machine": {
+          "type": "string",
+          "description": "computer name/id"
+        },
+        "cwd": {
+          "type": "string"
+        },
+        "permission_mode": {
+          "type": "string",
+          "description": "plan/default (asks)/acceptEdits/auto/bypassPermissions"
+        },
+        "run_now": {
+          "type": "boolean",
+          "description": "needs no `at`"
+        },
         "launcher": {
           "type": "string",
-          "description": "own launcher; \"\"=Main, omit=keep"
+          "description": "\"\"=Main"
         },
         "model": {
           "type": "string",
-          "description": "\"\"=default; omit=keep"
+          "description": "\"\"=default"
         },
         "effort": {
           "type": "string",
@@ -394,7 +406,7 @@
   },
   {
     "name": "schedule_routine",
-    "description": "Create/edit routine (`id`: list_followups). `time`+`weekdays` or 5-field `cron` in the user's zone (\u003e=5m; aliases; 0/7=Sun; Vixie OR; no seconds/@every/TZ=; check next runs).\n\nInherits Main launcher/model/effort (or `tier`). `fresh_each_run`: separate run chat + note. `todo_id`: supervised to-do (\"\"=clear; tracks progress/stalls). `page_id`: immutable dashboard; options enforced. Routine writes apply directly without a card (high-risk `run_if` still needs approval).\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
+    "description": "Create/edit routine (`id`: list_followups). `time`+`weekdays` or 5-field `cron` in the user's zone (\u003e=5m; @daily etc.; 0/7=Sun; Vixie OR; no seconds/@every/TZ=; check next runs).\n\nInherits Main launcher/model/effort (or `tier`). `fresh_each_run`: separate run chat + note. `todo_id`: supervised to-do (\"\"=clear; tracks progress/stalls). `page_id`: immutable dashboard. Writes need no card, except `run_if` and a wider `permission_mode`.\n\nWrite newly generated user-facing arguments, such as titles, reasons, criteria and messages, in English unless the user requests another language or the field requires source wording. Preserve quoted source text, identifiers, tool and parameter names, enum values and command prefixes exactly. Language does not change approval requirements or permission boundaries.",
     "input_schema": {
       "type": "object",
       "properties": {
@@ -409,8 +421,7 @@
           "type": "boolean"
         },
         "user_requested": {
-          "type": "boolean",
-          "description": "optional; no confirmation card needed"
+          "type": "boolean"
         },
         "id": {
           "type": "string"
@@ -422,7 +433,7 @@
             "maxLength": 64
           },
           "maxItems": 16,
-          "description": "Trim; dedupe in order; omit=keep, []=clear."
+          "description": "[]=clear"
         },
         "title": {
           "type": "string"
@@ -444,8 +455,7 @@
           "description": "1=Mon-7=Sun; omit=daily"
         },
         "cron": {
-          "type": "string",
-          "description": "5-field cron or @hourly/@daily/@weekly/@monthly/@yearly"
+          "type": "string"
         },
         "enabled": {
           "type": "boolean"
@@ -460,7 +470,7 @@
             "every",
             "asked"
           ],
-          "description": "asked=watches only (default); every=push/run"
+          "description": "asked=watches (default); every=each run"
         },
         "inbox": {
           "type": "string",
@@ -469,16 +479,16 @@
             "worthy",
             "every"
           ],
-          "description": "off (default)/worthy/every"
+          "description": "default off"
         },
         "inbox_source": {
           "type": "string",
           "maxLength": 24,
-          "description": "label (\"\"=Scheduled Tasks; omit=keep)"
+          "description": "label (\"\"=Scheduled Tasks)"
         },
         "inbox_folder": {
           "type": "string",
-          "description": "folder (\"\"=default; omit=keep)"
+          "description": "\"\"=default"
         },
         "delivery": {
           "type": [
@@ -513,7 +523,7 @@
             "object",
             "null"
           ],
-          "description": "owner-approved pre-run shell check (0 runs/1 skips; null removes)",
+          "description": "pre-run shell check (0 runs/1 skips; null removes)",
           "properties": {
             "command": {
               "type": "string",
@@ -550,15 +560,31 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 1440,
-          "description": "daily/cron: max late minutes (0=30m; 30-1440); one latest run only; omit=keep"
+          "description": "max late minutes (0=30m, else 30-1440)"
+        },
+        "machine": {
+          "type": "string",
+          "description": "computer name/id; \"\"=auto"
+        },
+        "cwd": {
+          "type": "string",
+          "description": "\"\"=default"
+        },
+        "permission_mode": {
+          "type": "string",
+          "description": "plan/default (asks)/acceptEdits/auto/bypassPermissions; \"\"=its chat's last pick or Main's"
+        },
+        "run_now": {
+          "type": "boolean",
+          "description": "run once now"
         },
         "launcher": {
           "type": "string",
-          "description": "own launcher; empty=Main"
+          "description": "\"\"=Main"
         },
         "model": {
           "type": "string",
-          "description": "model id; empty=default"
+          "description": "\"\"=default"
         },
         "effort": {
           "type": "string",

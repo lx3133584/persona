@@ -71,6 +71,7 @@ it("says a run's settings in words first and keeps the recorded values for its O
   expect(plain.join(" ")).not.toContain("box-7f3a");
   expect(plain.join(" ")).not.toContain("bypassPermissions");
   expect(raw).toBe("claude · relay · high · box-7f3a · /Users/someone/code/assistant · bypassPermissions");
-  // the default mode says nothing, and a run without a computer or folder has no second line
-  expect(runExecutionLines({ machine_id: "", launcher: "claude", permission_mode: "default" }, undefined, "").plain).toHaveLength(1);
+  // a run that asked every time says so, and one without a computer or folder has no second line
+  expect(runExecutionLines({ machine_id: "", launcher: "claude", permission_mode: "default" }, undefined, "").plain.slice(1)).toEqual([modeLabel("default")]);
+  expect(runExecutionLines({ machine_id: "", launcher: "claude" }, undefined, "").plain).toHaveLength(1);
 });

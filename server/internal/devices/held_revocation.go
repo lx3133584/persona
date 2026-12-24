@@ -2,9 +2,19 @@ package devices
 
 import (
 	"context"
+	"errors"
 
+	"github.com/nwverse/persona/server/internal/bus"
 	"github.com/nwverse/persona/server/internal/db"
 )
+
+// OwnerDevice asks the hub whether a credential is one of the owner's own devices, signed out since or not.
+func (d *Devices) OwnerDevice(ctx context.Context, credential string) (bool, error) {
+	if d.opts.Hub == nil {
+		return false, errors.New("no hub")
+	}
+	return bus.OwnerDevice(ctx, d.opts.Hub.Call, credential)
+}
 
 // heldCredentialRevoked records the event before doing store work so a concurrent delivery can see it.
 func (d *Devices) heldCredentialRevoked(id string) {

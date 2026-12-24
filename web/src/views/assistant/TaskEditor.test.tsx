@@ -97,6 +97,31 @@ describe("the scheduled task editor", () => {
     expect(text).not.toContain("「自动」");
   });
 
+  it("offers to ask every time, apart from following the assistant, and saves it", async () => {
+    const task: Task = { ...blankTask(), id: "review", title: "早报", prompt: "看看今天的日程" };
+    const puts: Record<string, unknown>[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = new URL(String(input), "http://localhost").pathname;
+      if (!path.endsWith("/tasks/review") || init?.method !== "PUT") return json({ error: "not found" }, 404);
+      puts.push(JSON.parse(String(init.body)));
+      return json({ task: { ...task, ...puts.at(-1) } });
+    }));
+    const permission = () => [...dialog().querySelectorAll("select")].find((el) => [...el.options].some((o) => o.value === "bypassPermissions"))!;
+    const shown = () => permission().selectedOptions[0].textContent;
+
+    await open(task);
+    expect(shown()).toBe("跟随助手");
+    act(() => { permission().value = "default"; permission().dispatchEvent(new Event("change", { bubbles: true })); });
+    expect(shown()).toBe("每次询问");
+    await act(async () => button("保存").click());
+    expect(puts).toMatchObject([{ permission_mode: "default" }]);
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    await open({ ...task, permission_mode: "default" });
+    expect(shown()).toBe("每次询问");
+  });
+
   const taskWithNote = (): Task => ({
     ...blankTask(), id: "scheduled", title: "早报", prompt: "看看今天的日程",
     state_note: { text: "older note", revision: 1, updated_at: "2026-11-14T12:00:00Z" },

@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/routinecheck"
+	"github.com/nwverse/persona/server/internal/assistant/schedule/runsettings"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile"
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -263,6 +264,8 @@ type Component struct {
 	// transientRand overrides the jitter RNG for transient retry backoff in tests; nil uses math/rand/v2.Int64N.
 	transientRand func(int64) int64
 
+	picks runsettings.Picks // the owner's own mode changes in the conversations tasks run in
+
 	// fleetAutonomyAllowed and fleetAutonomyAudit are wired by schedule_wire.go without widening Host.
 	fleetAutonomyAllowed func(ctx context.Context, callerMachine, callerSession, targetMachine string) bool
 	fleetAutonomyAudit   func(ctx context.Context, machine, session, toolName, op, setting, summary string, before, after json.RawMessage, restoreTool string, restoreArgs json.RawMessage, save func(context.Context) error) error
@@ -275,6 +278,12 @@ func (c *Component) SetFleetAutonomy(
 ) {
 	c.fleetAutonomyAllowed = allowed
 	c.fleetAutonomyAudit = audit
+}
+
+// FollowPicksOn has runs follow the modes picked on the owner's own devices, which devices tells from other credentials.
+func (c *Component) FollowPicksOn(devices any) *Component {
+	c.picks.Ask(devices)
+	return c
 }
 
 // New is the schedule component on h, its books empty as the Service's were.

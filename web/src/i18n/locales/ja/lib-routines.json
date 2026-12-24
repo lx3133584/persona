@@ -36,6 +36,7 @@
   "status_failed": "失敗",
   "status_skipped": "スキップ",
   "status_ran": "実行済み",
+  "mode_ask": "毎回確認",
   "bypass_detail": "何も確認しません。リスクがあります",
   "effort": "思考{effort}",
   "error_title": "タイトルを入力してください",

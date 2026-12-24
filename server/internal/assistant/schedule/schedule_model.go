@@ -1,20 +1,19 @@
 package schedule
 
 import (
+	"cmp"
 	"context"
-	"encoding/json"
-	"errors"
+	"fmt"
+	"slices"
 	"strconv"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/schedule/runsettings"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// errTaskModelNeedsOwnConversation: a task that runs into the conversation it came from keeps that conversation's
-// launcher, so its own launcher / model / effort would never be used.
-var errTaskModelNeedsOwnConversation = errors.New("launcher / model / effort need the task to run in its own conversation (pass new_conversation: true for a follow-up)")
 
 // hasTaskModel says whether a schedule tool set any of the task's own launcher, model or effort.
 func hasTaskModel(launcher, model, effort *string) bool {
@@ -86,15 +85,7 @@ func (c *Component) taskModel(ctx context.Context, taskID string, launcher, mode
 	if len(p.Fields) == 0 {
 		return assistantwire.ModelBinding{}, i18n.Err("assistant-models.err_purpose_readonly")
 	}
-	in := models.ModelPatch{Model: jsonStringOrNull(model), Effort: jsonStringOrNull(effort)}
-	if launcher != nil {
-		if *launcher == "" {
-			in.Provider = json.RawMessage("null")
-		} else {
-			in.Provider, _ = json.Marshal(models.LauncherProvider(*launcher))
-		}
-	}
-	b, err := models.PatchModel(p.Override, in)
+	b, err := models.PatchModel(p.Override, toolModelPatch(launcher, model, effort))
 	if err != nil {
 		return assistantwire.ModelBinding{}, err
 	}
@@ -158,6 +149,123 @@ func (c *Component) preflightTaskModel(ctx context.Context, machine string, b as
 	return nil
 }
 
+// pickedMode is the permission mode the owner last picked in the conversation t runs in, or in the one it took the place
+// of. A run that starts fresh each time has none. For a run about to start, the log says why a later change there is
+// not followed.
+func (c *Component) pickedMode(ctx context.Context, t Task, starts ...bool) (string, error) {
+	if t.startsFresh() || t.PermissionMode != "" && !t.PermissionLimit {
+		return "", nil
+	}
+	machine, session := t.RunMachineID, t.RunSessionID
+	if t.ContinuesSource() {
+		machine, session = t.MachineID, t.SessionID
+	}
+	mode, passed, err := c.picks.In(ctx, c.store(), machine, session)
+	if passed != "" && slices.Contains(starts, true) {
+		c.host.Logf("task %s does not follow a permission change in its conversation: %s", t.ID, passed)
+	}
+	return cmp.Or(mode, t.PermissionPick), err
+}
+
+// runMode is the permission mode t's runs go in with a tool call's model settings; "" when that cannot be told.
+func (c *Component) runMode(ctx context.Context, t Task, launcher, model, effort *string) string {
+	if t.ContinuesSource() {
+		if mode := c.sourceExecutionView(t).PermissionMode; mode != "" {
+			return mode
+		}
+	}
+	picked, err := c.pickedMode(ctx, t)
+	if err != nil {
+		return ""
+	}
+	machine, def, m := c.TaskMachine(ctx, t), c.host.DefaultPermissionMode(ctx), c.host.Models()
+	if t.Tier != "" { // a run takes any of the tier's candidates: the one that asks least counts
+		pick, err := m.PickTierCandidate(models.WithSettingsMemo(models.WithLauncherPurpose(ctx, "assistant")), t.Tier, models.TierFacts{Machine: machine, ScheduledChat: true})
+		if err != nil {
+			return ""
+		}
+		widest := ""
+		for _, candidate := range pick.Tier.List() {
+			mode := runsettings.Effective(t.PermissionMode, t.PermissionLimit, picked, candidate.PermissionMode, def)
+			if widest == "" || runsettings.Wider(mode, widest) {
+				widest = mode
+			}
+		}
+		return widest
+	}
+	record, err := m.ModelRecord(ctx, "task."+t.ID)
+	if err != nil {
+		return ""
+	}
+	over, err := models.PatchModel(record.Binding, toolModelPatch(launcher, model, effort))
+	if err != nil {
+		return ""
+	}
+	base, _, err := m.ModelBaseline(ctx, models.TaskModelPurpose(t.ID, machine))
+	if err != nil {
+		return ""
+	}
+	return runsettings.Effective(t.PermissionMode, t.PermissionLimit, picked, models.MergeModel(base, over).PermissionMode, def)
+}
+
+// permissionRaise is what a tool call that makes next of old (nil: a new task) lets its runs do beyond what they could, or
+// a new task beyond one that names nothing: only the owner may, on a card. Nil when they ask at least as much. A mode the
+// call changes counts as if they had allowed it.
+func (c *Component) permissionRaise(ctx context.Context, old *Task, next Task, launcher, model, effort *string) *runsettings.Raise {
+	if old == nil || next.PermissionMode != old.PermissionMode {
+		next.PermissionLimit = false
+	}
+	if old != nil {
+		return runsettings.RaiseOf(c.runMode(ctx, *old, nil, nil, nil), c.runMode(ctx, next, launcher, model, effort))
+	}
+	if next.PermissionMode == "" && next.Tier == "" && next.ExecutionMachineID == "" && !hasTaskModel(launcher, model, effort) {
+		return nil
+	}
+	return c.runRaise(ctx, next, launcher, model, effort)
+}
+
+// runRaise is what a run of t may do beyond one of a new task that names nothing, however t came to it: an Agent starts
+// one only with the owner's word, each time. Nil for any other task.
+func (c *Component) runRaise(ctx context.Context, t Task, launcher, model, effort *string) *runsettings.Raise {
+	plain := t
+	plain.ID, plain.PermissionMode, plain.PermissionLimit, plain.Tier, plain.ExecutionMachineID = "", "", false, "", ""
+	plain.RunMachineID, plain.RunSessionID, plain.PermissionPick = "", "", ""
+	return runsettings.RaiseOf(c.runMode(ctx, plain, nil, nil, nil), c.runMode(ctx, t, launcher, model, effort))
+}
+
+// applyRunSettings sets what a tool call says of where and how t runs; approved: the owner allowed its permission mode.
+func (t *Task) applyRunSettings(set runsettings.Settings, approved bool) {
+	set.Set(&t.ExecutionMachineID, &t.Cwd, &t.PermissionMode, &t.PermissionLimit, approved)
+}
+
+// runSettingsReply reads back where and how t runs after a tool call set it, and starts a run when the call asked for one.
+func (c *Component) runSettingsReply(ctx context.Context, t Task, set runsettings.Settings) string {
+	out := ""
+	if ex, err := c.TaskExecution(ctx, t, false); err == nil && set.Present() {
+		out = fmt.Sprintf(" It runs on %s in %s, permission mode %s.", ex.MachineID, cmp.Or(ex.Cwd, "the default folder"), ex.PermissionMode)
+	}
+	if set.RunNow() {
+		out += " " + c.toolRunNow(t.ID)
+	}
+	return out
+}
+
+// toolRunNow is the app's Run now for a tool: it says how the start went, or that it is still under way.
+func (c *Component) toolRunNow(id string) string {
+	return runsettings.Started(func() (proto.Session, error) { return c.RunTaskNow(c.host.RunCtx(), id, time.Now()) })
+}
+
+// letGo is markNotOwner that keeps the mode the owner picked in the conversation t lets go of.
+func (c *Component) letGo(ctx context.Context, t *Task) error {
+	own := *t
+	if t.markNotOwner(ctx); own.SessionID == t.SessionID && own.RunSessionID == t.RunSessionID {
+		return nil
+	}
+	var err error
+	t.PermissionPick, err = c.pickedMode(ctx, own)
+	return err
+}
+
 // SetTaskModel writes the task's own model configuration from the schedule tools.
 func (c *Component) SetTaskModel(ctx context.Context, taskID string, launcher, model, effort *string) error {
 	_, err := c.taskModel(ctx, taskID, launcher, model, effort, true)
@@ -187,14 +295,10 @@ func (c *Component) forgetTaskModel(ctx context.Context, taskID string) {
 
 func nonEmpty(v *string) bool { return v != nil && *v != "" }
 
-// jsonStringOrNull is a tool argument as a sparse patch field: nil leaves the field out, "" clears it (null).
-func jsonStringOrNull(v *string) json.RawMessage {
-	if v == nil {
-		return nil
+// toolModelPatch is a tool call's model settings as a patch of a task's own.
+func toolModelPatch(launcher, model, effort *string) models.ModelPatch {
+	if nonEmpty(launcher) {
+		launcher = new(models.LauncherProvider(*launcher))
 	}
-	if *v == "" {
-		return json.RawMessage("null")
-	}
-	raw, _ := json.Marshal(*v)
-	return raw
+	return models.ModelPatch{Provider: runsettings.PatchField(launcher), Model: runsettings.PatchField(model), Effort: runsettings.PatchField(effort)}
 }

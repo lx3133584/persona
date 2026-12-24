@@ -63,7 +63,7 @@ func TestPreparedApproval75sReleaseStalenessAndLateExecution(t *testing.T) {
 		// Past 75s: turn releases cleanly with WaitingText, card remains pending for 24h.
 		elapse(6 * time.Second)
 		first := awaitPreparedTest(t, done)
-		if first.err != nil || !first.out.Clarifying || first.out.Text != approvalops.WaitingText {
+		if first.err != nil || !first.out.Clarifying || !strings.HasPrefix(first.out.Text, approvalops.WaitingText) {
 			t.Fatalf("after 75s result = %+v, %v; want WaitingText", first.out, first.err)
 		}
 		pending := ft.s.pendingInteractions()
@@ -129,7 +129,7 @@ func TestPreparedApproval24hExpiryAndStrictDeadlineCheck(t *testing.T) {
 				return "unexpected", nil
 			})
 			elapse(76 * time.Second)
-			if first := awaitPreparedTest(t, done); first.err != nil || first.out.Text != approvalops.WaitingText {
+			if first := awaitPreparedTest(t, done); first.err != nil || !strings.HasPrefix(first.out.Text, approvalops.WaitingText) {
 				t.Fatalf("after 75s = %+v, %v", first.out, first.err)
 			}
 			// Still pending at 23h59m.
@@ -239,7 +239,7 @@ func TestPreparedApprovalExecutionErrorSurfacesUncertainWithoutRetry(t *testing.
 			return "", errors.New("connection reset after write")
 		})
 		elapse(76 * time.Second)
-		if first := awaitPreparedTest(t, done); first.err != nil || first.out.Text != approvalops.WaitingText {
+		if first := awaitPreparedTest(t, done); first.err != nil || !strings.HasPrefix(first.out.Text, approvalops.WaitingText) {
 			t.Fatalf("after 75s = %+v, %v", first.out, first.err)
 		}
 		allow := true

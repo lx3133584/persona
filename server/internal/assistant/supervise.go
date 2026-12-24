@@ -182,6 +182,7 @@ type TaskReview struct {
 	// ParkDelay is the original park held on an internal-delay consent decision (#24561). It is nil for an ordinary
 	// needs_user review. ConsumedAt is set when the owner answers; only an explicit "agree" appends the park below.
 	ParkDelay *parkDelayState `json:"park_delay,omitempty"`
+	Withdrawn string          `json:"withdrawn,omitempty"` // why the supervisor took this decision back (card_withdraw)
 	// Deadline and Reversible: the needs_user decision's deadline and whether its recommendation can be undone, as the
 	// supervisor's task_review said them (decision_deadline.go); absent when it gave none, and on reviews from before
 	// they were kept.

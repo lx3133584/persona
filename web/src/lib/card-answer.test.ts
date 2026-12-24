@@ -9,7 +9,8 @@ const apiOp = vi.fn();
 const ended: unknown[][] = [];
 vi.mock("./ops", () => ({ apiOp: (...a: unknown[]) => apiOp(...a) }));
 const queued: unknown[] = [];
-vi.mock("./store", () => ({ getSession: () => session, endInteraction: (...a: unknown[]) => ended.push(a), markCardAnswerQueued: (ix: unknown) => queued.push(ix) }));
+const kept: unknown[][] = [];
+vi.mock("./store", () => ({ getSession: () => session, endInteraction: (...a: unknown[]) => ended.push(a), markCardAnswerQueued: (ix: unknown) => queued.push(ix), keepDelegated: (...a: unknown[]) => kept.push(a) }));
 
 const { answerCard } = await import("./card-answer");
 const { allowBody, denyBody } = await import("./quick-answers");
@@ -21,6 +22,7 @@ beforeEach(() => {
   apiOp.mockReset();
   ended.length = 0;
   queued.length = 0;
+  kept.length = 0;
 });
 
 describe("answerCard", () => {
@@ -75,6 +77,15 @@ describe("answerCard", () => {
     const r = await answerCard(ix, allowBody());
     expect(r.ok).toBe(false);
     expect(ended).toEqual([["p1", undefined, ix.created_at]]);
+  });
+
+  it("410 on a card its Agent took back: nothing was answered, and the reason is said", async () => {
+    const gone = { status: "cancelled", withdrawn_reason: "收件人写错了" };
+    apiOp.mockRejectedValue(new ApiError(410, "gone", gone));
+    const r = await answerCard(ix, allowBody());
+    expect(r).toEqual({ ok: false, error: "Agent 已撤回：收件人写错了" });
+    expect(kept).toEqual([[ix, expect.objectContaining(gone)]]);
+    expect(ended).toEqual([]);
   });
 
   it("409 answer_queued: the hub took the answer, so the card shows queued, not a failed send (#25302)", async () => {

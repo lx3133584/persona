@@ -53,7 +53,7 @@ func TestUnansweredApprovalStaysPendingAfterItsCallReturns(t *testing.T) {
 		})
 		elapse(150 * time.Millisecond)
 		first := awaitPreparedTest(t, done)
-		if first.err != nil || !first.out.Clarifying || first.out.Text != approvalops.WaitingText {
+		if first.err != nil || !first.out.Clarifying || !strings.HasPrefix(first.out.Text, approvalops.WaitingText) {
 			t.Fatalf("original tool result = %+v, %v; want the non-final waiting result", first.out, first.err)
 		}
 		if !strings.Contains(first.out.Text, "do not retry the tool or create another approval") {
@@ -100,7 +100,7 @@ func TestWaitingApprovalExpiresAfterTheWaitingWindow(t *testing.T) {
 			return "", nil
 		})
 		elapse(150 * time.Millisecond)
-		if got := awaitPreparedTest(t, done); got.out.Text != approvalops.WaitingText {
+		if got := awaitPreparedTest(t, done); !strings.HasPrefix(got.out.Text, approvalops.WaitingText) {
 			t.Fatalf("original tool result = %+v", got.out)
 		}
 		elapse(200 * time.Millisecond)

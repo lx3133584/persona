@@ -22,6 +22,7 @@ func TestResolutionText(t *testing.T) {
 		{proto.Interaction{Kind: proto.IxPermission}, proto.Resolution{Allow: &yes, Always: true}, "已允许（本会话不再问）"},
 		{proto.Interaction{Kind: proto.IxPermission}, proto.Resolution{Allow: &no}, "已拒绝"},
 		{proto.Interaction{}, proto.Resolution{Dismiss: true}, "已忽略"},
+		{proto.Interaction{Kind: proto.IxPermission}, proto.TakenBackBecause("收件人写错了"), "Agent 已撤回：收件人写错了"},
 	} {
 		if got := ResolutionText("", c.ix, c.r); got != c.want {
 			t.Errorf("%+v: %q, want %q", c.r, got, c.want)

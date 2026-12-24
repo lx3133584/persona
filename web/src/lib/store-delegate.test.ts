@@ -88,6 +88,20 @@ describe("questions the assistant answers first", () => {
     expect(getState().reanswered.ix1).toBeDefined(); // the session's history still shows the change
   });
 
+  it("keeps a card its Agent took back, of any kind, with the reason and nothing answered", () => {
+    const s = online();
+    const { questions: _, ...rest } = question;
+    const confirm: Interaction = { ...rest, id: "ix2", kind: "permission", summary: "Send to Alex" };
+    s.push({ type: "interaction", interaction: question });
+    s.push({ type: "interaction", interaction: confirm });
+    s.push({ type: "interaction_resolved", id: "ix1", withdrawn_reason: "The release moved to Friday" });
+    s.push({ type: "interaction_resolved", id: "ix2", withdrawn_reason: "Wrong recipient" });
+    expect(getState().interactions).toEqual([]);
+    expect(getState().delegated.ix1).toMatchObject({ ix: question, answers: {}, withdrawn: "The release moved to Friday" });
+    expect(getState().delegated.ix2).toMatchObject({ ix: confirm, answers: {}, withdrawn: "Wrong recipient" });
+    expect(getState().answered).toEqual({});
+  });
+
   it("does not keep a card the user answered, or one it never saw", () => {
     const s = online();
     s.push({ type: "interaction", interaction: { ...question, delegating: true } });

@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -65,6 +66,42 @@ type Outcome struct {
 
 // ClarifyingText explicitly prevents the model from issuing an equivalent card.
 const ClarifyingText = "The owner asked a question about this approval. It is not an approval decision and nothing changed. The question arrives as a separate owner message; answer it then. The original approval card remains valid and is still pending; do not retry the tool or create another approval. A later message reports its outcome."
+
+// WithdrawHint follows WaitingText and ClarifyingText: how the conversation takes the card back
+// (assistant/cardanswer/cardwithdraw), which it can do now that its call no longer waits.
+func WithdrawHint(id string) string {
+	return "If the card is wrong or no longer needed, take it back with card_withdraw (card " + id + ", and why); a corrected version is a new call."
+}
+
+// WithdrawnText is what a call that still waited on card id returns when the card was taken back for reason.
+func WithdrawnText(id, reason string) string {
+	return "Card " + id + " was withdrawn before the user answered it (reason: " + reason + "). Nothing it asked for was allowed or done; do not act on it or ask the same again. The user did not decline it."
+}
+
+type withdrawn struct{ id, reason string }
+
+func (e *withdrawn) Error() string { return WithdrawnText(e.id, e.reason) }
+
+// Withdrawn is the error of a call that waited on card id when r, how the card ended, is its asker taking it back; nil
+// for any other end.
+func Withdrawn(id string, r proto.Resolution) error {
+	if !r.TakenBack() {
+		return nil
+	}
+	return &withdrawn{id, r.Message}
+}
+
+// IsWithdrawn is whether err says that the card the call waited on was taken back.
+func IsWithdrawn(err error) bool { return errors.As(err, new(*withdrawn)) }
+
+// AnswerMessage is what r, the end of card id, says to the call that waited on it ("" when it says nothing).
+func AnswerMessage(id string, r proto.Resolution) string {
+	message := strings.TrimSpace(r.Message)
+	if r.TakenBack() {
+		return WithdrawnText(id, message)
+	}
+	return message
+}
 
 // WaitingText is the original tool call's non-final result when the owner has not answered within the card's decision
 // window: the card stays pending on the owner's apps (the Persona app and the web), where they can still approve it,

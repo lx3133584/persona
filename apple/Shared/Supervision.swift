@@ -146,12 +146,15 @@ nonisolated struct TaskSupervision: Codable, Hashable, Sendable {
         var checks: [Check]
         var note: String?
         var reason: String?
+        /// Why the decision this review asked for was taken back by its supervisor; nil while it stands.
+        var withdrawn: String?
         var link: String?
         var links: [TodoCardLink]?
 
         init(at: Date? = nil, verdict: String, round: Int? = nil, checks: [Check] = [], note: String? = nil,
-             reason: String? = nil, link: String? = nil, links: [TodoCardLink]? = nil) {
+             reason: String? = nil, withdrawn: String? = nil, link: String? = nil, links: [TodoCardLink]? = nil) {
             self.at = at
+            self.withdrawn = withdrawn
             self.verdict = verdict
             self.round = round
             self.checks = checks
@@ -169,6 +172,7 @@ nonisolated struct TaskSupervision: Codable, Hashable, Sendable {
             checks = (try? c.decodeIfPresent([Check].self, forKey: .checks)) ?? []
             note = try? c.decodeIfPresent(String.self, forKey: .note)
             reason = try? c.decodeIfPresent(String.self, forKey: .reason)
+            withdrawn = try? c.decodeIfPresent(String.self, forKey: .withdrawn)
             link = try? c.decodeIfPresent(String.self, forKey: .link)
             links = (try? c.decodeIfPresent([TodoCardLink].self, forKey: .links)) ?? nil
         }

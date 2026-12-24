@@ -138,7 +138,7 @@ func (s *Service) postTodoAskAnswer(w http.ResponseWriter, r *http.Request) {
 	default:
 		err = s.answerDecision(ctx, ask, in, &out)
 	}
-	if s.writeAnswerError(w, r, id, err) {
+	if s.writeAnswerError(w, r, id, ask, err) {
 		return
 	}
 	if row, ok := s.answeredRow(ctx, id); ok {
@@ -373,7 +373,7 @@ func (s *Service) answerRetry(ctx context.Context, ask ownAsk, in assistantwire.
 // false when err is nil. Every refusal says delivered (todo_write_outcome.go): words that may be with the Agent
 // already are 502 send_in_doubt, before any other reading of err, and anything else typed nothing. A failed start
 // started again starts after the answer (startPlanTaskAsync), so none of its failures went out.
-func (s *Service) writeAnswerError(w http.ResponseWriter, r *http.Request, id string, err error) bool {
+func (s *Service) writeAnswerError(w http.ResponseWriter, r *http.Request, id string, ask ownAsk, err error) bool {
 	var refused retryRefused
 	var notRetried startNotRetried
 	if err == nil {
@@ -388,7 +388,7 @@ func (s *Service) writeAnswerError(w http.ResponseWriter, r *http.Request, id st
 	}
 	switch {
 	case errors.Is(err, errAskStale):
-		s.writeAskStale(w, r, id, err)
+		s.writeAskStale(w, r, id, ask, err)
 	case errors.Is(err, errCloseNotConfirmed):
 		writeTypedNothing(w, http.StatusUnprocessableEntity, "todo_close_not_confirmed", err)
 	case errors.Is(err, errFindingDropOwnerRequired):
@@ -417,8 +417,9 @@ func (s *Service) writeAnswerError(w http.ResponseWriter, r *http.Request, id st
 
 // writeAskStale answers a round that no longer waits with 409 ask_stale and the to-do as it reads now, so every client
 // can replace the old card in place instead of treating the answer as a retryable delivery failure.
-func (s *Service) writeAskStale(w http.ResponseWriter, r *http.Request, id string, err error) {
-	body := apierr.LocalizedBody(http.StatusConflict, "ask_stale", err, i18n.OfWriter(w))
+func (s *Service) writeAskStale(w http.ResponseWriter, r *http.Request, id string, ask ownAsk, err error) {
+	l := i18n.OfWriter(w)
+	body := apierr.LocalizedBody(http.StatusConflict, "ask_stale", s.lateAnswer(l, ask.todo, ask.round, err), l)
 	if row, ok := s.answeredRow(r.Context(), id); ok {
 		body["todo"] = row
 	}

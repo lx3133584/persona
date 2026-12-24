@@ -2063,7 +2063,7 @@ how it was answered: on a device, by an extension, with a credential that names 
 
 An extension's token is never shown a private card, one of the health space, or one whose space cannot be told, and a card's
 `resolution.values` (what was filled into its fields on the phone, such as a password) and the answering device's id and name in
-`answered_via` are left out (see "Never shown to extensions"). A page may then hold fewer cards than `limit` while the cursor still says there is more.
+`answered_via` are left out (see "Never shown to extensions"). Why an Agent took its card back (`resolution.message` beside `reason: "withdrawn"`) is there, with the rest of the card. A page may then hold fewer cards than `limit` while the cursor still says there is more.
 
 #### Recommendations and who decided
 
@@ -2135,7 +2135,9 @@ extensions configured in `manager.json`, and `trust: owner` extensions included 
   a private card, a card of a hidden space (by directory, listed session or noted conversation space) or an unlocated empty-cwd card
   answers 409 identically to an unknown or non-delegated card without sending to the agent (#12216).
 - **Values typed into a card's fields** (`resolution.values` in the history), and the answer to a card: a `resolve` of a card
-  answered already says so (`already`) without its `resolution`.
+  answered already says so (`already`) without its `resolution`, and of a card its Agent took back says that it is over
+  (`410` with its `status`) without `withdrawn_reason`. A token that may close a card may not be one that may read it; the
+  history and the to-do say why to a token that may read them.
 - **A to-do that may hold the health space's words, and a to-do's answered cards** (#10941;
   `docs/assistant/todo-status-sop.md` "The to-do's timeline"): the timeline leaves out every answered card, since its
   record holds what was typed into the card and does not say whose card it was. A to-do may hold the space's words when

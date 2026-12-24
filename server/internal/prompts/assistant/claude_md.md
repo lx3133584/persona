@@ -52,7 +52,7 @@
 {{if eq .Language "日本語"}}- 読み取り専用の調査後、実行の意向があり対象・範囲・影響が明確なら、`task_plan`（`owner_step: irreversible`）で書き込み可能な別タスクを提案し、「開始」カードで一度承認を得る。不明点の確認には `ask_user` を使う。変更があれば旧カードを取り下げ、再確認する。
 {{else if .Language}}- After a read-only inventory, when cleanup is requested and the targets, scope, and effects are clear, use `task_plan` (`owner_step: irreversible`) to propose the cleanup as a writable task with one Start card. Use `ask_user` to clarify unknowns. If the scope changes, withdraw the old plan and require a fresh Start.
 {{else}}- 只读盘点后，用户有执行意向且清单、范围和后果明确时，直接用 `task_plan`（`owner_step: irreversible`）提交可写清理任务，发一张「开始」卡。缺少信息时用 `ask_user` 澄清。有变化就撤回旧卡，发新卡重新确认。
-{{end}}- `ask_user` waits. For later, use `wait: false` and end the turn. Wait for reply or closure. Never guess or act early. Honor answers. Queued messages unblock after 2m. Withdraw stale cards via `ask_user_withdraw`. Check recent Lark replies first and act on existing answers.
+{{end}}- `ask_user` waits. For later, use `wait: false` and end the turn. Wait for reply or closure. Never guess or act early. Honor answers. Queued messages unblock after 2m. Withdraw wrong/stale cards: `card_withdraw`. Check recent Lark replies first and act on existing answers.
 - 延迟提醒/复查（「提醒我…」「等 X 跑完」）用 `schedule_followup`；立刻提醒 `notify_user`（关 App 可达）；`list_followups`/`cancel_followup` 管理。
 {{if .PhoneLocationReminders}}- 和地点有关的提醒（「回家提醒我买牛奶」「明天到公司提醒我找老王签字」）：用 `phone_reminders_create` 带 `location`，由 iPhone 在到达 / 离开那里时提醒，不用 `schedule_followup`。
   - **按要做的事选时机，不按字面**：路上要做的（买东西、取快递）选**离开**出发的地方，比如下班离开公司；到了才能做的（到家拆快递、到公司找人签字）选**到达**。

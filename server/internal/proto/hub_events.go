@@ -115,6 +115,9 @@ type InteractionResolvedEvent struct {
 	ID             wireids.InteractionID `json:"id"`
 	Reason         string                `json:"reason,omitempty"`
 	Type           HubEventType          `json:"type"`
+	// WithdrawnReason is set when the Agent that put the card up took it back (card_withdraw): why, in its words. The
+	// apps then leave the card where it was, closed, instead of taking it away without a word.
+	WithdrawnReason string `json:"withdrawn_reason,omitempty"`
 }
 
 // NewInteractionResolvedEvent is the interaction_resolved message for ix.

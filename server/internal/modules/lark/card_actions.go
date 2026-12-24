@@ -484,9 +484,14 @@ func (s core) answerFromCard(ctx context.Context, a *botcard.CardAction, action 
 		if expected != nil {
 			ix.CreatedAt = *expected
 		}
+		s.book(ctx, func(b chatBook) { // the press names the time alone: whose card it is stands in the ledger
+			if kept, ok := b.Card(id); ok && kept.Ix.CreatedAt.Equal(ix.CreatedAt) {
+				ix = kept.Ix
+			}
+		})
 		card, had, same := s.takeBotCardOccurrence(id, ix)
 		if !same {
-			return toast("info", i18n.T(l, "assistant-feishu_cards.already_handled"))
+			return toast("info", s.h.EndedHow(ctx, ix, i18n.T(l, "assistant-feishu_cards.already_handled")))
 		}
 		if had {
 			ix = card.Ix
@@ -495,7 +500,7 @@ func (s core) answerFromCard(ctx context.Context, a *botcard.CardAction, action 
 		if had {
 			s.closeCardMessagesAsync(cardMessageIDs(card, a.Context.MessageID), ix, ended)
 		}
-		return &botcard.CardResponse{Toast: &botcard.Toast{Type: "info", Content: s.h.EndedText(l, got.Status, "assistant-feishu_cards.already_handled")},
+		return &botcard.CardResponse{Toast: &botcard.Toast{Type: "info", Content: s.h.EndedHow(ctx, ix, s.h.EndedText(l, got.Status, "assistant-feishu_cards.already_handled"))},
 			Card: s.answeredCard(ctx, ix, ended).Raw()}
 	}
 	ix := got.Interaction
@@ -541,7 +546,7 @@ func (s core) answerFromCard(ctx context.Context, a *botcard.CardAction, action 
 				return toast("error", clip(oneLine(o.err.Error()), 120))
 			}
 			if !o.ok {
-				return toast("info", i18n.T(l, "assistant-feishu_cards.already_handled"))
+				return toast("info", s.h.EndedHow(ctx, ix, i18n.T(l, "assistant-feishu_cards.already_handled")))
 			}
 			return toast("success", i18n.T(l, "assistant-feishu_cards.question_sent_pending"))
 		case <-time.After(s.timing("card_answer_wait")):
@@ -700,7 +705,7 @@ func (s core) answerFromCard(ctx context.Context, a *botcard.CardAction, action 
 	// replacement announced after the lookup must stay answerable.
 	card, had, same := s.takeBotCardOccurrence(id, ix)
 	if !same {
-		return toast("info", i18n.T(l, "assistant-feishu_cards.already_handled"))
+		return toast("info", s.h.EndedHow(ctx, ix, i18n.T(l, "assistant-feishu_cards.already_handled")))
 	}
 	restore := func(ctx context.Context) bool {
 		if had {
@@ -727,7 +732,7 @@ func (s core) answerFromCard(ctx context.Context, a *botcard.CardAction, action 
 			// Not taken: answered elsewhere while this press was out, as a late press can be. The card left the records
 			// above, so its interaction.ended finds nothing to close (#12499): put it back while it still waits, else
 			// close it here as handled, its buttons gone.
-			lost := i18n.T(l, "assistant-feishu_cards.already_handled")
+			lost := s.h.EndedHow(ctx, ix, i18n.T(l, "assistant-feishu_cards.already_handled"))
 			if restore(ctx) {
 				return toast("info", lost)
 			}
@@ -857,7 +862,7 @@ func (s core) submitQueueableQuestion(ctx context.Context, ix proto.Interaction,
 	case err != nil:
 		return toast("error", localizeCardResolveError(l, err, 120))
 	case !receipt.OK:
-		return toast("info", s.h.EndedText(l, string(receipt.Status), "assistant-feishu_cards.already_handled"))
+		return toast("info", s.h.EndedHow(ctx, ix, s.h.EndedText(l, string(receipt.Status), "assistant-feishu_cards.already_handled")))
 	case receipt.Status == assistantwire.InteractionResolveStatusQueued:
 		return toast("info", i18n.T(l, "assistant-codex_delivery.awaiting_receipt"))
 	default:

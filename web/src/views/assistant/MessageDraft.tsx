@@ -46,6 +46,8 @@ export default function MessageDraft({ item, tasks, onOpenChat }: { item: FeedIt
   const dismissed = cardDismissed(item);
   // turned down with a reason: its draft is being written again, as a new card
   const rejected = dismissed ? field(item, "reject_reason") : undefined;
+  // its own Agent took it back
+  const withdrawn = dismissed ? field(item, "withdrawn_reason") : undefined;
   const resolved = !!(sent || filed || dismissed);
   const busy = useFeed((s) => !!s.busy[item.id]);
   const sessionManager = useStore((s) => {
@@ -214,7 +216,7 @@ export default function MessageDraft({ item, tasks, onOpenChat }: { item: FeedIt
           own, the one question, and the message and the reply in neutral blocks; colour only once it is sent */}
       <div className="flex flex-col gap-1.5">
         <CardHead
-          word={sent ? t("assistant-task-actions.replied_as_you") : rejected ? t("assistant-draft-card.rejected_title") : dismissed ? t("assistant-task-actions.dismiss_draft") : filed ? t("assistant-task-actions.filed_title") : t("assistant-task-actions.draft_waiting")}
+          word={sent ? t("assistant-task-actions.replied_as_you") : withdrawn ? t("chat-delegate.withdrawn_title") : rejected ? t("assistant-draft-card.rejected_title") : dismissed ? t("assistant-task-actions.dismiss_draft") : filed ? t("assistant-task-actions.filed_title") : t("assistant-task-actions.draft_waiting")}
           name={[field(item, "sender"), field(item, "chat")].filter(Boolean).join(" · ")}
           nameLine
           settled={resolved}
@@ -253,7 +255,7 @@ export default function MessageDraft({ item, tasks, onOpenChat }: { item: FeedIt
       {blank && <div className="text-label text-red">{t("assistant-task-actions.draft_blank", { blank })}</div>}
       {!resolved && eligibleSenders && <OutboundSenderPicker selection={sender} tone={tone} className="mt-0" />}
       {filed && !dismissed && <div className="text-label text-ink-2">{t("assistant-task-actions.filed_not_sent")}</div>}
-      {dismissed && <div className="text-label text-ink-2 whitespace-pre-line [overflow-wrap:anywhere]">{rejected ? t("assistant-draft-card.rejected_reason", { reason: rejected }) : t("assistant-task-actions.dismissed_not_sent")}</div>}
+      {dismissed && <div className="text-label text-ink-2 whitespace-pre-line [overflow-wrap:anywhere]">{withdrawn ? t("chat-delegate.reason", { reason: withdrawn }) : rejected ? t("assistant-draft-card.rejected_reason", { reason: rejected }) : t("assistant-task-actions.dismissed_not_sent")}</div>}
       {!resolved && reason !== null && (
         <div ref={showWhole} className="flex flex-col gap-2" data-testid="message-draft-reject">
           <label className="flex flex-col gap-1.5 text-label text-ink-2">

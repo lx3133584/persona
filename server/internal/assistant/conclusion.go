@@ -406,7 +406,7 @@ func (s *Service) decisionConclusionCard(ctx context.Context, t Todo, a acceptAs
 	}
 
 	if !a.AcceptedAt.IsZero() {
-		noteText := acceptedNote(l, &a)
+		noteText := cmp.Or(s.withdrawnNote(l, t.ID, a.AskedAt), acceptedNote(l, &a))
 		appendTail := func(dst *botcard.Card) {
 			dst.Note(noteText)
 			appendLinksTo(dst)

@@ -440,7 +440,7 @@ func (h larkHost) AcceptAction(ctx context.Context, a *botcard.CardAction) (stri
 		}
 		return "success", acceptedNote(l, &ask) // "verified", "got it", or the recommendation taken (conclusion.go)
 	}
-	return "info", i18n.T(l, "assistant-feishu_cards.already_handled")
+	return "info", s.askOver(l, id, &ask)
 }
 
 // BatchDecisionAction answers a press of a grouped batch decision card's confirm button ({a: batch_decide}).

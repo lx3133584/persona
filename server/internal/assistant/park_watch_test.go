@@ -407,7 +407,7 @@ func TestParkWatchReadOnlyQueryIsReviewedByTheSupervisorFirst(t *testing.T) {
 	ctx := t.Context()
 	const command = "gh pr checks 42 --repo example/project"
 	if _, err := e.s.parkAgentWatch(ctx, e.todo, "mac", "worker-1", agentWatch(command), "Waiting for CI", time.Now()); err == nil ||
-		!strings.Contains(err.Error(), "pending approval") || strings.Contains(err.Error(), "ask_user_withdraw") {
+		!strings.Contains(err.Error(), "pending approval") || strings.Contains(err.Error(), "card_withdraw") {
 		t.Fatalf("unapproved watch (an Agent has no withdraw tool): %v", err)
 	}
 	ix := pendingWatchCard(t, e)
@@ -514,14 +514,14 @@ func TestParkWatchReviewerTimeoutHandsTheCardToTheOwnersApp(t *testing.T) {
 func TestParkWatchAskerWithdrawsItsOwnCard(t *testing.T) {
 	e, st := parkWatchRouteEnv(t)
 	if err := e.s.approveParkWatch(t.Context(), parkWatchAsk{Todo: e.todo, Session: "lead1"},
-		&parkWatch{Machine: "mac", Command: "custom-cli jobs get 9", Trigger: "changed"}); err == nil || !strings.Contains(err.Error(), "ask_user_withdraw") {
+		&parkWatch{Machine: "mac", Command: "custom-cli jobs get 9", Trigger: "changed"}); err == nil || !strings.Contains(err.Error(), "card_withdraw") {
 		t.Fatalf("unapproved watch does not say how to withdraw it: %v", err)
 	}
 	ix := pendingWatchCard(t, e)
-	if _, err := runJSON(t, e.s, "conv1", "ask_user_withdraw", map[string]any{"interaction_id": ix.ID}); err == nil {
+	if _, err := runJSON(t, e.s, "conv1", "card_withdraw", map[string]any{"card": ix.ID, "reason": "Not mine"}); err == nil {
 		t.Fatal("another conversation withdrew the card")
 	}
-	out, err := runJSON(t, e.s, "lead1", "ask_user_withdraw", map[string]any{"interaction_id": ix.ID, "reason": "No longer needed"})
+	out, err := runJSON(t, e.s, "lead1", "card_withdraw", map[string]any{"card": ix.ID, "reason": "No longer needed"})
 	if err != nil || !strings.Contains(out, "Withdrew") {
 		t.Fatalf("withdraw: %q %v", out, err)
 	}

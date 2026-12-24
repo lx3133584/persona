@@ -169,6 +169,18 @@ describe("task-review-rounds helpers", () => {
     expect(formatReviewRoundMeta({ key: "k4", round: 1, verdictTone: "muted" })).toBe("");
   });
 
+  it("says why the supervisor took a round's decision back, before what it asked, and leaves the other rounds as they are", () => {
+    const [back, waits] = deriveTaskReviewRounds({
+      supervision: { supervisor: "c1", reviews: [
+        { round: 1, verdict: "needs_user", reason: "Which day?", at: AT_REVIEW_1, withdrawn: "The plan changed" },
+        { round: 2, verdict: "needs_user", reason: "Which hour?", at: AT_REVIEW_2 },
+      ] },
+    });
+    expect([back?.note, back?.verdictTone]).toEqual([`${t("lib-answered.withdrawn", { reason: "The plan changed" })} · Which day?`, "muted"]);
+    expect(waits?.note).toBe("Which hour?");
+    expect(waits?.verdictTone).not.toBe("muted");
+  });
+
   it("attaches brief.log completion durations or brief.actual_minutes fallback to supervision reviews", () => {
     const withLog = deriveTaskReviewRounds(
       {

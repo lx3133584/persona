@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/hooks/hookwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"mvdan.cc/sh/v3/syntax"
@@ -385,9 +386,8 @@ func TestLarkEditHookUnchangedAndDenyAnswersKeepOrdinaryBehavior(t *testing.T) {
 
 	t.Run("deny note is the tool result and authorizes neither version", func(t *testing.T) {
 		const note = "Use a concise status update instead"
-		r := newLarkEditRig(t, func(proto.Interaction) proto.Resolution {
-			return proto.Resolution{Allow: boolp(false), Message: note}
-		})
+		answer := proto.Resolution{Allow: boolp(false), Message: note}
+		r := newLarkEditRig(t, func(proto.Interaction) proto.Resolution { return answer })
 		cwd := t.TempDir()
 		base := r.processIn(cwd, testThread)
 		spec := runLarkEditHook(t, r, cwd, `ex POST /conversations/F1/messages '{"text":"verbose"}'`, nil)
@@ -398,6 +398,11 @@ func TestLarkEditHookUnchangedAndDenyAnswersKeepOrdinaryBehavior(t *testing.T) {
 			if code, _ := send(t, http.MethodPost, base+"/api/v1/conversations/F1/messages", body); code != http.StatusForbidden {
 				t.Errorf("body %s after Deny = %d, want 403", body, code)
 			}
+		}
+		answer = proto.TakenBackBecause(note) // its Agent took the card back: the command hears why, not that the user declined
+		spec = runLarkEditHook(t, r, cwd, `ex POST /conversations/F1/messages '{"text":"verbose"}'`, nil)
+		if want := approvalops.WithdrawnText(string(r.hub.lastCreated(t).ID), note); spec["permissionDecision"] != "deny" || spec["permissionDecisionReason"] != want {
+			t.Fatalf("taken back = %#v, want %q", spec, want)
 		}
 		if got := r.api.requests(); len(got) != 0 {
 			t.Fatalf("a denied request reached the API: %+v", got)
@@ -720,30 +725,25 @@ func TestLarkEditExecutionWordEscapesAndFailClosedQuoting(t *testing.T) {
 	})
 
 	t.Run("shellCommandUnknown, classifyLark, and editableLarkCall fail closed; Full access allows", func(t *testing.T) {
-		for _, cmd := range []string{
+		unreadable := []string{
 			`$'l\x61rk-cli' im +messages-send --text hi`,
 			`$"lark-cli" im +messages-send --text hi`,
 			`lark-c\li\`,
-		} {
+		}
+		for _, cmd := range unreadable {
 			if !shellCommandUnknown(cmd, false, 0) {
 				t.Errorf("shellCommandUnknown(%q) = false, want true", cmd)
 			}
 		}
 
-		r := newLarkEditRig(t, func(proto.Interaction) proto.Resolution {
-			return proto.Resolution{Allow: boolp(false), Message: "blocked"}
-		})
+		r := newLarkEditRig(t, func(proto.Interaction) proto.Resolution { return proto.Resolution{Allow: boolp(false)} })
 		cwd := t.TempDir()
 		r.n.mu.Lock()
 		r.n.processes.Register(testThread, "", &assistantProc{id: testThread, agent: "claude", cwd: cwd})
 		r.n.mu.Unlock()
 		r.n.persistModes(testThread, proto.ModeBypass, "")
 
-		for _, cmd := range []string{
-			`$'l\x61rk-cli' im +messages-send --text hi`,
-			`$"lark-cli" im +messages-send --text hi`,
-			`lark-c\li\`,
-		} {
+		for _, cmd := range unreadable {
 			out, err := r.n.larkCheckOutcome(context.Background(), testThread, cwd, cmd, proto.Interaction{
 				SessionID: testThread, Cwd: cwd, ToolName: "Bash",
 			})

@@ -22,7 +22,6 @@
 "agents_switch"
 "ask_escalate"
 "ask_user"
-"ask_user_withdraw"
 "cancel_followup"
 "concern_report"
 "conversation_archive"

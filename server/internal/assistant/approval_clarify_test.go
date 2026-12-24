@@ -34,7 +34,7 @@ func TestClarifiedApprovalQuestionThenAllowOnce(t *testing.T) {
 		t.Fatalf("clarify: %v", err)
 	}
 	first := awaitPreparedTest(t, done)
-	if first.err != nil || !first.out.Clarifying || first.out.Text != approvalops.ClarifyingText {
+	if first.err != nil || !first.out.Clarifying || !strings.HasPrefix(first.out.Text, approvalops.ClarifyingText) {
 		t.Fatalf("original tool result = %+v, %v", first.out, first.err)
 	}
 	if !strings.Contains(first.out.Text, "remains valid") || !strings.Contains(first.out.Text, "do not retry the tool or create another approval") {

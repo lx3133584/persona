@@ -58,7 +58,7 @@ func (s core) botAnswerQuestion(ctx context.Context, messageID, text, action, ro
 		if _, ok := channel.MatchOption(gone.Ix.Questions[0], text); !ok {
 			return false
 		}
-		s.botNote(ctx, messageID, i18n.T(s.botLang(ctx), "assistant-channels_plugin.answered_elsewhere"))
+		s.botEndNote(ctx, messageID, gone.Ix, i18n.T(s.botLang(ctx), "assistant-channels_plugin.answered_elsewhere"), "")
 		return true
 	}
 	if card.Ix.ID == "" {
@@ -90,7 +90,7 @@ func (s core) botAnswerQuestion(ctx context.Context, messageID, text, action, ro
 		// occurrence's ledger entry may be removed by its cleanup.
 		s.takeBotCardOccurrence(ix.ID, ix)
 		s.botCardDone(ctx, card.MessageID, ix, s.h.EndedText(l, got.Status, "assistant-feishu_cards.handled"))
-		s.botNote(ctx, messageID, s.h.EndedText(l, got.Status, "assistant-channels_plugin.answered_elsewhere"))
+		s.botEndNote(ctx, messageID, ix, s.h.EndedText(l, got.Status, "assistant-channels_plugin.answered_elsewhere"), "")
 		return true
 	}
 	if differentBotCardOccurrence(ix, got.Interaction) {
@@ -109,7 +109,7 @@ func (s core) botAnswerQuestion(ctx context.Context, messageID, text, action, ro
 	// still waits (botRestoreCard). The occurrence check makes removal a compare-and-swap against a new announcement.
 	current, had, same := s.takeBotCardOccurrence(ix.ID, ix)
 	if !same {
-		s.botNote(ctx, messageID, i18n.T(l, "assistant-channels_plugin.answered_elsewhere"))
+		s.botEndNote(ctx, messageID, ix, i18n.T(l, "assistant-channels_plugin.answered_elsewhere"), "")
 		return true
 	}
 	var expected *time.Time
@@ -126,7 +126,7 @@ func (s core) botAnswerQuestion(ctx context.Context, messageID, text, action, ro
 			i18n.Args{"error": clip(oneLine(err.Error()), 200)}))
 	case !receipt.OK:
 		s.botCardDone(ctx, card.MessageID, ix, i18n.T(l, "assistant-feishu_cards.handled"))
-		s.botNote(ctx, messageID, i18n.T(l, "assistant-channels_plugin.answered_elsewhere"))
+		s.botEndNote(ctx, messageID, ix, i18n.T(l, "assistant-channels_plugin.answered_elsewhere"), "")
 	default:
 		s.botCardDone(ctx, card.MessageID, ix, s.h.ResolutionText(l, ix, r))
 	}

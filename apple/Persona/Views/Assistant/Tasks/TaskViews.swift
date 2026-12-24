@@ -291,7 +291,14 @@ struct PlanCard: View {
             )
             settled(symbol: Theme.Icon.done, text: summary.headerText, failed: summary.failed, covered: summary.covered)
         case .dismissed, .unknown:
-            settled(symbol: Theme.Icon.close, text: String(localized: "Not started · \(plan.tasks.count) tasks"), failed: [], covered: [])
+            if let why = plan.withdrawnReason, !why.isEmpty {
+                Label("Withdrawn by the Agent: \(why)", systemImage: Theme.Icon.undo)
+                    .font(Theme.Font.secondary)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else {
+                settled(symbol: Theme.Icon.close, text: String(localized: "Not started · \(plan.tasks.count) tasks"), failed: [], covered: [])
+            }
         }
     }
 
@@ -935,6 +942,8 @@ struct MessageCard: View {
         let filed = state == .filed || state == .dismissed
         // Turned down with a reason: its draft is being written again, as a new card.
         let rejected = state == .dismissed ? card.rejectReason : nil
+        // Its own Agent took it back: why, instead of the owner's words.
+        let withdrawn = state == .dismissed ? card.withdrawnReason : nil
         // Terminal sent/dismissed/filed message cards never subscribe to InboxStore.items or OutboundSendersCache (P5).
         let eligibleSenders = state == .open && (
             store.inboxItem(for: itemID, conversation: card.conversation)
@@ -982,7 +991,7 @@ struct MessageCard: View {
                 .buttonStyle(.plain)
             }
             VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                Label(heading(state, rejected: rejected != nil), systemImage: icon(state))
+                Label(withdrawn != nil ? String(localized: "Withdrawn by the Agent") : heading(state, rejected: rejected != nil), systemImage: icon(state))
                     .font(Theme.Font.captionStrong)
                     .foregroundStyle(tint(state))
                     .lineLimit(1)
@@ -1010,7 +1019,7 @@ struct MessageCard: View {
                     .accessibilityIdentifier("messageCard.blank")
             }
             if filed {
-                Text(rejected.map { String(localized: "Your reason: \($0)") } ?? String(localized: "Already dealt with, so this reply wasn't sent."))
+                Text(withdrawn.map { String(localized: "Why: \($0)") } ?? rejected.map { String(localized: "Your reason: \($0)") } ?? String(localized: "Already dealt with, so this reply wasn't sent."))
                     .font(Theme.Font.caption).foregroundStyle(.secondary)
                     .accessibilityIdentifier("messageCard.filed")
             }

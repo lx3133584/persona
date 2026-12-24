@@ -13,6 +13,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func newOwnerActionTestBook(t *testing.T) (*ActionBook, *platformtest.MemStore) {
@@ -452,5 +453,37 @@ func TestOwnerActionConcurrentConsumersPostgres(t *testing.T) {
 	granted, err := bookB.Consume(t.Context(), batch.MachineID, batch.SessionID, "mail_send", json.RawMessage(batch.Items[0].Canonical))
 	if err != nil || granted {
 		t.Fatalf("post-restart duplicate consumption: granted=%v err=%v", granted, err)
+	}
+}
+
+// What the owner allowed of a batch before it was taken back stands; the rest reads the withdrawal, to a press that comes
+// after it and to a restart.
+func TestOwnerActionWithdrawKeepsWhatWasAllowed(t *testing.T) {
+	book, _ := newOwnerActionTestBook(t)
+	ctx := context.Background()
+	batch := createOwnerTestBatch(t, book, `{"subject":"one"}`, `{"subject":"two"}`)
+	first, second := batch.Items[0].ID, batch.Items[1].ID
+	if _, err := book.Decide(ctx, validOwnerProof(batch.ID, first), true); err != nil {
+		t.Fatal(err)
+	}
+	after, left, err := book.Withdraw(ctx, batch.ID, "Wrong person", func() bool { return true })
+	if err != nil || !left || after.Allowed() != 1 {
+		t.Fatalf("withdraw = %+v %v %v", after, left, err)
+	}
+	if _, left, err := book.Withdraw(ctx, batch.ID, "Again", nil); err != nil || left {
+		t.Fatalf("again: %v %v, want nothing left", left, err)
+	}
+	proof := validOwnerProof(batch.ID, second)
+	proof.EventID = "event-2"
+	_, _ = book.Decide(ctx, proof, true)
+	ended := map[string]string{}
+	if err := book.TakenBack(ctx, func(ix proto.Interaction, r proto.Resolution) { ended[ix.ApprovalItemID] = r.WithdrawnReason() }); err != nil {
+		t.Fatal(err)
+	}
+	if len(ended) != 3 || ended[first] != "" || ended[second] != "Wrong person" || ended[""] != "Wrong person" {
+		t.Fatalf("ended = %q", ended)
+	}
+	if r, err := book.Ended(ctx, batch.ID, first); err != nil || r == nil || r.Allow == nil || !*r.Allow {
+		t.Fatalf("the operation allowed before = %+v %v", r, err)
 	}
 }

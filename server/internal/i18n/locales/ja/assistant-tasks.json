@@ -49,6 +49,7 @@
   "draft_decision_ignore": "この下書きには対応せず、返信を送信しない。タスクとエージェントは開いたままにする。",
   "draft_decision_undo": "この下書きに対応しない決定を取り消し、返信を送信せず対応待ちに戻す。",
   "draft_decision_reject": "この下書きを却下し、理由をもとに書き直してもらう。返信は送信しない。",
+  "draft_decision_withdraw": "Agent が下書きを取り下げました",
   "draft_rewrite_off": "受信トレイの AI がオフのため、この下書きを書き直せません。下書きは残っており、理由は送信されていません。",
   "plan_waiting": "{n}件のタスクが開始を待っています",
   "plan_waiting_single": "1件のタスクが開始を待っています",

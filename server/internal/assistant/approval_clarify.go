@@ -30,6 +30,7 @@ type preparedApproval struct {
 	result       proto.Resolution
 	err          error
 	finished     bool
+	quiet        bool // its own conversation withdrew it: no result message goes there
 	reportStatus string
 
 	clarified  bool
@@ -126,9 +127,9 @@ func (s *Service) waitPreparedCard(ctx context.Context, ix proto.Interaction, op
 		waiting := state.waiting
 		s.fleet.mu.Unlock()
 		if waiting {
-			return approvalops.Outcome{Clarifying: true, Text: approvalops.WaitingText}, nil
+			return approvalops.Outcome{Clarifying: true, Text: approvalops.WaitingText + " " + approvalops.WithdrawHint(ix.ID)}, nil
 		}
-		return approvalops.Outcome{Clarifying: true, Text: approvalops.ClarifyingText}, nil
+		return approvalops.Outcome{Clarifying: true, Text: approvalops.ClarifyingText + " " + approvalops.WithdrawHint(ix.ID)}, nil
 	}
 	if err != nil {
 		return approvalops.Outcome{}, err

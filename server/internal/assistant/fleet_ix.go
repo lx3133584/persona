@@ -114,6 +114,7 @@ type pending struct {
 	// remindTimer fires once after pendingReminderDelay to re-push an unanswered owner-facing card (#16159).
 	remindTimer *time.Timer
 	reminded    bool
+	waiters     int // the calls that wait on it now (waits)
 }
 
 func (p *pending) stopReminderLocked() {
@@ -896,6 +897,9 @@ var errAwaitRetry = errors.New("interaction answer claim was released")
 // interaction stays pending for its hook to claim again. A rejected owner
 // decision releases only its temporary claim; the waiter then arbitrates again.
 func (s *Service) await(ctx context.Context, p *pending) (proto.Resolution, error) {
+	if !ownerActionProposal(p.ix) { // the batch's keeper waits without a call (waitOwnerActionBatch)
+		defer s.waits(p)()
+	}
 	for {
 		r, err := s.awaitOnce(ctx, p)
 		if !errors.Is(err, errAwaitRetry) {
@@ -1332,11 +1336,15 @@ type interactionExpectation struct {
 	occurrence         *proto.Interaction
 	supervisorDecision bool
 	beforeRelease      func()
+	still              func() bool // asked last, under fleet.mu: whether who answers still may (card_withdraw.go)
 }
 
 func (e *interactionExpectation) matches(ix proto.Interaction) bool {
 	if e == nil {
 		return true
+	}
+	if e.still != nil && !e.still() {
+		return false
 	}
 	if e.occurrence != nil {
 		if !e.occurrence.Detachable && e.occurrence.CreatedAt.IsZero() {
@@ -1416,7 +1424,9 @@ func (s *Service) resolveAnswer(ctx context.Context, id string, r proto.Resoluti
 
 func (s *Service) resolveAnswerAt(ctx context.Context, id string, r proto.Resolution, remember bool, authorization *standingResolution,
 	approver *assistantwire.HandoffApprover, expected *interactionExpectation) error {
-	if ownerSettingsCardID(id) {
+	if ownerSettingsCardID(id) && ctx.Value(withdrawalKey{}) != nil {
+		return s.resolveOutboundSettingsCard(ctx, id, r)
+	} else if ownerSettingsCardID(id) {
 		return errOutboundOwnerAnswer
 	}
 	return s.logicalInteractionAnswer(ctx, id, r, func() error {
@@ -1838,9 +1848,13 @@ func (s *Service) finished(p *pending) {
 	if done.AnsweredBy != "" {
 		done.Reason, done.Answers = p.answeredReason, p.answeredWith
 	}
+	done.WithdrawnReason = p.resolution.WithdrawnReason()
 	var how *proto.Resolution
 	if p.expired && ix.ToolName == "ask_user" { // the assistant's question becomes a to-do (ask_todo.go): its card says so
 		how = &proto.Resolution{Dismiss: true, Reason: proto.DismissedExpired}
+	}
+	if done.WithdrawnReason != "" {
+		how = p.resolution
 	}
 	resyncScreen := p.expired && p.local == nil && !ix.NoHandBack &&
 		(ix.Kind == proto.IxPermission || ix.Kind == proto.IxQuestion && ix.ToolName == "AskUserQuestion")
@@ -2593,6 +2607,9 @@ func (s *Service) restoreStoredInteractions(ctx context.Context, st staleInterac
 	// Fail-close any durable prepared approvals interrupted mid-execution before
 	// ExpireStaleInteractions can mislabel an expired-while-executing card as cancelled.
 	s.approvalDurable().ReconcileInterrupted(ctx)
+	if book, supported := newOwnerActionBook(s.store()); supported {
+		s.settleWithdrawnBatches(ctx, book)
+	}
 	resumable, cancelled, err := func() (out []proto.Interaction, cancelled []proto.Interaction, err error) {
 		defer guard(&err) // a test's store may not keep the table
 		return st.ExpireStaleInteractions(ctx)

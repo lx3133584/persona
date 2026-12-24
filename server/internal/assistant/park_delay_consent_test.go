@@ -4,11 +4,13 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/cardanswer/cardwithdraw"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -131,6 +133,27 @@ func TestParkDelayConsentNowDoesNotParkAndWakesSupervisor(t *testing.T) {
 	}
 	if len(sentToAgent(f)) != beforeSends {
 		t.Fatal("consent answer was relayed to the worker as a work instruction")
+	}
+}
+
+// Taken back by its supervisor, the postponement is not made and nobody consented to it.
+func TestParkDelayConsentWithdrawnNeverParks(t *testing.T) {
+	s, _, todo := newSupervisedServiceOn(t, taskRecoveryDatabase(t))
+	if _, err := reviewErr(s, todo.ID, internalParkArgs()); err != nil {
+		t.Fatal(err)
+	}
+	parkDelayAsk(t, s, todo.ID)
+	out, err := s.runTool(context.Background(), "server", "conv1", "card_withdraw", json.RawMessage(`{"card":"`+cardwithdraw.DecisionCard(todo.ID, askOf(s, todo.ID).AskedAt)+`","reason":"不用推迟了，现在就能做"}`))
+	if err != nil || !strings.Contains(out, "Withdrew the decision") {
+		t.Fatalf("withdraw = %q %v", out, err)
+	}
+	cur := todoNow(s, todo.ID)
+	r := cur.Supervision.Reviews[len(cur.Supervision.Reviews)-1]
+	if cur.Supervision.State == reviewParked || cur.Supervision.State == reviewNeedsUser || r.ParkDelay.ConsumedAt == nil || r.ParkDelay.DidPark || r.ParkDelay.Choice != "" {
+		t.Fatalf("after the withdrawal: state %q, consent %+v", cur.Supervision.State, r.ParkDelay)
+	}
+	if res, _ := s.chooseOption(context.Background(), todo.ID, "", i18nParkDelayLabel(s, true)); res.taken || todoNow(s, todo.ID).Supervision.State == reviewParked {
+		t.Fatalf("a late agreement parked it: %+v", res)
 	}
 }
 

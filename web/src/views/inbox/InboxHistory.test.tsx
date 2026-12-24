@@ -544,6 +544,45 @@ describe("Inbox History tab", () => {
     expect(shown.querySelector("[data-history-said]")).toBeNull();
   });
 
+  // An authorization request is in no conversation, so who missed the live event reads what became of it here alone.
+  it("says that the Agent took a card back, and why, also in the details with what the card asked", async () => {
+    const why = "收件人写错了，改成新的一张";
+    const card = (id: string): Interaction => ({
+      id, kind: "permission", machine_id: "", session_id: "", session_title: "Persona", tool_name: "persona_settings",
+      tool_input: { by: { machine_id: "m1", session_id: "s1" }, delegation: { recipients: ["ou_alex"] } }, created_at: ago(50 * MIN),
+    });
+    const history: InteractionHistoryRecord[] = [
+      { interaction: card("ix_back"), status: "cancelled", resolved_at: ago(48 * MIN), resolution: { dismiss: true, reason: "withdrawn", message: why } },
+      { interaction: card("ix_gone"), status: "cancelled", resolved_at: ago(49 * MIN) },
+    ];
+    apiMock.mockImplementation(async (path: string) => {
+      if (path.startsWith("/assistant/notifications")) return { notifications: [] };
+      if (path.startsWith("/interactions/history")) return { interactions: history };
+      throw new Error(`unexpected api call: ${path}`);
+    });
+    await act(async () => {
+      root.render(<InboxHistory />);
+    });
+    await flush();
+    const read = async (id: string) => {
+      const row = host.querySelector<HTMLElement>(`[data-notification-row="ix:${id}"]`)!;
+      await act(async () => row.querySelector<HTMLButtonElement>("[data-notification-open]")!.click());
+      return { row: row.textContent!, details: host.querySelector<HTMLElement>("[data-history-details]")! };
+    };
+    const back = await read("ix_back");
+    for (const text of [back.row, back.details.textContent]) {
+      expect(text).toContain(t("notifications.outcome_withdrawn"));
+      expect(text).toContain(why);
+      expect(text).not.toContain(t("notifications.outcome_cancelled"));
+    }
+    expect(back.details.querySelector("[data-history-raw]")?.textContent).toContain("ou_alex");
+    // nothing in it answers the card: the ways to copy it and to go where it came from are all there is
+    expect(back.details.querySelectorAll("input, textarea, form, [data-tone='primary']")).toHaveLength(0);
+    const gone = await read("ix_gone");
+    expect(gone.row).toContain(t("notifications.outcome_cancelled"));
+    expect(gone.details.textContent).not.toContain(t("notifications.outcome_withdrawn"));
+  });
+
   it("opens the merged row that holds the record a link names", async () => {
     const notifications: AssistantNotification[] = [
       { id: "run_a", kind: "routine_push", title: "Evening review", at: ago(2 * DAY + HOUR), task_title: "Evening review", run_status: "ok", ack: { state: "handled", at: ago(2 * DAY) } },

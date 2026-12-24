@@ -2867,7 +2867,7 @@ func (s *Service) toolTaskPlanWithdraw(ctx context.Context, self string, args js
 	if p.State != planOpen {
 		return "", fmt.Errorf("plan %s is %s, no longer waiting for Start: nothing was withdrawn", id, p.State)
 	}
-	if p, err = s.dismissPlan(ctx, id); err != nil {
+	if p, err = s.dismissPlan(ctx, id, reason); err != nil {
 		return "", fmt.Errorf("plan %s: %w; nothing was withdrawn", id, err)
 	}
 	titles := make([]string, 0, len(p.Tasks))
@@ -2880,7 +2880,8 @@ func (s *Service) toolTaskPlanWithdraw(ctx context.Context, self string, args js
 		strings.Join(titles, "; "), reason), nil
 }
 
-func (s *Service) dismissPlan(ctx context.Context, id string) (*TaskPlan, error) {
+// dismissPlan closes open plan id: the owner did, or its conversation took it back for withdrawn.
+func (s *Service) dismissPlan(ctx context.Context, id, withdrawn string) (*TaskPlan, error) {
 	p, err := s.loadPlan(ctx, id)
 	if err != nil {
 		return nil, err
@@ -2888,7 +2889,10 @@ func (s *Service) dismissPlan(ctx context.Context, id string) (*TaskPlan, error)
 	if p.State != planOpen {
 		return nil, errPlanNotOpen
 	}
-	p.State = planDismissed
+	p.State, p.WithdrawnReason = planDismissed, withdrawn
+	for i := range p.Tasks {
+		p.Tasks[i].withdrawn = withdrawn
+	}
 	ok, err := s.movePlan(ctx, p, planOpen)
 	if err != nil {
 		return nil, err

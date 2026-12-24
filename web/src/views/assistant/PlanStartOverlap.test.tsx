@@ -225,6 +225,15 @@ describe("plan start overlap notice", () => {
     expect(startPlan.mock.calls[0]?.[4]).toEqual({ allowOverlapIndices: [0] });
   });
 
+  it("says why the conversation that put a plan up took it back, with nothing to press", async () => {
+    const plan: TaskPlan = { id: "plan-back", state: "dismissed", withdrawn_reason: "Two of the tasks are done already", conversation: "conv-1", tasks: [{ title: "Fix 7 SSTD bugs", prompt: "Fix 7", machine: "box", cwd: "/code/app" }] };
+    await act(async () => { root.render(<PlanCard plan={plan} />); });
+    await flush();
+    expect(host.textContent).toContain(t("lib-answered.withdrawn", { reason: "Two of the tasks are done already" }));
+    expect(host.textContent).not.toContain(t("assistant-tasks.plan_dismissed", { count: 1 }));
+    expect(host.querySelector("button")).toBeNull();
+  });
+
   it("renders calm covered receipt for auto-dismissed covered plan and excludes it from pending counts", async () => {
     const plan: TaskPlan = {
       id: "plan-auto-covered",

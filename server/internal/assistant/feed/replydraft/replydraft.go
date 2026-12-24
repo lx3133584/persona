@@ -129,6 +129,7 @@ func WriteError(w http.ResponseWriter, err error) bool {
 // state is what a stored card says became of it.
 type state struct {
 	SentAt      *time.Time `json:"sent_at"`
+	SendingAt   *time.Time `json:"sending_at"`   // since when a reply is going out, until it is known what came of it (Sending)
 	DismissalID string     `json:"dismissal_id"` // this card's Don't handle, never every future draft's for its item
 	DismissedAt *time.Time `json:"dismissed_at"` // Don't handle, or its draft turned down, which leaves no dismissal id
 	ChangedAt   *time.Time `json:"dismissal_updated_at"`

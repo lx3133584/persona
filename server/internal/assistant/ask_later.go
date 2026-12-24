@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -128,11 +129,6 @@ func (s *Service) askLaterEnded(ctx context.Context, q *question, r proto.Resolu
 		s.questions.mu.Lock()
 		q.telling = false
 		if told {
-			status := endStatus(r)
-			if s.askLaterExpired(ix, r) {
-				status = "expired"
-			}
-			s.questions.recordTerminalLocked(ix, status, "")
 			delete(s.questions.m, ix.ID)
 		}
 		s.questions.mu.Unlock()
@@ -204,6 +200,9 @@ func (s *Service) askLaterMessage(ctx context.Context, ix proto.Interaction, r p
 
 // renderAskLater writes the message for r, the end of ix's card.
 func (s *Service) renderAskLater(ctx context.Context, ix proto.Interaction, r proto.Resolution) string {
+	if r.TakenBack() {
+		return approvalops.WithdrawnText(ix.ID, r.Message)
+	}
 	m := prompts.AskLater{Internal: questionOwnerSource(ix) == "", When: ix.CreatedAt.In(s.location(ctx)).Format("01-02 15:04")}
 	if ix.ToolName == "park_watch" && ix.Kind == proto.IxPermission {
 		m.Questions = []string{ix.Summary}

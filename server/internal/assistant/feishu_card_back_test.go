@@ -3,6 +3,7 @@
 package assistant
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"sync"
@@ -10,6 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -122,4 +124,49 @@ func TestFeishuCardThatEndedWhileTheNodeWasAwayStaysClosed(t *testing.T) {
 			t.Fatalf("an ended card was asked again: %d posts, updates %q", posts, updates)
 		}
 	})
+}
+
+// A card its Agent took back closes in Feishu too, a question or a confirmation, also when Feishu had yet to answer its
+// post: it says so and why, with no button left.
+func TestFeishuCardSaysWhyItWasTakenBack(t *testing.T) {
+	needsLarkLayer(t) // the chat is the lark module's
+	for name, raise := range map[string]func(*Service){
+		"question": func(s *Service) {
+			_, _ = s.toolAskUser(context.Background(), "mac", "s1", json.RawMessage(`{"prior_decision":"none","new_context":"new case","why_owner":"priority","questions":[{"header":"Deploy","recommend":"Yes","question":"Deploy release v2 now?","options":[{"label":"Yes"},{"label":"No"}]}]}`))
+		},
+		"confirmation": func(s *Service) {
+			_, _ = s.waitPreparedCard(context.Background(), proto.Interaction{ID: "ix_send", MachineID: "mac", SessionID: "s1", Kind: proto.IxPermission, ToolName: "mail_send", Summary: "Send the notes to Alex", ExpiresAt: time.Now().Add(time.Hour)},
+				approvalops.Operation{Apply: func(context.Context, proto.Resolution) (string, error) { return "sent", nil }})
+		},
+	} {
+		for _, sent := range []bool{true, false} {
+			t.Run(name+map[bool]string{true: " sent", false: " being sent"}[sent], func(t *testing.T) {
+				ft, _ := newCardFleet(t, true)
+				seen, posting, posted := feishuCardsOn(ft), make(chan bool, 1), make(chan bool)
+				there := func() { waitCardKept(t, ft) }
+				if !sent {
+					there = func() { <-posting }
+					ft.f.answerApp(AppFeishu, FeishuPost, func(json.RawMessage) (any, error) {
+						posting <- true
+						ft.f.mu.Unlock() // the fake answers under its lock
+						<-posted
+						ft.f.mu.Lock()
+						return map[string]any{"message_id": "om_card"}, nil
+					})
+				}
+				ft.sessions("mac", proto.Session{MachineID: "mac", SessionID: "s1", Assistant: true, Agent: "claude", Status: proto.StatusIdle, State: proto.StateIdle})
+				go raise(ft.s)
+				asked := ft.waitPending(1)[0]
+				there()
+				if _, err := ft.s.toolCardWithdraw(context.Background(), "mac", "s1", json.RawMessage(`{"card":"`+asked.ID+`","reason":"发布改到周五了"}`)); err != nil {
+					t.Fatal(err)
+				}
+				close(posted)
+				_, updates := waitFeishu(seen, 2*time.Second, func(_ int, u []string) bool { return len(u) > 0 })
+				if last := strings.Join(updates[max(0, len(updates)-1):], ""); !strings.Contains(last, "Agent 已撤回：发布改到周五了") || strings.Contains(last, `"button"`) || strings.Contains(last, `"form"`) {
+					t.Fatalf("the closed card: %q", updates)
+				}
+			})
+		}
+	}
 }

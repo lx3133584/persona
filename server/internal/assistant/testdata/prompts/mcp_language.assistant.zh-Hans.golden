@@ -153,25 +153,6 @@
     }
   },
   {
-    "name": "ask_user_withdraw",
-    "description": "Withdraw this conversation's pending `ask_user` or watch approval card. Other chats' and user-owned cards are rejected; ended own cards are idempotent.",
-    "input_schema": {
-      "type": "object",
-      "required": [
-        "interaction_id"
-      ],
-      "properties": {
-        "interaction_id": {
-          "type": "string"
-        },
-        "reason": {
-          "type": "string"
-        }
-      }
-    },
-    "defer_loading": true
-  },
-  {
     "name": "notify_user",
     "description": "Send a push notification (tapping opens this chat). By default only owner decisions, owner-subscribed scheduled/watch tasks, one-time owner-requested notices (with `owner_quote`), and P0 ring the phone; other notices stay silent in the App notification list. Under push grading or attention modes, non-P0 notices are held without re-pushing or adding to briefings; when held, treat the user as not alerted.",
     "input_schema": {
@@ -5891,6 +5872,26 @@
               }
             }
           }
+        }
+      }
+    },
+    "defer_loading": true
+  },
+  {
+    "name": "card_withdraw",
+    "description": "Take back a card you put to the user once it is wrong, outdated or unneeded; to correct it, ask again. `card`: `ix_…`, `plan_…`, `feed_…`, or a decision's `todo_…@…`. `reason`: one plain sentence the user reads. Also for one an Agent you lead is stuck on.",
+    "input_schema": {
+      "type": "object",
+      "required": [
+        "card",
+        "reason"
+      ],
+      "properties": {
+        "card": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
         }
       }
     },

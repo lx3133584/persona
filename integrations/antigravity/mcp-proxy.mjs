@@ -451,7 +451,7 @@ const FOLD_GROUPS = [
   [/^resource_/, "resources"],
   [/^dispatch_/, "dispatch"],
   [/^file_transfer$/, "files"],
-  [/^(?:report_to_supervisor|supervision_finish|interaction_answer|ask_user|ask_user_withdraw|notify_user|ask_escalate)$/, "assistant"],
+  [/^(?:report_to_supervisor|supervision_finish|interaction_answer|ask_user|card_withdraw|notify_user|ask_escalate)$/, "assistant"],
 ];
 const foldGroup = (name) => FOLD_GROUPS.find(([re]) => re.test(name))?.[1] ?? "other";
 

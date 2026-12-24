@@ -69,6 +69,7 @@ type chatData struct {
 	interrupt      func(ctx context.Context, rt assistantwire.ChatResolved) (string, string)
 	findInterrupt  func(match func(*channel.Run) bool) func(proto.Session, func(string) string)
 	resolutionText func(l i18n.Lang, ix proto.Interaction, r proto.Resolution) string
+	takenBack      map[string]string // the cards their Agent took back: what the history says of each
 	catalog        func(assistantwire.ChatModelQuery) (assistantwire.ChatModelCatalog, error)
 	switchModel    func(assistantwire.ChatModelSwitchReq) (assistantwire.ChatModelSwitchResult, error)
 
@@ -377,6 +378,14 @@ func (s *Service) EndedText(l i18n.Lang, status, fallback string) string {
 		return i18n.T(l, "assistant-feishu_cards.card_withdrawn")
 	}
 	return i18n.T(l, fallback)
+}
+
+// EndedHow is what the core's history says of a card its Agent took back; how of any other.
+func (s *Service) EndedHow(_ context.Context, ix proto.Interaction, how string) string {
+	if said := s.ch().takenBack[ix.ID]; said != "" {
+		return said
+	}
+	return how
 }
 
 func (s *Service) ResolutionText(l i18n.Lang, ix proto.Interaction, r proto.Resolution) string {

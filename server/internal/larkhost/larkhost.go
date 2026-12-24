@@ -439,6 +439,8 @@ type Host interface {
 	// asked about, a card's words, a decision or acceptance pressed (kind is the toast's), a later question handled,
 	// an agent started.
 	EndedText(l i18n.Lang, status, fallback string) string
+	// EndedHow is how, unless the Agent took card ix back: then that, and why. Whatever closes a card asks it.
+	EndedHow(ctx context.Context, ix proto.Interaction, how string) string
 	ResolutionText(l i18n.Lang, ix proto.Interaction, r proto.Resolution) string
 	ResolveInteraction(ctx context.Context, id string, r proto.Resolution, action string) (bool, error)
 	ResolveInteractionAt(ctx context.Context, id string, r proto.Resolution, action string, expected *time.Time) (assistantwire.InteractionResolveReceipt, error)

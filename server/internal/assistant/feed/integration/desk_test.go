@@ -63,6 +63,7 @@ type deskHub struct {
 	said    func(sent string) // what the conversation does as it is sent something, before the send returns
 	replies int               // how many replies went out to the message's source
 	reply   func()            // once, while a reply goes out
+	refused error             // what the source answers a reply with; nil: it went out
 	enabled bool
 	reads   map[string]func(context.Context, *assistantwire.InboxConfig) // what happens as a method of the Service reads the Inbox's settings
 	pushed  []assistantwire.FeedItem                                     // the message cards the apps were told of, oldest first
@@ -100,9 +101,13 @@ func (h *deskHub) AppCall(ctx context.Context, call assistant.AppCall) (json.Raw
 		reply := h.reply
 		h.reply = nil
 		h.replies++
+		refused := h.refused
 		h.mu.Unlock()
 		if reply != nil {
 			reply()
+		}
+		if refused != nil {
+			return nil, refused
 		}
 		return json.RawMessage(`{}`), nil
 	}

@@ -744,7 +744,7 @@ func (s *Service) channelAnsweredElsewhere(ctx context.Context, id string, m cha
 	if !fresh || len(m.Images) > 0 || len(m.Files) > 0 || !channel.ReadsAsAnswer(e.ask, text) {
 		return false
 	}
-	s.channelAdmissionReply(ctx, id, m.ID, i18n.T(s.botLang(ctx), "assistant-channels_plugin.answered_elsewhere"), delivery)
+	s.channelAdmissionReply(ctx, id, m.ID, s.cardOver(ctx, proto.Interaction{ID: e.ask.ID, CreatedAt: e.ask.CreatedAt}), delivery)
 	return true
 }
 
@@ -880,7 +880,7 @@ func (s *Service) channelAnswerAsk(ctx context.Context, binding threadBindingRef
 	case err != nil:
 		reply(i18n.T(l, "assistant-channels_plugin.answer_not_sent", i18n.Args{"error": clip(oneLine(err.Error()), 200)}))
 	case !receipt.OK:
-		reply(i18n.T(l, "assistant-channels_plugin.answered_elsewhere"))
+		reply(s.cardOver(ctx, proto.Interaction{ID: a.ID, CreatedAt: a.CreatedAt}))
 	default:
 		reply(channel.Answered(l, r))
 	}

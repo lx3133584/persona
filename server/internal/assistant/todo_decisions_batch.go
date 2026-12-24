@@ -175,7 +175,7 @@ func (s *Service) resolveBatchDecisionItem(ctx context.Context, item batchDecisi
 		return batchDecisionResult{
 			TodoID: item.TodoID,
 			Status: batchDecisionErrStatus(err),
-			Error:  s.batchDecisionErrText(ctx, err),
+			Error:  s.batchDecisionErrText(ctx, item, err),
 		}
 	}
 	return batchDecisionResult{TodoID: item.TodoID, OK: true}
@@ -249,8 +249,9 @@ func batchDecisionErrStatus(err error) int {
 	}
 }
 
-func (s *Service) batchDecisionErrText(ctx context.Context, err error) string {
-	return i18n.Localize(err, s.models().RequestCtxLang(ctx))
+func (s *Service) batchDecisionErrText(ctx context.Context, item batchDecisionItem, err error) string {
+	l := s.models().RequestCtxLang(ctx)
+	return i18n.Localize(s.lateAnswer(l, item.TodoID, item.ExpectedAskedAt, err), l)
 }
 
 type pendingDecisionEntry struct {

@@ -346,7 +346,7 @@ func (h *Hub) waitPreparedSetting(ctx context.Context, manager string, ix proto.
 		p.mu.Lock()
 		if entry := p.byID[ix.ID]; entry != nil && entry.manager == manager {
 			switch {
-			case out.Text == approval.WaitingText:
+			case strings.HasPrefix(out.Text, approval.WaitingText):
 				// The unanswered waiting window can be followed by the full
 				// cumulative clarification pause. Do not expire between them.
 				if entry.timer != nil {

@@ -28,6 +28,7 @@
   "outcome_resolved": "Resolved",
   "outcome_expired": "Expired",
   "outcome_cancelled": "Cancelled",
+  "outcome_withdrawn": "Withdrawn by the Agent",
   "outcome_dismissed": "Dismissed",
   "outcome_accepted": "Accepted",
   "outcome_done": "Done",

@@ -391,7 +391,7 @@ func TestMessageSendCardDenyForwardsOwnerNoteAndHandlesDismissAndPending(t *test
 				name: "spoofed pending on destroyed one-shot card returns unanswered",
 				res:  proto.Resolution{Dismiss: true, Pending: true},
 				want: func(t *testing.T, out string, err error, c *outboundConnector, st *outboundMemoryStore) {
-					if err == nil || out == approvalops.WaitingText || !strings.Contains(err.Error(), "Do not assume the owner declined") || len(c.got) != 0 || len(st.audit) != 0 {
+					if err == nil || strings.HasPrefix(out, approvalops.WaitingText) || !strings.Contains(err.Error(), "Do not assume the owner declined") || len(c.got) != 0 || len(st.audit) != 0 {
 						t.Fatalf("one-shot spoofed pending: out=%q err=%v sends=%+v", out, err, c.got)
 					}
 				},
@@ -728,7 +728,7 @@ func TestMessageSendClarifyFlows(t *testing.T) {
 		}
 		select {
 		case res := <-done:
-			if res.err != nil || res.out != approvalops.ClarifyingText {
+			if res.err != nil || !strings.HasPrefix(res.out, approvalops.ClarifyingText) {
 				t.Fatalf("clarified tool return = %q, %v; want ClarifyingText", res.out, res.err)
 			}
 		case <-time.After(3 * time.Second):
@@ -870,7 +870,7 @@ func TestMessageSendClarifyFlows(t *testing.T) {
 		// Let approvalInitialWait elapse so detachPreparedGen releases the turn.
 		select {
 		case res := <-done:
-			if res.err != nil || res.out != approvalops.WaitingText {
+			if res.err != nil || !strings.HasPrefix(res.out, approvalops.WaitingText) {
 				t.Fatalf("detached tool return = %q, %v; want WaitingText", res.out, res.err)
 			}
 		case <-time.After(3 * time.Second):
@@ -1012,7 +1012,7 @@ func TestMessageSendEditedExecutionErrorPreservesEditedText(t *testing.T) {
 		}
 		select {
 		case res := <-done:
-			if res.err != nil || res.out != approvalops.WaitingText {
+			if res.err != nil || !strings.HasPrefix(res.out, approvalops.WaitingText) {
 				t.Fatalf("detached tool return = %q, %v; want WaitingText", res.out, res.err)
 			}
 		case <-time.After(3 * time.Second):

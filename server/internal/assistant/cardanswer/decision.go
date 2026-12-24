@@ -46,7 +46,7 @@ func endedByStatus(status string) string {
 // EndStatus is how an answer ends its card in the history.
 func EndStatus(r proto.Resolution) string {
 	switch {
-	case r.Cancel:
+	case r.Cancel, r.Dismiss && r.Reason == proto.DismissedWithdrawn: // its asker took it back: nobody dismissed it
 		return "cancelled"
 	case r.Dismiss:
 		return "dismissed"

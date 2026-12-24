@@ -23,7 +23,7 @@ import (
 //     reviewer declines it or hands it to the owner with ask_escalate;
 //   - a reviewer's decline ends the card and authorizes nothing; a card the reviewer leaves past its hold becomes
 //     answerable in the owner's app without a push, as a supervising conversation's own permission does (askTick);
-//   - the asker may withdraw its own card while nobody has approved it (ask_user_withdraw).
+//   - the asker may withdraw its own card while nobody has approved it (card_withdraw).
 //
 // An approval, whoever gave it, covers only the exact computer and command and is reused by later watches.
 

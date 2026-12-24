@@ -434,7 +434,7 @@ func TestClarifyFailureDoesNotDetachAndClarifySuccessDetachesSiblingCard(t *test
 
 		primaryRes := awaitDetachedTest(t, primaryDone)
 		if primaryRes.err != nil || !primaryRes.res.Pending || !primaryRes.res.Dismiss ||
-			primaryRes.res.Message != approvalops.ClarifyingText {
+			!strings.HasPrefix(primaryRes.res.Message, approvalops.ClarifyingText) {
 			t.Fatalf("primary clarify result = %+v, %v; want ClarifyingText", primaryRes.res, primaryRes.err)
 		}
 		select {

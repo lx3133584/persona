@@ -34,6 +34,7 @@ type outboundSettingsProposal struct {
 	Before             string                `json:"before,omitempty"`
 	Revision           int64                 `json:"revision"`
 	Scope              *MessageAuthorization `json:"scope,omitempty"`
+	By                 *SessionRef           `json:"by,omitempty"` // the conversation that asks; nil: the owner's device
 }
 
 type outboundSettingsStore interface {
@@ -236,7 +237,7 @@ func (s *Service) ownerSettingsCard(ctx context.Context, prefix, summary string,
 }
 
 func (s *Service) resolveOutboundSettingsCard(ctx context.Context, id string, r proto.Resolution) error {
-	if !devicewire.IsOwnerAnswer(ctx) {
+	if !devicewire.IsOwnerAnswer(ctx) && ctx.Value(withdrawalKey{}) == nil {
 		return errOutboundOwnerAnswer
 	}
 	if r.SelectedSender != "" {
@@ -259,6 +260,9 @@ func (s *Service) resolveOutboundSettingsCard(ctx context.Context, id string, r 
 		return errors.New("outward-message approvals need persistent settings")
 	}
 	answer := proto.Resolution{Allow: r.Allow, Dismiss: r.Dismiss}
+	if r.TakenBack() {
+		answer = r
+	}
 	status, answer, err := tonecardsHost{s}.commit(ctx, ix, answer) // endStatus(answer), or a tone proposal's own end
 	if err != nil {
 		return err
@@ -304,6 +308,11 @@ func (s *Service) resolveOutboundSettingsCard(ctx context.Context, id string, r 
 	if outcome == "" {
 		return errNotPending
 	}
+	s.fleet.mu.Lock()
+	if p := s.fleet.interactions[id]; p != nil && r.TakenBack() {
+		p.resolution = &answer
+	}
+	s.fleet.mu.Unlock()
 	s.finishInteraction(id)
 	if outcome == "failed" {
 		return errOutboundSettingsChanged

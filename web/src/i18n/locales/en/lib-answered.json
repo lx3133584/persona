@@ -3,6 +3,7 @@
   "mode_bypass": "Full access",
   "mode_default": "Default permissions",
   "dismissed": "Handed back to the computer",
+  "withdrawn": "Withdrawn by the Agent: {reason}",
   "by_assistant": "Answered by the assistant",
   "unanswered": "(No answer)",
   "approved": "Approved",

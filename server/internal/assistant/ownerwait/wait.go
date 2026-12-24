@@ -32,12 +32,12 @@ func ClipReason(reason string) string { return textfmt.Clip(textfmt.OneLine(reas
 
 // MatchesAnswer reports whether an answered card is the exact one bound by interactionID and therefore clears the
 // wait. Dismissals, cancels and empty/failed resolutions do not clear it (the card may be re-asked or expire into a
-// to-do), and a different card never clears this wait.
+// to-do), and a different card never clears this wait. A card its asker took back waits for nobody any more.
 func MatchesAnswer(boundInteractionID string, ix proto.Interaction, r proto.Resolution) bool {
 	if boundInteractionID == "" || ix.ToolName != "ask_user" || ix.ID == "" || boundInteractionID != ix.ID {
 		return false
 	}
-	return !r.Dismiss && !r.Cancel && len(r.Answers) > 0
+	return r.TakenBack() || !r.Dismiss && !r.Cancel && len(r.Answers) > 0
 }
 
 // LiveCardAwaits reports whether a session already has a live owner card (ask_user/approval) or native needs-you

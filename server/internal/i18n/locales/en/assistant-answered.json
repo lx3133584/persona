@@ -5,6 +5,7 @@
   "use_tool": "Use {tool}",
   "needs_you": "Needs you",
   "dismissed": "Dismissed",
+  "withdrawn": "Withdrawn by the Agent: {reason}",
   "not_answered": "Not answered",
   "approved": "Approved",
   "approved_always": "Approved · Don’t ask again for these",

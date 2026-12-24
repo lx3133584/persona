@@ -603,6 +603,7 @@ extension InboxHistoryAnswer {
         case .resolved: String(localized: "Resolved [History]")
         case .expired: String(localized: "Expired [History]")
         case .cancelled: String(localized: "Cancelled [History]")
+        case .withdrawn: String(localized: "Withdrawn by the Agent")
         case .dismissed: String(localized: "Dismissed [History]")
         }
     }
@@ -621,7 +622,7 @@ extension InboxHistoryAnswer {
     var tone: InboxHistoryLook.Tone {
         switch outcome {
         case .answered, .answeredByAssistant, .allowed: .positive
-        case .declined, .resolved, .expired, .cancelled, .dismissed: .quiet
+        case .declined, .resolved, .expired, .cancelled, .withdrawn, .dismissed: .quiet
         }
     }
 
@@ -640,6 +641,7 @@ extension InboxHistoryDecision {
         case .rework: String(localized: "Sent for rework [History]")
         case .done: String(localized: "Done [History]")
         case .cancelled: String(localized: "Cancelled [History]")
+        case .withdrawn: String(localized: "Withdrawn by the Agent")
         case .dismissed: String(localized: "Dismissed [History]")
         case .ongoing: String(localized: "In progress [History]")
         case .resolved: String(localized: "Resolved [History]")
@@ -650,7 +652,7 @@ extension InboxHistoryDecision {
         switch outcome {
         case .accepted, .done: .positive
         case .ongoing, .rework: .info
-        case .cancelled, .dismissed, .resolved: .quiet
+        case .cancelled, .withdrawn, .dismissed, .resolved: .quiet
         }
     }
 }

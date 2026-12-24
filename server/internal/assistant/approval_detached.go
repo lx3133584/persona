@@ -554,7 +554,7 @@ func (s *Service) waitDetachedCard(ctx context.Context, ix proto.Interaction) (p
 		if waiting {
 			return detachedWaitingResolution(ix.ID), nil
 		}
-		text := approvalops.ClarifyingText
+		text := approvalops.ClarifyingText + " " + approvalops.WithdrawHint(ix.ID)
 		return proto.Resolution{Dismiss: true, Pending: true, ApprovalID: ix.ID, Message: text}, nil
 	}
 	if err != nil {

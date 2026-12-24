@@ -240,6 +240,11 @@ async function send(ix: Interaction, body: Resolution, headers?: Record<string, 
       return { ok: false, error: t("chat-interactions.answer_gone") };
     }
     if (e instanceof ApiError && e.status === 410) {
+      // Its Agent took it back while this page still showed it: it stays, closed, with the reason.
+      if (e.body.withdrawn_reason) {
+        keepDelegated(ix, e.body);
+        return { ok: false, error: t("lib-answered.withdrawn", { reason: String(e.body.withdrawn_reason) }) };
+      }
       endInteraction(ix.id, undefined, ix.created_at); // over (expired, withdrawn, handed back): nothing left to answer
       return { ok: false, error: endedText(e.body.status) };
     }

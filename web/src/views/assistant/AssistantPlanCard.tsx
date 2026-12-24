@@ -257,12 +257,14 @@ export function PlanCardView({ plan, remember, scheduleGrant, editing, ultraChoi
     return (
       <div className="flex flex-col gap-1 text-meta text-ink-2">
         <span className="flex items-center gap-1.5">
-          <Icon name={plan.state === "started" ? "check" : "x"} size={13} />
+          <Icon name={plan.state === "started" ? "check" : plan.withdrawn_reason ? "undo" : "x"} size={13} />
           {plan.state === "started"
             ? skippedTasks.length > 0
               ? t("assistant-tasks.plan_started_partial", { started: startedCount, skipped: skippedTasks.length })
               : t("assistant-tasks.plan_started", { count: plan.tasks.length })
-            : t("assistant-tasks.plan_dismissed", { count: plan.tasks.length })}
+            : plan.withdrawn_reason
+              ? t("lib-answered.withdrawn", { reason: plan.withdrawn_reason })
+              : t("assistant-tasks.plan_dismissed", { count: plan.tasks.length })}
         </span>
         {failed.map((task) => (
           <PlanTaskFailed key={task.title} task={task} />

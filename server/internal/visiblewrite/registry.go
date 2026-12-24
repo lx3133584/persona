@@ -164,7 +164,7 @@ func buildBuiltinPolicies() map[string]ToolPolicy {
 		// agents
 		"ask_escalate", "direction_name", "interaction_answer", "leader_progress", "task_decided",
 		// assistant
-		"ask_user", "ask_user_withdraw",
+		"ask_user", "card_withdraw",
 		"conversation_archive", "conversation_new", "conversation_rename",
 		"conversation_send", "conversation_tags_set", "conversation_unarchive",
 		"inbox_reconcile", "notify_user", "page", "urgent_call", "view_show", "view_update",

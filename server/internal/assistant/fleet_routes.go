@@ -198,7 +198,7 @@ func (s *Service) fleetHandler(next http.Handler) http.Handler {
 // again) it is the same outcome as the first time: 200 with already and the answer as the history keeps it, so the
 // app shows the card as answered rather than an error — the first answer's event may not have reached it. Otherwise
 // (expired, withdrawn, handed back, or unknown) 410, with how it ended when the history knows. An extension's token
-// (ext) is not given the answer: it may be a card of a space hidden from extensions or hold what was typed into a
+// (ext) is not given the answer, nor why the card was withdrawn: it may be a card of a space hidden from extensions or hold what was typed into a
 // card's fields, which the history does not show it either (docs/extensions/extensions.md "Never shown to
 // extensions").
 func (s *Service) writeEnded(ctx context.Context, w http.ResponseWriter, id string, r proto.Resolution, err error, ext bool) {
@@ -227,6 +227,9 @@ func (s *Service) writeEnded(ctx context.Context, w http.ResponseWriter, id stri
 	body := apierr.Body(http.StatusGone, "", err)
 	if status != "" && status != "pending" {
 		body["status"] = status
+		if kept != nil && kept.TakenBack() && !ext {
+			body["withdrawn_reason"] = kept.Message // the Agent's words to the owner, who pressed a card it took back
+		}
 	}
 	apierr.WriteBody(w, http.StatusGone, body)
 }

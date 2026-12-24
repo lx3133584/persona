@@ -186,6 +186,9 @@ func (s *Service) resolvePreparedAnswerAt(ctx context.Context, p *pending, r pro
 		text = cmpOr(a.op.Unanswered, "The approval ended without a fresh owner Allow; nothing changed.")
 		s.approvalDurable().Finish(ctx, p.ix, a.durable, db.PreparedApprovalCancelled)
 	default:
+		if r.TakenBack() {
+			text, a.quiet = approvalops.WithdrawnText(p.ix.ID, r.Message), ctx.Value(withdrawalKey{}) == true
+		}
 		s.approvalDurable().Finish(ctx, p.ix, a.durable, db.PreparedApprovalCancelled)
 	}
 
@@ -351,7 +354,9 @@ func (s *Service) finishPrepared(p *pending, status string) error {
 	} else {
 		s.recordEndBy(p.ix.ID, status, by, kept)
 	}
-	if clarified {
+	if clarified && a.quiet && historyErr == nil {
+		s.approvalJournalAborted(context.Background(), p.ix) // its own conversation withdrew it, and knows
+	} else if clarified {
 		// The delivery drain retries an unfinalized occurrence before it can hand
 		// off or remove this result. A failed history write therefore cannot leave
 		// a pending row behind without its recovery journal.

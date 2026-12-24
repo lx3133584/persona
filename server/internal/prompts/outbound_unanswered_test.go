@@ -1,6 +1,7 @@
 package prompts
 
 import (
+	"cmp"
 	"strings"
 	"testing"
 )
@@ -8,8 +9,8 @@ import (
 // A confirmation card that ended without the user's own allow or decline is reported as nobody answering, for
 // every way it can end, and never as the user declining it.
 func TestOutboundUnansweredGolden(t *testing.T) {
-	const tail = ": nothing was sent to that agent. The user did NOT decline it, so do not say they did. Tell them it is " +
-		"waiting for their confirmation, or ask again when they are around."
+	const tail = ": nothing was sent to that agent. The user did NOT decline it, so do not say they did. "
+	next := map[string]string{"withdrawn": "Do not raise the same card again on your own."}
 	for outcome, how := range map[string]string{
 		"expired":               "it expired unanswered",
 		"withdrawn":             "it was withdrawn before anyone answered it",
@@ -21,7 +22,8 @@ func TestOutboundUnansweredGolden(t *testing.T) {
 		"unanswered":            "it was closed without a choice",
 	} {
 		got := RenderOutboundUnanswered(OutboundUnanswered{Outcome: outcome, Nothing: "nothing was sent to that agent"})
-		want := "Nobody answered the confirmation card on the phone (" + how + ")" + tail
+		want := "Nobody answered the confirmation card on the phone (" + how + ")" + tail +
+			cmp.Or(next[outcome], "Tell them it is waiting for their confirmation, or ask again when they are around.")
 		if got != want {
 			t.Errorf("%s:\n%s\nwant:\n%s", outcome, got, want)
 		}

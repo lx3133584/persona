@@ -84,6 +84,8 @@ func AnswerText(l i18n.Lang, ix proto.Interaction, r proto.Resolution) string {
 		return i18n.T(l, "assistant-feishu_cards.replied_in_chat")
 	case r.Dismiss && r.Reason == proto.DismissedExpired && r.AnsweredBy == "":
 		return i18n.T(l, "assistant-feishu_cards.moved_to_todos")
+	case r.TakenBack():
+		return i18n.T(l, "assistant-answered.withdrawn", i18n.Args{"reason": textfmt.Clip(r.Message, 300)})
 	case r.Dismiss:
 		return i18n.T(l, "assistant-feishu_cards.dismissed")
 	case r.Approve != nil && *r.Approve:

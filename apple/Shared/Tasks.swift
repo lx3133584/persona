@@ -241,9 +241,12 @@ nonisolated struct TaskPlan: Codable, Hashable, Identifiable, Sendable {
     var space: String?
     /// Why an open plan waits and which tasks have a useful trust rule to remember (#17853); nil from an older hub.
     var start: PlanStartView?
+    /// Why the conversation that put it up took a dismissed plan back; nil when the owner dismissed it.
+    var withdrawnReason: String?
 
     enum CodingKeys: String, CodingKey {
         case id, conversation, tasks, state, suggestion, space, start
+        case withdrawnReason = "withdrawn_reason"
         case createdAt = "created_at", updatedAt = "updated_at"
     }
 
@@ -286,7 +289,8 @@ nonisolated extension TaskPlan {
                   updatedAt: try c.decodeIfPresent(Date.self, forKey: .updatedAt),
                   suggestion: (try? c.decodeIfPresent(TodoDecisionRuleSuggestion.self, forKey: .suggestion)) ?? nil,
                   space: try c.decodeIfPresent(String.self, forKey: .space),
-                  start: try c.decodeIfPresent(PlanStartView.self, forKey: .start))
+                  start: try c.decodeIfPresent(PlanStartView.self, forKey: .start),
+                  withdrawnReason: (try? c.decodeIfPresent(String.self, forKey: .withdrawnReason)) ?? nil)
     }
 }
 
@@ -530,6 +534,8 @@ nonisolated struct FeedItem: Codable, Hashable, Identifiable, Sendable {
     var dismissalID: String? { string("dismissal_id") }
     /// The owner's words on a draft they turned down (also `dismissed_at`): what is written next is a new card.
     var rejectReason: String? { string("reject_reason") }
+    /// Why the Agent that wrote the draft took it back (also `dismissed_at`).
+    var withdrawnReason: String? { string("withdrawn_reason") }
     /// `message`, `inbox_suggestion`: the card's class and its secondary actions as the hub declares them (#24198,
     /// `CardActions`); nil from a hub before it, and for one in a shape this build cannot read.
     /// Read off the body as it is (no decoder in a card's `body`, docs/apple/performance.md P4), as `PendingCard` decodes

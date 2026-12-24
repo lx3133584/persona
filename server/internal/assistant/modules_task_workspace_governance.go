@@ -73,7 +73,7 @@ func (p workspaceGovernancePort) AnswerDecision(ctx context.Context, in modapi.W
 	})
 	out := modapi.WorkspaceDecisionResult{TaskID: assistantwire.TaskID(item.TodoID)}
 	reject := func(status int, code assistantwire.WorkspaceDecisionErrorCode, err error) modapi.WorkspaceDecisionResult {
-		out.Error = &assistantwire.WorkspaceDecisionFailure{Status: status, Code: code, Message: s.batchDecisionErrText(ctx, err)}
+		out.Error = &assistantwire.WorkspaceDecisionFailure{Status: status, Code: code, Message: s.batchDecisionErrText(ctx, item, err)}
 		return out
 	}
 	if item.TodoID == "" {

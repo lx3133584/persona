@@ -576,9 +576,20 @@ func (s core) botCardDone(ctx context.Context, messageID string, ix proto.Intera
 	}
 	if err != nil {
 		s.logf("bots: close card %s: %v", ix.ID, err)
-		if ix.Kind != botcard.IxHint { // how it ended tells its words
-			s.botNote(ctx, messageID, "✓ "+how)
+		if ix.Kind != botcard.IxHint { // how it ended, and why it was taken back, tells its words
+			s.botEndNote(ctx, messageID, ix, how, "✓ ")
 		}
+	}
+}
+
+// botEndNote says under messageID, after mark, how card ix ended: how, or that its Agent took it back and why, an address
+// in that masked when Feishu's audit refuses it.
+func (s core) botEndNote(ctx context.Context, messageID string, ix proto.Interaction, how, mark string) {
+	err := botcard.TextAudited(mark+s.h.EndedHow(ctx, ix, how), "", func(text, _ string) error {
+		return s.botReplyTo(ctx, feishuTarget{}, messageID, text, "", false)
+	})
+	if err != nil {
+		s.logf("bots: say how card %s ended: %v", ix.ID, err)
 	}
 }
 

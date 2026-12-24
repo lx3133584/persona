@@ -70,7 +70,7 @@ func TestSettingCardExpiringUnansweredIsNoDecline(t *testing.T) {
 		return up && !p.Delegating // the user's from the start: not held by a supervisor
 	})
 	out := resultOf(t, done, 5*time.Second)
-	if out != approvalops.WaitingText || strings.Contains(out, "declined") {
+	if !strings.HasPrefix(out, approvalops.WaitingText) || strings.Contains(out, "declined") {
 		t.Fatalf("a card unanswered in its window: %q", out)
 	}
 	waitFor(t, "the waiting card to expire", func() bool {

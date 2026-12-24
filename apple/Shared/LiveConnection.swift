@@ -261,6 +261,8 @@ nonisolated enum ServerEvent: Sendable {
         var since: JSONValue?
         /// A `sessions_list` hint's `"space_order": true` (#19150); raw, as `since`.
         var spaceOrder: JSONValue?
+        /// `interaction_resolved`: why the card's own Agent took it back.
+        var withdrawnReason: JSONValue?
         /// `conversation_topics` invalidation version; raw so another event's `version` cannot break envelope decoding.
         var version: JSONValue?
         /// `push_grading` switch state; raw so another event's `enabled` cannot break envelope decoding.
@@ -275,6 +277,7 @@ nonisolated enum ServerEvent: Sendable {
             case plugin, badge, invalidate, cwd, dirs, git, operation, auth, source, conversations, account, reason, answers, resolution, manager
             case effective, changed, since, version, enabled, manual, autonomous
             case spaceOrder = "space_order"
+            case withdrawnReason = "withdrawn_reason"
             case answeredBy = "answered_by", createdAt = "created_at", recordingID = "recording_id"
             case grantID = "grant_id"
             case extensionID = "extension"
@@ -384,8 +387,13 @@ nonisolated enum ServerEvent: Sendable {
         case "interaction": return e.interaction.map { .interaction(Elicitation.withFieldOrder($0, from: data)) }
         case "interaction_resolved":
             guard let id = e.id else { return nil }
-            let assistant = e.answeredBy?.string == AssistantAnswer.assistant
-                ? AssistantAnswer(answers: Delegated.answers(in: e.answers), reason: e.reason?.string ?? "") : nil
+            let assistant: AssistantAnswer? = if let why = e.withdrawnReason?.string, !why.isEmpty {
+                .takenBack(why)
+            } else if e.answeredBy?.string == AssistantAnswer.assistant {
+                AssistantAnswer(answers: Delegated.answers(in: e.answers), reason: e.reason?.string ?? "")
+            } else {
+                nil
+            }
             if let createdAt = e.createdAt {
                 return .interactionResolvedOccurrence(id, assistant: assistant, createdAt: createdAt)
             }

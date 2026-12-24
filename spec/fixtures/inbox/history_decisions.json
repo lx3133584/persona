@@ -1,0 +1,67 @@
+{
+  "operation": "inbox_history_decisions",
+  "about": "A to-do whose supervisor asked the owner to decide has one row in the inbox's History, which says the last thing that happened to it. A decision its supervisor took back is that only while nothing came after it: a later review, or the task's end, is told instead, at its own time and without the reason of the card taken back. Read by the web and the iPhone.",
+  "cases": [
+    {
+      "name": "taken back, and nothing since",
+      "reviews": [{ "at": "2026-12-01T09:00:00Z", "verdict": "needs_user", "reason": "Ship?", "withdrawn": "The schedule is gone" }],
+      "expected": { "outcome": "withdrawn", "at": "2026-12-01T09:00:00Z", "reason": "The schedule is gone" }
+    },
+    {
+      "name": "taken back, then accepted",
+      "state": "accepted",
+      "reviews": [
+        { "at": "2026-12-01T09:00:00Z", "verdict": "needs_user", "reason": "Ship?", "withdrawn": "The schedule is gone" },
+        { "at": "2026-12-01T10:00:00Z", "verdict": "accepted", "note": "It is on the shelf" }
+      ],
+      "done_at": "2026-12-01T10:00:00Z",
+      "expected": { "outcome": "accepted", "at": "2026-12-01T10:00:00Z" }
+    },
+    {
+      "name": "taken back, then sent back for rework",
+      "state": "rework",
+      "reviews": [
+        { "at": "2026-12-01T09:00:00Z", "verdict": "needs_user", "reason": "Ship?", "withdrawn": "The schedule is gone" },
+        { "at": "2026-12-01T10:00:00Z", "verdict": "rework", "reason": "One test fails" }
+      ],
+      "expected": { "outcome": "rework", "at": "2026-12-01T10:00:00Z" }
+    },
+    {
+      "name": "taken back, then marked done without another review",
+      "reviews": [{ "at": "2026-12-01T09:00:00Z", "verdict": "needs_user", "reason": "Ship?", "withdrawn": "The schedule is gone" }],
+      "done_at": "2026-12-01T10:00:00Z",
+      "expected": { "outcome": "done", "at": "2026-12-01T10:00:00Z" }
+    },
+    {
+      "name": "taken back, then the task was cancelled",
+      "reviews": [{ "at": "2026-12-01T09:00:00Z", "verdict": "needs_user", "reason": "Ship?", "withdrawn": "The schedule is gone" }],
+      "cancelled_at": "2026-12-01T10:00:00Z",
+      "expected": { "outcome": "cancelled", "at": "2026-12-01T10:00:00Z" }
+    },
+    {
+      "name": "taken back, then the next one answered",
+      "reviews": [
+        { "at": "2026-12-01T09:00:00Z", "verdict": "needs_user", "reason": "Ship?", "withdrawn": "The schedule is gone" },
+        { "at": "2026-12-01T10:00:00Z", "verdict": "needs_user", "reason": "Ship on Monday?" }
+      ],
+      "expected": { "outcome": "resolved", "at": "2026-12-01T10:00:00Z" }
+    },
+    {
+      "name": "two taken back: the later one, with its own reason",
+      "reviews": [
+        { "at": "2026-12-01T09:00:00Z", "verdict": "needs_user", "reason": "Ship?", "withdrawn": "The schedule is gone" },
+        { "at": "2026-12-01T10:00:00Z", "verdict": "needs_user", "reason": "Ship on Monday?", "withdrawn": "Monday is a holiday" }
+      ],
+      "expected": { "outcome": "withdrawn", "at": "2026-12-01T10:00:00Z", "reason": "Monday is a holiday" }
+    },
+    {
+      "name": "taken back, and the next one waits: Needs you's, not History's",
+      "state": "needs_user",
+      "reviews": [
+        { "at": "2026-12-01T09:00:00Z", "verdict": "needs_user", "reason": "Ship?", "withdrawn": "The schedule is gone" },
+        { "at": "2026-12-01T10:00:00Z", "verdict": "needs_user", "reason": "Ship on Monday?" }
+      ],
+      "expected": null
+    }
+  ]
+}

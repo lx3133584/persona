@@ -7,7 +7,7 @@ import PersonaWire
 nonisolated struct InboxHistoryAnswer: Identifiable, Equatable, Sendable {
     /// How it ended: the status word its line starts with.
     enum Outcome: Equatable, Sendable {
-        case answered, answeredByAssistant, allowed, declined, resolved, expired, cancelled, dismissed
+        case answered, answeredByAssistant, allowed, declined, resolved, expired, cancelled, withdrawn, dismissed
     }
 
     /// One question and its answer, for the details (several questions: each, in the questions' order).
@@ -48,7 +48,7 @@ nonisolated struct InboxHistoryAnswer: Identifiable, Equatable, Sendable {
 /// A to-do decision already made (#23025): a to-do whose supervisor asked the owner (`needs_user`) and that has moved
 /// on since. One still waiting is Needs you's.
 nonisolated struct InboxHistoryDecision: Identifiable, Equatable, Sendable {
-    enum Outcome: Equatable, Sendable { case accepted, rework, done, cancelled, dismissed, ongoing, resolved }
+    enum Outcome: Equatable, Sendable { case accepted, rework, done, cancelled, withdrawn, dismissed, ongoing, resolved }
 
     var todoID: String
     var date: Date?
@@ -127,6 +127,8 @@ nonisolated enum InboxHistoryAnswered {
     static func outcome(_ record: InteractionRecord) -> (InboxHistoryAnswer.Outcome, String?) {
         let status = record.status.lowercased()
         if status == "expired" { return (.expired, nil) }
+        // Its own Agent took it back: said so, with the reason; any other end without an answer is Cancelled.
+        if let why = record.resolution?.withdrawnReason { return (.withdrawn, why) }
         if status == "cancelled" || status == "canceled" { return (.cancelled, nil) }
         let r = record.resolution
         if r?.dismiss == true {
@@ -172,7 +174,7 @@ nonisolated enum InboxHistoryAnswered {
     /// answer whose question is gone comes last, under the words it was keyed by. A single option or reason for a
     /// question card pairs with its one question.
     static func pairs(_ ix: Interaction, _ r: Resolution?) -> [InboxHistoryAnswer.Pair] {
-        guard let r, ix.kind == .question else { return [] }
+        guard let r, ix.kind == .question, r.withdrawnReason == nil else { return [] }
         let questions = ix.questions ?? []
         func label(_ q: Question) -> String {
             let header = q.header?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
@@ -248,11 +250,12 @@ nonisolated enum InboxHistoryAnswered {
                 || (todo.reviewState != .needsUser && !reviews.isEmpty)
             guard moved else { return nil }
             let latest = todo.supervision?.latestReview
-            let note = [asked?.note, latest?.note].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            let ended = todo.doneAt ?? todo.cancelledAt
+            let note = [withdrawn(todo), asked?.note, latest?.note].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
                 .first { !$0.isEmpty }
             return InboxHistoryDecision(
                 todoID: todo.id,
-                date: latest?.at ?? todo.doneAt ?? todo.cancelledAt ?? todo.updatedAt ?? todo.createdAt,
+                date: (latest?.withdrawn == nil ? nil : ended) ?? latest?.at ?? ended ?? todo.updatedAt ?? todo.createdAt,
                 title: todo.title,
                 summary: note,
                 outcome: outcome(todo)
@@ -260,7 +263,16 @@ nonisolated enum InboxHistoryAnswered {
         }
     }
 
+    /// Why the supervisor took the decision back, when that is the last thing that happened to the task: a later review,
+    /// or its end, is told instead (spec/fixtures/inbox/history_decisions.json, as the web).
+    static func withdrawn(_ todo: TodoItem) -> String? {
+        guard todo.doneAt == nil, !todo.isCancelled, let latest = todo.supervision?.latestReview,
+              latest.verdict == "needs_user" else { return nil }
+        return latest.withdrawn
+    }
+
     static func outcome(_ todo: TodoItem) -> InboxHistoryDecision.Outcome {
+        if withdrawn(todo) != nil { return .withdrawn }
         if todo.isCancelled { return .cancelled }
         if todo.decisionDismissed { return .dismissed }
         switch todo.supervision?.latestReview?.verdict {

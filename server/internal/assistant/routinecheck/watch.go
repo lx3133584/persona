@@ -215,7 +215,7 @@ func PendingWatchError(id string, agent bool) error {
 	if agent {
 		return fmt.Errorf("watch pending approval %s by your supervisor; not parked; retry after approval", id)
 	}
-	return fmt.Errorf("watch pending approval %s; not parked; retry after approval, or withdraw it with ask_user_withdraw (interaction_id %s) if it is no longer needed", id, id)
+	return fmt.Errorf("watch pending approval %s; not parked; retry after approval, or take it back with card_withdraw (card %s, and a reason) if it is no longer needed", id, id)
 }
 
 // SameWatchRound compares two parking round timestamps at PostgreSQL microsecond resolution.

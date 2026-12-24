@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   buildUnifiedNotifications,
@@ -7,6 +9,8 @@ import {
   type AssistantNotification,
   type InteractionHistoryRecord,
 } from "./notifications-timeline";
+import { t } from "../i18n";
+import { deriveTaskReviewRounds } from "../views/tasks/task-review-rounds";
 import { routePath } from "./router";
 import type { Run } from "./routines";
 import type { Todo } from "./todos";
@@ -32,6 +36,39 @@ describe("buildUnifiedNotifications", () => {
       }],
     });
     expect(item).toMatchObject({ kind: "interaction", interactionKind: kind, status: "handled" });
+  });
+
+  it("says why a card its Agent took back is gone", () => {
+    const card = (id: string) => ({ id, kind: "permission" as const, machine_id: "m1", session_id: "agent-1", created_at: "2026-12-01T09:00:00Z" });
+    const items = buildUnifiedNotifications({
+      notifications: [], pendingInteractions: [], todos: [],
+      interactionHistory: [
+        { interaction: card("ix_back"), status: "cancelled", resolution: { dismiss: true, reason: "withdrawn", message: "Wrong recipient" } },
+        { interaction: card("ix_gone"), status: "cancelled" },
+      ],
+    });
+    const outcome = (id: string) => items.filter((i) => i.id.includes(id)).map((i) => [i.outcomeKind, i.outcomeText]);
+    expect(outcome("ix_back")).toEqual([["withdrawn", "Wrong recipient"]]);
+    expect(outcome("ix_gone")).toEqual([["cancelled", undefined]]);
+  });
+
+  it("tells the last thing that happened to a task that asked for a decision (shared with the iPhone)", () => {
+    const { cases } = JSON.parse(readFileSync(resolve(__dirname, "../../../spec/fixtures/inbox/history_decisions.json"), "utf8")) as {
+      cases: { name: string; state?: string; reviews: object[]; done_at?: string; cancelled_at?: string; expected: { outcome: string; at: string; reason?: string } | null }[];
+    };
+    for (const { name, state = "", reviews, done_at, cancelled_at, expected } of cases) {
+      const todo = { id: "todo_1", title: "Roll out v2", created_at: "2026-12-01T08:00:00Z", updated_at: "2026-12-01T10:05:00Z", done_at, cancelled_at, supervision: { supervisor: "lead", state, reviews } } as unknown as Todo;
+      const rows = buildUnifiedNotifications({ notifications: [], pendingInteractions: [], interactionHistory: [], todos: [todo] });
+      expect(rows.map((r) => ({ outcome: r.outcomeKind, at: r.at, reason: r.outcomeText })), name).toEqual(expected ? [{ reason: undefined, ...expected }] : []);
+    }
+  });
+
+  it("says why a task's decision its supervisor took back is gone", () => {
+    const reviews = [{ at: "2026-12-01T09:00:00Z", verdict: "needs_user" as const, reason: "Ten percent first?", withdrawn: "The plan changed" }];
+    const todo = { id: "todo_1", title: "Roll out v2", created_at: "2026-12-01T08:00:00Z", updated_at: "2026-12-01T09:05:00Z", supervision: { supervisor: "lead", state: "" as const, reviews } };
+    const [item] = buildUnifiedNotifications({ notifications: [], pendingInteractions: [], interactionHistory: [], todos: [todo] });
+    expect(item).toMatchObject({ id: "todo:todo_1", summary: "Ten percent first?", outcomeKind: "withdrawn", outcomeText: "The plan changed" });
+    expect(deriveTaskReviewRounds(todo as Parameters<typeof deriveTaskReviewRounds>[0])[0]).toMatchObject({ verdictTone: "muted", note: `${t("lib-answered.withdrawn", { reason: "The plan changed" })} · Ten percent first?` });
   });
 
   it("keeps a permission card's allow or decline and where it was answered (#22663)", () => {

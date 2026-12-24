@@ -97,13 +97,15 @@ function Ways({ item, onClose }: { item: UnifiedNotificationItem; onClose: () =>
 }
 
 function Body({ item }: { item: UnifiedNotificationItem }) {
-  const said = item.summary || item.outcomeText;
+  const why = item.outcomeKind === "withdrawn" ? item.outcomeText : undefined; // the Agent's own words, said nowhere else here
+  const said = item.summary || (why ? undefined : item.outcomeText);
   // Not the same words twice. A card's summary is read out of what it asked (the command, the path, the prompt), so
   // the card as it came says it again right below; the answers say the outcome again the same way.
   const words = (item.outcomeText && item.answers?.length) || (item.summary && item.raw) ? undefined : said;
   return (
     <div className="flex min-w-0 flex-col gap-3.5">
       <Facts item={item} />
+      {why && <p data-history-withdrawn className="min-w-0 break-words text-meta text-ink">{why}</p>}
       {words && <p data-history-said className="min-w-0 break-words text-meta text-ink">{words}</p>}
       <Answers item={item} />
       {item.raw && <Raw raw={item.raw} />}

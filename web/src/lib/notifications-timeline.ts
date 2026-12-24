@@ -4,6 +4,7 @@
 // bar's tray and the Inbox's Needs you), so it is never shown twice. Nothing here is counted: a count of what needs you
 // comes from the hub. Kept off the first screen (imported only by the lazy History tab).
 import { formatList, t } from "../i18n";
+import { withdrawnReason } from "./card-withdrawn";
 import { conversationPage } from "./conversation-page";
 import { conversationTitle } from "./conversations";
 import { sessionTitle } from "./format";
@@ -49,6 +50,7 @@ export interface InteractionHistoryResolution {
   answers?: Record<string, string>;
   reason?: string;
   dismiss?: boolean;
+  message?: string;
 }
 
 /** Who answered a card, as the manager recorded it when it took the answer (interactions.answered_via, #22663). */
@@ -94,6 +96,7 @@ export type UnifiedNotificationOutcomeKind =
   | "resolved"
   | "expired"
   | "cancelled"
+  | "withdrawn"
   | "dismissed"
   | "accepted"
   | "done"
@@ -354,6 +357,8 @@ function formatResolutionAnswer(res: InteractionHistoryResolution | undefined, i
 function interactionOutcome(rec: InteractionHistoryRecord, ix: Interaction): { kind: UnifiedNotificationOutcomeKind; text?: string } {
   const status = rec.status?.toLowerCase() ?? "";
   if (status === "expired") return { kind: "expired" };
+  const why = withdrawnReason(rec.resolution);
+  if (why) return { kind: "withdrawn", text: why };
   if (status === "cancelled" || status === "canceled") return { kind: "cancelled" };
   if (rec.resolution?.dismiss) return { kind: "dismissed", text: rec.resolution.reason?.trim() || undefined };
   const answer = formatResolutionAnswer(rec.resolution, ix);
@@ -506,6 +511,10 @@ export function buildUnifiedNotifications(input: BuildUnifiedNotificationsInput)
       (reviewState(todo) !== "needs_user" && Boolean(reviews.at(-1)));
     if (!resolved) continue;
     const latest = latestReview(todo.supervision);
+    // The row says the last thing that happened to the task (spec/fixtures/inbox/history_decisions.json): a decision its
+    // supervisor took back only while nothing came after it, never on the time of a later review or of the task's end.
+    const ended = todo.done_at || todo.cancelled_at;
+    const takenBack = latest?.verdict === "needs_user" ? latest.withdrawn : undefined;
     const todoRoute: Route = { name: "todos", id: todo.id, ...(todo.manager ? { manager: todo.manager } : {}) };
     const originLink: UnifiedNotificationLink | undefined = todo.origin
       ? {
@@ -519,9 +528,9 @@ export function buildUnifiedNotifications(input: BuildUnifiedNotificationsInput)
       status: "handled",
       title: todo.title,
       summary: lastNeedsUserReview?.reason?.trim() || lastNeedsUserReview?.note?.trim() || latest?.note?.trim() || undefined,
-      at: latest?.at || todo.done_at || todo.cancelled_at || todo.updated_at || todo.created_at,
+      at: (takenBack && ended) || latest?.at || ended || todo.updated_at || todo.created_at,
       sourceLabel: todoDirectionName(todo, directionNames, conversations),
-      outcomeKind: todoOutcome(todo),
+      ...(takenBack && !ended && !isCancelled(todo) ? { outcomeKind: "withdrawn" as const, outcomeText: takenBack } : { outcomeKind: todoOutcome(todo) }),
       primaryLink: { kind: "todo", route: todoRoute },
       secondaryLink: originLink,
     });

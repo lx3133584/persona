@@ -5,6 +5,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -171,7 +172,7 @@ func TestPendingApprovalReminderPush(t *testing.T) {
 			}
 			elapse(10*time.Minute + time.Second)
 			res := awaitPreparedTest(t, done)
-			if res.err != nil || !res.out.Clarifying || res.out.Text != approvalops.WaitingText {
+			if res.err != nil || !res.out.Clarifying || !strings.HasPrefix(res.out.Text, approvalops.WaitingText) {
 				t.Fatalf("waitPreparedCard = (%+v, %v), want clarifying waiting result", res.out, res.err)
 			}
 			elapse(pendingReminderDelay + time.Second)

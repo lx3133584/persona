@@ -48,8 +48,28 @@ const DismissedExpired = "expired"
 
 // DismissedWithdrawn is the Reason of a Dismiss the manager hands the one waiting on a card that ended because the
 // asker went away before anyone answered it: its call ended, its hook disconnected and did not come back. Nobody
-// answered it: it is no decline (Resolution.Outcome). Only the manager sets it.
+// answered it: it is no decline (Resolution.Outcome). Only the manager sets it. With a Message the asker took the card
+// back itself, and that is why (TakenBackBecause).
 const DismissedWithdrawn = "withdrawn"
+
+// TakenBackBecause ends a card its asker, or who answers for the asker, takes back before anyone answered it (the
+// card_withdraw tool). It answers nothing; the user reads reason on the card.
+func TakenBackBecause(reason string) Resolution {
+	return Resolution{Dismiss: true, Reason: DismissedWithdrawn, Message: reason}
+}
+
+// TakenBack is whether r is a card's asker taking it back, Message saying why.
+func (r Resolution) TakenBack() bool {
+	return r.Dismiss && r.Reason == DismissedWithdrawn && r.Message != "" && r.AnsweredBy == ""
+}
+
+// WithdrawnReason is why r's card was taken back; "" for any other end, and for none (nil).
+func (r *Resolution) WithdrawnReason() string {
+	if r == nil || !r.TakenBack() {
+		return ""
+	}
+	return r.Message
+}
 
 // DismissedCleared is the Reason of a Dismiss for a card that ended because it was cleared before anyone answered it:
 // a newer card replaced it, or it was no longer the one pending under its id. Nobody answered it: it is no decline

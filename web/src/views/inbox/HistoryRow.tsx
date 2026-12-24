@@ -96,6 +96,7 @@ export function stateWord(item: UnifiedNotificationItem): string {
     case "resolved":
     case "expired":
     case "cancelled":
+    case "withdrawn":
     case "dismissed":
     case "accepted":
     case "done":

@@ -892,61 +892,6 @@ func visualMetricRowsFiltered(ve *visualEvidence) []visualMetricRow {
 	return rows
 }
 
-// visualMetricsColumnElements renders before/after metric comparisons as Card JSON 2.0 weighted
-// column_set rows legal inside a collapsible_panel (where tag="table" is forbidden by Feishu).
-func visualMetricsColumnElements(l i18n.Lang, rows []visualMetricRow) []map[string]any {
-	if len(rows) == 0 {
-		return nil
-	}
-	hasDelta := false
-	for _, r := range rows {
-		if r.Delta != "" || r.Status != "" {
-			hasDelta = true
-			break
-		}
-	}
-	headers := []string{
-		i18n.T(l, "assistant-reports.decision_visual_col_metric"),
-		i18n.T(l, "assistant-reports.decision_visual_col_before"),
-		i18n.T(l, "assistant-reports.decision_visual_col_after"),
-	}
-	weights := []int{2, 1, 1}
-	if hasDelta {
-		headers = append(headers, i18n.T(l, "assistant-reports.decision_visual_col_delta"))
-		weights = append(weights, 1)
-	}
-	out := make([]map[string]any, 0, len(rows)+1)
-	if hdr := botcard.MetricColumnsRow(headers, weights, true); hdr != nil {
-		out = append(out, hdr)
-	}
-	for _, r := range rows {
-		cells := []string{r.Metric, r.Before, r.After}
-		if hasDelta {
-			cells = append(cells, visualevidence.FormatMetricDelta(r.Delta, r.Status))
-		}
-		if rowEl := botcard.MetricColumnsRow(cells, weights, false); rowEl != nil {
-			out = append(out, rowEl)
-		}
-	}
-	return out
-}
-
-func visualMetricsBulletMarkdown(l i18n.Lang, rows []visualMetricRow) string {
-	if len(rows) == 0 {
-		return ""
-	}
-	lines := []string{i18n.T(l, "assistant-reports.decision_visual_metrics_heading")}
-	for _, r := range rows {
-		line := "- **" + botcard.EscapeMarkdownSafe(r.Metric) + "**: " +
-			botcard.EscapeMarkdownSafe(r.Before) + " → " + botcard.EscapeMarkdownSafe(r.After)
-		if d := visualevidence.FormatMetricDelta(r.Delta, r.Status); d != "" {
-			line += " (" + botcard.EscapeMarkdownSafe(d) + ")"
-		}
-		lines = append(lines, line)
-	}
-	return strings.Join(lines, "\n")
-}
-
 // visualScreenshotElements renders the labeled screenshots and their fail-open text fallbacks.
 func visualScreenshotElements(l i18n.Lang, ve *visualEvidence, withHeading bool) []map[string]any {
 	if ve == nil {
@@ -970,14 +915,10 @@ func visualEvidencePanelElements(l i18n.Lang, ve *visualEvidence, useColumns boo
 	var els []map[string]any
 
 	// 1. Before / After metric comparison (column_set rows or compact bullet fallback when tight).
-	if rows := visualMetricRowsFiltered(ve); len(rows) > 0 {
-		if useColumns {
-			els = append(els, botcard.MarkdownBlock(i18n.T(l, "assistant-reports.decision_visual_metrics_heading")))
-			els = append(els, visualMetricsColumnElements(l, rows)...)
-		} else {
-			els = append(els, botcard.MarkdownBlock(visualMetricsBulletMarkdown(l, rows)))
-		}
-	}
+	rows := visualMetricRowsFiltered(ve)
+	els = append(els, visualevidence.MetricElements(l, len(rows), useColumns, func(i int) (string, string, string, string, string) {
+		return rows[i].Metric, rows[i].Before, rows[i].After, rows[i].Delta, rows[i].Status
+	})...)
 
 	// 2. Visual captures (screenshots with img_key or graceful fallback).
 	els = append(els, visualScreenshotElements(l, ve, true)...)

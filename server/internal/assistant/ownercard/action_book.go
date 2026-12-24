@@ -8,8 +8,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // Owner-action approvals are exact, one-shot capabilities for operations the
@@ -86,6 +89,8 @@ type ActionItem struct {
 	DecisionEvent string     `json:"decision_event,omitempty"`
 	DecidedAt     *time.Time `json:"decided_at,omitempty"`
 	ConsumedAt    *time.Time `json:"consumed_at,omitempty"`
+	// Withdrawn is why the conversation that proposed a cancelled item took it back (card_withdraw), in its words.
+	Withdrawn string `json:"withdrawn,omitempty"`
 }
 
 // ownerActionDecision binds one authenticated owner event to one target and
@@ -268,6 +273,9 @@ func (book *ActionBook) Decide(ctx context.Context, proof ReplyProof, allow bool
 				itemIndexes = append(itemIndexes, i)
 			}
 		}
+		if ended, _ := batch.Ended(proof.ItemID); ended != nil && ended.TakenBack() {
+			return result, nil // it came after the withdrawal: the owner decided nothing
+		}
 		now := time.Now().UTC()
 		for _, i := range itemIndexes {
 			item := &batch.Items[i]
@@ -303,41 +311,50 @@ func (book *ActionBook) Decide(ctx context.Context, proof ReplyProof, allow bool
 	return result, ErrOwnerActionConflict
 }
 
-func (book *ActionBook) ProposalOutcome(ctx context.Context, batchID, itemID string) (allow, settled bool, err error) {
-	doc, err := book.Read(ctx)
+// Ended is how the card of item itemID of batch batchID ended; nil while it waits.
+func (book *ActionBook) Ended(ctx context.Context, batchID, itemID string) (*proto.Resolution, error) {
+	batch, found, err := book.Batch(ctx, batchID)
 	if err != nil {
-		return false, false, err
+		return nil, err
 	}
-	for _, batch := range doc.Batches {
-		if batch.ID != batchID {
+	if !found {
+		return nil, ErrOwnerActionProof
+	}
+	return batch.Ended(itemID)
+}
+
+// Ended is how the card of item itemID ended ("" for the batch's own card), as the book keeps it; nil while it waits.
+// The press that comes too late, the call that proposed it, the history and a restart all read it here, so the owner's No
+// and a withdrawal are the same thing to all of them. The batch's own card was taken back when any of it was, whatever
+// the owner allowed of it before (Allowed).
+func (batch ActionBatch) Ended(itemID string) (*proto.Resolution, error) {
+	allow, known := false, itemID == ""
+	for _, item := range batch.Items {
+		if itemID != "" && item.ID != itemID {
 			continue
 		}
-		if itemID != "" {
-			for _, item := range batch.Items {
-				if item.ID != itemID {
-					continue
-				}
-				switch item.State {
-				case ActionPending:
-					return false, false, nil
-				case ActionGranted, ActionConsumed:
-					return true, true, nil
-				case ActionDenied, ownerActionCancelled:
-					return false, true, nil
-				default:
-					return false, false, fmt.Errorf("owner-action item %s has unknown state %q", item.ID, item.State)
-				}
-			}
-			return false, false, ErrOwnerActionProof
+		known = true
+		switch {
+		case item.State == ActionPending:
+			return nil, nil
+		case item.Withdrawn != "":
+			r := proto.TakenBackBecause(item.Withdrawn)
+			return &r, nil
+		case item.State == ActionGranted, item.State == ActionConsumed:
+			allow = true
 		}
-		var result ActionDecisionResult
-		batch.FillResult(&result)
-		if !result.Complete {
-			return false, false, nil
-		}
-		return result.Allow, true, nil
 	}
-	return false, false, ErrOwnerActionProof
+	if !known {
+		return nil, ErrOwnerActionProof
+	}
+	return &proto.Resolution{Allow: &allow, Reason: "exact owner-action decision " + batch.ID}, nil
+}
+
+// Allowed is how many of its items the owner allowed.
+func (batch ActionBatch) Allowed() int {
+	var result ActionDecisionResult
+	batch.FillResult(&result)
+	return len(result.ApprovedItemIDs)
 }
 
 func (batch ActionBatch) FillResult(result *ActionDecisionResult) {
@@ -443,40 +460,49 @@ func (book *ActionBook) CancelNonpersistentPending(ctx context.Context) error {
 // cancelPending ends only proposals that have no owner decision yet. Existing
 // grants and consumption records deliberately survive a caller going away.
 func (book *ActionBook) CancelPending(ctx context.Context, batchID string) error {
+	_, _, err := book.Withdraw(ctx, batchID, "", func() bool { return true })
+	return err
+}
+
+// ErrMoved is why nothing was taken back when the card, or who answers for it, changed since that was judged.
+var ErrMoved = errors.New("who may take the card back just changed")
+
+// Withdraw is CancelPending for the conversation that takes its proposals back, for reason: the batch as it is then, and
+// whether any of it still waited for the owner. It and Decide replace the same document, so each item ends one way. may
+// is asked before every attempt to save: whether the caller may still take them back (ErrMoved when not).
+func (book *ActionBook) Withdraw(ctx context.Context, batchID, reason string, may func() bool) (batch ActionBatch, left bool, err error) {
 	for attempt := 0; attempt < ownerActionCASRetries; attempt++ {
 		doc, err := book.Read(ctx)
 		if err != nil {
-			return err
+			return ActionBatch{}, false, err
 		}
-		changed := false
-		for bi := range doc.Batches {
-			batch := &doc.Batches[bi]
-			if batch.ID != batchID {
-				continue
+		i := slices.IndexFunc(doc.Batches, func(b ActionBatch) bool { return b.ID == batchID })
+		if i < 0 {
+			return ActionBatch{}, false, nil
+		}
+		changed, now := false, time.Now().UTC()
+		for j := range doc.Batches[i].Items {
+			if item := &doc.Batches[i].Items[j]; item.State == ActionPending {
+				item.State, item.DecidedAt, item.Withdrawn = ownerActionCancelled, &now, reason
+				changed = true
 			}
-			now := time.Now().UTC()
-			for i := range batch.Items {
-				if batch.Items[i].State == ActionPending {
-					batch.Items[i].State = ownerActionCancelled
-					batch.Items[i].DecidedAt = &now
-					changed = true
-				}
-			}
-			break
 		}
 		if !changed {
-			return nil
+			return doc.Batches[i], false, nil
+		}
+		if !may() {
+			return ActionBatch{}, false, ErrMoved
 		}
 		doc.Revision++
 		saved, err := book.store.CompareSetting(ctx, ActionBookKey, doc.Revision-1, doc)
 		if err != nil {
-			return err
+			return ActionBatch{}, false, err
 		}
 		if saved {
-			return nil
+			return doc.Batches[i], true, nil
 		}
 	}
-	return ErrOwnerActionConflict
+	return ActionBatch{}, false, ErrOwnerActionConflict
 }
 
 // consume returns Allow only after the durable state change succeeds. SHA-256

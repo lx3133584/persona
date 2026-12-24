@@ -1043,6 +1043,12 @@ func (s *Service) agentTool(ctx context.Context, machine, session, name string, 
 			return proto.TextResult(err.Error(), true)
 		}
 		return proto.TextResult(res, false)
+	case assistantwire.CardWithdrawTool:
+		res, err := s.toolCardWithdraw(ctx, machine, session, args)
+		if err != nil {
+			return proto.TextResult(err.Error(), true)
+		}
+		return proto.TextResult(res, false)
 	case assistantwire.WaitUntilTool:
 		res, err := s.toolWaitUntil(ctx, machine, session, args)
 		if err != nil {

@@ -65,7 +65,7 @@ func TestPreparedSettingsCardSurvivesRestartAndAppliesOnce(t *testing.T) {
 			// Release the calling turn after 75s; card stays pending for 24h.
 			elapse(76 * time.Second)
 			res := <-resCh
-			if res.IsError || len(res.Content) == 0 || res.Content[0].Text != approvalops.WaitingText {
+			if res.IsError || len(res.Content) == 0 || !strings.HasPrefix(res.Content[0].Text, approvalops.WaitingText) {
 				t.Fatalf("75s release tool result = %+v, want WaitingText", res)
 			}
 			pendingBefore := ft.s.pendingInteractions()
@@ -176,7 +176,7 @@ func TestPreparedApprovalsRestartPostgres(t *testing.T) {
 				resCh := askNotes(ft, "postgres durable note")
 				card := ft.waitPending(1)[0]
 				res := <-resCh
-				if res.IsError || len(res.Content) == 0 || res.Content[0].Text != approvalops.WaitingText {
+				if res.IsError || len(res.Content) == 0 || !strings.HasPrefix(res.Content[0].Text, approvalops.WaitingText) {
 					t.Fatalf("detach tool result = %+v, want WaitingText", res)
 				}
 
@@ -453,7 +453,7 @@ func TestPreparedExtmgrConnectorCardSurvivesRestartAndInterruptedCrashFailsClose
 		// 75s detach releases turn.
 		elapse(76 * time.Second)
 		first := awaitPreparedTest(t, done)
-		if first.err != nil || !first.out.Clarifying || first.out.Text != approvalops.WaitingText {
+		if first.err != nil || !first.out.Clarifying || !strings.HasPrefix(first.out.Text, approvalops.WaitingText) {
 			t.Fatalf("after 75s = %+v, %v", first.out, first.err)
 		}
 		stopAsking(ft, ix.ID)

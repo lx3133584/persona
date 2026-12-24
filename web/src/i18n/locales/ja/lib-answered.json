@@ -3,6 +3,7 @@
   "mode_bypass": "フルアクセス",
   "mode_default": "デフォルト権限",
   "dismissed": "コンピューターに戻しました",
+  "withdrawn": "Agent が取り下げました：{reason}",
   "by_assistant": "アシスタントが代わりに回答しました",
   "unanswered": "（未回答）",
   "approved": "承認",

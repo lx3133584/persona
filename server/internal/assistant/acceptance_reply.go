@@ -114,11 +114,11 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 		return true
 	}
 	if decideAsk(&ask) && !ask.AcceptedAt.IsZero() { // taken, or its review moved on: over
-		s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "assistant-feishu_cards.already_handled"))
+		s.chat().Note(ctx, larkhost.Target{}, messageID, s.askOver(l, id, &ask))
 		return true
 	}
 	if decideAsk(&ask) && (!ask.RecheckAt.IsZero() || ok && ownerDecisionReturned(t.Supervision)) {
-		s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "assistant-feishu_cards.already_handled"))
+		s.chat().Note(ctx, larkhost.Target{}, messageID, s.askOver(l, id, &ask))
 		return true
 	}
 	if _, findingDrop := findingDropID(ask.Reason); findingDrop && ask.OutsideID == "" {
@@ -130,7 +130,7 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 		// Approval on a pre-reopen card is answered but neither accepts nor reopens; a gone todo keeps old behavior.
 		if ok {
 			if a, _ := s.acceptAskLocked(id); a != nil && acceptAskStale(a, t) { // acceptFor read the asks
-				s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "assistant-feishu_cards.already_handled"))
+				s.chat().Note(ctx, larkhost.Target{}, messageID, s.askOver(l, id, &ask))
 				return true
 			}
 		}
@@ -158,7 +158,7 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 			}
 			s.chat().Note(ctx, larkhost.Target{}, messageID, acceptedNote(l, &ask))
 		} else { // not this round that waits: answered as its button answers (the lark module's card_actions.go), not swallowed
-			s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "assistant-feishu_cards.already_handled"))
+			s.chat().Note(ctx, larkhost.Target{}, messageID, s.askOver(l, id, &ask))
 		}
 		return true
 	}
@@ -172,7 +172,7 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 			case err != nil:
 				s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "assistant-reports.accept_not_taken", i18n.Args{"error": clip(oneLine(i18n.Localize(err, l)), 120)}))
 			case !result.taken:
-				s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "assistant-feishu_cards.already_handled"))
+				s.chat().Note(ctx, larkhost.Target{}, messageID, s.askOver(l, id, &ask))
 			default:
 				if cur, ok := s.askCopy(id); ok {
 					ask = cur
@@ -196,7 +196,7 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 		case err != nil:
 			s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "assistant-reports.accept_not_taken", i18n.Args{"error": clip(oneLine(i18n.Localize(err, l)), 120)}))
 		case !result.taken:
-			s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "assistant-feishu_cards.already_handled"))
+			s.chat().Note(ctx, larkhost.Target{}, messageID, s.askOver(l, id, &ask))
 		case ask.OutsideID != "":
 			s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "assistant-reports.outside_answered"))
 		default:
@@ -216,7 +216,7 @@ func (s *Service) acceptReply(ctx context.Context, messageID, text string, media
 	if !present || !current.AskedAt.Equal(ask.AskedAt) || acceptAskStale(&current, t) ||
 		decideAsk(&current) && (!current.AcceptedAt.IsZero() || acceptAskEnded(&current, t) || !current.RecheckAt.IsZero() || ownerDecisionReturned(t.Supervision)) {
 		s.reviewDismissals.actions.release(id)
-		s.chat().Note(ctx, larkhost.Target{}, messageID, i18n.T(l, "assistant-feishu_cards.already_handled"))
+		s.chat().Note(ctx, larkhost.Target{}, messageID, s.askOver(l, id, &ask))
 		return true
 	}
 	if decideAsk(&current) {

@@ -256,6 +256,8 @@ type FleetResolved struct {
 	Reason         string            `json:"reason,omitempty"`
 	Answers        map[string]string `json:"answers,omitempty"`
 	AnswerDelivery string            `json:"answer_delivery,omitempty"`
+	// WithdrawnReason is set when the conversation that put the card up took it back (card_withdraw): why, for the owner.
+	WithdrawnReason string `json:"withdrawn_reason,omitempty"`
 }
 
 // FleetInteractions is EventFleetInteractions' params, oldest first.

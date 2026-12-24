@@ -1387,8 +1387,8 @@ func TestTaskPlanWithdraw(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := state(id); got != planDismissed || !strings.Contains(out, "修登录崩溃") {
-		t.Fatalf("withdrawn: plan %s, answer %q", got, out)
+	if p, _ := s.loadPlan(ctx, id); p == nil || p.State != planDismissed || p.WithdrawnReason != "三件都已由别的任务做完" || !strings.Contains(out, "修登录崩溃") {
+		t.Fatalf("withdrawn: plan %+v, answer %q", p, out)
 	}
 	if ev := testEvents(s); len(ev) != 1 || ev[0].Kind != taskPlanWithdrawnEvent || ev[0].Detail["plan"] != id ||
 		ev[0].Detail["reason"] != "三件都已由别的任务做完" || ev[0].Detail["conversation"] != "main1" {

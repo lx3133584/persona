@@ -261,7 +261,7 @@ func TestBlockedAsksRouteAnswerIsARecordedRefusal(t *testing.T) {
 			t.Fatalf("answer %d: %v, delivered %q; want a recorded refusal", attempt+1, err, out.Delivered)
 		}
 		rec := httptest.NewRecorder()
-		s.writeAnswerError(rec, httptest.NewRequest("POST", "/", nil), todo.ID, err)
+		s.writeAnswerError(rec, httptest.NewRequest("POST", "/", nil), todo.ID, ownAsk{}, err)
 		var reply map[string]any
 		if json.Unmarshal(rec.Body.Bytes(), &reply) != nil || rec.Code != http.StatusLocked || reply["code"] != "dialog_open" ||
 			reply["delivered"] != "none" || reply["recorded"] != true {

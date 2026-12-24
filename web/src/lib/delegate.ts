@@ -9,6 +9,7 @@ import type { Resolution } from "./answered";
 import { itemHeaders } from "./manager-choice";
 import type { Interaction, Question } from "./types";
 import { timeMs } from "./times";
+import { withdrawnReason } from "./card-withdrawn";
 import { answersIn } from "./delegate-reads";
 import { labelsOf, PICKS_SEP } from "./delegate-lines";
 
@@ -66,6 +67,8 @@ export interface DelegatedAnswer {
   ix: Interaction;
   answers: Record<string, string>;
   reason: string;
+  /** Set when nobody answered: the Agent that put the card up took it back, and why. */
+  withdrawn?: string;
   /** When it was answered (ms). */
   at: number;
 }
@@ -89,14 +92,15 @@ export interface InteractionRecord {
   resolved_at?: string;
 }
 
-/** The questions the history says the assistant answered, newest first. */
+/** The questions the history says the assistant answered, and the cards their Agent took back, newest first. */
 export function delegatedHistory(records: InteractionRecord[]): DelegatedAnswer[] {
   return records
-    .filter((r) => r.status === "resolved" && r.interaction?.kind === "question" && r.resolution?.answered_by === "assistant")
+    .filter((r) => withdrawnReason(r.resolution) || (r.status === "resolved" && r.interaction?.kind === "question" && r.resolution?.answered_by === "assistant"))
     .map((r) => ({
       ix: r.interaction,
       answers: answersIn(r.resolution?.answers),
       reason: typeof r.resolution?.reason === "string" ? r.resolution.reason : "",
+      withdrawn: withdrawnReason(r.resolution),
       at: timeMs(r.resolved_at),
     }))
     .sort((a, b) => b.at - a.at);

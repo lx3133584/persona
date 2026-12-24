@@ -41,7 +41,7 @@ func newToolResults(t *testing.T, tool string) *toolResults {
 
 var (
 	toolResultTodoID = regexp.MustCompile(`\btodo_[0-9a-f]{6,}\b`)
-	toolResultTime   = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2} [A-Z][a-z]{2} \d{2}:\d{2}\b`) // toolTimeLayout
+	toolResultTime   = regexp.MustCompile(`\b\d{4}-\d{2}-\d{2} [A-Z][a-z]{2} \d{2}:\d{2}\b|\b\d{4}-\d{2}-\d{2}T[0-9:.]+Z`) // toolTimeLayout, and a decision card's
 )
 
 // add records outcome name's answer, or, when err is set, its refusal: the error text the model gets as an error

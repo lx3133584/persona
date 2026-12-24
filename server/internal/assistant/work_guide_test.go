@@ -136,7 +136,7 @@ func TestWorkGuideLinkedDispatchAndApproval(t *testing.T) {
 	if p.State != planOpen || p.Tasks[0].PartOf != parent.ID {
 		t.Fatal("plan did not await approval for the recorded request")
 	}
-	if _, err := s.dismissPlan(t.Context(), p.ID); err != nil {
+	if _, err := s.dismissPlan(t.Context(), p.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	if len(f.started()) != 0 || todoCount(s) != 1 {

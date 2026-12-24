@@ -157,14 +157,15 @@ export function deriveTaskReviewRounds(
     return reviews.map((review, idx) => {
       const round = typeof review.round === "number" && Number.isFinite(review.round) && review.round > 0 ? review.round : idx + 1;
       const actualMinutes = matchedMinutes[idx];
-      const note = review.reason?.trim() || review.note?.trim() || undefined;
+      const asked = review.reason?.trim() || review.note?.trim() || undefined;
+      const note = review.withdrawn ? [t("lib-answered.withdrawn", { reason: review.withdrawn }), asked].filter(Boolean).join(" · ") : asked;
       const at = review.at?.trim() || undefined;
       return {
         key: `review-${idx}-${round}-${at ?? ""}`,
         round,
         verdict: review.verdict,
         verdictLabel: resolveReviewRoundVerdictLabel(review.verdict, round),
-        verdictTone: reviewVerdictTone(review.verdict),
+        verdictTone: review.withdrawn ? "muted" : reviewVerdictTone(review.verdict),
         actualMinutes,
         at,
         note,

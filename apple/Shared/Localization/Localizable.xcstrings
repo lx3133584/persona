@@ -281029,6 +281029,78 @@
       },
       "extractionState": "manual"
     },
+    "Withdrawn by the Agent": {
+      "comment": "A card its own Agent took back before it was answered",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Withdrawn by the Agent"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent が取り下げました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 已撤回"
+          }
+        }
+      }
+    },
+    "Withdrawn by the Agent: %@": {
+      "comment": "Shown when an answer came after the Agent took the card back, with its reason",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Withdrawn by the Agent: %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent が取り下げました：%1$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Agent 已撤回：%1$@"
+          }
+        }
+      }
+    },
+    "Answered by the assistant, or withdrawn": {
+      "comment": "Session Info section: cards the assistant answered and cards their Agent took back",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Answered by the assistant, or withdrawn"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アシスタントの代理回答と取り下げられたカード"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "助手代答和 Agent 撤回的卡片"
+          }
+        }
+      }
+    },
     "Why: Sharing requires this device's login to be enrolled under a verified sharing owner so only the right owner can create and manage links. [Agent Sharing]": {
       "extractionState": "manual",
       "localizations": {

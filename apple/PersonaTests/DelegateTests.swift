@@ -168,6 +168,39 @@ struct DelegateTests {
         #expect(model.delegated(for: looking.sessionKey).isEmpty)
     }
 
+    @Test func aCardItsAgentTookBackStaysWithTheReasonAndNothingToPress() throws {
+        let gone = Data(#"{"type":"interaction_resolved","id":"ix_1","withdrawn_reason":"The release moved to Friday"}"#.utf8)
+        guard case .interactionResolved(_, let assistant)? = ServerEvent.decode(gone) else { Issue.record("not resolved"); return }
+        #expect(assistant == .takenBack("The release moved to Friday"))
+        let model = newModel()
+        // A confirmation too: only questions are answered by the assistant, any card can be taken back.
+        var confirm = card()
+        confirm.kind = .permission
+        confirm.questions = nil
+        model.handle(.interaction(confirm), group: "")
+        model.handle(.interactionResolved("ix_1", assistant: assistant), group: "")
+        #expect(model.pendingInteractions.isEmpty)
+        let kept = try #require(model.delegated(for: confirm.sessionKey).first)
+        #expect(kept.withdrawn == "The release moved to Friday" && kept.answers.isEmpty)
+    }
+
+    @Test func theHistoryShowsWhyACardWasTakenBack() {
+        let back = Resolution(message: "Wrong account", dismiss: true, reason: "withdrawn")
+        var confirm = card("ix_2")
+        confirm.kind = .permission
+        let records = [
+            InteractionRecord(interaction: card("ix_1"), status: "cancelled", resolution: back, resolvedAt: deadline),
+            InteractionRecord(interaction: confirm, status: "cancelled", resolution: back, resolvedAt: deadline.addingTimeInterval(60)),
+            InteractionRecord(interaction: card("ix_3"), status: "cancelled", resolution: Resolution(dismiss: true, reason: "gone"), resolvedAt: deadline),
+        ]
+        #expect(Delegated.history(records).map(\.id) == ["ix_2", "ix_1"])
+        #expect(Delegated.history(records).map(\.withdrawn) == ["Wrong account", "Wrong account"])
+        let inbox = InboxHistoryAnswered.answers(records, pending: [])
+        #expect(inbox.map(\.outcome) == [.cancelled, .cancelled, .cancelled])
+        #expect(inbox.map(\.answer) == ["Wrong account", "Wrong account", nil])
+        #expect(inbox.map(\.pairs.count) == [0, 0, 0])
+    }
+
     @Test func atMostFiftyAreKeptTheOldestPutAwayFirst() {
         let model = newModel()
         for n in 0...Delegated.kept {

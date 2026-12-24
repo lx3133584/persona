@@ -373,6 +373,9 @@ type MessageCard struct {
 	// RejectReason: the owner turned the draft down with these words and had it written again. Such a card has
 	// DismissedAt and never a DismissalID, which would have the rewrite dropped as a draft not to handle.
 	RejectReason string `json:"reject_reason,omitempty"`
+	// WithdrawnReason: the conversation that wrote the draft took it back (card_withdraw), and why. DismissedAt is set
+	// with it, so an app from before it has the card as put away.
+	WithdrawnReason string `json:"withdrawn_reason,omitempty"`
 	// Card is the draft's class and secondary actions while it waits (#24104, proto.ReplyDraftCard), as of each read;
 	// absent on a card from a hub before it.
 	Card *proto.PendingCard `json:"card,omitempty"`

@@ -49,6 +49,7 @@
   "draft_decision_ignore": "Do not handle this draft; do not send a reply. Keep the task and agent open.",
   "draft_decision_undo": "Undo the decision not to handle this draft; return it to pending without sending a reply.",
   "draft_decision_reject": "Turn this draft down and have it written again with the reason; do not send a reply.",
+  "draft_decision_withdraw": "Withdrawn by its Agent",
   "draft_rewrite_off": "The Inbox's AI is off, so nobody would write this draft again. The draft is still here and your reason was not sent.",
   "plan_waiting": "{n} things are waiting for you to start",
   "plan_waiting_single": "Something is waiting for you to start",

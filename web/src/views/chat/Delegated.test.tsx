@@ -140,6 +140,16 @@ describe("助手代答的问题", () => {
     expect(host.querySelector("[data-delegated-answer]")?.textContent).toContain("lib/pq");
   });
 
+  it("Agent 撤回的卡：写明已撤回和原因，除了收起没有别的按钮", () => {
+    render({ ...answered, answers: {}, reason: "", withdrawn: "发布改到周五了" });
+    expect(host.querySelector("[data-withdrawn]")).not.toBeNull();
+    expect(host.textContent).toContain("Agent 已撤回");
+    expect(host.textContent).toContain("理由：发布改到周五了");
+    expect(host.textContent).not.toContain("助手代答");
+    expect(button("修改回答")).toBeUndefined();
+    expect(host.querySelectorAll("button")).toHaveLength(1);
+  });
+
   it("自己写的答案也能发", async () => {
     render();
     await click(button("修改回答"));
@@ -234,6 +244,16 @@ describe("会话里看助手代答过的问题", () => {
     await click(button("发送新回答"));
     expect(request).toHaveBeenLastCalledWith("/interactions/ix1/reanswer", { method: "POST", json: { answers: { [Q]: "lib/pq" } } });
     expect(host.textContent).toContain("你已修改回答");
+  });
+
+  it("撤回的卡也列在这里，写明原因，不能改答", async () => {
+    const back = { interaction: { ...question, id: "ix3" }, status: "cancelled", resolution: { dismiss: true, reason: "withdrawn", message: "发布改到周五了" }, resolved_at: "2026-11-07T12:00:00Z" };
+    request.mockResolvedValue({ interactions: [back] });
+    await render();
+    await flush();
+    expect(host.textContent).toContain("助手代答和 Agent 撤回的卡片");
+    expect(host.textContent).toContain("理由：发布改到周五了");
+    expect(button("修改回答")).toBeUndefined();
   });
 
   it("每行的时间按统一时间规则，精确时间留给悬停和读屏", async () => {

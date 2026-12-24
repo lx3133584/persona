@@ -16,7 +16,7 @@ import (
 
 // The manager reserves the hub's own assistant tool names (prompts.ToolNames) under mcp_tools when it attaches the
 // extension registry, and the registry refuses every family of them too. An extension whose id is "ask" declaring
-// "ask_more" shares the ask_ family with the built-in ask_user (and ask_escalate, ask_user_withdraw), so its preview
+// "ask_more" shares the ask_ family with the built-in ask_user (and ask_escalate), so its preview
 // is refused with the English family error.
 func TestMCPToolsManagerReservesHubFamilies(t *testing.T) {
 	// Pin the premise: ask_user is one of the hub's own tool names the manager reserves.

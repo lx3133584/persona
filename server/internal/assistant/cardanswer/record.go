@@ -45,6 +45,8 @@ func Question(l i18n.Lang, ix proto.Interaction) string {
 // Answer is the user's answer, in a line (never a typed secret: the hub keeps those nowhere).
 func Answer(l i18n.Lang, ix proto.Interaction, r proto.Resolution) string {
 	switch {
+	case r.TakenBack():
+		return Withdrawn(l, r.Message)
 	case r.Cancel:
 		return Text(l, "not_answered")
 	case r.Dismiss:
@@ -76,10 +78,23 @@ func Answer(l i18n.Lang, ix proto.Interaction, r proto.Resolution) string {
 	return Text(l, "answered")
 }
 
+// Withdrawn says that the Agent took the card back and why, in full: the reason is short already (cardwithdraw).
+func Withdrawn(l i18n.Lang, reason string) string {
+	return textfmt.OneLine(Text(l, "withdrawn", i18n.Args{"reason": reason}))
+}
+
+// EndedHow is how, what is said of a card that is over; or with why, that its Agent took it back.
+func EndedHow(l i18n.Lang, why, how string) string {
+	if why == "" {
+		return how
+	}
+	return Withdrawn(l, why)
+}
+
 // DecisionAnswer is an approve / deny in full: the reason given, the plan's mode, the card's fields.
 func DecisionAnswer(l i18n.Lang, ix proto.Interaction, r proto.Resolution) string {
 	if r.Dismiss {
-		return Text(l, "dismissed")
+		return Answer(l, ix, r)
 	}
 	var lines []string
 	approved := r.Approve != nil && *r.Approve || r.Allow != nil && *r.Allow

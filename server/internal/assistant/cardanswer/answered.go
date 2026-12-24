@@ -55,7 +55,7 @@ func answeredItems(l i18n.Lang, ix proto.Interaction, r proto.Resolution) []assi
 			a, ok := got[q.Question]
 			switch {
 			case r.Dismiss:
-				a = Text(l, "dismissed")
+				a = Answer(l, ix, r)
 			case !ok:
 				a = Text(l, "not_answered")
 			}

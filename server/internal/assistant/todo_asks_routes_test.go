@@ -629,7 +629,7 @@ func TestTodoAskAnswerErrorCodes(t *testing.T) {
 		{wordsSent{db.ErrTodoNotFound}, http.StatusBadGateway, codeSendInDoubt, "yes"},
 	} {
 		rec := httptest.NewRecorder()
-		e.s.writeAnswerError(rec, httptest.NewRequest("POST", "/", nil), "todo_x", c.err)
+		e.s.writeAnswerError(rec, httptest.NewRequest("POST", "/", nil), "todo_x", ownAsk{}, c.err)
 		var body struct{ Code, Delivered string }
 		if rec.Code != c.code || json.Unmarshal(rec.Body.Bytes(), &body) != nil || c.want != "" && body.Code != c.want || body.Delivered != c.delivered {
 			t.Errorf("%v: %d %s, want %d %q delivered %q", c.err, rec.Code, rec.Body, c.code, c.want, c.delivered)

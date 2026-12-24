@@ -5,11 +5,14 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/cardanswer/cardwithdraw"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
 )
 
@@ -97,6 +100,37 @@ func TestSupervisorWithdrawsItsNeedsUserQuietly(t *testing.T) {
 	}
 	if !strings.Contains(res, "withdrew its needs_user") || strings.Contains(res, "conclusion card (the verdict") {
 		t.Fatalf("answer: %s", res)
+	}
+}
+
+// card_withdraw takes the decision card back and settles nothing: the task goes back to its supervisor, the card closes
+// everywhere with the reason, no option was taken, and a press that comes too late is refused with it.
+func TestCardWithdrawDecisionCard(t *testing.T) {
+	needsLarkLayer(t)
+	ctx, why, replied := context.Background(), "方案变了，先不用定", ""
+	s, f, todo, _, updates := setupNeedsUserTaskWithLark(t, todoTestDB(t))
+	f.answerApp(AppFeishu, FeishuText, func(p json.RawMessage) (any, error) { replied = string(p); return map[string]any{}, nil })
+	first := askOf(s, todo.ID)
+	out, err := s.runTool(ctx, "server", "conv1", "card_withdraw", json.RawMessage(`{"card":"`+cardwithdraw.DecisionCard(todo.ID, first.AskedAt)+`","reason":"`+why+`"}`))
+	a := askOf(s, todo.ID)
+	if _, open := s.todoAsks(ctx)[todo.ID]; open || err != nil || !strings.Contains(out, "Withdrew the decision") || !a.Superseded || a.OptionTaken || a.Chosen != "" {
+		t.Fatalf("withdraw = %q %v, still in Needs you %v, ask %+v", out, err, open, a)
+	}
+	said := "Agent 已撤回：" + why
+	if cards := updates(); len(cards) == 0 || !strings.Contains(cards[len(cards)-1], said) {
+		t.Fatalf("the Lark card does not say why: %q", cards)
+	}
+	if w := answerAsk(s, todo.ID, map[string]string{"option": a.Options[0].Label}); w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), why) {
+		t.Fatalf("a late press: %d %s", w.Code, w.Body)
+	}
+	press := &botcard.CardAction{} // and in Feishu, which may still show the buttons, pressed or answered in words
+	press.Action.Value, press.Context.MessageID = map[string]any{"id": todo.ID, "opt": a.Options[0].Label}, a.Messages[0]
+	if _, got := (larkHost{s: s}).AcceptAction(ctx, press); got != said || !s.acceptReply(ctx, "om_reply", "好", false, a.Messages[0]) || !strings.Contains(replied, said) {
+		t.Fatalf("a late answer in Feishu: %q %q", got, replied)
+	}
+	items, _, _ := s.feed(ctx, todo.Origin, time.Time{})
+	if last := items[len(items)-1]; last.Kind != feedAnswered || !strings.Contains(string(last.Body), why) {
+		t.Fatalf("the conversation keeps no record: %s", last.Body)
 	}
 }
 

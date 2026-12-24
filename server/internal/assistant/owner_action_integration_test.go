@@ -5,12 +5,14 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -392,5 +394,85 @@ func TestOwnerActionDisablingSettingsPreservesExistingGrant(t *testing.T) {
 	}
 	if pending := s.pendingInteractions(); len(pending) != 0 {
 		t.Fatalf("existing grant opened a fresh card after settings were disabled: %+v", pending)
+	}
+}
+
+// takenBackStore runs saved, once, right after the book took a write: before whoever wrote it does anything else.
+type takenBackStore struct {
+	*db.DB
+	saved func()
+}
+
+func (st *takenBackStore) CompareSetting(ctx context.Context, key string, revision int64, value any) (bool, error) {
+	ok, err := st.DB.CompareSetting(ctx, key, revision, value)
+	if saved := st.saved; ok && key == ownerActionBookKey && saved != nil {
+		st.saved = nil
+		saved()
+	}
+	return ok, err
+}
+
+// The owner allowed one item of a batch and presses Allow on the rest just as it is taken back: what was allowed stays
+// so and is said to be, and the press, the cards, their history and the tool that proposed them all read the withdrawal.
+func TestCardWithdrawExactBatchBesideThePress(t *testing.T) {
+	hub, _ := feishuHub("ou_owner", time.Unix(100, 0))
+	on, allow := true, true
+	hub.settings = &Settings{MachineID: "server", Main: "m1", OwnerReplyApproval: &on, PersistentOwnerActionCards: &on}
+	st := &takenBackStore{DB: todoTestDB(t)}
+	s := newServiceOn(t, hub, st)
+	s.SetExtensions(&ownerActionConnector{svc: s})
+	prepared := make(chan error, 1)
+	go func() {
+		_, err := s.toolOwnerActionPrepare(context.Background(), "machine-1", "session-1", json.RawMessage(`{"items":[{"tool":"mail_send","input":{"subject":"one"}},{"tool":"mail_send","input":{"subject":"two"}}]}`))
+		prepared <- err
+	}()
+	var card proto.Interaction
+	var items []string
+	for _, ix := range waitOwnerActionCards(t, s, 3) {
+		if ix.ApprovalItemID == "" {
+			card = ix
+		} else {
+			items = append(items, ix.ID)
+		}
+	}
+	press := func(id string) error {
+		return s.resolveApprovedAt(t.Context(), id, proto.Resolution{Allow: &allow}, nil, nil)
+	}
+	if err := press(items[0]); err != nil {
+		t.Fatal(err)
+	}
+	withdraw := func() (string, error) {
+		return s.toolCardWithdraw(t.Context(), "machine-1", "session-1", json.RawMessage(`{"card":"`+card.ID+`","reason":"Wrong recipient"}`))
+	}
+	pressed := make(chan error, 1)
+	st.saved = func() {
+		go func() { pressed <- press(card.ID) }()
+		waitFor(t, "the press to have the card", func() bool {
+			s.fleet.mu.Lock()
+			defer s.fleet.mu.Unlock()
+			p := s.fleet.interactions[card.ID]
+			return p == nil || p.claimed
+		})
+	}
+	out, err := withdraw()
+	if err != nil || !strings.Contains(out, "Withdrew card") || !strings.Contains(out, "already allowed 1 of its 2") {
+		t.Errorf("withdraw: %q %v", out, err)
+	}
+	if err, just := <-pressed, (*answeredJustNow)(nil); !errors.As(err, &just) || just.status != "cancelled" || just.kept.Message != "Wrong recipient" {
+		t.Errorf("the press on the batch got %v (%+v), want that it was taken back", err, just)
+	}
+	if err := <-prepared; err == nil || !strings.Contains(err.Error(), "Wrong recipient") || !strings.Contains(err.Error(), "already allowed 1 of its 2") {
+		t.Errorf("the tool that proposed it heard %v", err)
+	}
+	for _, id := range []string{card.ID, items[1]} {
+		if status, r, err := st.InteractionOutcome(t.Context(), id); err != nil || status != "cancelled" || r == nil || !r.TakenBack() || r.Message != "Wrong recipient" {
+			t.Errorf("history of %s = %q %+v %v", id, status, r, err)
+		}
+	}
+	if status, r, err := st.InteractionOutcome(t.Context(), items[0]); err != nil || status != "resolved" || r == nil || !r.UserAllowed() {
+		t.Errorf("history of the item allowed before = %q %+v %v", status, r, err)
+	}
+	if out, err := withdraw(); err != nil || !strings.Contains(out, "already withdrawn (reason: Wrong recipient)") || len(s.pendingInteractions()) != 0 {
+		t.Errorf("again: %s %v, cards left: %+v", out, err, s.pendingInteractions())
 	}
 }

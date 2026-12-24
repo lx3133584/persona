@@ -1584,7 +1584,7 @@ function onMessage(msg: Record<string, unknown>, refreshOnHello: () => Promise<v
       if (current && msg.answer_delivery === "codex_answer_gone") {
         void import("../ui/atoms").then(({ toast }) => toast(t("chat-interactions.answer_gone"), "error"));
       }
-      if (msg.answered_by === "assistant") answeredForUser(msg);
+      if (msg.answered_by === "assistant" || msg.withdrawn_reason) answeredForUser(msg);
       changeInteraction(id, null);
       cardWithdrawn(id, endedAt);
       refreshCountsForCard(current, undefined);
@@ -2154,7 +2154,7 @@ export function dropAnswered(id: string, only?: AnsweredCard) {
 
 /** interaction_resolved with answered_by "assistant": the card it answered (the page had it pending, or just answered
  *  it too and lost) stays in its chat with what the assistant answered and why; a card the page never saw is the
- *  session history's to show. */
+ *  session history's to show. The same for one its Agent took back (withdrawn_reason), with why. */
 function answeredForUser(msg: Record<string, unknown>) {
   const id = msg.id as string;
   const occurrence = typeof msg.created_at === "string" ? msg.created_at : undefined;
@@ -2173,7 +2173,8 @@ const DELEGATED_KEPT = 50;
  *  hub's reply to this page's own answer that came second): it leaves the pending cards and stays in its chat. This
  *  page's own answer lost, so its "Answered" card goes. */
 export function keepDelegated(ix: Interaction, r: Record<string, unknown>) {
-  if (ix.kind !== "question") return;
+  const withdrawn = r.withdrawn_reason as string | undefined;
+  if (ix.kind !== "question" && !withdrawn) return;
   const current = interactionByID(ix.id);
   if (!current || !laterTime(current.created_at, ix.created_at)) changeInteraction(ix.id, null);
   const answered = { ...state.answered };
@@ -2182,7 +2183,7 @@ export function keepDelegated(ix: Interaction, r: Record<string, unknown>) {
   if (previous && laterTime(previous.ix.created_at, ix.created_at)) return;
   const card: DelegatedAnswer = previous && !laterTime(ix.created_at, previous.ix.created_at)
     ? previous
-    : { ix, answers: answersIn(r.answers), reason: typeof r.reason === "string" ? r.reason : "", at: Date.now() };
+    : { ix, answers: answersIn(r.answers), reason: typeof r.reason === "string" ? r.reason : "", withdrawn, at: Date.now() };
   const delegated = { ...state.delegated, [ix.id]: card };
   const ids = Object.keys(delegated);
   for (const old of ids.slice(0, Math.max(0, ids.length - DELEGATED_KEPT))) delete delegated[old];

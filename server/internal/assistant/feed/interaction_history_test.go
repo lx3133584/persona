@@ -289,6 +289,78 @@ func TestHistoryForAnExtensionFailsClosed(t *testing.T) {
 	}
 }
 
+// Why an Agent took its card back goes with the card: an extension that is shown the card reads why, as the owner does,
+// and one that is not shown it (a private card, a card of a hidden space) reads nothing of it. Of a card it is shown only
+// the values typed in and the answering device are left out; what the card asked for is byte for byte the owner's,
+// whatever its fields are called.
+func TestHistoryTellsWhyACardWasTakenBackWithTheCard(t *testing.T) {
+	const why = "The amount was wrong"
+	const input = `{"order":{"withdrawn_reason":"Out of stock"},"notes":[{"id":"dec_withdrawn_7","reason":"The buyer moved"}],"verdict":"hold","withdrawn":"2 of 5"}`
+	h := memoryHost(t)
+	h.hiddenSpaces = map[string]bool{identity.SpaceHealth: true}
+	h.SetSessions("mac", proto.Session{MachineID: "mac", SessionID: "s1", Cwd: "/work/shop"},
+		proto.Session{MachineID: "mac", SessionID: "h1", Cwd: "/work/elsewhere", Space: identity.SpaceHealth})
+	card := func(id, session, cwd string) proto.Interaction {
+		return proto.Interaction{ID: id, MachineID: "mac", SessionID: session, Cwd: cwd, Kind: proto.IxPermission, ToolName: "orders_update", ToolInput: json.RawMessage(input)}
+	}
+	private := card("private", "s1", "/work/shop")
+	private.Private = true
+	back, via := proto.TakenBackBecause(why), &db.CardAnswerer{Kind: "device", DeviceID: "phone-1", Device: "Phone"}
+	h.interactions = &cardStore{recs: []db.InteractionRecord{
+		{Interaction: card("withdrawn", "s1", "/work/shop"), Status: "dismissed", Resolution: &back},
+		{Interaction: card("allowed", "s1", "/work/shop"), Status: "resolved", AnsweredVia: via, Resolution: &proto.Resolution{Allow: new(true), Values: map[string]string{"code": "example-secret"}}},
+		{Interaction: private, Status: "dismissed", Resolution: &back},
+		{Interaction: card("health", "h1", ""), Status: "dismissed", Resolution: &back},
+	}}
+	type shown struct {
+		Interactions []struct {
+			Interaction struct {
+				ID        string          `json:"id"`
+				ToolInput json.RawMessage `json:"tool_input"`
+			} `json:"interaction"`
+			Resolution struct {
+				Reason  string            `json:"reason"`
+				Message string            `json:"message"`
+				Values  map[string]string `json:"values"`
+			} `json:"resolution"`
+			AnsweredVia struct {
+				Device string `json:"device"`
+			} `json:"answered_via"`
+		} `json:"interactions"`
+	}
+	for name, tc := range map[string]struct {
+		headers map[string]string
+		ids     []string
+		typed   bool // the values typed in and the device they were typed on
+	}{
+		"the owner":    {nil, []string{"withdrawn", "allowed", "private", "health"}, true},
+		"an extension": {extensionToken, []string{"withdrawn", "allowed"}, false},
+	} {
+		code, body := history(t, New(h), url.Values{}, tc.headers)
+		var got shown
+		if err := json.Unmarshal([]byte(body), &got); code != http.StatusOK || err != nil {
+			t.Fatalf("%s: %d %v %s", name, code, err, body)
+		}
+		var ids []string
+		for _, rec := range got.Interactions {
+			ids = append(ids, rec.Interaction.ID)
+			if string(rec.Interaction.ToolInput) != input {
+				t.Errorf("%s reads that %s asked for %s, want %s", name, rec.Interaction.ID, rec.Interaction.ToolInput, input)
+			}
+			if rec.Interaction.ID != "allowed" {
+				if rec.Resolution.Reason != proto.DismissedWithdrawn || rec.Resolution.Message != why {
+					t.Errorf("%s reads that %s ended with %+v, want why it was taken back", name, rec.Interaction.ID, rec.Resolution)
+				}
+			} else if (rec.Resolution.Values["code"] == "example-secret") != tc.typed || (rec.AnsweredVia.Device == "Phone") != tc.typed {
+				t.Errorf("%s reads what was typed, and where: %+v", name, rec)
+			}
+		}
+		if !slices.Equal(ids, tc.ids) {
+			t.Errorf("%s is shown %v, want %v", name, ids, tc.ids)
+		}
+	}
+}
+
 // ExtensionHidesInteraction bars an extension's token from a card the history does not show it, and from one whose
 // conversation is noted in a space hidden from extensions even when its computer no longer lists it (#12216).
 func TestExtensionHidesInteraction(t *testing.T) {

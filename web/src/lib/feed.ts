@@ -142,6 +142,8 @@ export interface TaskPlan {
   tasks: PlanTask[];
   state: "open" | "started" | "dismissed";
   resolution?: "covered";
+  /** Why the conversation that put it up took a dismissed plan back. */
+  withdrawn_reason?: string;
   created_at?: string;
   /** On an open plan: the rule the hub suggests once the owner started this kind of task three times (#4929,
    *  lib/rule-suggestion.ts). Filled in where the plan is read, never stored with it; absent from an older hub. */

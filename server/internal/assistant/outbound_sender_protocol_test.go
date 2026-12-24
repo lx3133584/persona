@@ -1235,7 +1235,7 @@ func TestMessageSendNumericUserIDDualConnectorParityAndReplay(t *testing.T) {
 		t.Cleanup(func() { approvalInitialWait = prevWait })
 		h, larkPlug, larkCLI := newDualHub(t, false)
 		card, done := startOutboundSendForTest(t, h, rawArgs("dual-num-cli-replay"))
-		if res := <-done; res.err != nil || res.out != approvalops.WaitingText {
+		if res := <-done; res.err != nil || !strings.HasPrefix(res.out, approvalops.WaitingText) {
 			t.Fatalf("expected detached waiting, got out=%q err=%v", res.out, res.err)
 		}
 		h.f.setSessions("server", proto.Session{MachineID: "server", SessionID: "s1", Assistant: true, Agent: "claude", Status: proto.StatusIdle})
@@ -1488,7 +1488,7 @@ esac
 		if !strings.Contains(card.Summary, "Mentions: @Alice Chen, @Bob") || strings.Contains(card.Summary, "Plain-text @") {
 			t.Fatalf("all-resolved card summary falsely showed plain-text degradation: %q", card.Summary)
 		}
-		if res := <-done; res.err != nil || res.out != approvalops.WaitingText {
+		if res := <-done; res.err != nil || !strings.HasPrefix(res.out, approvalops.WaitingText) {
 			t.Fatalf("expected waiting, got out=%q err=%v", res.out, res.err)
 		}
 		h.f.setSessions("server", proto.Session{MachineID: "server", SessionID: "s1", Assistant: true, Agent: "claude", Status: proto.StatusIdle})

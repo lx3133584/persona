@@ -994,7 +994,7 @@ func ixCard(l i18n.Lang, v assistantwire.AskView, kind, summary string) *botcard
 // answeredCard is an interaction's card once it is over: grey and small, what it asked in a line and how it ended,
 // its conversation's page as a link in small text; no buttons.
 func (s core) answeredCard(ctx context.Context, ix proto.Interaction, how string) *botcard.Card {
-	return answeredCardOf(s.botLang(ctx), ix, s.h.AskView(ctx, ix), how)
+	return answeredCardOf(s.botLang(ctx), ix, s.h.AskView(ctx, ix), s.h.EndedHow(ctx, ix, how))
 }
 
 // answeredCardOf is answeredCard from what the core says of ix.

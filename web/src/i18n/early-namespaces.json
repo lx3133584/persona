@@ -391,6 +391,7 @@
   "lib-answered.rejected",
   "lib-answered.separator",
   "lib-answered.unanswered",
+  "lib-answered.withdrawn",
   "lib-connectors.chat_channel",
   "lib-connectors.chat_group",
   "lib-connectors.deleted",

@@ -5901,8 +5901,10 @@ final class AppModel {
             toast = Toast(String(localized: "The answer could not be delivered because the Agent ended or the question is no longer open."), style: .error)
         } catch let e as APIError where e.status == 410 {
             guard answerAttempts.owns(ix.uid, op: op) else { return }
-            let reason = Answered.endedText(e.fields["status"])
+            let withdrawn = e.fields["withdrawn_reason"].flatMap { $0.isEmpty ? nil : $0 }
+            let reason = withdrawn.map { String(localized: "Withdrawn by the Agent: \($0)") } ?? Answered.endedText(e.fields["status"])
             guard over() else { return }
+            if let withdrawn { keepDelegated(ix, .takenBack(withdrawn)) }
             toast = Toast(reason, style: .error)
         } catch {
             guard answerAttempts.owns(ix.uid, op: op) else { return }
@@ -5940,9 +5942,10 @@ final class AppModel {
 
     func delegated(for key: SessionKey) -> [DelegatedAnswer] { delegatedAnswers.filter { $0.interaction.sessionKey == key } }
 
+    /// Only questions are answered by the assistant; a card of any kind can be taken back by the Agent that sent it.
     private func keepDelegated(_ ix: Interaction, _ answer: AssistantAnswer) {
-        guard ix.kind == .question, !delegatedAnswers.contains(where: { $0.id == ix.uid }) else { return }
-        delegatedAnswers.append(DelegatedAnswer(interaction: ix, answers: answer.answers, reason: answer.reason, at: .now))
+        guard ix.kind == .question || answer.withdrawn != nil, !delegatedAnswers.contains(where: { $0.id == ix.uid }) else { return }
+        delegatedAnswers.append(DelegatedAnswer(interaction: ix, answers: answer.answers, reason: answer.reason, at: .now, withdrawn: answer.withdrawn))
         if delegatedAnswers.count > Delegated.kept { delegatedAnswers.removeFirst(delegatedAnswers.count - Delegated.kept) }
     }
 

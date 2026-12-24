@@ -5,6 +5,7 @@
   "use_tool": "使用 {tool}",
   "needs_you": "需要你处理",
   "dismissed": "忽略了",
+  "withdrawn": "Agent 已撤回：{reason}",
   "not_answered": "没回答",
   "approved": "批准了",
   "approved_always": "批准了 · 以后同类不再问",

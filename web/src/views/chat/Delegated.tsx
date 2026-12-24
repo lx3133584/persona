@@ -5,6 +5,7 @@ import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
 import { changedAnswers, formAnswers, initialPicks, latestAnswers, loadDelegated, reanswer, reanswerChanged, sameAnswer, type DelegatedAnswer, type Reanswer, type ReanswerResult } from "../../lib/delegate";
 import { sessionCan } from "../../lib/format";
+import { interactionTitle } from "../../lib/inbox";
 import { useComposition } from "../../lib/ime";
 import { dropDelegated, getSession, noteReanswer, useStore } from "../../lib/store";
 import type { Question, Session } from "../../lib/types";
@@ -40,10 +41,12 @@ export function DelegatedCard({ d, onDismiss, ...body }: DelegatedCardProps) {
     <div data-delegated className="shrink-0 overflow-hidden rounded-card bg-surface px-3.5 py-2.5 shadow-card" style={{ animation: `fade-up 300ms ${EASE} both` }}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0 flex-1">
-          <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-accent-ink">
-            <Icon name="sparkles" size={11} stroke={2.4} />
-            {t("chat-delegate.answered_title")}
-          </div>
+          {!d.withdrawn && (
+            <div className="mb-1 flex items-center gap-1.5 text-[11px] font-medium text-accent-ink">
+              <Icon name="sparkles" size={11} stroke={2.4} />
+              {t("chat-delegate.answered_title")}
+            </div>
+          )}
           <DelegatedBody d={d} manager={d.ix.manager} {...body} />
         </div>
         <button
@@ -108,9 +111,10 @@ function LoadedDelegatedHistory({ session, onRetry, loadHistory, ...rest }: Dele
 
 function DelegatedHistoryView({ session, rows, error, onRetry, reanswered, canChange, onReanswer, onSuccess }: DelegatedHistoryProps & { rows: DelegatedAnswer[] | null; error: string }) {
   if (!error && !rows?.length) return null;
+  const title = rows?.some((d) => d.withdrawn) ? t("chat-delegate.history_title_withdrawn") : t("chat-delegate.history_title");
   return (
-    <section aria-label={t("chat-delegate.history_title")}>
-      <h3 className="mb-1 text-[11.5px] font-medium text-ink-3">{t("chat-delegate.history_title")}</h3>
+    <section aria-label={title}>
+      <h3 className="mb-1 text-[11.5px] font-medium text-ink-3">{title}</h3>
       {error ? (
         <div className="flex items-center justify-between gap-3">
           <p role="alert" className="min-w-0 text-[12px] text-red">{error}</p>
@@ -143,10 +147,26 @@ interface DelegatedBodyProps extends DelegatedActionProps {
 /** Each question with the answer as it is now (the user's change over the assistant's), why the assistant answered
  *  so, and "Change answer" (`manager`: the session's, when not the default). */
 function DelegatedBody(props: DelegatedBodyProps) {
+  if (props.d.withdrawn) return <WithdrawnBody d={props.d} />;
   if (props.reanswered !== undefined && props.canChange !== undefined) {
     return <DelegatedBodyView {...props} re={props.reanswered ?? undefined} canChange={props.canChange} />;
   }
   return <DefaultDelegatedBody {...props} />;
+}
+
+/** A card its Agent took back: what it asked and why it is gone. Nothing is left to press; a corrected one is a new card. */
+function WithdrawnBody({ d }: { d: DelegatedAnswer }) {
+  const asked = d.ix.questions?.length ? d.ix.questions.map((q) => q.question) : [d.ix.summary?.trim() || interactionTitle(d.ix)];
+  return (
+    <div data-withdrawn className="min-w-0 text-meta">
+      <div className="mb-1 flex items-center gap-1.5 text-label font-medium text-ink-3">
+        <Icon name="undo" size={11} stroke={2.4} />
+        {t("chat-delegate.withdrawn_title")}
+      </div>
+      {asked.map((line) => <span key={line} className="block whitespace-pre-wrap text-ink-3 line-through">{line}</span>)}
+      <p className="mt-1 whitespace-pre-wrap text-ink">{t("chat-delegate.reason", { reason: d.withdrawn ?? "" })}</p>
+    </div>
+  );
 }
 
 function DefaultDelegatedBody(props: DelegatedBodyProps) {

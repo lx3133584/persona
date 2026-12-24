@@ -181,6 +181,16 @@ describe("dismiss a task-progress reply draft", () => {
     expect(messageWaits(dismissed)).toBe(false);
   });
 
+  it("says its own Agent took a draft back, and why, with nothing left to press", async () => {
+    const back = { ...draft, body: { ...(draft.body as object), dismissed_at: "2026-12-01T09:00:00Z", withdrawn_reason: "对方已经改期" } } as typeof draft;
+    await act(async () => root.render(<FeedLineView item={back} />));
+    expect(host.textContent).toContain("Agent 已撤回");
+    expect(host.textContent).toContain("理由：对方已经改期");
+    expect(host.querySelector("textarea")).toBeNull();
+    expect(host.querySelector("button")).toBeNull();
+    expect(messageWaits(back)).toBe(false);
+  });
+
   it.each([false, true])("a delayed feed read cannot roll back an accepted decision (Undo=%s)", async (undo) => {
     let finish!: (value: unknown) => void;
     const initial = undo ? dismissed : draft;

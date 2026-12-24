@@ -270,6 +270,9 @@ const WorkCardTool = "persona_triage"
 // AgentCommunicationTool is the outbound exception: every call is bounded by a live owner-confirmed grant on the manager.
 var AgentOwnTools = []string{"report_to_supervisor", "todo_decisions", "todo_decision_add", "todo_bind_thread", "todo_visual", "task_plan", "task_review", AgentCommunicationTool}
 
+// CardWithdrawTool takes back a card the calling conversation or Agent put in front of the owner (assistant/cardanswer/cardwithdraw).
+const CardWithdrawTool = "card_withdraw"
+
 // WaitUntilTool lets an opted-in execution Agent yield until a durable external condition or its timeout.
 const WaitUntilTool = "wait_until"
 
@@ -280,11 +283,12 @@ const AgentCommunicationTool = "agent_communication"
 const ExpandEventTool = "expand_event"
 
 // AgentToolNames are the manager's tools of the agents (not the assistant's conversations), its agentToolNames:
-// reporting to the supervisor and the to-do it works on (decisions, thread, repositories and their links). Each acts
+// reporting to the supervisor, the to-do it works on (decisions, thread, repositories and their links), and taking back
+// a card of its own. Each acts
 // for the agent calling it, so the node names the session of the caller's pane for every one of them (node
 // callerTools). One list for both sides: a tool added here cannot reach the hub without its caller (#9089).
 var AgentToolNames = []string{"report_to_supervisor", "todo_decisions", "todo_decision_add", "todo_bind_thread", "todo_visual",
-	"todo_repositories_get", "todo_repositories_set", "todo_repository_links_set", "todo_repository_links_add", WaitUntilTool}
+	"todo_repositories_get", "todo_repositories_set", "todo_repository_links_set", "todo_repository_links_add", CardWithdrawTool, WaitUntilTool}
 
 const (
 	// Only a hub that sees this capability on the serving connection sends Plan.

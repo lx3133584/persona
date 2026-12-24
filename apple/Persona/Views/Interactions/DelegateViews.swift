@@ -80,13 +80,17 @@ struct DelegatedCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.s) {
             HStack(spacing: Theme.Space.s) {
-                Label {
-                    Text("Answered by the assistant").lineLimit(1)
-                } icon: {
-                    ThemedIcon(Theme.Icon.ai)
+                if answer.withdrawn != nil {
+                    WithdrawnLabel()
+                } else {
+                    Label {
+                        Text("Answered by the assistant").lineLimit(1)
+                    } icon: {
+                        ThemedIcon(Theme.Icon.ai)
+                    }
+                    .font(Theme.Font.labelStrong)
+                    .foregroundStyle(Theme.ai)
                 }
-                .font(Theme.Font.labelStrong)
-                .foregroundStyle(Theme.ai)
                 Spacer(minLength: 0)
                 Button {
                     withAnimation(Theme.Motion.standard) { model.dropDelegated(answer.id) }
@@ -100,13 +104,55 @@ struct DelegatedCard: View {
                 .buttonStyle(.plain)
                 .accessibilityLabel(Text("Close"))
             }
-            DelegatedBody(answer: answer, opensChange: true)
+            if let why = answer.withdrawn {
+                WithdrawnBody(interaction: answer.interaction, reason: why)
+            } else {
+                DelegatedBody(answer: answer, opensChange: true)
+            }
         }
         .padding(.horizontal, Theme.Space.l)
         .padding(.vertical, Theme.Space.m)
         .foregroundStyle(Theme.primaryText)
         .surface(in: .rect(cornerRadius: Theme.Radius.panel, style: .continuous))
         .transition(.move(edge: .bottom).combined(with: .opacity))
+    }
+}
+
+private struct WithdrawnLabel: View {
+    var body: some View {
+        Label {
+            Text("Withdrawn by the Agent").lineLimit(1)
+        } icon: {
+            ThemedIcon(Theme.Icon.undo)
+        }
+        .font(Theme.Font.labelStrong)
+        .foregroundStyle(.secondary)
+    }
+}
+
+/// A card its Agent took back: what it asked, struck through, and why it is gone. Nothing is left to press; a
+/// corrected one is a new card (web `Delegated.tsx` WithdrawnBody).
+struct WithdrawnBody: View {
+    var interaction: Interaction
+    var reason: String
+
+    var body: some View {
+        let asked = interaction.questions?.map(\.question).filter { !$0.isEmpty } ?? []
+        VStack(alignment: .leading, spacing: Theme.Space.s) {
+            ForEach(asked.isEmpty ? [InboxHistoryAnswered.text(interaction).title] : asked, id: \.self) { line in
+                Text(line)
+                    .font(Theme.Font.caption)
+                    .strikethrough()
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text("Why: \(reason)")
+                .font(Theme.Font.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .textSelection(.enabled)
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("card.withdrawn")
     }
 }
 
@@ -357,6 +403,8 @@ struct DelegatedHistorySection: View {
                 Text("Questions the assistant answered")
             }
         } else if let rows = page.rows, !rows.isEmpty {
+            let title = rows.contains { $0.withdrawn != nil }
+                ? String(localized: "Answered by the assistant, or withdrawn") : String(localized: "Questions the assistant answered")
             Section {
                 ForEach(rows) { row in
                     VStack(alignment: .leading, spacing: Theme.Space.xs) {
@@ -365,12 +413,17 @@ struct DelegatedHistorySection: View {
                                 .font(Theme.Font.caption)
                                 .foregroundStyle(.secondary)
                         }
-                        DelegatedBody(answer: row)
+                        if let why = row.withdrawn {
+                            WithdrawnLabel()
+                            WithdrawnBody(interaction: row.interaction, reason: why)
+                        } else {
+                            DelegatedBody(answer: row)
+                        }
                     }
                     .padding(.vertical, Theme.Space.xs)
                 }
             } header: {
-                Text("Questions the assistant answered")
+                Text(title)
             }
         }
     }

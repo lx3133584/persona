@@ -5,6 +5,7 @@
   "use_tool": "{tool}を使用",
   "needs_you": "要対応",
   "dismissed": "無視しました",
+  "withdrawn": "Agent が取り下げました：{reason}",
   "not_answered": "未回答",
   "approved": "承認しました",
   "approved_always": "承認しました · 今後は確認しない",

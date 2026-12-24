@@ -3,6 +3,7 @@
   "mode_bypass": "完全访问",
   "mode_default": "默认权限",
   "dismissed": "交回电脑处理",
+  "withdrawn": "Agent 已撤回：{reason}",
   "by_assistant": "助手已代答",
   "unanswered": "（未回答）",
   "approved": "批准",

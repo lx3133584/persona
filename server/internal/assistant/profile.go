@@ -675,8 +675,11 @@ func (v Settings) normalizedPins() []assistantwire.ConversationPin {
 func (s *Service) updateProfile(ctx context.Context, fn func(*Settings, settings.ProfileEdit) error, edit profileEditOptions) (Settings, error) {
 	b := &s.prefs
 	b.change.Lock()
-	var gateChanged, notify, migrated bool
+	var gateChanged, notify, migrated, mainMoved bool
 	defer func() {
+		if mainMoved {
+			s.fleet.cardOwnershipGen.Add(1) // who answers for the Agents changed (custodyCovers)
+		}
 		b.change.Unlock()
 		if edit.notify != nil {
 			*edit.notify = notify
@@ -720,7 +723,7 @@ func (s *Service) updateProfile(ctx context.Context, fn func(*Settings, settings
 		if err := fn(v, write); err != nil {
 			return err
 		}
-		if edit.selectMain || previous.Main != v.Main || previous.MainMachineID != v.MainMachineID {
+		if mainMoved = edit.selectMain || previous.Main != v.Main || previous.MainMachineID != v.MainMachineID; mainMoved {
 			v.MainSelection = rand.Text()
 		}
 		if edit.leaders != nil {

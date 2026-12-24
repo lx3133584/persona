@@ -118,7 +118,7 @@ func TestPreparedApprovalReleasesBeforeItsDecisionDeadline(t *testing.T) {
 		})
 		elapse(30 * time.Millisecond)
 		first := awaitPreparedTest(t, done)
-		if first.err != nil || !first.out.Clarifying || first.out.Text != approvalops.WaitingText {
+		if first.err != nil || !first.out.Clarifying || !strings.HasPrefix(first.out.Text, approvalops.WaitingText) {
 			t.Fatalf("initial result = %+v, %v; want the non-final waiting result", first.out, first.err)
 		}
 		if !strings.Contains(first.out.Text, "End this turn now") {

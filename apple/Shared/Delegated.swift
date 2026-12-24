@@ -8,20 +8,27 @@ import PersonaWire
 // views are Persona/Views/Interactions/DelegateViews.swift.
 
 /// What the assistant answered for the user, and why: `interaction_resolved` with `answered_by: "assistant"`, or the
-/// hub's `already` reply to an answer of this device's that came second.
+/// hub's `already` reply to an answer of this device's that came second. Or that the card's own Agent took it back
+/// (`withdrawn_reason`), which answers nothing.
 nonisolated struct AssistantAnswer: Hashable, Sendable {
     /// `answered_by` on a question the assistant answered.
     static let assistant = "assistant"
     var answers: [String: String]
     var reason: String
+    /// Why the Agent that sent the card took it back; nil on an answer.
+    var withdrawn: String? = nil
+
+    static func takenBack(_ reason: String) -> AssistantAnswer { AssistantAnswer(answers: [:], reason: "", withdrawn: reason) }
 }
 
 /// A question the assistant answered for the user: what it answered and why, and when (nil when the hub did not say).
+/// Or a card of any kind its Agent took back (`withdrawn`): why, with nothing left to press.
 nonisolated struct DelegatedAnswer: Hashable, Sendable, Identifiable {
     var interaction: Interaction
     var answers: [String: String]
     var reason: String
     var at: Date?
+    var withdrawn: String? = nil
     var id: String { interaction.uid }
 }
 
@@ -101,6 +108,14 @@ nonisolated extension Interaction {
     /// The assistant is still deciding whether it may answer this question for the user: nothing was pushed yet, and an
     /// answer given here wins. Only questions are ever delegated.
     var isDelegating: Bool { kind == .question && delegating == true }
+}
+
+nonisolated extension Resolution {
+    /// Why the card's own Agent took it back (`card_withdraw`): the hub closes it with `dismiss` and the reason.
+    var withdrawnReason: String? {
+        guard dismiss == true, reason == "withdrawn", let why = message?.trimmingCharacters(in: .whitespacesAndNewlines), !why.isEmpty else { return nil }
+        return why
+    }
 }
 
 nonisolated enum Delegated {
@@ -238,13 +253,16 @@ nonisolated enum Delegated {
         v?.object?.compactMapValues { if case .string(let s) = $0 { s } else { nil } } ?? [:]
     }
 
-    /// The questions the history says the assistant answered, newest first.
+    /// The questions the history says the assistant answered, and the cards their Agent took back, newest first.
     static func history(_ records: [InteractionRecord]) -> [DelegatedAnswer] {
-        records.filter { $0.status == "resolved" && $0.interaction.kind == .question && $0.resolution?.answeredBy == AssistantAnswer.assistant }
-            .map { r in
-                DelegatedAnswer(interaction: r.interaction, answers: r.resolution?.answers ?? [:], reason: r.resolution?.reason ?? "",
-                                at: r.resolvedAt.flatMap { $0.isMeaningful ? $0 : nil })
+        records.compactMap { r in
+            let at = r.resolvedAt.flatMap { $0.isMeaningful ? $0 : nil }
+            if let why = r.resolution?.withdrawnReason {
+                return DelegatedAnswer(interaction: r.interaction, answers: [:], reason: "", at: at, withdrawn: why)
             }
+            guard r.status == "resolved", r.interaction.kind == .question, r.resolution?.answeredBy == AssistantAnswer.assistant else { return nil }
+            return DelegatedAnswer(interaction: r.interaction, answers: r.resolution?.answers ?? [:], reason: r.resolution?.reason ?? "", at: at)
+        }
             .sorted { ($0.at ?? .distantPast) > ($1.at ?? .distantPast) }
     }
 

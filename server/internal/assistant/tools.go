@@ -16,11 +16,13 @@ import (
 
 	"github.com/nwverse/persona/server/internal/actionbatch"
 	"github.com/nwverse/persona/server/internal/agentprompt"
+	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/actionbatchhost"
 	"github.com/nwverse/persona/server/internal/assistant/admissionline"
 	"github.com/nwverse/persona/server/internal/assistant/agentwait"
 	"github.com/nwverse/persona/server/internal/assistant/askvalidation"
 	"github.com/nwverse/persona/server/internal/assistant/callerror"
+	"github.com/nwverse/persona/server/internal/assistant/cardanswer/cardwithdraw"
 	"github.com/nwverse/persona/server/internal/assistant/channelroute"
 	"github.com/nwverse/persona/server/internal/assistant/checkpointfork"
 	"github.com/nwverse/persona/server/internal/assistant/custody"
@@ -73,7 +75,7 @@ import (
 
 // archguard freezes toolNames. New tools belong in a module's mcp_tools
 // or an extension's contributes.mcp_tools (docs/architecture/core-and-modules.md "Slots").
-var toolNames = []string{"resource_status", "ask_user", "ask_user_withdraw", "notify_user", "supervision_finish", "schedule_followup", "schedule_routine", "schedule_state_set", "schedule_run_quiet", "delete_routine", "list_followups",
+var toolNames = []string{"resource_status", "ask_user", "notify_user", "supervision_finish", "schedule_followup", "schedule_routine", "schedule_state_set", "schedule_run_quiet", "delete_routine", "list_followups",
 	"cancel_followup", "list_places", "save_place", "machines_list", "machine_redeploy", "agents_list", "agent_read", "agent_send", "agent_modes", "agent_switch", "agents_switch", "agent_interrupt", "agent_start", "agent_supervise", "agent_transfer", "agent_archive", "agent_unarchive", "agent_autoname", "agent_autoname_receipt", "interaction_answer", "ask_escalate", "inbox_suggest", "inbox_draft",
 	"inbox_folders", "inbox_move", "inbox_post", "inbox_replay", "message_send", "kb_search", "kb_list", "kb_get", "kb_update", "persona_settings", "secret_run", "skill_import",
 	"model_profiles_list", "model_profile_get", "model_profile_switch", "model_profile_rollback", "model_profile_capture",
@@ -102,7 +104,7 @@ func (s *Service) Tools(ctx context.Context) []proto.Tool {
 			tools[i].Description, tools[i].InputSchema = tr.Description, tr.InputSchema
 		}
 	}
-	tools = append(tools, toolsNamed(actionbatchhost.Tools())...)
+	tools = append(tools, toolsNamed(append(actionbatchhost.Tools(), cardwithdraw.Tools()...))...)
 	// The history importer's tools are listed while its module is in the build and switched on. The importer's own
 	// readiness is not a listing gate: a module that is on but not started yet still owns these names, and a call
 	// before it starts answers its own module-state refusal.
@@ -274,8 +276,8 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		return s.toolSupervisionFinish(ctx, self, args)
 	case "ask_user":
 		return s.toolAskUser(ctx, machine, self, args)
-	case "ask_user_withdraw":
-		return s.toolAskUserWithdraw(ctx, machine, self, args)
+	case cardwithdraw.Tool, cardwithdraw.OldTool:
+		return s.toolCardWithdraw(ctx, machine, self, args)
 	case actionbatch.Tool:
 		if s.isInboxOrigin(ctx, machine, self, false) {
 			return "", errors.New("Inbox cannot propose external sends")
@@ -666,7 +668,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			if err != nil {
 				return "", err
 			}
-			ix, err := s.createOutboundSettingsCard(ctx, outboundSettingsProposal{Revision: before.Revision, Scope: a.CommunicationScope})
+			ix, err := s.createOutboundSettingsCard(ctx, outboundSettingsProposal{Revision: before.Revision, Scope: a.CommunicationScope, By: &SessionRef{MachineID: machine, SessionID: self}})
 			if err != nil {
 				return "", err
 			}
@@ -1927,10 +1929,9 @@ type question struct {
 	sourceFacts string
 	// userSpoke is set (under questions.mu) when the question was withdrawn because the user wrote in the conversation.
 	userSpoke bool
-	// withdrawn and withdrawnReason are set (under questions.mu) when the originating conversation explicitly withdrew
-	// its own pending ask_user card through ask_user_withdraw.
-	withdrawn       bool
-	withdrawnReason string
+	// withdrawn is set (under questions.mu) while card_withdraw takes the card back, quiet when its own conversation does.
+	withdrawn, quiet bool
+	end              cardwithdraw.FirstEnd
 	// later: asked with wait false (ask_later.go): no call waits on answer, its end is told to the conversation as a
 	// message; telling (under questions.mu) while that is being done. A waiting one becomes later when it lets go of
 	// its turn (ask_release.go): release is then closed, and the call returns.
@@ -1948,10 +1949,8 @@ var errUserSpoke = errors.New("the user wrote in the conversation")
 
 // questions are the questions out to the user, by interaction id: they go to the hub in the snapshot.
 type questions struct {
-	mu       sync.Mutex
-	m        map[string]*question
-	terminal map[string]endedAskQuestion
-	order    []string
+	mu sync.Mutex
+	m  map[string]*question
 }
 
 func (s *Service) toolAskUser(ctx context.Context, machine, sessionID string, args json.RawMessage) (string, error) {
@@ -2057,8 +2056,8 @@ func (s *Service) toolAskUser(ctx context.Context, machine, sessionID string, ar
 	if errors.Is(err, errUserSpoke) {
 		return prompts.RenderQuestionUserSpoke(), nil
 	}
-	if errors.Is(err, errWithdrawnByOrigin) {
-		return askUserWithdrawnResult(ix.ID, r.Reason), nil
+	if approvalops.IsWithdrawn(err) {
+		return err.Error(), nil
 	}
 	if errors.Is(err, errReleased) { // a message waits for the conversation: the card stays up, unwaited (ask_release.go)
 		return prompts.RenderQuestionReleased(prompts.QuestionAskedLater{ID: ix.ID,
@@ -2142,17 +2141,11 @@ func (s *Service) ask(ctx context.Context, ix proto.Interaction) (proto.Resoluti
 	case r := <-q.answer:
 		s.questions.mu.Lock()
 		spoke := q.userSpoke
-		withdrawn := q.withdrawn
-		reason := q.withdrawnReason
 		s.questions.mu.Unlock()
 		if spoke && r.Dismiss && r.Reason == proto.DismissedInChat { // not an answer that got in first
 			return r, errUserSpoke
 		}
-		if withdrawn && r.Cancel {
-			r.Reason = reason
-			return r, errWithdrawnByOrigin
-		}
-		return r, nil
+		return r, approvalops.Withdrawn(ix.ID, r)
 	case <-q.release:
 		return proto.Resolution{}, errReleased
 	case <-ctx.Done():
@@ -2263,7 +2256,9 @@ func (s *Service) Action(ctx context.Context, a Action) (ActionResult, error) {
 	if err := outboundvoice.ValidateVoiceGateResolution(q.ix, r, q.sourceFacts); err != nil {
 		return ActionResult{}, err
 	}
-	r = honest(q.ix, r)
+	if r = honest(q.ix, r); !q.end.Take(r) {
+		return ActionResult{}, errGone(a.InteractionID)
+	}
 	if err := s.ledgerCardDecisions(ctx, q.ix, r, "resolved"); err != nil {
 		return ActionResult{}, err
 	}
@@ -2271,36 +2266,26 @@ func (s *Service) Action(ctx context.Context, a Action) (ActionResult, error) {
 	// task decision and clear/wake the task's owner wait; the entries ledger above is recorded strictly here, so only
 	// the todo-decision half runs. The fleet resolve path calls cardDecisions from InteractionResolved.
 	s.recordCardTodoDecisions(ctx, q.ix, r, "resolved")
-	if !r.Cancel {
+	if !r.Cancel && !r.TakenBack() {
 		s.ownerHeard(q.ix.SessionID) // the owner's answer is their word in that conversation (ownerHeard)
 	}
 	// Whether a call waits on it is read, and the answer handed to that call, under the lock a question that lets go of
 	// its turn takes to do so (ask_release.go): the answer goes to the call or is told as a message, never lost between.
 	s.questions.mu.Lock()
 	if !q.later {
-		delivered := false
 		select {
 		case q.answer <- r:
-			delivered = true
 		default: // answered already
 		}
-		if delivered && q.ix.ToolName == "ask_user" && !q.withdrawn {
-			status := endStatus(r)
-			if s.askExpiredResolution(q.ix, r) {
-				status = "expired"
-			}
-			s.questions.recordTerminalLocked(q.ix, status, "")
-		}
 		s.questions.mu.Unlock()
 		return ActionResult{OK: true}, nil
 	}
-	if q.withdrawn && r.Cancel {
-		delete(s.questions.m, a.InteractionID)
-		s.questions.mu.Unlock()
-		s.publish(context.WithoutCancel(ctx))
-		return ActionResult{OK: true}, nil
-	}
+	quiet := q.quiet && r.TakenBack()
 	s.questions.mu.Unlock()
+	if quiet {
+		s.dropAskLater(ctx, q)
+		return ActionResult{OK: true}, nil
+	}
 	// Asked without waiting, or no longer holding its turn: its end goes to the conversation as a message (ask_later.go).
 	err := s.askLaterEnded(ctx, q, r)
 	return ActionResult{OK: err == nil}, err

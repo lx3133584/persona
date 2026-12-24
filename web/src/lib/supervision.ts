@@ -93,6 +93,8 @@ export interface TaskReview {
   checks?: ReviewCheck[];
   note?: string;
   reason?: string;
+  /** A needs_user decision its supervisor took back (card_withdraw), and why. */
+  withdrawn?: string;
   recommend?: string;
   options?: { label: string; leads_to?: string }[];
   until?: string;

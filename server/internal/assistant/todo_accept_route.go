@@ -121,7 +121,7 @@ func (s *Service) todoAcceptRoute() {
 			// The round the card names is over or no longer the current one. Answer like the asks route: 409
 			// ask_stale with the row as it is now, so the client reconciles the card instead of offering a retry
 			// that can never succeed.
-			s.writeAskStale(w, r, r.PathValue("id"), err)
+			s.writeAskStale(w, r, r.PathValue("id"), ownAsk{todo: r.PathValue("id"), round: in.AskedAt}, err)
 			return
 		}
 		if errors.Is(err, db.ErrTodoStateConflict) {
@@ -175,7 +175,7 @@ func (s *Service) todoAcceptRoute() {
 			if a, ok := s.askCopy(r.PathValue("id")); ok && decideAsk(&a) {
 				// A decision ended between askRound and the claim (another device, a supervisor review, withdrawal).
 				// Name the same stale conflict as the asks route and carry the current row.
-				s.writeAskStale(w, r, r.PathValue("id"), errAskStale)
+				s.writeAskStale(w, r, r.PathValue("id"), ownAsk{todo: r.PathValue("id"), round: in.AskedAt}, errAskStale)
 				return
 			}
 			apierr.Write(w, http.StatusConflict, i18n.Err("assistant-feishu_cards.already_handled"))

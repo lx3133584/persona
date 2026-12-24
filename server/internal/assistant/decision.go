@@ -839,7 +839,9 @@ func (s *Service) routeDecisionAnswer(ctx context.Context, conversation, id, ask
 		err = result.answered(&out, ownAsk{todo: id, round: asked})
 	}
 	if errors.Is(err, errAskStale) {
-		err = i18n.Err("assistant-feishu_cards.already_handled")
+		if err = s.lateAnswer(s.lang(ctx), id, asked, err); errors.Is(err, errAskStale) {
+			err = i18n.Err("assistant-feishu_cards.already_handled")
+		}
 	}
 	return item, out, err
 }

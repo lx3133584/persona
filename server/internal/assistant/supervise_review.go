@@ -12,9 +12,11 @@ import (
 	"strings"
 	"time"
 
+	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/agentpick"
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/autonomy"
+	"github.com/nwverse/persona/server/internal/assistant/cardanswer/cardwithdraw"
 	"github.com/nwverse/persona/server/internal/assistant/cardreport"
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/decisionbrief"
@@ -1365,13 +1367,13 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		}
 		carded, needsYouDelivered := s.askConclusionDelivery(ctx, t, conclusion)
 		// #28548: name dropped screenshots in the tool result; empty when nothing was rejected.
-		visualNotice := s.taskReviewVisualRejectionNotice(ctx, t, decision.VisualEvidence) +
+		visualNotice := " " + approvalops.WithdrawHint(cardwithdraw.DecisionCard(t.ID, reviewedAt)) + s.taskReviewVisualRejectionNotice(ctx, t, decision.VisualEvidence) +
 			s.visualHandoffHint(ctx, t, decision.VisualEvidence, false)
 		if parkDelayConsent {
 			return fmt.Sprintf("Task %s: the requested internal postponement until %s was NOT parked. The owner was asked whether to "+
 				"postpone it, with options to agree or do it now. Only explicit agreement parks it; no answer and no deadline never "+
 				"count as consent. Any other answer returns the task to you immediately. Do not park it again while this card is open.",
-				t.ID, park.Until.In(s.location(ctx)).Format(toolTimeLayout)), nil
+				t.ID, park.Until.In(s.location(ctx)).Format(toolTimeLayout)) + visualNotice, nil
 		}
 		if held && !s.waitsForBriefing(t.ID) { // the ask was not kept as held: nothing would push it later
 			held, notHeld = false, directionwake.NotKept

@@ -606,6 +606,22 @@ func (d *DB) MarkFeedSent(ctx context.Context, kind, ref string, at time.Time, p
 	return scanFeed(rows)
 }
 
+// MarkFeedSending has the items MarkFeedSent would mark at at say since when a reply is going out (sending_at), but for
+// those that say so of an earlier one.
+func (d *DB) MarkFeedSending(ctx context.Context, kind, ref string, at time.Time) error {
+	_, err := d.pool.Exec(ctx, `UPDATE assistant_feed SET body = body || jsonb_build_object('sending_at', $4::text)
+		WHERE kind = $1 AND ref = $2 AND at <= $3 AND NOT body ? 'sent_at' AND NOT body ? 'dismissed_at' AND NOT body ? 'sending_at'`,
+		kind, ref, at, at.UTC().Format(time.RFC3339Nano))
+	return err
+}
+
+// ClearFeedSending takes back what MarkFeedSending said at at.
+func (d *DB) ClearFeedSending(ctx context.Context, kind, ref string, at time.Time) error {
+	_, err := d.pool.Exec(ctx, `UPDATE assistant_feed SET body = body - 'sending_at'
+		WHERE kind = $1 AND ref = $2 AND NOT body ? 'sent_at' AND body->>'sending_at' = $3`, kind, ref, at.UTC().Format(time.RFC3339Nano))
+	return err
+}
+
 // UnsentMessageCards lists the message cards about refs that did not go out, whatever conversation they are in, oldest
 // first, through assistant_feed_unsent as markFeedSentSQL is.
 func (d *DB) UnsentMessageCards(ctx context.Context, refs []string) ([]FeedRow, error) {

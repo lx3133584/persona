@@ -6,7 +6,6 @@ mail_send
 mail_move
 resource_status
 ask_user
-ask_user_withdraw
 notify_user
 supervision_finish
 schedule_followup
@@ -103,6 +102,7 @@ decision_record
 decisions_query
 rulebook_read
 propose_external_actions
+card_withdraw
 kb_history_plan
 kb_history_status
 kb_history_stop

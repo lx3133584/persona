@@ -305,7 +305,7 @@ func (s *Service) cardDecisions(ctx context.Context, ix proto.Interaction, r pro
 func (s *Service) recordCardTodoDecisions(ctx context.Context, ix proto.Interaction, r proto.Resolution, status string) {
 	// End the bound owner wait and wake the supervisor first: this must not depend on the decision-row eligibility
 	// or on a configured decision store.
-	if todoID := string(ix.TodoID); todoID != "" && s.clearAskUserOwnerWait(ctx, ix, r) {
+	if todoID := string(ix.TodoID); todoID != "" && s.clearAskUserOwnerWait(ctx, ix, r) && !r.TakenBack() {
 		s.signal(superviseSignal{Todo: todoID, Kind: sigOwnerWords, Key: ownerwait.CardAnswerWakeKey(ix.ID),
 			Detail: "The owner answered the task's ask_user card."})
 	}

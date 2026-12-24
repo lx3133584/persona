@@ -55,6 +55,30 @@ struct InboxHistoryAnsweredTests {
         #expect(answers[0].date == now - 600)
     }
 
+    /// A card its own Agent took back says so and why, in the list and over the call as it was made; one that merely
+    /// ended is still Cancelled. Neither can be answered. The one with no conversation of its own (an authorization
+    /// request) reads the same: History is where its reason is found when the live event was missed.
+    @Test func aCardItsAgentTookBackSaysSoAndWhy() throws {
+        var unattached = try record("asked-access", status: "cancelled",
+                                    resolution: ["dismiss": true, "reason": "withdrawn", "message": "Asked for the wrong group"])
+        unattached.interaction.sessionID = ""
+        let rows = [
+            unattached,
+            try record("taken-back", status: "cancelled", resolution: ["dismiss": true, "reason": "withdrawn", "message": "The path was wrong"]),
+            try record("question", kind: "question", status: "cancelled", questions: [question("Which library?")],
+                       resolution: ["dismiss": true, "reason": "withdrawn", "message": "Found it myself"]),
+            try record("ended", status: "cancelled"),
+        ]
+        let answers = InboxHistoryAnswered.answers(rows, pending: [])
+        #expect(answers.map(\.outcome) == [.withdrawn, .withdrawn, .withdrawn, .cancelled])
+        #expect(answers.map(\.answer) == ["Asked for the wrong group", "The path was wrong", "Found it myself", nil])
+        #expect(answers[1].raw?.contains("npm run build") == true, "the details still show the call as it was made")
+        #expect(answers[2].pairs.isEmpty, "a reason is not an answer to its question")
+        #expect(answers[1].statusText == String(localized: "Withdrawn by the Agent"))
+        #expect(answers[1].rest == "The path was wrong")
+        #expect(answers[3].statusText == String(localized: "Cancelled [History]"))
+    }
+
     @Test func aQuestionsAnswerAndWhoAnswered() throws {
         let mine = try record("q", kind: "question", questions: [question("Which library?", header: "Library")],
                               resolution: ["answers": ["Which library?": "pgx"]])
@@ -166,11 +190,12 @@ struct InboxHistoryAnsweredTests {
     }
 
     private func todo(_ id: String, state: String, verdicts: [String], done: Bool = false, cancelled: Bool = false,
-                      dismissal: Bool = false) throws -> TodoItem {
+                      dismissal: Bool = false, withdrawn: String? = nil) throws -> TodoItem {
         var t: [String: Any] = ["id": id, "title": "to-do \(id)", "origin": "main", "created_at": iso(120), "updated_at": iso(60)]
-        let reviews: [[String: Any]] = verdicts.enumerated().map { i, v in
+        var reviews: [[String: Any]] = verdicts.enumerated().map { i, v in
             ["at": iso(Double(50 - i * 10)), "verdict": v, "round": i + 1, "checks": [], "note": "note \(v)"]
         }
+        if let withdrawn { reviews[reviews.count - 1]["withdrawn"] = withdrawn }
         t["supervision"] = ["supervisor": "main", "state": state, "round": verdicts.count, "reviews": reviews, "done_when": []]
         if done { t["done_at"] = iso(5) }
         if cancelled { t["cancelled_at"] = iso(5) }
@@ -186,12 +211,41 @@ struct InboxHistoryAnsweredTests {
             try todo("cancelled", state: "cancelled", verdicts: ["needs_user"], cancelled: true),
             try todo("put-away", state: "needs_user", verdicts: ["needs_user"], dismissal: true),
             try todo("never-asked", state: "accepted", verdicts: ["accepted"], done: true),
+            try todo("taken-back", state: "pending_review", verdicts: ["needs_user"], withdrawn: "The plan changed"),
         ]
         let decisions = InboxHistoryAnswered.decisions(todos).sorted { $0.todoID < $1.todoID }
-        #expect(decisions.map(\.todoID) == ["accepted", "cancelled", "put-away", "rework"])
-        #expect(decisions.map(\.outcome) == [.accepted, .cancelled, .dismissed, .rework])
+        #expect(decisions.map(\.todoID) == ["accepted", "cancelled", "put-away", "rework", "taken-back"])
+        #expect(decisions.map(\.outcome) == [.accepted, .cancelled, .dismissed, .rework, .withdrawn])
+        #expect(decisions.last?.summary == "The plan changed")
         #expect(decisions.first?.summary == "note needs_user")
         #expect(decisions.first?.id == "todo:accepted")
+    }
+
+    /// Replays spec/fixtures/inbox/history_decisions.json, shared with the web.
+    @Test func aDecisionsRowSaysTheLastThingThatHappened() throws {
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: repo.appending(path: "spec/fixtures/inbox/history_decisions.json"))
+        let fixture = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        for c in try #require(fixture["cases"] as? [[String: Any]]) {
+            let name = try #require(c["name"] as? String)
+            var t: [String: Any] = ["id": "t", "title": "Roll out v2", "origin": "main", "created_at": "2026-12-01T08:00:00Z",
+                                    "updated_at": "2026-12-01T10:05:00Z"]
+            t["supervision"] = ["supervisor": "lead", "state": c["state"] ?? "", "reviews": c["reviews"] ?? [], "done_when": []]
+            t["done_at"] = c["done_at"]
+            t["cancelled_at"] = c["cancelled_at"]
+            let row = InboxHistoryAnswered.decisions([try decode(t)]).first
+            guard let expected = c["expected"] as? [String: String] else {
+                #expect(row == nil, "\(name)")
+                continue
+            }
+            #expect(row.map { "\($0.outcome)" } == expected["outcome"], "\(name)")
+            #expect(row?.date == expected["at"].flatMap(JSON.parseDate), "\(name)")
+            if let reason = expected["reason"] {
+                #expect(row?.summary == reason, "\(name)")
+            } else {
+                #expect(row?.summary?.contains("schedule") != true, "\(name)")
+            }
+        }
     }
 
     /// The "All ⌄" menu (the redesign's P4) shows every line, or one kind: notifications, scheduled tasks, cards, decisions.

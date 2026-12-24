@@ -28,6 +28,7 @@
   "outcome_resolved": "解決済み",
   "outcome_expired": "期限切れ",
   "outcome_cancelled": "キャンセル済み",
+  "outcome_withdrawn": "Agent が取り下げました",
   "outcome_dismissed": "却下済み",
   "outcome_accepted": "承認済み",
   "outcome_done": "完了",

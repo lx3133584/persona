@@ -394,7 +394,17 @@ func (s *Service) deliverInboxReply(ctx context.Context, r inboxReplyReq, send f
 	ctx = context.WithValue(ctx, outboundReadbackKey{}, &replayed)
 	outward := s.outboundInboxReply(ctx, r.item, r.text, r.sendID)
 	outward.replayed = &replayed
-	return s.deliverOutbound(ctx, outward, func() error { return send(ctx) })
+	return s.deliverOutbound(ctx, outward, func() error {
+		notSent, err := draftsOf(s).Sending(ctx, r.item.ID)
+		if err != nil {
+			s.logf("inbox %s: not sent, its cards could not say so: %v", r.item.ID, err)
+			return &rpc.Error{Code: assistantwire.CodeInboxSendUnrecorded, Message: i18n.T(i18n.En, "inbox-errors.send_unrecorded")}
+		}
+		if err = send(ctx); err != nil && outboundDefinitelyRejected(err) {
+			notSent()
+		}
+		return err
+	})
 }
 
 // An explicit sender receipt covers other send tools without guessing their

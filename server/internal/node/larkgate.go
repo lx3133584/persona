@@ -759,7 +759,7 @@ func (n *Node) confirmLark(ctx context.Context, session string, ix proto.Interac
 	}
 	if !ok || res.Allow == nil || !*res.Allow {
 		dismissed := res.Dismiss || res.Cancel || res.Allow == nil || !ok
-		msg := strings.TrimSpace(res.Message)
+		msg := approvalops.AnswerMessage(ix.ID, res)
 		if msg == "" {
 			switch {
 			case res.Pending:

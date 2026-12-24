@@ -184,6 +184,14 @@ export function isLargeItemsBatch(batch: Item[]): boolean {
     estimateBatchBytes(batch, LARGE_ITEMS_BYTES_THRESHOLD) >= LARGE_ITEMS_BYTES_THRESHOLD;
 }
 
+// While a large batch waits in its transition, React runs the updates queued after it again on every render, from the
+// same list each time. Answering that list with the same result keeps the render a no-op; a new array each time drew the
+// chat until React stopped it (#185).
+function sameWhenReplayed(update: (have: Item[]) => Item[]): (have: Item[]) => Item[] {
+  let last: { have: Item[]; next: Item[] } | undefined;
+  return (have) => (last?.have === have ? last : (last = { have, next: update(have) })).next;
+}
+
 // Independent newest-page reads still share one commit order across views of a session. Otherwise an older response
 // can land after a newer one and roll its own view and the shared page cache back to a stale snapshot.
 interface PageReadHub {
@@ -405,7 +413,9 @@ export function useTranscript(mid: string, sid: string, opts: {
   });
   const initial = initialState.page;
   const hydratedRaw = useRef<FeedCache | null>(initialState.raw);
-  const [items, setItems] = useState<Item[]>(initial?.items ?? []);
+  const [items, setItemsState] = useState<Item[]>(initial?.items ?? []);
+  const setItems = useCallback((next: Item[] | ((have: Item[]) => Item[])) =>
+    setItemsState(typeof next === "function" ? sameWhenReplayed(next) : next), []);
   const [loading, setLoading] = useState(!initial);
   const [firstRead, setFirstRead] = useState(false);
   const [onFirstVisibleItems, setOnFirstVisibleItems] = useState<() => void>();

@@ -2176,6 +2176,14 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   }, [holdLanding, restoreReadingAnchor, setScrollTop, sessionKey]);
   const [chatViewportEl, setChatViewportEl] = useState<HTMLDivElement | null>(null);
   const [showCollapseEarlierPill, setShowCollapseEarlierPill] = useState(false);
+  // Measured after every commit that changes the rows. React can redraw the chat even for a value it already has, so an
+  // unchanged answer never reaches it.
+  const collapsePillShown = useRef(false);
+  const showCollapsePill = useCallback((show: boolean) => {
+    if (collapsePillShown.current === show) return;
+    collapsePillShown.current = show;
+    setShowCollapseEarlierPill(show);
+  }, []);
   const manualBoundaryRowIndexRef = useRef(-1);
   const collapsePillStateRef = useRef<{
     expanded: boolean;
@@ -2186,18 +2194,17 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const syncCollapseEarlierPill = useCallback(() => {
     const { expanded, searchOpen, section: currentSection, boundaryKey } = collapsePillStateRef.current;
     if (!expanded || searchOpen || !currentSection || !boundaryKey) {
-      setShowCollapseEarlierPill(false);
+      showCollapsePill(false);
       return;
     }
-    const next = currentSection.shouldShowCollapseEarlierPill({
+    showCollapsePill(currentSection.shouldShowCollapseEarlierPill({
       expanded,
       searchOpen,
       scroller: scroller.current,
       boundaryRange: virtualRef.current?.rangeOfKey(boundaryKey),
       boundaryRowIndex: manualBoundaryRowIndexRef.current,
-    });
-    setShowCollapseEarlierPill((prev) => (prev === next ? prev : next));
-  }, []);
+    }));
+  }, [showCollapsePill]);
 
   // A windowed transcript commits its rows on its own: refresh the reading anchor from the DOM that commit produced
   // (a scroll event can arrive before the virtualizer has rendered the new window, so its DOM must not be captured).
@@ -3400,9 +3407,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     semanticAnchor.current = null;
     clearKeptPlace();
     pendingCollapseScrollRef.current = true;
-    setShowCollapseEarlierPill(false);
+    showCollapsePill(false);
     setExpandedSession(undefined);
-  }, [stopGlide, clearKeptPlace]);
+  }, [stopGlide, clearKeptPlace, showCollapsePill]);
   const assistantLines = useMemo(() => {
     if (!assistant || holdUnanchoredFeed) return NO_DISPLAY_LINES;
     const rows = displayLines(lines, quiet.timelineFeed, feedFrom);

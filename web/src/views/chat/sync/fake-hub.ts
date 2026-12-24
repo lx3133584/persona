@@ -71,6 +71,12 @@ export interface Request {
   post?: "messages" | "resolve" | "conversations";
   id?: string;
   new_op?: boolean;
+  /**
+   * For a `post:messages` `id` expectation: every POST /messages for the id is counted regardless of op, and each
+   * must carry a non-empty op id equal to the first one (a same-id resend keeps it; a rotation, an extra send under
+   * any id, or a stripped id fails).
+   */
+  exact?: boolean;
   /** Any one of these, where the protocol allows several ways (#2770). */
   one_of?: Request[];
 }
@@ -84,6 +90,8 @@ export interface Seen {
   post?: "messages" | "resolve" | "conversations";
   key?: string; // the case's id for the write: a message's id, a card's id, a start's id
   op?: string;
+  /** The raw X-Persona-Op-Id header the request carried (empty when stripped), before the client_msg_id fallback. */
+  opHeader?: string;
 }
 
 const STATUS: Record<string, string> = { working: "working", needs_you: "blocked", unread: "done", idle: "idle" };
@@ -240,6 +248,8 @@ export class SyncHub {
   private lastCmid = new Map<string, string>(); // the case's message id → the client_msg_id its latest write had
   private texts = new Map<string, string>(); // the case's message id → its words
   private ops = new Map<string, Set<string>>(); // the case's id → the op ids its writes had
+  /** The first op a message key went out under: a same-id resend must keep it. */
+  private firstOp = new Map<string, string>();
   private refused = new Set<string>(); // op ids the hub said it did not carry out
   /** Until the next open every request of the page fails to connect: nothing reaches the hub. */
   private away = false;
@@ -277,6 +287,12 @@ export class SyncHub {
 
   opsOf(key: string) {
     return this.ops.get(key) ?? new Set<string>();
+  }
+
+  /** The raw op id (X-Persona-Op-Id header) the message key first went out under, lower-cased; "" when it was stripped. */
+  firstOpOf(key: string): string | undefined {
+    const first = this.seen.find((s) => s.post === "messages" && s.key === key);
+    return first ? (first.opHeader ?? first.op ?? "") : undefined;
   }
 
   inFlight(kind: WriteKind, key: string) {
@@ -367,7 +383,12 @@ export class SyncHub {
     const op = headers.get("X-Persona-Op-Id") ?? "";
     const q = url.searchParams;
     if (this.away) {
-      if (method === "POST" && path === `${this.base}/messages`) this.seen.push({ post: "messages", key: this.messageKey(init, op), op: op.toLowerCase() });
+      if (method === "POST" && path === `${this.base}/messages`) {
+        const key = this.messageKey(init, op);
+        const recordedOp = (op || this.lastCmid.get(key) || "").toLowerCase();
+        if (recordedOp && !this.firstOp.has(key)) this.firstOp.set(key, recordedOp);
+        this.seen.push({ post: "messages", key, op: recordedOp, opHeader: op.toLowerCase() });
+      }
       throw new TypeError("Failed to fetch");
     }
     if (method === "GET") {
@@ -404,7 +425,7 @@ export class SyncHub {
     }
     if (method === "POST" && path === `${this.base}/messages`) {
       const key = this.messageKey(init, op);
-      return this.write("messages", key, (op || this.lastCmid.get(key) || "").toLowerCase());
+      return this.write("messages", key, (op || this.lastCmid.get(key) || "").toLowerCase(), op.toLowerCase());
     }
     const resolve = path.match(/^\/api\/v1\/interactions\/([^/]+)\/resolve$/);
     if (method === "POST" && resolve) return this.write("resolve", decodeURIComponent(resolve[1]), op.toLowerCase());
@@ -438,8 +459,9 @@ export class SyncHub {
     return Promise.resolve(json(this.tie(answer())));
   }
 
-  private write(kind: WriteKind, key: string, op: string): Promise<Response> {
-    this.seen.push({ post: kind, key, op });
+  private write(kind: WriteKind, key: string, op: string, opHeader?: string): Promise<Response> {
+    this.seen.push({ post: kind, key, op, ...(opHeader !== undefined ? { opHeader } : {}) });
+    if (kind === "messages" && op && !this.firstOp.has(key)) this.firstOp.set(key, op);
     const ops = this.ops.get(key) ?? new Set<string>();
     if (kind === "messages" && !ops.has(op) && [...ops].some((o) => !this.refused.has(o))) this.resent.push(key);
     ops.add(op);

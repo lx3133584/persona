@@ -133,7 +133,63 @@ final class SyncRun {
         }
         try await finish()
         check(c["end"], at: "end", whole: true)
+        checkExactTotals()
         if !failures.isEmpty { Issue.record(Comment(rawValue: "\(name):\n" + failures.joined(separator: "\n"))) }
+    }
+
+    /// Every POST /messages record attributable to `id`, whether recorded as `id` (the same op) or `message`
+    /// (a rotated or stripped op takes the `new_op` branch). Counting by the story id alone is what makes an extra
+    /// send under a new op, or a missing op, still visible.
+    private func messageWrites(_ reqs: [[String: JSONValue]], id: String) -> [[String: JSONValue]] {
+        reqs.filter { $0["post"]?.string == "messages" && ($0["id"]?.string == id || $0["message"]?.string == id) }
+    }
+
+    private func opID(_ r: [String: JSONValue]) -> String { (r["op_id"]?.string ?? "").lowercased() }
+
+    /// Strict `exact` rule for one scope (a phase window or the whole run): count ALL of the message's POSTs without
+    /// looking at the op, require a non-empty op on every one, and require every op to equal the first op.
+    private func exactWriteProblem(id: String, posts: [[String: JSONValue]], expected: Int, scope: String, baseline: String?) -> String? {
+        if posts.count != expected {
+            return "\(scope): expected exactly \(expected) message POSTs for \(id) counting every write regardless of op, got \(posts.count) in \(posts)"
+        }
+        let ops = posts.map(opID)
+        if let i = ops.firstIndex(where: { $0.isEmpty }) {
+            return "\(scope): \(id) write #\(i + 1) carries no op id in \(posts)"
+        }
+        let first = (baseline?.isEmpty == false ? baseline! : ops[0])
+        if let i = ops.firstIndex(where: { $0 != first }) {
+            return "\(scope): \(id) write #\(i + 1) op \(ops[i]) differs from the first op \(first) in \(ops)"
+        }
+        return nil
+    }
+
+    /// Each `exact` expectation is one write in its phase. Summing them pins the whole run too, so an extra POST that
+    /// lands outside a checked phase (a late replay during `finish`/settle) still fails; stories without `exact`
+    /// contribute nothing and keep the loose behavior.
+    private func checkExactTotals() {
+        var wanted: [String: [String: Int]] = [:]
+        func collect(_ container: JSONValue?) {
+            guard let expect = container?.object else { return }
+            for (dev, e) in expect {
+                for r in e["requests"]?.array ?? [] where r["exact"]?.bool == true
+                    && r["post"]?.string == "messages" && r["id"]?.string != nil {
+                    let id = r["id"]!.string!
+                    wanted[dev, default: [:]][id, default: 0] += 1
+                }
+            }
+        }
+        for step in c["steps"]?.array ?? [] { collect(step["expect"]) }
+        collect(c["end"])
+        for (dev, ids) in wanted {
+            guard let d = devices[dev] else { continue }
+            for (id, times) in ids {
+                let posts = messageWrites(d.requests, id: id)
+                let baseline = posts.first.map(opID)
+                if let problem = exactWriteProblem(id: id, posts: posts, expected: times, scope: "\(name): \(dev) end", baseline: baseline) {
+                    failures.append(problem)
+                }
+            }
+        }
     }
 
     private func stop() {
@@ -428,6 +484,23 @@ final class SyncRun {
                     return (want.object ?? [:]).allSatisfy { got[$0.key] == $0.value }
                 }
                 for r in want {
+                    // exact: count every POST for the id in this phase (a rotated/stripped op is recorded under
+                    // `message`), then require a non-empty op equal to the message's first op.
+                    if r["exact"]?.bool == true, r["post"]?.string == "messages", let id = r["id"]?.string {
+                        let window = Array(d.requests[from...])
+                        let phasePosts = messageWrites(window, id: id)
+                        let baseline = messageWrites(d.requests, id: id).first.map(opID)
+                        if let problem = exactWriteProblem(id: id, posts: phasePosts, expected: 1, scope: "\(at): \(d.name)", baseline: baseline) {
+                            failures.append(problem)
+                            break
+                        }
+                        if let i = d.requests[from...].firstIndex(where: { rec in
+                            rec["post"]?.string == "messages" && (rec["id"]?.string == id || rec["message"]?.string == id)
+                        }) {
+                            from = i + 1
+                        }
+                        continue
+                    }
                     guard let i = d.requests[from...].firstIndex(where: { matches($0, r) }) else {
                         failures.append("\(at): \(d.name) no request \(r) after \(Array(d.requests[d.requestsChecked...]))")
                         break

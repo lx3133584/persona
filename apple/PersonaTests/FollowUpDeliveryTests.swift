@@ -157,13 +157,21 @@ struct FollowUpDeliveryTests {
         try checkReplay(hub, steer: steer, id: id)
     }
 
-    @Test func aRefusedSendRechecksGuardsOnlyAfterGettingANewID() async throws {
+    /// A refused send is retried under the same id (6f5b89f987): the retry reuses the parameters the first dispatch
+    /// bound to that op, including its steer choice. The phone does not recompute steer on the retry; whether the
+    /// message actually interrupts a running turn is decided by the hub/node from their live session state. A card
+    /// that has reached the hub but not yet updated the session summary can still be steered once (a known trunk gap,
+    /// tracked separately), so this pins the wire parameters rather than a guaranteed downgrade. The client's own live
+    /// guard (`followUpSteer`) is asserted separately.
+    @Test func aRefusedSendRetriesUnderItsOwnIDAndReplaysItsDecision() async throws {
         let (app, hub) = try fixture(true)
         let pending = PendingMessage(text: "Update", images: [], steer: true)
         app.chat(key).pending = [pending]
         hub.on("POST", path) { _ in throw URLError(.timedOut) }
         #expect(await app.sendPending(key, pending) == .waiting)
         app.replaceInteractions("", [Interaction(id: "decision", machineID: "m", sessionID: key.sessionID, kind: .permission)])
+        // The live client guard still vetoes steering once the permission card is present.
+        #expect(app.followUpSteer(key, text: "Update", choice: true) == false)
         hub.on("POST", path) { _ in
             throw APIError(status: 409, message: "Draft", fields: ["code": "input_draft", "delivered": "none"])
         }
@@ -172,12 +180,16 @@ struct FollowUpDeliveryTests {
 
         app.retry(key, pending)
         let renewed = try #require(app.chat(key).pending.first)
-        #expect(renewed.id != pending.id)
+        #expect(renewed.id == pending.id)
         hub.on("POST", path, json: "{}")
         #expect(await app.sendPending(key, renewed) == .sent)
+        // Two dispatches before the explicit retry (timeout, then the refused 409) and exactly one explicit retry:
+        // the retry path must not post an extra same-id request on its own.
+        #expect(hub.sent("POST", path).count == 3)
         let last = try #require(hub.sent("POST", path).last)
         #expect(last.headers[OpRetry.header] == renewed.id.uuidString.lowercased())
         let data = try #require(last.body)
-        #expect(try (JSONSerialization.jsonObject(with: data) as? [String: Any])?["steer"] as? Bool == false)
+        // The kept op replays its first-bound steer parameter; the hub/node decide from live state whether to act on it.
+        #expect(try (JSONSerialization.jsonObject(with: data) as? [String: Any])?["steer"] as? Bool == true)
     }
 }

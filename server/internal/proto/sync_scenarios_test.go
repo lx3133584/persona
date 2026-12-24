@@ -182,6 +182,8 @@ type syncRequest struct {
 	Post     string `json:"post,omitempty"`
 	ID       string `json:"id,omitempty"`
 	NewOp    bool   `json:"new_op,omitempty"`
+	// Exact pins a messages `id` write to its first op and to exactly one write in that phase (a same-id resend).
+	Exact bool `json:"exact,omitempty"`
 	// OneOf: any one of these requests, where the protocol allows several ways (#2770): a send's retry or its op's
 	// receipt, the rest from a replay's cap or the whole gap read on reconnect.
 	OneOf []syncRequest `json:"one_of,omitempty"`
@@ -190,7 +192,9 @@ type syncRequest struct {
 // validRequest: one request as a view's `requests` names it, or (not inside another) a one_of of two or more.
 func validRequest(r syncRequest, nested bool) bool {
 	if r.OneOf != nil {
-		if nested || len(r.OneOf) < 2 || r.Get != "" || r.WS != "" || r.Post != "" || r.ID != "" || r.NewOp || r.AfterSeq != nil || r.SinceSeq != nil {
+		// `exact` is only implemented for a direct top-level messages expectation: neither the one_of wrapper nor
+		// an alternative branch is checked for the strict count/op rule by the web or iOS runners.
+		if nested || len(r.OneOf) < 2 || r.Get != "" || r.WS != "" || r.Post != "" || r.ID != "" || r.NewOp || r.Exact || r.AfterSeq != nil || r.SinceSeq != nil {
 			return false
 		}
 		for _, o := range r.OneOf {
@@ -200,14 +204,21 @@ func validRequest(r syncRequest, nested bool) bool {
 		}
 		return true
 	}
+	if r.Exact && nested {
+		// exact inside a one_of alternative is not implemented by either client runner.
+		return false
+	}
 	switch {
 	case r.Get == "/items":
-		return r.WS == "" && r.Post == "" && r.ID == "" && !r.NewOp && r.SinceSeq == nil
+		return r.WS == "" && r.Post == "" && r.ID == "" && !r.NewOp && !r.Exact && r.SinceSeq == nil
 	case r.Get == "/ops": // an op's receipt, by the write's id in the case
-		return r.WS == "" && r.Post == "" && r.ID != "" && !r.NewOp && r.AfterSeq == nil && r.SinceSeq == nil
+		return r.WS == "" && r.Post == "" && r.ID != "" && !r.NewOp && !r.Exact && r.AfterSeq == nil && r.SinceSeq == nil
 	case r.WS == "subscribe":
-		return r.Get == "" && r.Post == "" && r.ID == "" && !r.NewOp && r.AfterSeq == nil
+		return r.Get == "" && r.Post == "" && r.ID == "" && !r.NewOp && !r.Exact && r.AfterSeq == nil
 	case r.Post == "messages" || r.Post == "resolve" || r.Post == "conversations":
+		if r.Exact && (r.Post != "messages" || r.ID == "" || r.NewOp) {
+			return false
+		}
 		return r.Get == "" && r.WS == "" && (r.ID != "") != r.NewOp && r.AfterSeq == nil && r.SinceSeq == nil
 	}
 	return false
@@ -1107,6 +1118,11 @@ func TestSyncRequestShapes(t *testing.T) {
 		{`{"one_of":[{"get":"/items","after_seq":12}]}`, false},
 		{`{"one_of":[{"get":"/items"},{"one_of":[{"get":"/items"},{"ws":"subscribe"}]}]}`, false},
 		{`{"one_of":[{"get":"/items"},{"ws":"subscribe"}],"get":"/items"}`, false},
+		{`{"post":"messages","id":"m1","exact":true}`, true},
+		{`{"get":"/items","exact":true}`, false},
+		{`{"post":"messages","new_op":true,"exact":true}`, false},
+		{`{"one_of":[{"get":"/items"},{"ws":"subscribe"}],"exact":true}`, false},
+		{`{"one_of":[{"post":"messages","id":"m1","exact":true},{"get":"/ops","id":"m1"}]}`, false},
 	} {
 		var r syncRequest
 		if err := json.Unmarshal([]byte(c.raw), &r); err != nil {

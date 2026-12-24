@@ -152,7 +152,9 @@ struct ModelSwitchTests {
         #expect(app.chat(key).pending.map(\.state) == [.sent, .sent])
     }
 
-    @MainActor @Test func earlyRefusalKeepsItsIDUntilEffortIsConfirmed() async throws {
+    /// A refusal while the effort change is pending keeps the message's id through the confirmation and the resend:
+    /// 6f5b89f987 made every resend keep the original id, so the hub runs that id again only when nothing went in.
+    @MainActor @Test func earlyRefusalKeepsItsIDEvenAfterEffortIsConfirmed() async throws {
         let hub = FakeHub()
         let path = "/api/v1/sessions/box/s1/messages"
         hub.on("POST", path) { _ in
@@ -194,7 +196,8 @@ struct ModelSwitchTests {
         }
         #expect(hub.sent("POST", path).count == 2)
         #expect(app.chat(key).pending.first?.state == .sent)
-        #expect(app.chat(key).pending.first?.id != originalID)
+        // The confirmed-effort resend is the same operation: its id is not rotated (6f5b89f987).
+        #expect(app.chat(key).pending.first?.id == originalID)
     }
 
     @MainActor @Test func keepingCurrentEffortAfterALostChangeRequeuesFailedFollowUpsInOrder() async throws {
@@ -240,7 +243,8 @@ struct ModelSwitchTests {
         }
         #expect(texts == ["first", "second"])
         #expect(store.pending.map(\.state) == [.sent, .sent, .failed])
-        #expect(store.pending[0].id != first.id)
+        // Both requeued messages go again under their own ids, in order (6f5b89f987).
+        #expect(store.pending[0].id == first.id)
         #expect(store.pending[1].id == second.id)
         #expect(store.pending[2] == uncertain)
     }
@@ -277,7 +281,8 @@ struct ModelSwitchTests {
         #expect(hub.sent("POST", path).count == 1)
         #expect(store.pending.first?.state == .sent)
         #expect(store.pending.first?.requiredEffort == nil)
-        #expect(store.pending.first?.id != failed.id)
+        // The retry follows the current effort but keeps the message's id (6f5b89f987).
+        #expect(store.pending.first?.id == failed.id)
     }
 
     /// "Other Model…" (#1644): a typed ID goes through …/modes like a listed one; the list it comes with is the

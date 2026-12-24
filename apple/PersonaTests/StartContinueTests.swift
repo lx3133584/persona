@@ -150,7 +150,8 @@ struct StartContinueTests {
             try await Task.sleep(for: .milliseconds(10))
         }
         #expect(app.chat(key).pending.first?.state == .sent)
-        #expect(app.chat(key).pending.first?.id != pending.id)
+        // continueStart resends the shell-waiting refusal under the same id (6f5b89f987).
+        #expect(app.chat(key).pending.first?.id == pending.id)
         #expect(try texts(hub, path: messagePath) == ["first"])
         let body = try #require(hub.sent("POST", continuePath).first?.body)
         #expect(try JSONSerialization.jsonObject(with: body) as? [String: String] == ["choice": "y"])

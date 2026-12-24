@@ -896,11 +896,11 @@
       }
     },
     {
-      "name": "send_refused_draft_resend_new_op",
-      "description": "A message refused because the computer's input box had text is shown failed; sending it again uses a new op id and it goes through once.",
+      "name": "send_refused_draft_resend_same_op",
+      "description": "A message refused because the computer's input box had text is shown failed; sending it again keeps the same op id and it goes through once.",
       "source": {
-        "rule": "A refused id's receipt answers its repeats, so the apps send a refused message again under a new id",
-        "docs": "docs/protocol/protocol.md \"Sending messages\" (clear_draft)"
+        "rule": "A resend keeps the message's id: the hub runs that id again only when nothing of it went in, so a refused message is sent again under the same id",
+        "docs": "docs/protocol/protocol.md \"Follow-up delivery\" (keep the same message ID on retry; clear_draft)"
       },
       "chat": {
         "machine_id": "m1",
@@ -980,6 +980,13 @@
                   "text": "Swap the days around.",
                   "state": "failed"
                 }
+              ],
+              "requests": [
+                {
+                  "post": "messages",
+                  "id": "m1",
+                  "exact": true
+                }
               ]
             }
           }
@@ -994,7 +1001,8 @@
               "requests": [
                 {
                   "post": "messages",
-                  "new_op": true
+                  "id": "m1",
+                  "exact": true
                 }
               ]
             }

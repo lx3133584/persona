@@ -144,9 +144,46 @@ function answer(id: string, resolution: Record<string, unknown>) {
   button.click();
 }
 
-/** The requests since the last check, matched in order against what the case names (others may come between). */
-function matchRequests(want: Request[], seen: Seen[], ops: (key: string) => Set<string>, before: Set<string>): string | null {
+/**
+ * The requests since the last check, matched in order against what the case names (others may come between).
+ *
+ * An `exact: true` `post:messages` expectation naming the story id is strict about the WRITE COUNT and the real op
+ * ids, independent of how the fake resolves them: every POST /messages attributable to the id is counted (an extra
+ * send under a new op still counts), then every request must carry a non-empty op id and all of them must equal the
+ * first op. This catches an id rotation, a same-op duplicate, an extra send after a normal resend (even under a new
+ * id) and stripped ids. Stories without `exact` keep the loose label/subsequence match.
+ */
+function messageOpID(s: Seen): string {
+  return (s.opHeader ?? s.op ?? "").toLowerCase();
+}
+
+function exactWriteProblem(id: string, posts: Seen[], expected: number, scope: string, firstID?: string): string | null {
+  if (posts.length !== expected) {
+    return `${scope}: expected exactly ${expected} POST /messages for ${id} counting every write regardless of op, got ${posts.length}: ${JSON.stringify(posts)}`;
+  }
+  const ops = posts.map(messageOpID);
+  const missing = ops.findIndex((o) => o === "");
+  if (missing >= 0) {
+    return `${scope}: ${id} write #${missing + 1} carries no op id: ${JSON.stringify(posts)}`;
+  }
+  // The first op the message ever went out with is the cross-phase baseline; fall back to this scope's first.
+  const base = firstID ? firstID.toLowerCase() : ops[0];
+  const rotated = ops.findIndex((o) => o !== base);
+  if (rotated >= 0) {
+    return `${scope}: ${id} write #${rotated + 1} op ${ops[rotated]} differs from the first op ${base}: ${JSON.stringify(ops)}`;
+  }
+  return null;
+}
+
+function matchRequests(
+  want: Request[],
+  seen: Seen[],
+  firstOp: (key: string) => string | undefined,
+  before: Set<string>,
+): string | null {
   let at = 0;
+  const exactMessageID = (w: Request): w is Request & { id: string } =>
+    w.post === "messages" && w.exact === true && typeof w.id === "string";
   const one = (w: Request, s: Seen): boolean => {
     if (w.one_of) return w.one_of.some((o) => one(o, s));
     if (w.get === "/ops") return s.get === "/ops" && s.key === w.id;
@@ -154,6 +191,7 @@ function matchRequests(want: Request[], seen: Seen[], ops: (key: string) => Set<
     if (w.ws) return s.ws === w.ws && (w.since_seq === undefined || s.since_seq === w.since_seq);
     if (w.post !== s.post) return false;
     if (w.new_op) return s.op !== undefined && !before.has(s.op);
+    // `exact` matches the story label for ordering; the count/op-id strictness is checked below over all writes.
     return s.key === w.id;
   };
   for (const w of want) {
@@ -161,7 +199,12 @@ function matchRequests(want: Request[], seen: Seen[], ops: (key: string) => Set<
     if (k < 0) return `no ${JSON.stringify(w)} in ${JSON.stringify(seen.slice(at))}`;
     at = k + 1;
   }
-  void ops;
+  for (const w of want) {
+    if (!exactMessageID(w)) continue;
+    const posts = seen.filter((s) => s.post === "messages" && s.key === w.id);
+    const problem = exactWriteProblem(w.id, posts, 1, "requests", firstOp(w.id));
+    if (problem) return problem;
+  }
   return null;
 }
 
@@ -206,6 +249,18 @@ async function run(c: SyncCase, device: string): Promise<string[]> {
   const answering = new Set<string>();
   let checked = 0;
   const failures: string[] = [];
+  // Every `exact` expectation is one same-op write in its phase; the run-wide total catches an extra POST that lands
+  // after the last checked phase (a late replay during the final settle). Only `exact` stories contribute.
+  const exactTotal = new Map<string, number>();
+  const collectExact = (expect: Record<string, View> | undefined) => {
+    for (const w of expect?.[device]?.requests ?? []) {
+      if (w.post === "messages" && w.exact === true && typeof w.id === "string") {
+        exactTotal.set(w.id, (exactTotal.get(w.id) ?? 0) + 1);
+      }
+    }
+  };
+  for (const st of c.steps) collectExact(st.expect);
+  collectExact(c.end);
   const look = () => ({ ...project(host, sent.filter((s) => !s.discarded).map((s) => s.text)), status: store.getSession(mid, sid)?.state });
 
   const invariants = (where: string) => {
@@ -238,7 +293,7 @@ async function run(c: SyncCase, device: string): Promise<string[]> {
       for (const id of want.unsent ?? []) if (hub.opsOf(id).size) failures.push(`${where}: sent message ${id} went to the hub before its turn`);
       if (want.requests) {
         const before = new Set(hub.seen.slice(0, checked).flatMap((s) => (s.op ? [s.op] : [])));
-        const miss = matchRequests(want.requests, hub.seen.slice(checked), (k) => hub.opsOf(k), before);
+        const miss = matchRequests(want.requests, hub.seen.slice(checked), (k) => hub.firstOpOf(k), before);
         if (miss) failures.push(`${where}: requests: ${miss}`);
         checked = hub.seen.length;
       }
@@ -253,6 +308,11 @@ async function run(c: SyncCase, device: string): Promise<string[]> {
   }
   await settle(10_000);
   invariants("end");
+  for (const [id, wantTimes] of exactTotal) {
+    const posts = hub.seen.filter((s) => s.post === "messages" && s.key === id);
+    const problem = exactWriteProblem(id, posts, wantTimes, "end", hub.firstOpOf(id));
+    if (problem) failures.push(problem);
+  }
   for (const d of differences(look(), c.end[device])) failures.push(`end: ${d}`);
   return failures;
 }

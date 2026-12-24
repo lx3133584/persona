@@ -158,10 +158,13 @@ final class SyncDevice {
                 lastOp[id] = op
             }
             posted.insert(id)
+            // Keep the raw op header for strict `exact` checks: a rotated or stripped id must be visible even though
+            // the record below is folded into the `id` / `new_op` shape the loose matcher and invariants use.
+            let rawOp = req.headers["X-Persona-Op-Id"]?.lowercased() ?? ""
             if op == firstOp[id] {
-                requests.append(["post": .string("messages"), "id": .string(id)])
+                requests.append(["post": .string("messages"), "id": .string(id), "op_id": .string(rawOp)])
             } else {
-                requests.append(["post": .string("messages"), "new_op": .bool(true), "message": .string(id)])
+                requests.append(["post": .string("messages"), "new_op": .bool(true), "message": .string(id), "op_id": .string(rawOp)])
             }
             return id
         }

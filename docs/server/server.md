@@ -327,6 +327,71 @@ Session-start refusals are logged every time.
 
 `journalctl -u jarvisd | grep "rpc call"` lists them; filter on `result=` and `method=`.
 
+### A conversation that does not load
+
+A read of a conversation (`session.items`, `session.item`, `session.image`) that took 2 seconds or more, or ran out of
+time, leaves lines on both computers under one id: the request's own on the wire, such as `h57`. Nothing is added to the
+wire, so the hub and the node can be updated in either order; the side that is older just has no lines. Ids start over
+with each connection: match the id and the time (`asked` and `start`, both UTC). The other times count from those two.
+
+```text
+hub:  [m1] rpc call method=session.items result=deadline took=15s via=ssh id=h57 asked=2026-12-24T12:55:08.123Z out=+0.001s answer=- left=+15.000s bytes=0 lanes=on …
+hub:  [m1] rpc late answer method=session.items id=h57 asked=2026-12-24T12:55:08.123Z out=+0.001s answer=+18.204s left=+15.000s bytes=183422
+node: read trace: id=h57 method=session.items start=2026-12-24T12:55:08.125Z handled=+0.210s lock_wait=0.000s began=+0.211s written=+18.190s left=+15.001s bytes=183422 result=ok
+node: abandoned reads: working=3 unsent=9 oldest=h41 stage=working age=41.002s left_for=26.001s output_lock=4f02b0df lock_held=31.020s lock_waiting=2
+node: credit stalled: for=12.100s waiting=12 interactive=9 bulk=3 oldest=14.020s queued=2100KiB inflight=32KiB window=32KiB freed=2026-12-24T12:55:01.002Z acked=2026-12-24T12:55:01.002Z
+node: output lock: session=4f02b0df waited=0.000s held=31.020s
+```
+
+| What the lines say | Where the read was stuck |
+| --- | --- |
+| `handled` late, `lock_wait` about as long | behind the session's output lock; the `output lock` line with the same moment and a long `held` is who had it |
+| `handled` late, `lock_wait` small, an `output lock` line `held` about as long | the read had the lock itself and was pushing the lines it found to a watch, which wait for credit as answers do; look for `credit stalled` with `bulk` |
+| `handled` late, `lock_wait` small, no such line | the node reading or parsing the transcript, or waiting for its file |
+| `handled` early, `written` late | the node could not send: `began` late means the answer queued, `began` early that it went out in pieces; look for `credit stalled` |
+| `written` early, `answer` late or `-` | on the way, or the hub not reading |
+| a hub line with `out=-` | the hub had not got the request out by then; `out` in a `late answer` says when it did |
+| a hub line of `session.items` with `out` and `result=deadline`, no node line, `abandoned reads` at the time | the node is not through with it yet; `stage` says how far the oldest is |
+| the same without `abandoned reads` | right after the deadline unknown: the read may still run, so look again some seconds later. Still neither: the node was quick with it and had it for less than 1.5 seconds when it noted the cancellation, or never got the request, or was not reading its connection; unknown if the cancellation or the line was lost, or the node answered more than 512 reads since |
+| a hub line with `result=ok`, no node line | unknown: the node may have been quick with it, and the request late to the node or the answer late to the hub; or it was slow with it, and its line is still to be written or was dropped |
+
+- Only of a `session.items` that ran out of time can the lines tell a request that was late to the node from an answer
+  that was late to the hub: the node logs it when the cancellation comes, however quick it was with it, if the request
+  had reached it 1.5 seconds before. They count on the node, from when it got the request to when it noted the
+  cancellation, not back from the hub's deadline. Right after the deadline, that there is neither a node line nor
+  `abandoned reads` does not tell why: the read may still run. Its line comes when the node is through with it, and the
+  first `abandoned reads` about 5 seconds after the node noted the cancellation, so look again some seconds later. If
+  there is still neither, the request came later than those 1.5 seconds or never, or the cancellation or the line
+  was lost. A slow read that came back in time has a node line only if the node took 1.5 seconds. Without one it is
+  unknown what was slow, the way there, the way back or the node: its line can be late or dropped as well (below).
+- `answer` is when the hub had read the whole answer. For a `late answer` the caller had gone by then. A missing
+  `late answer` does not mean that the answer never came: that is unknown. Of a connection, the hub remembers the last
+  512 reads whose callers left and the node the last 512 it answered, and a line can be dropped (below).
+- `read trace` comes when the node is through with a read that took it 1.5 seconds or more, and once more if the caller
+  leaves after that. A `session.items` the node was quick with is logged too when its caller gives up on it after 1.5
+  seconds. The hub sends no cancellation for `session.item` and `session.image`, so their lines never have `left` and
+  they are not among the abandoned.
+- `began` is when the transport was given the answer's first frame, `written` when it had taken all of it, also when the
+  connection broke right then and the read is only over once it has resumed. `written=-`: it never took all of it, or
+  the time is unknown. When a connection resumed and broke again, answers that did get through can have it too, together
+  with others of their batch: there it does not mean that the answer was not written.
+- `abandoned reads` counts the reads the node is not through with though their callers left: 5 seconds after one left
+  that the last count did not have, and every 30 seconds while any is. `working` still run, `unsent` have an answer that
+  is not out to its end or waits for the connection to resume, `oldest` is the one left first, and `output_lock` the
+  session whose lock has been held longest, when that is 2 seconds or more. Once the connection has ended there are no
+  more counts: look for the `read trace` that each read still running leaves when it is through.
+- `credit stalled` comes once per stall: lines with credit have waited 10 seconds with none coming back (`freed`), while
+  something that takes no credit went out: an event as well as a small answer, so it does not show that small answers
+  still get through. `acked` is the last acknowledgement of anything new; one later than `freed` means that the hub
+  still reads. A short wait, credit that moves, a transport being resumed and one that takes nothing at all leave none.
+- `output lock` comes for a wait or a hold of 2 seconds or more, when the lock is let go.
+- No read waits for these lines to be written. When the log is slow, `log_late` at the end of one is how long it waited,
+  from a second on: what it tells happened that much before the log's own time. Those that find 128 waiting are left
+  out, and `trace log: dropped=` counts them.
+
+None of the lines has a session's id, a request's parameters or anything that was read. A session is a tag, the first
+eight hex digits of its id's SHA-256: `printf %s "$id" | sha256sum | cut -c1-8`.
+
 ## Connecting to herdr
 
 - Node directly uses herdr Unix socket (`$HERDR_SOCKET_PATH`, otherwise `$XDG_CONFIG_HOME/herdr/herdr.sock`, default `~/.config/herdr/herdr.sock`). Each call opens a connection, writes one `{"id","method","params"}` line, reads one response; 64 MB line cap, 10-second timeout. Herdr CLI is a thin client for the same API, with an extra ping per call; result shape identical. Socket failure or old herdr unknown method (`invalid_request` + `unknown variant`) falls back to CLI. Method names follow `herdr api schema --json`; pane run = `pane.send_input` + `keys:["Enter"]`; `pane.process_info` requires `pane_id`, since target would return focused pane.

@@ -173,6 +173,7 @@ type Devices struct {
 	opts Options
 	logf func(format string, args ...any)
 
+	traceLog   rpc.TraceLog  // logf for readTrace's lines (calllog.go)
 	transfers  transfers     // computer to computer file transfers running or just over (transfer.go)
 	net        netBridge     // tunnels between computers bridged in memory (net_bridge.go)
 	held       heldBook      // the owner's messages held for Agents whose computer is away (held.go)

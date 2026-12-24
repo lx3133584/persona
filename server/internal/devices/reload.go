@@ -111,7 +111,8 @@ func taskExecutionCall(method string, params any) bool {
 // callWithSnapshot leaves a successful call's actual RPC attempt in snapshot, including after a wait or retry.
 func (m *Machine) callWithSnapshot(ctx context.Context, method string, params any, out any, snapshot *sessionSnapshot) (err error) {
 	start, tries := time.Now(), 0
-	defer func() { m.logCall(method, err, time.Since(start), tries) }()
+	ctx, times := timedRead(ctx, method)
+	defer func() { m.logTimedCall(method, err, time.Since(start), tries, times) }()
 	var deadline time.Time
 	var switchingDeadline time.Time
 	wait := reloadRetryEvery

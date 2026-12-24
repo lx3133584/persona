@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/devicewire"
+	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
@@ -128,6 +130,31 @@ func (m *Machine) shouldLogCall(method, result, code string, took time.Duration,
 //
 //	[m1] rpc call method=session.start result=closed took=1m2.3s via=ssh sent=true tries=1 err="rpc: connection closed"
 func (m *Machine) logCall(method string, err error, took time.Duration, tries int) {
+	m.logTimedCall(method, err, took, tries, nil)
+}
+
+// timedRead has a read of a conversation keep how far it got, for its line; times is nil for any other call.
+func timedRead(ctx context.Context, method string) (_ context.Context, times *rpc.CallTimes) {
+	if !slices.Contains(nodeproto.NodeCreditReplies, method) {
+		return ctx, nil
+	}
+	return rpc.WithCallTimes(ctx)
+}
+
+// readTrace times those reads on a connection. The answer to one whose caller had given up gets a line of its own when
+// it comes; without one, whether it came is unknown. The node logs the same ids (docs/server/server.md "A conversation that
+// does not load").
+//
+//	[m1] rpc late answer method=session.items id=h57 asked=2026-12-24T12:55:08.123Z out=+0.001s answer=+18.204s left=+15.000s bytes=183422
+func (m *Machine) readTrace() *rpc.Trace {
+	logf := m.d.traceLog.To(m.d.logf)
+	return &rpc.Trace{Methods: nodeproto.NodeCreditReplies, Slow: callSlow, Late: func(c rpc.CallTimes) {
+		logf("[%s] rpc late answer method=%s %s", m.cfg.ID, c.Method, c)
+	}}
+}
+
+// logTimedCall is logCall with how far a read's last try got; nil: not known.
+func (m *Machine) logTimedCall(method string, err error, took time.Duration, tries int, times *rpc.CallTimes) {
 	result := callResult(err)
 	var re *rpc.Error
 	var code string
@@ -164,6 +191,9 @@ func (m *Machine) logCall(method string, err error, took time.Duration, tries in
 		fmt.Fprintf(&b, " repeats_not_logged=%d", suppressed)
 	}
 	if took >= callSlow || result == callDeadline {
+		if times != nil && times.ID != "" {
+			fmt.Fprintf(&b, " %s", times)
+		}
 		// What the connection's writer held then: a slow call behind bulk shows its queue (rpc.LaneStats).
 		m.mu.Lock()
 		peer := m.peer

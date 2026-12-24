@@ -5,6 +5,9 @@ import (
 	"errors"
 	"sync"
 	"sync/atomic"
+	"time"
+
+	"github.com/nwverse/persona/server/internal/rpc"
 )
 
 // ErrStaleGeneration is the fail-closed fence rejection for output that a
@@ -30,6 +33,8 @@ var ErrStaleGeneration = errors.New("output belongs to a replaced connection gen
 type Output struct {
 	mu       sync.Mutex
 	sessions map[string]*outputSession
+	slowLock atomic.Pointer[func(lockUse)] // readtrace.go
+	traceLog rpc.TraceLog                  // its lines
 }
 
 type outputSession struct {
@@ -53,6 +58,10 @@ type outputSession struct {
 type Order struct {
 	mu    sync.Mutex
 	owner atomic.Uint64
+	// held is when a labelled holder took it (unix nanoseconds; zero: free, or unlabelled), waiting how many labelled
+	// acquisitions wait for it. Both are only for the log (readtrace.go).
+	held    atomic.Int64
+	waiting atomic.Int32
 }
 
 // Lock acquires the order without labelling an owner generation (generic/direct
@@ -61,6 +70,7 @@ func (o *Order) Lock() { o.mu.Lock() }
 
 // Unlock releases the order and clears the owner label.
 func (o *Order) Unlock() {
+	o.held.Store(0)
 	o.owner.Store(0)
 	o.mu.Unlock()
 }
@@ -70,8 +80,11 @@ func (o *Order) TryLock() bool { return o.mu.TryLock() }
 
 // LockAs acquires the order and labels the holder with gen.
 func (o *Order) LockAs(gen uint64) {
+	o.waiting.Add(1)
 	o.mu.Lock()
+	o.waiting.Add(-1)
 	o.owner.Store(gen)
+	o.held.Store(time.Now().UnixNano())
 }
 
 // TryLockAs acquires and labels the holder with gen when the order is free.
@@ -80,6 +93,7 @@ func (o *Order) TryLockAs(gen uint64) bool {
 		return false
 	}
 	o.owner.Store(gen)
+	o.held.Store(time.Now().UnixNano())
 	return true
 }
 
@@ -97,19 +111,37 @@ func (o *Output) Lock(id string) *Order { return &o.session(id).order }
 // read distinguish a same-generation refresh from a replaced generation's late
 // catch-up.
 func (o *Output) LockFor(id string, gen uint64) *Lock {
-	return &Lock{order: &o.session(id).order, gen: gen}
+	return &Lock{order: &o.session(id).order, gen: gen, output: o, id: id}
 }
 
 // Lock is a connection-generation-bound acquisition handle to an Order.
 type Lock struct {
 	order *Order
 	gen   uint64
+
+	output *Output
+	id     string
+	waited time.Duration // for the acquisition in force
 }
 
-func (l *Lock) Lock() { l.order.LockAs(l.gen) }
+func (l *Lock) Lock() { l.LockIn(context.Background()) }
+
+// LockIn is Lock for the handler of a call made with ctx: the wait counts in the call's trace (rpc.NoteLockWait).
+// ctx does not end it.
+func (l *Lock) LockIn(ctx context.Context) {
+	start := time.Now()
+	l.order.LockAs(l.gen)
+	l.waited = time.Since(start)
+	rpc.NoteLockWait(ctx, l.waited)
+}
 
 // Unlock releases the shared order.
-func (l *Lock) Unlock() { l.order.Unlock() }
+func (l *Lock) Unlock() {
+	use := lockUse{waited: l.waited, held: l.order.heldFor(time.Now())}
+	l.waited = 0 // while the order is held: the handle's next holder sets it
+	l.order.Unlock()
+	l.output.noteLock(l.id, use)
+}
 
 // TryLock acquires the order for this generation when it is free.
 func (l *Lock) TryLock() bool { return l.order.TryLockAs(l.gen) }

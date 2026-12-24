@@ -35,6 +35,7 @@ type laneWriter struct {
 	ackAt   uint32 // when it read it (clockMS)
 	ackSent uint64
 	win     creditWindow
+	stall   creditStall // calltrace.go
 	totals  [laneCount]laneTotals
 
 	highFrames     int       // interactive or event frames sent while bulk waits, capped at highFramesBeforeBulk
@@ -104,6 +105,11 @@ type outLine struct {
 	keepOriginal bool // LineWritten retains the original through physical completion
 	hint         int  // last rewritten body size when the first frame was deferred
 	queued       time.Time
+	began        time.Time  // when its first frame was taken for writing
+	last         uint64     // the last frame's sequence
+	end          int        // where that ends in the write that has it; zero: this write has not
+	written      time.Time  // when the first write that took it, or the latest that was given it, returned
+	out          bool       // the transport took all of it, though done may be yet to come or tell of a failure
 	done         chan error // told once: nil when the last frame is written, or why it never will be
 }
 
@@ -238,7 +244,9 @@ func (lw *laneWriter) acked(seq uint64, at uint32) error {
 	}
 	now := time.Now()
 	lw.dropKeptLocked(seq, now)
+	before := lw.win.inFlight
 	lw.win.acked(seq, at, now)
+	lw.creditFreedLocked(before, now)
 	if len(lw.lanes[LaneInteractive].lines)+len(lw.lanes[LaneBulk].lines) > 0 { // what may wait for credit
 		lw.poke()
 	}
@@ -289,13 +297,18 @@ func (lw *laneWriter) run() {
 		w, gen := lw.w, lw.gen
 		lw.busy = true
 		lw.mu.Unlock()
-		err := writeWhole(w, batch)
+		n, err := writeAll(w, batch)
+		now := time.Now()
 		if err == nil && lw.wrote != nil {
-			lw.wrote.Store(time.Now().UnixNano())
+			lw.wrote.Store(now.UnixNano())
 		}
 		resuming := err != nil && lw.lose != nil && lw.lose(err, gen)
 		lw.mu.Lock()
 		lw.busy = false
+		noteWritten(finished, n, now)
+		noteWritten(lw.held, n, now)
+		tell := lw.stall.tell
+		stall, stalled := lw.stalledLocked(finished, err)
 		if resuming && lw.err == nil {
 			// Complete these lines only after their retained frames are replayed or the peer closes.
 			lw.held = append(lw.held, finished...)
@@ -311,6 +324,9 @@ func (lw *laneWriter) run() {
 		}
 		clear(finished)
 		lw.mu.Unlock()
+		if stalled {
+			tell(stall)
+		}
 		if err != nil {
 			lw.stop(err)
 			lw.fail(err)
@@ -319,9 +335,21 @@ func (lw *laneWriter) run() {
 	}
 }
 
+// noteWritten notes which of lines a write that took n bytes and returned at now had to their end. What a replay
+// writes again keeps its first time.
+func noteWritten(lines []*outLine, n int, now time.Time) {
+	for _, l := range lines {
+		if l.end > 0 && !l.out {
+			l.written, l.out = now, l.end <= n
+		}
+		l.end = 0
+	}
+}
+
 // releaseHeldLocked completes lines held across a lost transport once nothing remains to resend.
 func (lw *laneWriter) releaseHeldLocked() {
 	for _, l := range lw.held {
+		l.out = true // what was not replayed the other side had read: the write that failed had taken it
 		l.finish(nil)
 	}
 	lw.held = nil
@@ -422,10 +450,14 @@ func (lw *laneWriter) fillLocked(batch []byte, finished []*outLine, now time.Tim
 			q := &lw.lanes[l.lane]
 			q.slots &^= 1 << l.slot
 			q.drop(l)
+			l.last, l.end = lw.seq, len(batch)
 			finished = append(finished, l)
 		} else {
 			lw.active[l.lane] |= 1 << l.slot
 		}
+	}
+	if lw.win.limited && lw.stall.blocked.IsZero() {
+		lw.stall.blocked = now
 	}
 	return batch, finished
 }
@@ -449,7 +481,7 @@ choose:
 			if !first && frameHeader+len(body) > room {
 				return nil, 0
 			}
-			l.b, l.started, l.slot = body, true, 0
+			l.b, l.started, l.slot, l.began = body, true, 0, now
 			lw.totals[lane].maxWait = max(lw.totals[lane].maxWait, now.Sub(l.queued))
 			return l, len(body)
 		}
@@ -521,7 +553,7 @@ choose:
 				n = min(len(l.b), most)
 				l.slot = uint16(bits.TrailingZeros16(^q.slots)) // a free one: not every slot is busy (above)
 				q.slots |= 1 << l.slot
-				l.started = true
+				l.started, l.began = true, now
 				lw.totals[lane].maxWait = max(lw.totals[lane].maxWait, now.Sub(l.queued))
 			}
 			q.next = i
@@ -754,7 +786,10 @@ func (lw *laneWriter) resume(w io.Writer, gen, peerRead uint64) {
 		lw.resend = 0
 	}
 	lw.ackSent, lw.allSent = 0, 0
-	lw.win.resumed(peerRead, time.Now())
+	now, before := time.Now(), lw.win.inFlight
+	lw.win.resumed(peerRead, now)
+	lw.stall.blocked, lw.stall.told = time.Time{}, false // a stall is told of one transport
+	lw.creditFreedLocked(before, now)
 	lw.poke()
 }
 
@@ -766,6 +801,11 @@ func (lw *laneWriter) resendLocked(batch []byte) []byte {
 			break
 		}
 		batch = append(batch, f.b...)
+		for _, l := range lw.held {
+			if l.last == f.seq {
+				l.end = len(batch)
+			}
+		}
 		lw.resend++
 		lw.resent++
 	}

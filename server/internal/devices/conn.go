@@ -265,6 +265,7 @@ func (m *Machine) establishViaOnce(ctx context.Context, p *nodePath, via string,
 	peer := rpc.New("h", l.w)
 	peer.ReadLimit = nodeproto.RPCReadLimit
 	peer.EnableLanes(nodeproto.ControlLane, nodeproto.BulkLane)
+	peer.Trace = m.readTrace()
 	peer.Cancels = map[string]bool{proto.MethodModelHTTP: true, proto.MethodModelRun: true, proto.MethodRoutineCheck: true,
 		"file.copy": true, "file.zip": true, nodeproto.StopIfIdle: true, "usage.windows.refresh": true}
 	for _, rm := range devicewire.ReadCallMethods() {

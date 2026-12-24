@@ -52,7 +52,7 @@ func (n *Node) transcriptNavigation(ctx context.Context, id, method string, raw 
 		}
 		return nil, n.readErr(id, err)
 	}
-	if err := n.refreshForPage(id, f); err != nil {
+	if err := n.refreshForPage(ctx, id, f); err != nil {
 		return nil, err
 	}
 	out, err := serveSessionNavigation(ctx, f, method, raw)

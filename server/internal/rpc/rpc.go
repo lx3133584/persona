@@ -170,6 +170,8 @@ type Peer struct {
 	// LineFilter rewrites at dispatch. LineWritten receives the original line after the whole write succeeds.
 	LineFilter  func([]byte) []byte
 	LineWritten func([]byte)
+	// Trace times the calls of some methods for the log (calltrace.go); nil: none.
+	Trace *Trace
 	// OnLanes runs when output switches, including after a late negotiation reply.
 	OnLanes func()
 	// AcceptLanes optionally gates incoming upgrade offers. A nil gate accepts offers when lanes are enabled.
@@ -189,6 +191,7 @@ type Peer struct {
 	OnLost func(err error)
 
 	running map[string]*incomingRequest // the most recently admitted request for each wire ID
+	traces  traceState
 	// Only bounded peers couple accepted work to closure; legacy peers retain their cancellation semantics.
 	runtimeCancel context.CancelFunc
 }
@@ -307,6 +310,7 @@ func (p *Peer) Serve(ctx context.Context, r io.Reader) error {
 		case m.Event == cancelEvent:
 			var c cancellation
 			_ = json.Unmarshal(m.Params, &c)
+			p.callerLeft(c.ID)
 			p.mu.Lock()
 			if req := p.running[string(c.ID)]; req != nil {
 				req.cancel()
@@ -318,7 +322,9 @@ func (p *Peer) Serve(ctx context.Context, r io.Reader) error {
 			}
 		case m.ID != "":
 			p.mu.Lock()
-			ch := p.pending[string(m.ID)].reply
+			call := p.pending[string(m.ID)]
+			late, tellLate := p.traceAnswerLocked(m.ID, call, len(sc.Bytes()))
+			ch := call.reply
 			if ch != nil {
 				ch <- m // publish the reply before WaitPending can observe its completion
 			}
@@ -328,6 +334,9 @@ func (p *Peer) Serve(ctx context.Context, r io.Reader) error {
 				p.lanesCall = ""
 			}
 			p.mu.Unlock()
+			if tellLate {
+				p.Trace.Late(late)
+			}
 			// A late grant still switches the transport after the original caller leaves.
 			if lanesAnswer && sc == lr {
 				grant, ok := lanesGrant(m)
@@ -353,6 +362,8 @@ func (p *Peer) Serve(ctx context.Context, r io.Reader) error {
 type incomingRequest struct {
 	context.Context
 	cancel context.CancelFunc
+	peer   *Peer
+	trace  *AnsweredCall // nil: not traced; peer.mu guards what it points to
 }
 
 // The reader registers an accepted ID before a following cancel can reach it.
@@ -371,7 +382,10 @@ func (p *Peer) startRequest(connection context.Context, m message) error {
 		p.running = make(map[string]*incomingRequest)
 	}
 	ctx, cancel := context.WithCancel(connection)
-	req := &incomingRequest{ctx, cancel}
+	req := &incomingRequest{Context: ctx, cancel: cancel, peer: p}
+	if p.Trace.covers(m.Method) && len(id) <= 32 && plain(id) { // an id the log can carry as it is
+		req.trace = &AnsweredCall{ID: m.ID, Method: m.Method, Start: time.Now()}
+	}
 	p.running[id] = req
 	go p.handle(req, m)
 	return nil
@@ -382,8 +396,12 @@ func (p *Peer) finishRequest(id string, req *incomingRequest) {
 	if p.running[id] == req {
 		delete(p.running, id)
 	}
+	call, tell := p.traceFinishedLocked(req)
 	p.mu.Unlock()
 	req.cancel()
+	if tell {
+		p.Trace.Answered(call)
+	}
 }
 
 func (p *Peer) handle(ctx context.Context, m message) {
@@ -403,8 +421,10 @@ func (p *Peer) handle(ctx context.Context, m message) {
 	} else {
 		res, err = p.callRequest(ctx, m.Method, json.RawMessage(m.Params))
 	}
+	p.traceHandled(req, err)
 	send := func(makeLine func() ([]byte, error)) error {
-		_, writeErr := p.sendPrepared(context.Background(), p.replyRoute(m.Method), frameLabel{kind: FrameReply, name: m.Method}, false, makeLine)
+		obs, writeErr := p.sendPrepared(context.Background(), p.replyRoute(m.Method), frameLabel{kind: FrameReply, name: m.Method}, false, makeLine)
+		p.traceWritten(req, obs)
 		return writeErr
 	}
 	writeErr := send(func() ([]byte, error) {
@@ -459,6 +479,9 @@ type writeObservation struct {
 	remaining    time.Duration
 	writer       *laneWriter // a control frame queued behind previously written, unacknowledged events or answers
 	acked, ahead uint64      // acknowledged at enqueue, and the last uncredited frame before this control frame
+	began        time.Time   // when a framed line's first frame was taken for writing
+	written      time.Time   // when the write that took the last of the line returned; zero: not all of it went out
+	bytes        int         // the written line's, without its newline
 }
 
 // Only ACK progress through traffic already ahead of this ping explains its delay.
@@ -556,7 +579,7 @@ func (p *Peer) writeWire(ctx context.Context, b []byte, r route, label frameLabe
 		observation.completion, err = p.writeCallLine(ctx, b, label, group)
 	} else {
 		defer p.releasePlain(group, len(b))
-		_, err = p.writeLine(ctx, b, label, true)
+		err = p.writeLine(ctx, b, label, true, &observation)
 	}
 	if deadline, ok := ctx.Deadline(); ok {
 		observation.remaining = time.Until(deadline)
@@ -623,9 +646,9 @@ func (p *Peer) writeCallLine(ctx context.Context, b []byte, label frameLabel, gr
 		if err != nil {
 			return
 		}
-		var complete bool
-		complete, err = p.writeLine(ctx, b, label, false)
-		if complete && err != nil {
+		var out writeObservation
+		err = p.writeLine(ctx, b, label, false, &out)
+		if !out.written.IsZero() && err != nil {
 			err = completeWriteError{err}
 		}
 		if err != nil && !errors.Is(err, ErrNotSent) && !errors.Is(err, ErrMessageTooLarge) {
@@ -677,12 +700,17 @@ func startedWriteCause(err error) error {
 	return err
 }
 
-func (p *Peer) writeLine(ctx context.Context, b []byte, label frameLabel, markZero bool) (bool, error) {
+// writeLine notes in obs when all of the line had gone out, and its length.
+func (p *Peer) writeLine(ctx context.Context, b []byte, label frameLabel, markZero bool, obs *writeObservation) error {
 	line := p.filteredLine(b)
 	if limit := p.writeLimit(); limit > 0 && len(line) > limit {
-		return false, writeLimitError{size: len(line), limit: limit}
+		return writeLimitError{size: len(line), limit: limit}
 	}
-	return p.writePlain(ctx, b, line, label, markZero)
+	written, err := p.writePlain(ctx, b, line, label, markZero)
+	if !written.IsZero() {
+		obs.written, obs.bytes = written, len(trimLineBreak(line))
+	}
+	return err
 }
 
 func (p *Peer) filteredLine(b []byte) []byte {
@@ -692,40 +720,49 @@ func (p *Peer) filteredLine(b []byte) []byte {
 	return b
 }
 
-func (p *Peer) writePlain(ctx context.Context, b, line []byte, label frameLabel, markZero bool) (bool, error) {
+// writePlain returns when the write that took all of line did, whatever came of it; zero when none did.
+func (p *Peer) writePlain(ctx context.Context, b, line []byte, label frameLabel, markZero bool) (written time.Time, err error) {
 	n, err := p.w.Write(line)
+	now := time.Now()
 	if err == nil && n != len(line) {
 		err = io.ErrShortWrite
 	}
 	if err != nil {
 		if n == 0 && markZero && !errors.Is(err, ErrDropped) {
-			return false, NotSent(err)
+			return written, NotSent(err)
 		}
 		if n > 0 {
 			err = startedWriteCause(err)
 			if n != len(line) {
 				p.Close(err)
-				return false, droppedWith(err)
+				return written, droppedWith(err)
 			}
+			written = now
 		}
-		return n > 0 && n == len(line), err
+		return written, err
 	}
-	p.lastWrite.Store(time.Now().UnixNano())
+	p.lastWrite.Store(now.UnixNano())
 	if observe := p.ObserveFrame; observe != nil {
 		observe(label.output(len(trimLineBreak(line))))
 	}
 	if p.LineWritten != nil {
 		runLineWritten(ctx, p.LineWritten, b)
 	}
-	return true, nil
+	return now, nil
 }
 
 func writeWhole(w io.Writer, b []byte) error {
+	_, err := writeAll(w, b)
+	return err
+}
+
+// writeAll also tells how much of b w took, which can be all of it though it failed.
+func writeAll(w io.Writer, b []byte) (int, error) {
 	n, err := w.Write(b)
 	if err == nil && n != len(b) {
-		return io.ErrShortWrite
+		err = io.ErrShortWrite
 	}
-	return err
+	return n, err
 }
 
 func (p *Peer) incompleteWrite(cause error) error {
@@ -760,12 +797,16 @@ func (p *Peer) call(ctx context.Context, method string, params, out any, grace t
 		return err
 	}
 	var writing <-chan error
-	defer func() { p.retireAfter(id, writing, nil) }()
+	times := p.timeCall(ctx, id, method)
+	defer func() { p.stopTiming(ctx, times); p.retireAfter(id, writing, nil) }()
 	label := (message{ID: MessageID(id), Method: method}).writeLabel(detail)
 	obs, writeErr := p.sendPrepared(ctx, p.lanes.request(method), label, true, func() ([]byte, error) {
 		return p.prepareCall(id, method, params)
 	})
 	writing = obs.completion
+	if times != nil && (lineDelivered(writeErr) || !obs.written.IsZero()) {
+		times.Sent = cmp.Or(obs.written, time.Now())
+	}
 	if writeErr != nil {
 		cause := ctx.Err()
 		if cause != nil && errors.Is(writeErr, ErrNotSent) && errors.Is(writeErr, cause) {
@@ -841,6 +882,7 @@ func (p *Peer) sendCancel(id string, writing <-chan error, sent chan<- time.Time
 				err = result
 				return
 			}
+			p.traceSentLate(id)
 		}
 		if sent != nil {
 			ctx = cancelGraceContext{ctx, sent}
@@ -1116,6 +1158,7 @@ type pendingCall struct {
 	reply  chan message
 	method string
 	detail string
+	times  *CallTimes // nil: not traced, or its caller left
 }
 
 func (p *Peer) nextCallID() string { return p.prefix + strconv.FormatInt(p.nextID.Add(1), 10) }
@@ -1143,15 +1186,22 @@ func (p *Peer) register(method, detail string, upgrade bool) (string, chan messa
 
 // A detached dispatch remains in the suspension barrier until I/O finishes or Serve publishes its reply.
 func (p *Peer) retireAfter(id string, writing <-chan error, err error) {
-	if writing != nil {
-		select {
-		case err = <-writing:
-		default:
-			go func() { p.retire(id, <-writing) }()
-			return
-		}
+	if writing == nil {
+		p.retire(id, err)
+		return
 	}
-	p.retire(id, err)
+	finish := func(err error) {
+		if lineDelivered(err) {
+			p.traceSentLate(id)
+		}
+		p.retire(id, err)
+	}
+	select {
+	case err = <-writing:
+		finish(err)
+	default:
+		go func() { finish(<-writing) }()
+	}
 }
 
 func (p *Peer) retire(id string, err error) {

@@ -861,6 +861,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	// then pass file chunks and updates on the way.
 	n.peer.EnableLanes(nodeproto.ControlLane, nodeproto.BulkLane)
 	n.peer.CreditReplies(nodeproto.NodeCreditReplies...)
+	n.execution().Output().TraceReads(n.peer, n.logf)
 	if n.resumeWindow > 0 { // a resident node's: the connection outlives a transport that ends (attach_resume.go)
 		n.peer.EnableResume(n.resumeWindow)
 		n.peer.OnLost = func(err error) {
@@ -3540,7 +3541,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		if err != nil {
 			return nil, n.readErr(p.SessionID, err)
 		}
-		n.refresh(p.SessionID, f)
+		n.refreshRead(ctx, p.SessionID, f.RefreshSpan)
 		it, err := f.Full(a.ItemID)
 		if err != nil {
 			return nil, fmt.Errorf("session %s: %w", p.SessionID, err)
@@ -3573,10 +3574,10 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			return nil, n.readErr(p.SessionID, err)
 		}
 		if p.StrictRead {
-			if err := n.refreshExport(p.SessionID, f); err != nil {
+			if err := n.refreshRead(ctx, p.SessionID, f.RefreshExportSpan); err != nil {
 				return nil, err
 			}
-		} else if err := n.refreshForPage(p.SessionID, f); err != nil && proto.PositionalItemID(a.ItemID) {
+		} else if err := n.refreshForPage(ctx, p.SessionID, f); err != nil && proto.PositionalItemID(a.ItemID) {
 			if errors.Is(err, os.ErrNotExist) {
 				return nil, n.readErr(p.SessionID, noTranscript{p.SessionID})
 			}
@@ -3647,19 +3648,19 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			return nil, n.readErr(p.SessionID, err)
 		}
 		if p.StrictRead {
-			if err := n.refreshExport(p.SessionID, f); err != nil {
+			if err := n.refreshRead(ctx, p.SessionID, f.RefreshExportSpan); err != nil {
 				return nil, err
 			}
 		} else if p.UserInputs && p.MetaOnly {
-			if err := n.refreshForPage(p.SessionID, f); err != nil {
+			if err := n.refreshForPage(ctx, p.SessionID, f); err != nil {
 				return nil, err
 			}
 		} else if p.UserInputs {
-			if err := n.refresh(p.SessionID, f); err != nil {
+			if err := n.refreshRead(ctx, p.SessionID, f.RefreshSpan); err != nil {
 				return nil, err
 			}
 		} else {
-			_ = n.refreshForPage(p.SessionID, f) // not behind a catch-up's pushes (#13677)
+			_ = n.refreshForPage(ctx, p.SessionID, f) // not behind a catch-up's pushes (#13677)
 		}
 		if p.UserInputs {
 			if p.Highlights {

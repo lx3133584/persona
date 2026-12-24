@@ -166,7 +166,7 @@ func TestRefreshForPageScopesTryLockByGeneration(t *testing.T) {
 	holder.Lock() // the replaced generation is mid-catch-up
 	appendLines(t, path, `{"type":"user","uuid":"u1","timestamp":"2026-12-18T00:00:01Z","message":{"role":"user","content":"after"}}`)
 	done := make(chan any, 1)
-	go func() { done <- n.refreshForPage(sid, f) }()
+	go func() { done <- n.refreshForPage(t.Context(), sid, f) }()
 	requireFullItemBlocked(t, done) // must not take the owner-less warm fast path
 	holder.Unlock()
 	select {

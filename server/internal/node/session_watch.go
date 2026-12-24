@@ -366,32 +366,28 @@ func (n *Node) unwatch(id string) {
 // lines hold no items (titles, modes): the batch still tells clients they have everything up to its to_seq, so the
 // next one does not look like it skipped something.
 func (n *Node) refresh(id string, f *transcript.File) error {
-	return n.refreshRead(id, f.RefreshSpan)
-}
-
-func (n *Node) refreshExport(id string, f *transcript.File) error {
-	return n.refreshRead(id, f.RefreshExportSpan)
+	return n.refreshRead(context.Background(), id, f.RefreshSpan)
 }
 
 // refreshForPage is refresh for a read of the session's items, which does not wait for the session's pushes: while a
 // watch's catch-up holds the push lock (it goes out after the watch's answer), a page read waited for all of it, on a
 // slow link longer than the hub waits for the read (#13677). Then the page is read as the file is: the lines the catch-up
 // read are being pushed, and what came after them is the pump's on its next tick.
-func (n *Node) refreshForPage(id string, f *transcript.File) error {
+func (n *Node) refreshForPage(ctx context.Context, id string, f *transcript.File) error {
 	mu := n.pushLock(id)
 	if !mu.TryLock() {
 		if mu.SameOwner() && f.LastSeq() > 0 { // same generation already read a page; else wait for the stale holder
 			return nil
 		}
-		mu.Lock() // never read: the page needs the read
+		mu.LockIn(ctx) // never read: the page needs the read
 	}
 	defer mu.Unlock()
 	return n.refreshLocked(id, f.RefreshSpan)
 }
 
-func (n *Node) refreshRead(id string, read func() ([]proto.Item, transcript.Span, error)) error {
+func (n *Node) refreshRead(ctx context.Context, id string, read func() ([]proto.Item, transcript.Span, error)) error {
 	mu := n.pushLock(id)
-	mu.Lock()
+	mu.LockIn(ctx)
 	defer mu.Unlock()
 	return n.refreshLocked(id, read)
 }

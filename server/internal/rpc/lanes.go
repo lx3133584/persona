@@ -288,6 +288,9 @@ func (p *Peer) frameWriter() *laneWriter {
 		p.lw.wrote = &p.lastWrite
 		p.lw.keep = p.resume != nil && p.resume.on // resume.go: agreed before either side's first frame
 		p.lw.lose = p.lose
+		if p.Trace != nil {
+			p.lw.stall.tell = p.Trace.Stalled
+		}
 	}
 	return p.lw
 }
@@ -431,6 +434,11 @@ func (p *Peer) writeFramed(ctx context.Context, lw *laneWriter, b []byte, r rout
 			err = <-l.done
 		} else {
 			obs.completion = l.done
+			lw.mu.Lock()
+			if l.out { // it may yet wait for the connection to resume
+				obs.written = l.written
+			}
+			lw.mu.Unlock()
 			if hook != nil || observe != nil {
 				done := make(chan error, 1)
 				obs.completion = done
@@ -451,6 +459,9 @@ func (p *Peer) writeFramed(ctx context.Context, lw *laneWriter, b []byte, r rout
 			}
 			return obs, p.incompleteWrite(err)
 		}
+	}
+	if obs.began = l.began; l.out {
+		obs.written, obs.bytes = l.written, len(l.b)
 	}
 	if err == nil {
 		if observe != nil {

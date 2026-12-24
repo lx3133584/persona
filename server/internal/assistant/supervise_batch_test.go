@@ -423,8 +423,8 @@ func TestSupervisionBatchMergesMultipleTodosAcrossLegacyAndPolicy(t *testing.T) 
 				"todo_b": {ID: "todo_b", Title: "Second task"},
 			}
 			policy := supervisionDigestPolicy{Enabled: policyOn, Batch: 60 * time.Minute, TodoInterval: 10 * time.Minute}
-			// First batchable signal (sigReport done) arrives at T=0 -> held until T+60m.
-			first := superviseSignal{Todo: "todo_a", Kind: sigReport, Report: upReportDone, Key: "done-a", At: now}
+			// First batchable signal (routine notice) arrives at T=0 -> held until T+60m.
+			first := superviseSignal{Todo: "todo_a", Kind: sigStalled, Key: "stalled-a", At: now}
 			g1 := map[string][]superviseSignal{"lead": {first}}
 			if order := s.gateDigestBatchesForPolicy(context.Background(), []string{"lead"}, g1, now, policy, 0); len(order) != 0 {
 				t.Fatalf("first non-blocking done report woke early: %v", order)
@@ -871,9 +871,9 @@ func TestSupervisionTodoCooldownDoesNotReleaseSharedWindow(t *testing.T) {
 	f.setSessions(recipient.MachineID, recipient)
 	to := recipient.SessionID
 	now := time.Now()
-	sharedUntil := now.Add(time.Hour)
+	sharedUntil := now.Add(10 * time.Minute)
 	a := superviseSignal{Todo: create("Cooling task").ID, Kind: sigReport, Report: upReportDone, Key: "a", Detail: "Cooling payload", At: now.Add(-time.Hour), batchTo: to, batchUntil: now.Add(-time.Minute), batchCooling: true}
-	b := superviseSignal{Todo: create("Shared task").ID, Kind: sigReport, Report: upReportDone, Key: "b", Detail: "Shared payload", At: now.Add(-time.Hour), batchTo: to, batchUntil: sharedUntil}
+	b := superviseSignal{Todo: create("Shared task").ID, Kind: sigReport, Report: upReportDone, Key: "b", Detail: "Shared payload", At: now.Add(-time.Minute), batchTo: to, batchUntil: sharedUntil}
 	_, c := round5PRSignal(t, s, create("Draft to recheck"), sigDraftPR, now.Add(-time.Minute))
 	s.signal(a)
 	s.signal(b)
@@ -891,7 +891,7 @@ func TestSupervisionTodoCooldownDoesNotReleaseSharedWindow(t *testing.T) {
 	}
 
 	// Advance only the held window; the next pass must deliver the shared task once.
-	s.holdDigestBatchWindow(to, now.Add(-time.Minute), nil)
+	s.holdDigestBatchWindow(to, now.Add(-time.Minute), nil, 0)
 	s.sendDigest(t.Context())
 	s.sendDigest(t.Context())
 	got = sendsToConversation(f, to)
@@ -923,7 +923,7 @@ func TestRound6RetryLeavesRoutineGatesInForce(t *testing.T) {
 			now := time.Now()
 			_, retry := round5PRSignal(t, s, create("Draft to recheck"), sigDraftPR, now.Add(-time.Minute))
 			retry = retry.releasedForRecheck()
-			routine := superviseSignal{Todo: create("Routine task").ID, Kind: sigReport, Report: upReportDone, Key: "routine", Detail: "Routine payload", At: now.Add(-time.Minute)}
+			routine := superviseSignal{Todo: create("Routine task").ID, Kind: sigOwnerWords, Key: "routine", Detail: "Routine payload", At: now.Add(-time.Minute)}
 			var wantUntil time.Time
 			if tc.wantCooling {
 				// The shared deadline was tightened by an earlier notice, but this task's cooldown runs to minute 45.
@@ -1009,7 +1009,7 @@ func TestRound6RetryAndNewRoutineKeepStoreBackoff(t *testing.T) {
 			}
 			at := time.Now().Add(-16 * time.Second)
 			_, retry := round5PRSignal(t, s, create("Draft to recheck"), sigDraftPR, at)
-			routine := superviseSignal{Todo: create("New routine task").ID, Kind: sigReport, Report: upReportDone, Key: "new", Detail: "New routine payload", At: at}
+			routine := superviseSignal{Todo: create("New routine task").ID, Kind: sigOwnerWords, Key: "new", Detail: "New routine payload", At: at}
 			s.signal(retry.releasedForRecheck())
 			s.signal(routine)
 			st.fail.Store(true)

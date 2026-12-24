@@ -1305,7 +1305,7 @@ func TestDriftCheckStaleQueuedClearingAndClearSitesAndInFlightRace(t *testing.T)
 	t.Run("untried queued message clears DriftCheck when task reopens or becomes policy-blocked", func(t *testing.T) {
 		s, _, todo, queuedMsg, _ := queueBusyLeader(t)
 		ctx := t.Context()
-		reopened := time.Now().UTC().Add(time.Minute)
+		reopened := time.Now().UTC().Add(-time.Hour) // before the stop: one of the round before is dropped whole
 		todo.ReopenedAt = &reopened
 		putTodo(s, todo)
 

@@ -631,7 +631,7 @@ func TestTaskLeaderReturnsBorrowedRoutineWhenConflictHeals(t *testing.T) {
 			}
 			item, conflict := round5PRSignal(t, s, worker("Worker PR"), sigPRConflict, now.Add(-time.Minute))
 			routine := superviseSignal{Todo: worker("Waiting report").ID, Kind: sigReport, Report: upReportDone, Key: "waiting", Detail: "Future routine payload",
-				At: now.Add(-time.Minute), batchTo: to, batchUntil: now.Add(time.Hour)}
+				At: now.Add(-time.Minute), batchTo: to, batchUntil: now.Add(10 * time.Minute)}
 			s.signal(conflict)
 			s.signal(routine)
 			if tc.due {
@@ -658,7 +658,7 @@ func TestTaskLeaderReturnsBorrowedRoutineWhenConflictHeals(t *testing.T) {
 			if held := round5Pending(s, routine); held.Key != routine.Key || held.batchTo != to || !held.batchUntil.Equal(routine.batchUntil) {
 				t.Fatalf("the leader report did not retain its original deadline: key=%q recipient=%q deadline=%s", held.Key, held.batchTo, held.batchUntil)
 			}
-			s.holdDigestBatchWindow(to, now.Add(-time.Minute), nil)
+			s.holdDigestBatchWindow(to, now.Add(-time.Minute), nil, 0)
 			s.sendDigest(ctx)
 			s.sendDigest(ctx)
 			after := deliveredTo(f, lead.SessionID)
@@ -689,8 +689,8 @@ func TestReturnedBorrowedRoutineSurvivesDueSiblingQueueAndDirectRefusal(t *testi
 			return todoNow(s, x.ID)
 		}
 		now := time.Now()
-		future := now.Add(time.Hour)
-		borrowed := superviseSignal{Todo: create("Future borrowed").ID, Kind: sigReport, Report: upReportDone, Key: "borrowed-q", Detail: "Borrowed routine payload", At: now.Add(-time.Hour), batchTo: to, batchUntil: future}
+		future := now.Add(10 * time.Minute)
+		borrowed := superviseSignal{Todo: create("Future borrowed").ID, Kind: sigReport, Report: upReportDone, Key: "borrowed-q", Detail: "Borrowed routine payload", At: now.Add(-time.Minute), batchTo: to, batchUntil: future}
 		due := superviseSignal{Todo: create("Due sibling").ID, Kind: sigReport, Report: upReportDone, Key: "due-q", Detail: "Due sibling payload", At: now.Add(-time.Hour)}
 		s.signal(borrowed)
 		s.signal(due.releasedForRecheck())
@@ -734,7 +734,7 @@ func TestReturnedBorrowedRoutineSurvivesDueSiblingQueueAndDirectRefusal(t *testi
 			t.Fatalf("borrowed routine missing from SupervisePending after restart")
 		}
 
-		s.holdDigestBatchWindow(to, now.Add(-time.Minute), nil)
+		s.holdDigestBatchWindow(to, now.Add(-time.Minute), nil, 0)
 		s.sendDigest(ctx)
 		s.sendDigest(ctx)
 		got := sendsToConversation(f, to)
@@ -762,8 +762,8 @@ func TestReturnedBorrowedRoutineSurvivesDueSiblingQueueAndDirectRefusal(t *testi
 			return todoNow(s, x.ID)
 		}
 		now := time.Now()
-		future := now.Add(time.Hour)
-		borrowed := superviseSignal{Todo: create("Future borrowed refusal").ID, Kind: sigReport, Report: upReportDone, Key: "borrowed-refuse", Detail: "Borrowed refusal payload", At: now.Add(-time.Hour), batchTo: to, batchUntil: future}
+		future := now.Add(10 * time.Minute)
+		borrowed := superviseSignal{Todo: create("Future borrowed refusal").ID, Kind: sigReport, Report: upReportDone, Key: "borrowed-refuse", Detail: "Borrowed refusal payload", At: now.Add(-time.Minute), batchTo: to, batchUntil: future}
 		due := superviseSignal{Todo: create("Due refusal sibling").ID, Kind: sigReport, Report: upReportDone, Key: "due-refuse", Detail: "Due refusal payload", At: now.Add(-time.Hour)}
 		s.signal(borrowed)
 		s.signal(due.releasedForRecheck())
@@ -805,7 +805,7 @@ func TestReturnedBorrowedRoutineSurvivesDueSiblingQueueAndDirectRefusal(t *testi
 		if got := sendsToConversation(f, to); len(got) != 0 {
 			t.Fatalf("returned borrowed routine delivered before its original deadline after restart, got %v", got)
 		}
-		s.holdDigestBatchWindow(to, now.Add(-time.Minute), nil)
+		s.holdDigestBatchWindow(to, now.Add(-time.Minute), nil, 0)
 		s.sendDigest(ctx)
 		s.sendDigest(ctx)
 		got := sendsToConversation(f, to)
@@ -848,7 +848,7 @@ func TestTaskLeaderBorrowedRoutineRevalidationOnDedupAndRetry(t *testing.T) {
 		// Restart clears in-memory b.sent while keeping durable dedup history, so re-raising the same conflict
 		// reaches reserveSupervisionDelivery alongside a future borrowed routine.
 		simulateSupervisionRestart(t, s)
-		future := now.Add(time.Hour)
+		future := now.Add(10 * time.Minute)
 		routine := superviseSignal{Todo: worker("Waiting routine").ID, Kind: sigReport, Report: upReportDone, Key: "wait-dedup", Detail: "Dedup borrowed routine",
 			At: now.Add(-time.Minute), batchTo: to, batchUntil: future}
 		s.signal(conflict)
@@ -864,7 +864,7 @@ func TestTaskLeaderBorrowedRoutineRevalidationOnDedupAndRetry(t *testing.T) {
 		if held := round5Pending(s, routine); held.Key != routine.Key || held.batchTo != to || !held.batchUntil.Equal(future) {
 			t.Fatalf("borrowed routine did not keep original deadline: %+v", held)
 		}
-		s.holdDigestBatchWindow(to, now.Add(-time.Minute), nil)
+		s.holdDigestBatchWindow(to, now.Add(-time.Minute), nil, 0)
 		s.sendDigest(ctx)
 		s.sendDigest(ctx)
 		if got := deliveredTo(f, lead.SessionID); len(got) != 2 || !strings.Contains(got[1], routine.Detail) {
@@ -877,7 +877,7 @@ func TestTaskLeaderBorrowedRoutineRevalidationOnDedupAndRetry(t *testing.T) {
 		s.leaderResume = 15 * time.Millisecond
 		ctx, now := t.Context(), time.Now()
 		item, conflict := round5PRSignal(t, s, worker("Healable conflict"), sigPRConflict, now.Add(-time.Minute))
-		future := now.Add(time.Hour)
+		future := now.Add(10 * time.Minute)
 		routine := superviseSignal{Todo: worker("Retry waiting routine").ID, Kind: sigReport, Report: upReportDone, Key: "wait-retry", Detail: "Retry borrowed routine",
 			At: now.Add(-time.Minute), batchTo: to, batchUntil: future}
 
@@ -911,7 +911,7 @@ func TestTaskLeaderBorrowedRoutineRevalidationOnDedupAndRetry(t *testing.T) {
 		if _, ok := storedSupervisePending(t, s)[routine.id()]; !ok {
 			t.Fatalf("returned borrowed routine missing from SupervisePending after retry recheck")
 		}
-		s.holdDigestBatchWindow(to, now.Add(-time.Minute), nil)
+		s.holdDigestBatchWindow(to, now.Add(-time.Minute), nil, 0)
 		s.sendDigest(ctx)
 		s.sendDigest(ctx)
 		if got := deliveredTo(f, lead.SessionID); len(got) != 1 || !strings.Contains(got[0], routine.Detail) {
@@ -924,7 +924,7 @@ func TestTaskLeaderBorrowedRoutineRevalidationOnDedupAndRetry(t *testing.T) {
 		s.leaderResume = 15 * time.Millisecond
 		ctx, now := t.Context(), time.Now()
 		item, conflict := round5PRSignal(t, s, worker("Still live conflict"), sigPRConflict, now.Add(-time.Minute))
-		future := now.Add(time.Hour)
+		future := now.Add(10 * time.Minute)
 		routine := superviseSignal{Todo: worker("Riding routine").ID, Kind: sigReport, Report: upReportDone, Key: "ride-retry", Detail: "Riding borrowed payload",
 			At: now.Add(-time.Minute), batchTo: to, batchUntil: future}
 
@@ -1564,7 +1564,7 @@ func TestTaskLeaderStoppedPreservesBorrowedOriginalAcrossRestartBeforeRetry(t *t
 		s, f, mainConv, lead, leaderKey, worker := setupLeader(t, proto.StatusWorking)
 		ctx, now := t.Context(), time.Now()
 		item, conflict := round5PRSignal(t, s, worker("Urgent PR conflict"), sigPRConflict, now.Add(-time.Minute))
-		future := now.Add(time.Hour).Truncate(time.Millisecond)
+		future := now.Add(10 * time.Minute).Truncate(time.Millisecond)
 		routine := superviseSignal{
 			Todo: worker("Borrowed worker report").ID, Kind: sigReport, Report: upReportDone,
 			Key: "restart-gap-routine", Detail: "Borrowed routine must survive restart",
@@ -1625,7 +1625,7 @@ func TestTaskLeaderStoppedPreservesBorrowedOriginalAcrossRestartBeforeRetry(t *t
 		}
 
 		// Once its own window matures, the original routine delivers once to its original leader recipient.
-		s.holdDigestBatchWindow(leaderKey, now.Add(-time.Minute), nil)
+		s.holdDigestBatchWindow(leaderKey, now.Add(-time.Minute), nil, 0)
 		s.sendDigest(ctx)
 		s.sendDigest(ctx)
 		if got := deliveredTo(f, lead.SessionID); len(got) != 1 || !strings.Contains(got[0], routine.Detail) {
@@ -1637,7 +1637,7 @@ func TestTaskLeaderStoppedPreservesBorrowedOriginalAcrossRestartBeforeRetry(t *t
 		s, f, mainConv, lead, leaderKey, worker := setupLeader(t, proto.StatusOffline)
 		ctx, now := t.Context(), time.Now()
 		item, conflict := round5PRSignal(t, s, worker("Offline urgent conflict"), sigPRConflict, now.Add(-time.Minute))
-		future := now.Add(time.Hour).Truncate(time.Millisecond)
+		future := now.Add(10 * time.Minute).Truncate(time.Millisecond)
 		routine := superviseSignal{
 			Todo: worker("Offline borrowed report").ID, Kind: sigReport, Report: upReportDone,
 			Key: "offline-restart-gap-routine", Detail: "Offline borrowed routine survives restart",
@@ -1687,7 +1687,7 @@ func TestTaskLeaderStoppedPreservesBorrowedOriginalAcrossRestartBeforeRetry(t *t
 		if got := deliveredTo(f, lead.SessionID); len(got) != 0 {
 			t.Fatalf("leader must not receive offline borrowed routine before deadline, got %v", got)
 		}
-		s.holdDigestBatchWindow(leaderKey, now.Add(-time.Minute), nil)
+		s.holdDigestBatchWindow(leaderKey, now.Add(-time.Minute), nil, 0)
 		s.sendDigest(ctx)
 		s.sendDigest(ctx)
 		if got := deliveredTo(f, lead.SessionID); len(got) != 1 || !strings.Contains(got[0], routine.Detail) {

@@ -747,7 +747,7 @@ func TestRound5BusyConflictKeepsRoutinePending(t *testing.T) {
 				s.signal(routine)
 				s.sendDigest(ctx) // establish the routine window before the conflict arrives
 				held := round5Pending(s, routine)
-				if held.batchTo != recipient.SessionID || held.batchUntil.Before(now.Add(time.Hour)) {
+				if held.batchTo != recipient.SessionID || held.batchUntil.Before(now.Add(14*time.Minute)) {
 					t.Fatalf("routine did not enter the intended batch window: %+v", held)
 				}
 				if state == "elapsed_draft" {

@@ -121,10 +121,10 @@ func supervisionDigestKnownRoutine(g superviseSignal) bool {
 		return true
 	case sigParkedDue:
 		return !g.ParkDateDue
-	case sigReview:
-		return !g.reviewUrgent && g.TaskResultID == ""
 	case sigReport:
-		return g.Report == upReportDone
+		return g.Report == upReportDone && !g.immediate()
+	case sigReview, sigIdle, sigCardlessWait:
+		return !g.immediate()
 	case sigAgentSendReplies:
 		return !g.AgentSendIncomplete && g.Todo != "" && g.AgentSendSupervised
 	case sigStalled:

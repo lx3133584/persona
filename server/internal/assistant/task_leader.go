@@ -547,7 +547,7 @@ func (s *Service) deliverToLeaderAgent(ctx context.Context, lead TodoAgent, list
 		return false
 	}
 	entries, kept = s.screenModelSupervision(ctx, leaderKey, entries, kept, now, prev)
-	entries, kept, waiting := s.returnBorrowedDigestMembers(entries, kept, time.Now(), digestPolicy.Enabled)
+	entries, kept, waiting := s.returnBorrowedDigestMembers(entries, kept, time.Now(), digestPolicy)
 	if len(waiting) > 0 {
 		s.restoreDigest(waiting, time.Time{}, prev)
 	}
@@ -584,7 +584,7 @@ func (s *Service) deliverToLeaderAgent(ctx context.Context, lead TodoAgent, list
 	// Revalidate borrowed routine members against the batch that survived dedup filtering:
 	// an already-confirmed urgent sibling does not stay in kept and must not release a future routine member.
 	preWaitEntries, preWaitKept := slices.Clone(entries), slices.Clone(kept)
-	entries, kept, waiting = s.returnBorrowedDigestMembers(entries, kept, time.Now(), digestPolicy.Enabled)
+	entries, kept, waiting = s.returnBorrowedDigestMembers(entries, kept, time.Now(), digestPolicy)
 	if len(waiting) > 0 {
 		holds = signalWithoutWaiting(holds, waiting)
 		s.restoreDigest(waiting, time.Time{}, prev)
@@ -1063,7 +1063,8 @@ func (s *Service) recheckLeaderRetryBatch(ctx context.Context, sending *leaderSe
 		nextSent = append(nextSent, g)
 	}
 	policy := s.supervisionDigestPolicy(ctx)
-	entries, nextSent, waiting := s.returnBorrowedDigestMembers(entries, nextSent, time.Now(), policy.Enabled)
+	s.refreshBatchTiersWithPending(ctx, nextSent, policy.Batch)
+	entries, nextSent, waiting := s.returnBorrowedDigestMembers(entries, nextSent, time.Now(), policy)
 	nextAll, nextReceipts = all, receipts
 	sending.hold(nextSent)
 	if len(waiting) > 0 { // the digest sends them, once this retry has let go of them

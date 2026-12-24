@@ -1211,7 +1211,9 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		now = a.ReportedAt.UTC()
 		ctx = context.WithValue(ctx, queuedReportDeliveryKey{}, receiptKey)
 	}
-	if a.Kind != upReportProgress && s.hasActiveAgentSendWaitFor(t.ID, machine, session) {
+	wantDoneProof := a.Kind == upReportDone && supervised && s.supervisionDigestPolicy(ctx).Batch > 0 &&
+		!s.todoUrgentForBatch(t.ID) && !s.reporterStopped(ctx, t.Origin) && !s.isSpawnedSubagentWithActivePrimary(t, machine, session)
+	if a.Kind != upReportProgress && (s.hasActiveAgentSendWaitFor(t.ID, machine, session) || wantDoneProof) {
 		ids := reportCallInputIDs(s.agentSendProofItems(ctx, machine, session), args, now)
 		ctx = context.WithValue(ctx, reportCallProofKey{}, ids)
 	}

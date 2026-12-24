@@ -68,7 +68,7 @@ func (g superviseSignal) waitsOnDecision() bool {
 	case sigStarted:
 		return false
 	case sigReport:
-		return g.Report == upReportQuestion || g.Report == upReportBlocked
+		return g.reportImmediate()
 	}
 	return g.immediate()
 }

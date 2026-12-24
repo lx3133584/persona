@@ -118,9 +118,8 @@ var (
 	// superviseTick is how often the tasks are looked at.
 	superviseTick = 30 * time.Second
 	// superviseHoldMax bounds how long a supervision message can hold a conversation's pushes.
-	superviseHoldMax = 2 * time.Hour
-	// superviseReviewBatchMax caps how long an ordinary (non-high-priority, non-downstream-blocking) sigReview waits in
-	// a supervision batch window, bounded above by supervision_batch_minutes so finished reviews do not sit for hours.
+	superviseHoldMax        = 2 * time.Hour
+	superviseDoneBatchMax   = 15 * time.Minute
 	superviseReviewBatchMax = 30 * time.Minute
 )
 
@@ -269,14 +268,15 @@ type superviseSignal struct {
 	// BorrowedWindow is the original gate for a routine member admitted only with an urgent companion.
 	// It must survive relay admission, a deferred logical send, and restart.
 	BorrowedWindow *digestBorrowedWindow `json:"borrowed_window,omitempty"`
-	// Other batch bookkeeping is local to the gather.
-	batchReleased bool // a released entry is waiting only for a fresh delivery check
-	batchTo       string
-	batchUntil    time.Time
-	batchCooling  bool                // held by per-todo TodoInterval cooldown rather than the shared recipient merge window
-	reviewUrgent  bool                // in-memory: sigReview is high-priority or blocks unstarted downstream after dependents
-	hold          supervisequeue.Hold // a put-back's wait before it is taken again; the same Key raised again keeps it
-	resend        string              // set once a message to a task leader is known not to have gone in: the next one has an ID of its own
+	BatchWindow    *digestBorrowedWindow `json:"batch_window,omitempty"`
+	batchReleased  bool
+	batchTo        string
+	batchUntil     time.Time
+	batchCooling   bool
+	reviewUrgent   bool
+	batchTier      superviseBatchTier
+	hold           supervisequeue.Hold // a put-back's wait before it is taken again; the same Key raised again keeps it
+	resend         string              // set once a message to a task leader is known not to have gone in: the next one has an ID of its own
 	// digestUrgency is the in-memory fail-open urgency verdict for an optional digest Notice. Empty means not judged;
 	// routine permits the window, immediate releases at once. It is deliberately not persisted or sent to briefings.
 	digestUrgency string
@@ -516,42 +516,124 @@ func (g superviseSignal) custodyClass() custody.Class {
 	return custody.ClassNotice()
 }
 
-// immediate reports whether g must wake its supervisor at once, past routine spacing, cooldown and batch windows.
-// Ownership return (custody.ClassReturn) is decoupled from immediate urgency: blocking failures, cards, decisions,
-// escalations and urgent reviews wake at once, while non-blocking completions and handoffs enter the batch window.
-func (g superviseSignal) immediate() bool {
-	if g.P0 || g.TaskResultID != "" {
-		return true
+// superviseBatchTier is how long a signal may wait for company; the zero value is not at all.
+type superviseBatchTier struct{ name string }
+
+var (
+	batchTierImmediate superviseBatchTier
+	batchTierDone      = superviseBatchTier{"done"}
+	batchTierReview    = superviseBatchTier{"review"}
+	batchTierNotice    = superviseBatchTier{"notice"}
+	batchTierOff       = superviseBatchTier{"off"} // no batch interval: unbatchedTier decides
+)
+
+func (t superviseBatchTier) capWindow() time.Duration {
+	if t == batchTierDone {
+		return superviseDoneBatchMax
 	}
-	switch g.Kind {
-	case sigReview:
-		return g.reviewUrgent
-	case sigAgentSendReplies:
-		return g.AgentSendIncomplete || g.Todo == "" || !g.AgentSendSupervised
-	case sigReport:
-		return g.Report == upReportQuestion || g.Report == upReportBlocked
-	case sigParkedDue:
-		return g.ParkDateDue
-	case sigTodoReady, sigAdmissionWait, sigParentCloseout, sigOwnerWords, sigOwnerPresent, sigBlockersUnblocked:
-		return false
-	case sigAsk, sigNeedsYou, sigFailed, sigInterrupted, sigTimedOut, sigAllStopped, sigStuck, sigStuckEscalated,
-		sigPRConflict, sigDecisionReply, sigEscalated, sigOutageRecovery,
-		truth.Unattended, truth.Escalated, sigDecide, sigParkDecided, sigOwnerCannot, sigRecheck, sigUndecidable,
-		sigDeliveryHold, sigCardlessWait, sigNeedsUserExternalInfo, sigParkContactDue, sigParkPRReviewDue,
-		sigTopicFollowup, sigEstimateDue, sigBgJobAlert, sigBgJobEscalated, sigBgJobCompleted,
-		sigAcceptanceRecheck, sigIdle, sigOrphaned, sigRecovered, sigHandoffResult, sigPRMerged, sigCoveredByDone,
-		sigPREvent, sigStarted, sigWriteConflict, sigMergeTrainTurn:
-		return true
+	if t == batchTierReview {
+		return superviseReviewBatchMax
 	}
-	switch {
-	case g.Kind == sigUnjudged && !g.JudgeDown, g.inboxForwardFailed(),
-		g.Kind == sigStalled && g.reportedBlock(), g.Kind == sigCheck && g.Report == checkDecidedReport:
-		return true
-	}
-	return false
+	return 0
 }
 
-// todoIsHighPriority reports whether a saved priority string denotes high/P0 urgency.
+func (g superviseSignal) reportImmediate() bool {
+	if g.batchTier == batchTierOff {
+		return g.Report == upReportQuestion || g.Report == upReportBlocked
+	}
+	if g.P0 || g.TaskResultID != "" || g.DeliveryAssociationPR != "" || strings.HasPrefix(g.Key, "missing-delivery-pr:") {
+		return true
+	}
+	urgent := func(r string) bool { return r != upReportDone && r != upReportProgress }
+	if g.ReportFold != nil && (g.ReportFold.Own.P0 || g.ReportFold.Own.Report != "" && urgent(g.ReportFold.Own.Report) ||
+		slices.ContainsFunc(g.ReportFold.Unsettled, func(o reportOccurrence) bool { return o.P0 || urgent(o.Report) })) {
+		return true
+	}
+	return urgent(g.Report)
+}
+
+func (g superviseSignal) effectiveBatchTier() superviseBatchTier {
+	if g.P0 || g.TaskResultID != "" {
+		return batchTierImmediate
+	}
+	if g.batchTier == batchTierOff {
+		return g.unbatchedTier()
+	}
+	switch g.Kind {
+	case sigReport:
+		if g.reportImmediate() || g.reviewUrgent {
+			return batchTierImmediate
+		}
+		return cmp.Or(g.batchTier, batchTierDone)
+	case sigReview:
+		if g.reviewUrgent || strings.HasPrefix(g.Key, "wait-until-failed@") {
+			return batchTierImmediate
+		}
+		return cmp.Or(g.batchTier, batchTierReview)
+	case sigIdle, sigCardlessWait:
+		return g.batchTier // fail-closed: zero means immediate unless verified against live task state
+	case sigNoProgress, sigLoopNoop, sigParkedSummary, sigOverdue, sigStaleTodo, sigDraftPR, sigForegroundStalled,
+		sigReviewNudge, sigLeaderStuck, sigDirectionIdle,
+		sigTodoReady, sigAdmissionWait, sigParentCloseout, sigOwnerWords, sigOwnerPresent, sigBlockersUnblocked:
+		return batchTierNotice
+	}
+	if g.Kind == sigAgentSendReplies && !g.AgentSendIncomplete && g.Todo != "" && g.AgentSendSupervised ||
+		g.Kind == sigParkedDue && !g.ParkDateDue || g.Kind == sigStalled && !g.reportedBlock() ||
+		g.Kind == sigUnjudged && g.JudgeDown || g.Kind == sigCheck && (g.Report == "" || g.Report == checkNoProgressReport) ||
+		g.Kind == sigInbox && !g.inboxForwardFailed() {
+		return batchTierNotice
+	}
+	return batchTierImmediate
+}
+
+// unbatchedTier is the rule with supervision_batch_minutes 0, as it was before the tiers: ordinary stops and reviews
+// without a card go at once too, and what does not is only spaced by the recipient's routine cooldown.
+func (g superviseSignal) unbatchedTier() superviseBatchTier {
+	switch g.Kind {
+	case sigIdle, sigCardlessWait:
+		return batchTierImmediate
+	case sigReview:
+		if !g.reviewUrgent {
+			return batchTierReview
+		}
+		return batchTierImmediate
+	case sigReport:
+		if !g.reportImmediate() {
+			return batchTierNotice
+		}
+		return batchTierImmediate
+	case sigLeaderDown:
+		return batchTierNotice
+	case sigCheck:
+		if g.Report != checkDecidedReport {
+			return batchTierNotice
+		}
+	}
+	g.batchTier = batchTierImmediate
+	return g.effectiveBatchTier()
+}
+
+func (g superviseSignal) immediate() bool { return g.effectiveBatchTier() == batchTierImmediate }
+
+// plainStop reports whether g is a reminder that only batching holds back: an ordinary stop, or a review that waits
+// without a card. A handoff, a decision for the owner, a follow-up and the news of an outside run are none.
+func (g superviseSignal) plainStop() bool {
+	if g.P0 || g.TaskResultID != "" {
+		return false
+	}
+	if g.Kind == sigCardlessWait {
+		return strings.HasPrefix(g.Key, "cardless@") || strings.HasPrefix(g.Key, "cardless-legacy@")
+	}
+	return g.Kind == sigIdle && !g.Handoff && len(g.Deliveries) == 0 && !g.supervisorFollowUp() &&
+		!strings.HasPrefix(g.Key, "external-run:") && !strings.HasPrefix(g.Detail, "要用户决定：")
+}
+
+// staleStop reports whether g is the plainStop of a round of t that was closed before t was opened again. One whose send
+// to a task leader has no known outcome is not: that send settles under its own ID.
+func (g superviseSignal) staleStop(t Todo) bool {
+	return g.plainStop() && !g.hasLeaderTry() && g.At.Before(todoReopenedAt(t))
+}
+
 func todoIsHighPriority(priority string) bool {
 	switch strings.ToLower(strings.TrimSpace(priority)) {
 	case "high", "urgent", "p0":
@@ -560,7 +642,6 @@ func todoIsHighPriority(priority string) bool {
 	return false
 }
 
-// todoHasPendingAfterDependents reports whether any open, unstarted dependent to-do has todoID in its After list.
 func (s *Service) todoHasPendingAfterDependents(todoID string) bool {
 	if todoID == "" {
 		return false
@@ -568,64 +649,214 @@ func (s *Service) todoHasPendingAfterDependents(todoID string) bool {
 	s.todos.mu.RLock()
 	defer s.todos.mu.RUnlock()
 	for _, other := range s.todos.todos {
-		if other == nil || other.ID == todoID || other.DoneAt != nil || other.Cancelled() ||
-			other.StartError != "" || other.isConcern() || isAskTodo(other.ID) {
-			continue
-		}
-		if todoHasActiveAgent(*other) {
-			continue
-		}
-		if slices.Contains(other.After, todoID) {
+		if other != nil && other.ID != todoID && other.DoneAt == nil && !other.Cancelled() &&
+			other.StartError == "" && !other.isConcern() && !isAskTodo(other.ID) && !todoHasActiveAgent(*other) &&
+			slices.Contains(other.After, todoID) {
 			return true
 		}
 	}
 	return false
 }
 
-// reviewSignalAtOnce reports whether a sigReview must wake immediately because the task is high-priority or unblocks
-// an unstarted downstream to-do waiting on it via after. Callers must NOT hold s.supervise.mu (lock order: todos.mu -> supervise.mu).
-func (s *Service) reviewSignalAtOnce(g superviseSignal) bool {
-	if g.Kind != sigReview {
+func (s *Service) todoUrgentForBatch(todoID string) bool {
+	if todoID == "" {
 		return false
 	}
-	if g.P0 || g.TaskResultID != "" {
+	if t, ok := s.todoNow(todoID); ok && (todoIsHighPriority(t.Priority) || t.OwnerPriorityOverride) {
 		return true
 	}
-	if g.Todo == "" {
-		return false
-	}
-	if t, ok := s.todoNow(g.Todo); ok && (todoIsHighPriority(t.Priority) || t.OwnerPriorityOverride) {
-		return true
-	}
-	return s.todoHasPendingAfterDependents(g.Todo)
+	return s.todoHasPendingAfterDependents(todoID)
 }
 
-// refreshPendingReviewUrgency recomputes reviewUrgent on pending sigReview signals before scheduling or gating so
-// priority promotions, new downstream after edges, or restart-restored signals take effect on both legacy and policy paths.
-func (s *Service) refreshPendingReviewUrgency() {
-	b := &s.supervise
-	b.mu.Lock()
-	var reviews []superviseSignal
-	for _, g := range b.pending {
-		if g.Kind == sigReview {
-			reviews = append(reviews, g)
-		}
-	}
-	b.mu.Unlock()
-	if len(reviews) == 0 {
+// applyBaseBatchTier sets g's tier under the batch interval batch from its task as it is now.
+func (s *Service) applyBaseBatchTier(g *superviseSignal, batch time.Duration) {
+	g.batchTier = batchTierImmediate
+	if batch <= 0 {
+		g.batchTier, g.reviewUrgent = batchTierOff, g.Kind == sigReview && s.todoUrgentForBatch(g.Todo)
 		return
 	}
-	urgent := make(map[string]bool, len(reviews))
-	for _, g := range reviews {
-		urgent[g.id()] = s.reviewSignalAtOnce(g)
+	switch g.Kind {
+	case sigReport:
+		g.reviewUrgent = g.reportImmediate() || s.todoUrgentForBatch(g.Todo)
+		if !g.reviewUrgent {
+			g.batchTier = batchTierDone
+		}
+	case sigReview:
+		g.reviewUrgent = g.P0 || g.TaskResultID != "" || strings.HasPrefix(g.Key, "wait-until-failed@") || s.todoUrgentForBatch(g.Todo)
+		if !g.reviewUrgent {
+			g.batchTier = batchTierReview
+		}
+	case sigIdle, sigCardlessWait:
+		if t, ok := s.todoNow(g.Todo); ok && g.plainStop() && t.Supervision != nil && t.Supervision.Waits == nil && !s.todoUrgentForBatch(g.Todo) &&
+			(g.Kind == sigIdle && t.Supervision.state(t) != reviewNeedsUser && t.currentRuntimeBlock() == nil ||
+				g.Kind == sigCardlessWait && t.Supervision.state(t) == reviewPending) {
+			g.batchTier = batchTierReview
+		}
 	}
+}
+
+func (s *Service) privateSpaceOf(ctx context.Context, id string) string {
+	if id == "" {
+		return ""
+	}
+	if seat, ok := s.activeSupervisor(ctx, id); ok && s.privateSupervisor(ctx, seat.Space) {
+		return seat.Space
+	}
+	if space, ok := s.conversationSpace(ctx, id); ok && s.privateSupervisor(ctx, space) {
+		return space
+	}
+	return ""
+}
+
+func (s *Service) signalPrivateSpace(ctx context.Context, g superviseSignal) string {
+	if s.privateSupervisor(ctx, g.SpaceSlug) {
+		return g.SpaceSlug
+	}
+	var sup, origin string
+	if t, ok := s.todoNow(g.Todo); ok {
+		origin = t.Origin
+		if t.Supervision != nil {
+			sup = t.Supervision.Supervisor
+		}
+	}
+	for _, id := range []string{g.RaisedBy, sup, origin, g.To} {
+		if slug := s.privateSpaceOf(ctx, id); slug != "" {
+			return slug
+		}
+	}
+	return ""
+}
+
+func (s *Service) crossPrivateSpace(ctx context.Context, to string, g superviseSignal) string {
+	if priv := s.signalPrivateSpace(ctx, g); priv != "" && s.privateSpaceOf(ctx, to) != priv {
+		return priv
+	}
+	return ""
+}
+
+func (s *Service) batchOwnerKey(ctx context.Context, here Settings, g superviseSignal) string {
+	if lead, handled, _ := s.leaderRoute(g); handled {
+		return leaderRef(lead.MachineID, lead.SessionID)
+	}
+	to := cmp.Or(s.digestTarget(ctx, here, g), g.To)
+	if priv := s.crossPrivateSpace(ctx, to, g); priv != "" && to != "" {
+		return to + "\x00private:" + priv
+	}
+	return to
+}
+
+func (s *Service) resolveBatchTiers(ctx context.Context, extra []superviseSignal, batch time.Duration) ([]superviseSignal, map[string]string, map[string]superviseBatchTier) {
+	here := s.settings(ctx)
+	b := &s.supervise
+	b.mu.Lock()
+	snap := slices.Collect(maps.Values(b.pending))
+	b.mu.Unlock()
+	all, owners, seen := make([]superviseSignal, 0, len(extra)+len(snap)), make(map[string]string, len(extra)+len(snap)), make(map[string]bool, len(extra))
+	anchors := map[[4]string]map[string]bool{}
+	add := func(g *superviseSignal) {
+		id := g.id()
+		s.applyBaseBatchTier(g, batch)
+		rec := s.batchOwnerKey(ctx, here, *g)
+		owners[id] = rec
+		all = append(all, *g)
+		if g.Kind == sigReport && g.effectiveBatchTier() == batchTierDone && g.Todo != "" && rec != "" && g.Machine != "" && g.Session != "" {
+			k := [4]string{g.Todo, rec, s.canonical(g.Machine), g.Session}
+			for _, raw := range g.TurnInputIDs {
+				if in := strings.TrimSpace(raw); in != "" {
+					if anchors[k] == nil {
+						anchors[k] = map[string]bool{}
+					}
+					anchors[k][in] = true
+				}
+			}
+		}
+	}
+	for i := range extra {
+		seen[extra[i].id()] = true
+		add(&extra[i])
+	}
+	for i := range snap {
+		if !seen[snap[i].id()] {
+			add(&snap[i])
+		}
+	}
+	var promoted map[string]superviseBatchTier
+	if len(anchors) > 0 {
+		for _, g := range all {
+			if (g.Kind != sigIdle && g.Kind != sigReview) || g.effectiveBatchTier() != batchTierReview || g.Todo == "" || g.Machine == "" || g.Session == "" {
+				continue
+			}
+			set := anchors[[4]string{g.Todo, owners[g.id()], s.canonical(g.Machine), g.Session}]
+			if slices.ContainsFunc(g.TurnInputIDs, func(raw string) bool { return set[strings.TrimSpace(raw)] }) {
+				if promoted == nil {
+					promoted = map[string]superviseBatchTier{}
+				}
+				promoted[g.id()] = batchTierDone
+			}
+		}
+		for i := range extra {
+			if tier, ok := promoted[extra[i].id()]; ok {
+				extra[i].batchTier = tier
+			}
+		}
+	}
+	return snap, owners, promoted
+}
+
+func (s *Service) refreshBatchTiersWithPending(ctx context.Context, list []superviseSignal, batch time.Duration) {
+	if len(list) > 0 {
+		s.resolveBatchTiers(ctx, list, batch)
+	}
+}
+
+func (s *Service) refreshPendingSupervisionBatch(ctx context.Context) {
+	interval, now := s.supervisionDigestPolicy(ctx).Batch, time.Now()
+	snap, owners, promoted := s.resolveBatchTiers(ctx, nil, interval)
+	if len(snap) == 0 {
+		return
+	}
+	b := &s.supervise
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	for id, isUrgent := range urgent {
-		if cur, ok := b.pending[id]; ok && cur.Kind == sigReview && cur.reviewUrgent != isUrgent {
-			cur.reviewUrgent = isUrgent
-			b.pending[id] = cur
+	touch, tightened := map[string]bool{}, map[string]time.Time{}
+	for _, g := range snap {
+		id := g.id()
+		cur, ok := b.pending[id]
+		if !ok || cur.Key != g.Key {
+			continue
 		}
+		if pt, ok := promoted[id]; ok {
+			g.batchTier = pt
+		}
+		cur.reviewUrgent, cur.batchTier = g.reviewUrgent, g.batchTier
+		if !cur.hasLeaderTry() && cur.batchTo != "" && owners[id] != "" && owners[id] != cur.batchTo {
+			touch[cur.batchTo], cur.batchTo, touch[owners[id]] = true, owners[id], true
+			if cur.BatchWindow != nil {
+				w := *cur.BatchWindow
+				w.To = owners[id]
+				cur.BatchWindow = &w
+			}
+		}
+		if !cur.hasLeaderTry() && cur.batchTo != "" && !cur.batchCooling && !cur.batchUntil.IsZero() && interval > 0 {
+			if capAt := cappedSignalDeadline(cur, now, interval); !capAt.IsZero() && capAt.Before(cur.batchUntil) {
+				cur.batchUntil, touch[cur.batchTo] = capAt, true
+				if prev, ok := tightened[cur.batchTo]; !ok || capAt.Before(prev) {
+					tightened[cur.batchTo] = capAt
+				}
+			}
+		}
+		b.pending[id] = cur
+	}
+	for to, capAt := range tightened {
+		for id, ex := range b.pending {
+			if ex.batchTo == to && !ex.batchCooling && ex.batchUntil.After(capAt) {
+				ex.batchUntil = capAt
+				b.pending[id] = ex
+			}
+		}
+	}
+	for to := range touch {
+		b.recomputeBatchEarliestLocked(to)
 	}
 }
 
@@ -830,11 +1061,19 @@ func (s *Service) restoreSupervisePending(ctx context.Context) {
 		persisted[id] = g
 	}
 	r.mu.Unlock()
+	policy := s.supervisionDigestPolicy(ctx)
 	for id, g := range persisted {
-		if g.Kind == sigReview {
-			g.reviewUrgent = s.reviewSignalAtOnce(g)
-			persisted[id] = g
+		s.applyBaseBatchTier(&g, policy.Batch)
+		if policy.Batch <= 0 {
+			if g.BatchWindow != nil || (g.BorrowedWindow != nil && !g.BorrowedWindow.Cooling) {
+				g.BatchWindow = nil
+				if g.BorrowedWindow != nil && !g.BorrowedWindow.Cooling {
+					g.BorrowedWindow = nil
+				}
+				g.batchReleased = true
+			}
 		}
+		persisted[id] = g
 	}
 	b.mu.Lock()
 	b.init()
@@ -850,6 +1089,7 @@ func (s *Service) restoreSupervisePending(ctx context.Context) {
 			if g.Kind == sigReport && g.NotBefore.Before(cur.NotBefore) {
 				cur.NotBefore = g.NotBefore
 			}
+			cur.BatchWindow = earlierWindow(cur.BatchWindow, g.BatchWindow)
 			b.pending[id] = cur.pendingBatchWindow()
 		}
 		if w := b.pending[id].gatherWindow(); w != nil {
@@ -860,6 +1100,9 @@ func (s *Service) restoreSupervisePending(ctx context.Context) {
 		b.recomputeBatchEarliestLocked(to)
 	}
 	b.pendingLoaded = true
+	b.mu.Unlock()
+	s.refreshPendingSupervisionBatch(ctx)
+	b.mu.Lock()
 	if len(b.pending) > 0 {
 		s.scheduleDigestLocked(time.Now())
 	}
@@ -1399,7 +1642,7 @@ func digestWaitWithUrgency(now, last time.Time, pending []superviseSignal, p sup
 		cooldown = last.Add(p.every)
 	}
 	for _, g := range pending {
-		atOnce := g.immediate() || (digestEnabled && g.digestAtOnce())
+		atOnce := g.immediate() || g.batchReleased || (digestEnabled && g.digestAtOnce())
 		due.Add(superviseGatherAt(g, p.gather), g.hold.Due(g.NotBefore), cooldown, g.batchUntil, atOnce)
 	}
 	return due.Wait(now)
@@ -1589,14 +1832,14 @@ func (s *Service) queueSignalReplacing(old *superviseSignal, g superviseSignal) 
 	if g.Kind != sigAsk {
 		g = s.currentSupervisorSignal(g)
 	}
+	s.applyBaseBatchTier(&g, s.supervisionDigestPolicy(context.Background()).Batch)
+	if g.SpaceSlug == "" {
+		g.SpaceSlug = s.signalPrivateSpace(context.Background(), g)
+	}
 	currentSupervisor := ""
-	if g.Kind == sigReview {
-		g.reviewUrgent = s.reviewSignalAtOnce(g)
-		if g.Recipient == "" {
-			if t, ok := s.todoNow(g.Todo); ok && t.Supervision != nil {
-				currentSupervisor = t.Supervision.Supervisor
-			}
-		}
+	t, _ := s.todoNow(g.Todo)
+	if g.Kind == sigReview && g.Recipient == "" && t.Supervision != nil {
+		currentSupervisor = t.Supervision.Supervisor
 	}
 	if g.At.IsZero() {
 		g.At = time.Now()
@@ -1619,6 +1862,10 @@ func (s *Service) queueSignalReplacing(old *superviseSignal, g superviseSignal) 
 	mergedFromPending := false
 	if g.Kind == sigReport {
 		s.syncReportFoldsLocked()
+	}
+	if cur, ok := b.pending[g.id()]; ok && cur.Key != g.Key && cur.staleStop(t) {
+		delete(b.pending, g.id()) // the new round's signal takes neither its time nor its window from the closed round's
+		b.recomputeBatchEarliestLocked(cur.batchTo)
 	}
 	if cur, ok := b.pending[g.id()]; ok {
 		mergedFromPending = true
@@ -1658,6 +1905,12 @@ func (s *Service) queueSignalReplacing(old *superviseSignal, g superviseSignal) 
 		if g.Detail == "" && cur.Key == g.Key {
 			g.Detail = cur.Detail // the watch's sight of what an event told already
 		}
+		if g.Machine == "" && g.Session == "" && cur.Key == g.Key {
+			g.Machine, g.Session = cur.Machine, cur.Session
+		}
+		if len(g.TurnInputIDs) == 0 && len(cur.TurnInputIDs) > 0 && cur.Key == g.Key {
+			g.TurnInputIDs = cur.TurnInputIDs
+		}
 		if len(g.Deliveries) == 0 && cur.Key == g.Key {
 			g.Deliveries = cur.Deliveries
 		}
@@ -1681,7 +1934,11 @@ func (s *Service) queueSignalReplacing(old *superviseSignal, g superviseSignal) 
 			g.NotBefore = cur.NotBefore // an earlier ready report is not delayed by a later sibling
 		}
 		g.batchTo, g.batchUntil, g.batchCooling = cur.batchTo, cur.batchUntil, cur.batchCooling
+		g.BatchWindow = earlierWindow(cur.BatchWindow, g.BatchWindow)
 		g.reviewUrgent = g.reviewUrgent || cur.reviewUrgent
+		if g.SpaceSlug == "" {
+			g.SpaceSlug = cur.SpaceSlug
+		}
 	} else if g.Kind == sigOutageRecovery && g.Outage != nil {
 		meta := g.Outage.clone()
 		since := meta.Since
@@ -1727,6 +1984,7 @@ func (s *Service) queueSignalReplacing(old *superviseSignal, g superviseSignal) 
 			}
 			if !g.P0 && (mergedFromPending || g.LeaderTry != nil && cur.Key == g.Key) {
 				gate = cur.BorrowedWindow // it still waits for the window cur was put back to
+				g.BatchWindow = earlierWindow(cur.BatchWindow, g.BatchWindow)
 			}
 			g.PendingPredecessors = slices.Clone(cur.PendingPredecessors)
 			if cur.Key != g.Key && !slices.Contains(g.PendingPredecessors, cur.Key) {

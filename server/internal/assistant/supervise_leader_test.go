@@ -511,7 +511,7 @@ func TestQueuedLeaderMessageIsSettledOnceRead(t *testing.T) {
 
 					// Settled is settled: the same signals raised again say nothing new.
 					x.raise(t, named)
-					x.s.holdDigestBatchWindow(x.leaderKey, time.Now().Add(-time.Minute), nil)
+					x.s.holdDigestBatchWindow(x.leaderKey, time.Now().Add(-time.Minute), nil, 0)
 					x.s.sendDigest(ctx)
 					if ids := n.sent(); len(ids) != want {
 						t.Fatalf("told again after it was read: %q", ids)
@@ -541,7 +541,7 @@ func TestSameWordsWaitForTheQueuedLeaderMessage(t *testing.T) {
 			again.Key, again.At, again.batchTo, again.batchUntil = "same-words", time.Now(), "", time.Time{}
 			x.s.signal(again)
 			for range 2 {
-				x.s.holdDigestBatchWindow(x.leaderKey, time.Now().Add(-time.Minute), nil)
+				x.s.holdDigestBatchWindow(x.leaderKey, time.Now().Add(-time.Minute), nil, 0)
 				x.s.sendDigest(ctx)
 			}
 			if ids := n.sent(); len(ids) != 1 {
@@ -558,7 +558,7 @@ func TestSameWordsWaitForTheQueuedLeaderMessage(t *testing.T) {
 					x.s.supervise.pending[id] = g
 				}
 				x.s.supervise.mu.Unlock()
-				x.s.holdDigestBatchWindow(x.leaderKey, time.Now().Add(-time.Minute), nil)
+				x.s.holdDigestBatchWindow(x.leaderKey, time.Now().Add(-time.Minute), nil, 0)
 				x.s.sendDigest(ctx)
 				return len(x.owes(t)) == 0
 			})
@@ -613,7 +613,7 @@ func TestUnconfirmedLeaderMessageIsKnownByItsID(t *testing.T) {
 			}
 			x.restart(t, func() ([]proto.Item, error) { return []proto.Item{line}, nil })
 			for range 2 {
-				x.s.holdDigestBatchWindow(x.leaderKey, time.Now().Add(-time.Minute), nil)
+				x.s.holdDigestBatchWindow(x.leaderKey, time.Now().Add(-time.Minute), nil, 0)
 				x.s.sendDigest(ctx)
 			}
 			got := strings.Join(deliveredTo(x.f, x.lead.SessionID), "\n===\n")
@@ -696,7 +696,7 @@ func TestUnconfirmedReportIsLookedForWithTheLeaderItWentTo(t *testing.T) {
 				count := func() int { return strings.Count(strings.Join(told(), "\n===\n"), x.routine.Detail) }
 				digest := func() {
 					for _, key := range []string{x.leaderKey, to} { // its window with the former leader ends, and the one it gets then
-						x.s.holdDigestBatchWindow(key, time.Now().Add(-time.Minute), nil)
+						x.s.holdDigestBatchWindow(key, time.Now().Add(-time.Minute), nil, 0)
 					}
 					x.s.sendDigest(ctx)
 				}
@@ -781,7 +781,7 @@ func TestP0QuestionRefusedForGoodIsToldOnceItIsTaken(t *testing.T) {
 						}
 						raise := func(g superviseSignal) {
 							s.signal(g)
-							s.holdDigestBatchWindow(to, time.Now().Add(-time.Minute), nil)
+							s.holdDigestBatchWindow(to, time.Now().Add(-time.Minute), nil, 0)
 							s.sendDigest(ctx)
 							drainRelayTest(t, s, recipient)
 						}
@@ -826,7 +826,7 @@ func TestP0DeliveredByTheQueueIsToldOnce(t *testing.T) {
 				s.signal(g)
 				for range 2 { // the first puts an ordinary one into its window
 					s.sendDigest(ctx)
-					s.holdDigestBatchWindow(to, time.Now().Add(-time.Minute), nil)
+					s.holdDigestBatchWindow(to, time.Now().Add(-time.Minute), nil, 0)
 				}
 				s.sendDigest(ctx)
 			}
@@ -883,7 +883,7 @@ func TestP0sMergedInTheQueueSettleWithTheirMessage(t *testing.T) {
 							s.signal(g)
 							for range 2 { // the first puts an ordinary one into its window
 								s.sendDigest(ctx)
-								s.holdDigestBatchWindow(to, time.Now().Add(-time.Minute), nil)
+								s.holdDigestBatchWindow(to, time.Now().Add(-time.Minute), nil, 0)
 							}
 							s.sendDigest(ctx)
 						}
@@ -1084,7 +1084,7 @@ func newBorrowedLeaderFixtureOn(t *testing.T, store Store, status string) *borro
 	}
 	now := time.Now()
 	_, conflict := round5PRSignal(t, s, worker("Urgent PR conflict"), sigPRConflict, now.Add(-time.Minute))
-	deadline := now.Add(time.Hour).Truncate(time.Millisecond)
+	deadline := now.Add(10 * time.Minute).Truncate(time.Millisecond)
 	routine := superviseSignal{Todo: worker("Borrowed worker report").ID, Kind: sigReport, Report: upReportDone,
 		Key: "unconfirmed-routine", Detail: "Borrowed routine detail", At: now.Add(-time.Minute), batchTo: leaderKey, batchUntil: deadline}
 	return &borrowedLeaderFixture{s: s, f: f, main: mainConv.SessionID, lead: lead, leaderKey: leaderKey, conflict: conflict, routine: routine, deadline: deadline}
@@ -1181,7 +1181,7 @@ func TestTaskLeaderUnconfirmedSendKeepsBorrowedOriginalAcrossRestart(t *testing.
 						}
 					}
 
-					x.s.holdDigestBatchWindow(x.leaderKey, time.Now().Add(-time.Minute), nil)
+					x.s.holdDigestBatchWindow(x.leaderKey, time.Now().Add(-time.Minute), nil, 0)
 					x.s.sendDigest(ctx)
 					x.s.sendDigest(ctx)
 					got := deliveredTo(x.f, x.lead.SessionID)
@@ -1229,7 +1229,7 @@ func TestTaskLeaderUnconfirmedReportIsLookedForWithinANewerOne(t *testing.T) {
 			if got := deliveredTo(x.f, x.lead.SessionID); len(got) != 0 {
 				t.Fatalf("the leader was woken before the reports' deadline: %q", got)
 			}
-			x.s.holdDigestBatchWindow(x.leaderKey, time.Now().Add(-time.Minute), nil)
+			x.s.holdDigestBatchWindow(x.leaderKey, time.Now().Add(-time.Minute), nil, 0)
 			x.s.sendDigest(ctx)
 			x.s.sendDigest(ctx)
 			got := deliveredTo(x.f, x.lead.SessionID)
@@ -1273,7 +1273,7 @@ func TestTaskLeaderUrgentReportLeavesTheUnconfirmedOneWaiting(t *testing.T) {
 	if !strings.Contains(main, "Newer worker report") || strings.Contains(main, x.routine.Detail) {
 		t.Fatalf("only the urgent report goes above the leader: %q", main)
 	}
-	x.s.holdDigestBatchWindow(x.leaderKey, time.Now().Add(-time.Minute), nil)
+	x.s.holdDigestBatchWindow(x.leaderKey, time.Now().Add(-time.Minute), nil, 0)
 	x.s.sendDigest(ctx)
 	x.s.sendDigest(ctx)
 	if got := deliveredTo(x.f, x.lead.SessionID); len(got) != 1 || !strings.Contains(got[0], x.routine.Detail) {
@@ -1291,7 +1291,7 @@ func TestTaskLeaderRetryLeavesOutWhatWentInMeanwhile(t *testing.T) {
 	x.f.failSend = nil
 	x.f.mu.Unlock()
 	x.s.signal(x.followUp())
-	x.s.holdDigestBatchWindow(x.leaderKey, time.Now().Add(-time.Minute), nil)
+	x.s.holdDigestBatchWindow(x.leaderKey, time.Now().Add(-time.Minute), nil, 0)
 	x.s.sendDigest(t.Context())
 	all := func() string { return strings.Join(deliveredTo(x.f, x.lead.SessionID), "\n===\n") }
 	waitFor(t, "the retry and the newer report", func() bool {
@@ -1359,7 +1359,7 @@ func TestTaskLeaderRetryUnderWayAndADueDigestSendTheReportOnce(t *testing.T) {
 		t.Fatal("the unconfirmed message was not tried again")
 	}
 	x.s.signal(x.followUp())
-	x.s.holdDigestBatchWindow(x.leaderKey, time.Now().Add(-time.Minute), nil)
+	x.s.holdDigestBatchWindow(x.leaderKey, time.Now().Add(-time.Minute), nil, 0)
 	x.s.sendDigest(t.Context())
 	during := deliveredTo(x.f, x.lead.SessionID)
 	close(answer)
@@ -1402,7 +1402,7 @@ func TestTaskLeaderRefusedNewerReportLeavesTheBorrowedOneToTheRetry(t *testing.T
 			words := []string{x.routine.Detail, "Newer worker report"}
 			fail(&rpc.Error{Code: "busy", Message: "not taken", Data: json.RawMessage(`{"delivered":"none"}`)})
 			x.s.signal(x.followUp())
-			x.s.holdDigestBatchWindow(x.leaderKey, time.Now().Add(-time.Minute), nil)
+			x.s.holdDigestBatchWindow(x.leaderKey, time.Now().Add(-time.Minute), nil, 0)
 			x.s.sendDigest(t.Context())
 			if third {
 				g := x.followUp()
@@ -1416,7 +1416,7 @@ func TestTaskLeaderRefusedNewerReportLeavesTheBorrowedOneToTheRetry(t *testing.T
 			all := func() string { return strings.Join(deliveredTo(x.f, x.lead.SessionID), "\n===\n") }
 			waitFor(t, "the retry", func() bool { return strings.Contains(all(), "Urgent PR conflict") })
 			waitFor(t, "every report to be settled", func() bool {
-				x.s.holdDigestBatchWindow(x.leaderKey, time.Now().Add(-time.Minute), nil)
+				x.s.holdDigestBatchWindow(x.leaderKey, time.Now().Add(-time.Minute), nil, 0)
 				x.s.sendDigest(t.Context())
 				_, waiting := storedSupervisePending(t, x.s)[x.routine.id()]
 				return !waiting
@@ -1446,7 +1446,7 @@ func TestBorrowedReportGoesToWhoeverTakesOverFromTheLeader(t *testing.T) {
 	told := func() string { return strings.Join(sendsToConversation(x.f, x.main), "\n===\n") }
 	waitFor(t, "the report to reach the conversation that took the worker over", func() bool {
 		for _, to := range []string{x.leaderKey, x.main} { // its window with the leader ends, and any it gets with the new supervisor
-			x.s.holdDigestBatchWindow(to, time.Now().Add(-time.Minute), nil)
+			x.s.holdDigestBatchWindow(to, time.Now().Add(-time.Minute), nil, 0)
 		}
 		x.s.sendDigest(t.Context())
 		return strings.Contains(told(), x.routine.Detail)
@@ -1520,7 +1520,7 @@ func TestDeliveredReportDoesNotCoverLaterP0WithTheSameWords(t *testing.T) {
 		deliver := func(step string, g superviseSignal, want int) {
 			t.Helper()
 			s.signal(g)
-			s.holdDigestBatchWindow(to, time.Now().Add(-time.Minute), nil)
+			s.holdDigestBatchWindow(to, time.Now().Add(-time.Minute), nil, 0)
 			s.sendDigest(ctx)
 			sends := sendsToConversation(f, to)
 			if len(sends) != want {
@@ -1615,7 +1615,7 @@ func TestDeliveredP0LeavesTheNextReportOrdinary(t *testing.T) {
 					mustDo(t, err)
 					simulateSupervisionRestart(t, s) // the gather's own hold until the review's deadline goes with it
 					setSettings(t, s, func(v *Settings) { v.SupervisionBatchMinutes, v.SupervisionTodoIntervalMinutes = ptr(0), ptr(0) })
-					s.holdDigestBatchWindow(to, time.Now().Add(-time.Minute), nil)
+					s.holdDigestBatchWindow(to, time.Now().Add(-time.Minute), nil, 0)
 					s.sendDigest(ctx)
 					s.sendDigest(ctx)
 					sends := sendsToConversation(f, to)

@@ -90,7 +90,7 @@ func (s *Service) sendDigestLocked(ctx context.Context) {
 	batch := digestPolicy.Batch
 	cooldown := s.superviseTimings().routineCooldown()
 	gating := digestPolicy.Enabled || batch > 0 || cooldown > 0 // a recipient's routine signals may be held (gateDigestBatches)
-	s.refreshPendingReviewUrgency()
+	s.refreshPendingSupervisionBatch(ctx)
 	if digestPolicy.Enabled {
 		s.refreshPendingDigestPriority()
 	}
@@ -120,7 +120,9 @@ func (s *Service) sendDigestLocked(ctx context.Context) {
 		b.mu.Lock()
 	}
 	b.timer, b.timerAt = nil, time.Time{}
-	b.syncBatchInterval(batch)
+	if cleared := b.syncBatchInterval(batch); len(cleared) > 0 {
+		s.clearPersistedBatchWindows(cleared)
+	}
 	s.syncReportFoldsLocked()
 	s.dropToldReportsLocked(ctx)
 	list := make([]superviseSignal, 0, len(b.pending))
@@ -277,13 +279,14 @@ func (s *Service) sendDigestLocked(ctx context.Context) {
 	if gating || len(held) > 0 {
 		defer s.schedulePendingSupervision() // an early return must not strand another batch or held outage signal
 	}
-	s.refreshReviewUrgencyList(list)
+	s.refreshBatchTiersWithPending(ctx, list, batch)
 	list = s.screenMechanicalSignals(ctx, list, now, prev)
 	if len(list) == 0 {
 		return
 	}
 	web := s.webBase(ctx)
 	groups := map[string][]superviseSignal{}
+	groupDest := map[string]string{}
 	var order []string
 	leaderGroups := map[string][]superviseSignal{} // leaderRef(machine, session) → the signals of its workers (task_leader.go)
 	leaderByKey := map[string]TodoAgent{}
@@ -392,13 +395,18 @@ func (s *Service) sendDigestLocked(ctx context.Context) {
 				s.replaceSupervisePending(beforeBreaker, g)
 			}
 		}
-		if _, ok := groups[to]; !ok {
-			order = append(order, to)
+		bucket := to
+		if priv := s.crossPrivateSpace(ctx, to, g); priv != "" {
+			bucket = to + "\x00private:" + priv
+		}
+		if _, ok := groups[bucket]; !ok {
+			order = append(order, bucket)
+			groupDest[bucket] = to
 		}
 		if g.Kind == sigAsk {
-			groups[to] = mergeSignals(groups[to], []superviseSignal{g})
+			groups[bucket] = mergeSignals(groups[bucket], []superviseSignal{g})
 		} else {
-			groups[to] = append(groups[to], g)
+			groups[bucket] = append(groups[bucket], g)
 		}
 	}
 	if gating {
@@ -429,10 +437,11 @@ func (s *Service) sendDigestLocked(ctx context.Context) {
 		}
 	}
 	digestCtx := withAfterDedup(s.withDriftDigestBudget(ctx), postDedup)
-	for _, to := range order {
-		if s.deliverDigest(digestCtx, here, to, groups[to], web, now, prev, digestPolicy) {
+	for _, bucket := range order {
+		to := groupDest[bucket]
+		if s.deliverDigest(digestCtx, here, to, groups[bucket], web, now, prev, digestPolicy) {
 			delivered = true
-			s.toldRecipient(to, now) // its next routine signals wait out the cooldown (#11614)
+			s.toldRecipient(bucket, now) // its next routine signals wait out the cooldown (#11614)
 		}
 	}
 	if delivered && (len(order)+len(leaderKeys) > 1 || gating) {
@@ -486,6 +495,9 @@ func (s *Service) routeTo(ctx context.Context, here Settings, g superviseSignal,
 		}
 	}
 	if to != here.Main && !there(to) {
+		if s.signalPrivateSpace(ctx, g) != "" {
+			return "" // private-space supervision never falls back to main
+		}
 		to = here.Main
 	}
 	if to == "" {
@@ -584,6 +596,7 @@ func (s *Service) deliverDigest(ctx context.Context, here Settings, to string, l
 	s.remedyGoesTo(to, list) // a failed start is ended by this conversation's turn, no other's (start_remedy.go)
 	for _, g := range list {
 		if e, ok, deferRetry := s.digestEntryChecked(ctx, g, web); ok {
+			e = s.maskPrivateDigestEntry(ctx, to, g, e)
 			entries = append(entries, e)
 			if g.Kind == sigAsk {
 				g.Cards = e.Asks // receipt names exactly the cards this rendered delivery contains
@@ -623,7 +636,7 @@ func (s *Service) deliverDigest(ctx context.Context, here Settings, to string, l
 		return false
 	}
 	atOnce := func(g superviseSignal) bool { return g.immediate() || digestPolicy.Enabled && g.digestAtOnce() }
-	entries, kept, waiting := s.returnBorrowedDigestMembers(entries, kept, now, digestPolicy.Enabled)
+	entries, kept, waiting := s.returnBorrowedDigestMembers(entries, kept, now, digestPolicy)
 	if len(waiting) > 0 {
 		s.restoreDigest(waiting, time.Time{}, prev)
 	}
@@ -809,7 +822,7 @@ func (s *Service) deliverDigest(ctx context.Context, here Settings, to string, l
 		// A recovered release of the same work can find the relay already admitted.
 		msg.OnceID = resultOnceID
 	}
-	if len(queued) > 0 && !managed && !result && !slices.ContainsFunc(queued, func(g superviseSignal) bool {
+	if len(queued) > 0 && !managed && !result && s.samePrivateBucket(ctx, to, queued, kept) && !slices.ContainsFunc(queued, func(g superviseSignal) bool {
 		return hasTodoDelivery(g) || g.TaskResultID != "" || g.BorrowedWindow != nil
 	}) && !slices.ContainsFunc(preCoalesceKept, func(g superviseSignal) bool { return g.BorrowedWindow != nil || supervisionSignalNeedsRevalidation(g) }) {
 		// The last message may still wait in the queue: this one takes its place with both.
@@ -862,7 +875,7 @@ func (s *Service) deliverDigest(ctx context.Context, here Settings, to string, l
 		}
 	}
 	entries, kept, staleAsks, asksNarrowed := s.filterStaleAsksBeforeDeliver(to, entries, kept, time.Now())
-	entries, kept, waiting = s.returnBorrowedDigestMembers(entries, kept, time.Now(), digestPolicy.Enabled)
+	entries, kept, waiting = s.returnBorrowedDigestMembers(entries, kept, time.Now(), digestPolicy)
 	if len(waiting) != 0 {
 		s.restoreDigest(waiting, time.Time{}, prev)
 		returnedWaiting = append(returnedWaiting, waiting...)
@@ -904,6 +917,30 @@ func (s *Service) deliverDigest(ctx context.Context, here Settings, to string, l
 	}
 	c, ok := s.session(ctx, toMachine, to)
 	msg.Interject = msg.Interject && !relaypriority.SuppressInterject(relaypriority.BoolPtrOn(s.settings(ctx).RelayNoInterruptOwnerTurn), s.a2aOwnerTurnActive(to, now), msg.Interject, msg.Owner)
+	if ok && c.Status == proto.StatusWorking && msg.Interject && slices.ContainsFunc(kept, func(g superviseSignal) bool { return g.BorrowedWindow != nil }) {
+		var iw []superviseSignal
+		n := 0
+		for i, g := range kept {
+			if g.BorrowedWindow != nil {
+				iw = append(iw, g)
+				continue
+			}
+			entries[n], kept[n] = entries[i], g
+			n++
+		}
+		entries, kept = entries[:n], kept[:n]
+		if len(iw) > 0 && len(kept) > 0 {
+			s.restoreDigest(iw, time.Time{}, prev)
+			returnedWaiting = append(returnedWaiting, iw...)
+			preCoalesceKept = signalWithoutWaiting(preCoalesceKept, iw)
+			holds = signalWithoutWaiting(holds, iw)
+			ackable = signalWithoutWaiting(ackable, iw)
+			delivered = kept
+			msg = digestRelayMsg(kept, now)
+			msg.Interject = msg.Interject && !relaypriority.SuppressInterject(relaypriority.BoolPtrOn(s.settings(ctx).RelayNoInterruptOwnerTurn), s.a2aOwnerTurnActive(to, now), msg.Interject, msg.Owner)
+			msg.Text = render(entries)
+		}
+	}
 	blocked := s.directRelayBlocked(ctx, toMachine, c, ok, to, msg)
 	urgentCompanion := slices.ContainsFunc(kept, func(g superviseSignal) bool { return g.Kind != sigAgentSendReplies && atOnce(g) })
 	abnormalReply := slices.ContainsFunc(kept, func(g superviseSignal) bool { return g.Kind == sigAgentSendReplies && g.AgentSendIncomplete })
@@ -1010,6 +1047,23 @@ func (s *Service) deliverDigest(ctx context.Context, here Settings, to string, l
 		b.mu.Unlock()
 	}
 	return true
+}
+
+func (s *Service) maskPrivateDigestEntry(ctx context.Context, to string, g superviseSignal, e prompts.SuperviseEntry) prompts.SuperviseEntry {
+	if s.crossPrivateSpace(ctx, to, g) != "" {
+		return prompts.SuperviseEntry{ID: e.ID, Kind: g.Kind, Title: s.privateSpaceName(ctx), Detail: g.Kind,
+			SupervisorGone: g.Unreachable, Held: g.Held, HeldTimeout: g.HeldTimeout, DeliveryFailed: g.DeliveryFailed}
+	}
+	return e
+}
+
+func (s *Service) samePrivateBucket(ctx context.Context, to string, a, b []superviseSignal) bool {
+	if len(a) == 0 || len(b) == 0 {
+		return true
+	}
+	want := s.crossPrivateSpace(ctx, to, a[0])
+	return !slices.ContainsFunc(a[1:], func(g superviseSignal) bool { return s.crossPrivateSpace(ctx, to, g) != want }) &&
+		!slices.ContainsFunc(b, func(g superviseSignal) bool { return s.crossPrivateSpace(ctx, to, g) != want })
 }
 
 func taskResultOnceID(to string, list []superviseSignal) string {
@@ -1188,7 +1242,9 @@ func (s *Service) reconcileSupervisionAskBoundary(ctx context.Context, to, rawSi
 		entries = append(entries, e)
 		finalKept = append(finalKept, g)
 	}
-	entries, finalKept, waiting := s.returnBorrowedDigestMembers(entries, finalKept, now, s.supervisionDigestPolicy(ctx).Enabled)
+	policy := s.supervisionDigestPolicy(ctx)
+	s.refreshBatchTiersWithPending(ctx, finalKept, policy.Batch)
+	entries, finalKept, waiting := s.returnBorrowedDigestMembers(entries, finalKept, now, policy)
 	if len(waiting) > 0 && len(deferred) > 0 {
 		*deferred[0] = waiting
 	}
@@ -1373,6 +1429,12 @@ func mergeTwoSignals(cur, g superviseSignal) superviseSignal {
 	g.reviewUrgent = g.reviewUrgent || cur.reviewUrgent
 	if g.digestUrgency == "" {
 		g.digestUrgency = cur.digestUrgency
+	}
+	if g.Machine == "" && g.Session == "" && g.Key == cur.Key {
+		g.Machine, g.Session = cur.Machine, cur.Session
+	}
+	if len(g.TurnInputIDs) == 0 && len(cur.TurnInputIDs) > 0 && g.Key == cur.Key {
+		g.TurnInputIDs = cur.TurnInputIDs
 	}
 	if g.DriftCheck == "" && cur.DriftCheck != "" && g.Key == cur.Key {
 		g.DriftCheck = cur.DriftCheck
@@ -1866,6 +1928,9 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 			return prompts.SuperviseEntry{}, false, false // the quiet stretch ended while the alert waited for delivery
 		}
 	case sigIdle, sigUnjudged, sigStalled:
+		if !triedQueued && g.staleStop(t) {
+			return prompts.SuperviseEntry{}, false, false // its round was closed, and the task opened again since
+		}
 		if g.JudgeDown {
 			if turn, ok := s.turnOf(ctx, t.ID); ok && turn.Work.UTC().Format(time.RFC3339Nano) == g.Key &&
 				turn.Judged != nil && turn.Judged.Err == "" {
@@ -1957,7 +2022,7 @@ func (s *Service) digestEntryRecheck(ctx context.Context, g superviseSignal, web
 		// The pending claim is durable before its marker. Compare identities at Postgres precision so a restored
 		// signal cannot acknowledge a newer review or owner wait, or be rejected merely for losing nanoseconds.
 		told, known := cardlessClaimToldAt(v, g)
-		if !cardlessClaimMatches(t, g) || !known || told == nil {
+		if !cardlessClaimMatches(t, g) || !known || told == nil || !triedQueued && g.staleStop(t) {
 			return prompts.SuperviseEntry{}, false, false // reviewed, replaced, or not handed back yet, meanwhile
 		}
 		// Re-run the conditions that made the signal valid against current data: a card or active worker can have

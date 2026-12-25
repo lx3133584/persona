@@ -2639,9 +2639,48 @@ defaults to an estimate from available system memory (1 resident worker per 2 Gi
 falling back to 4 when unreadable), always clamped to 1–64 with `PERSONA_AGY_SHARED_MAX` taking precedence (#21106).
 Memory alone let a computer with 64 GiB free and two cores run 32 workers, so the default is now the smaller of that
 estimate and two workers per usable core (`os.availableParallelism()`, narrowed by a cgroup v2 `cpu.max` quota on
-Linux); the explicit variable still overrides both (#23413). The pool reports its limit, busy and waiting counts to the
-node (`runtime.pools`), and the hub treats `agy_pool_full` / `agy_upgrading` / `agy_cold_start_timeout` as a wait, not a
-failure: a refused start queues until there is room, bounded by `runtime_busy_max_wait_minutes` (one hour).
+Linux); the explicit variable still overrides both (#23413).
+
+An estimate taken once at startup is wrong for as long as the companion runs: one that started with 1.4 GiB available
+still ran one worker at a time five hours later, with 13 GiB free. On Linux the default cap is therefore worked out
+again every 10 seconds. On Windows and macOS it stays as worked out at the start: Persona cannot tell there what the
+running workers hold, and without that a cap that fell could not rise again while a worker runs.
+
+- **Room** is the available memory plus what the running workers would give back by exiting: each worker's process and
+  everything it started (`RssAnon` over the process tree in `/proc`), up to its 2 GiB share. Without that credit every
+  start would lower the cap for the next one. What a worker uses past its share is not credited, because no other worker
+  could use it. A worker told to stop is credited until its process is gone, just as it keeps its slot: otherwise retiring
+  several at once would look like lost memory and lower the cap for the very start they made way for. A command that
+  outlives its worker's process tree is not credited.
+- **A lower cap applies at once and by itself stops nobody**: it only holds new starts back. A start that comes later may
+  retire idle workers, as in any full pool: as many as it takes to get below the cap and let it in, and none when even
+  retiring all of them would not. **A higher cap waits** until every reading for a minute allowed it, and goes as far as
+  the lowest of them. Either way memory must be 512 MiB past the step. Memory that comes and goes, or stays near a step,
+  therefore does not make the cap flap.
+- **In a container** the clean file cache the cgroup can drop counts as available, or a long-running one would look full:
+  `inactive_file` less what is still to be written back (`file_dirty` and `file_writeback`; `total_*` in cgroup v1).
+  Without all of these counters nothing is added.
+- **What cannot be read**: without `/proc` the cap stays where it is, and one process that cannot be read counts as
+  holding nothing. An unreadable `/proc/meminfo` reads as the total memory, an unreadable cgroup usage as the whole limit.
+- **Known limit: shared pages count once per process.** `RssAnon` is added up over the tree, so a pool of forked processes
+  looks larger than it is: 64 MiB shared by 17 processes read as 1.1 GiB instead of 69 MiB. A worker is never credited
+  more than its share, so the cap can be at most one too high for each worker that runs such a pool. `Pss_Anon`
+  (`smaps_rollup`) counts shared pages once but walks every resident page: 51 ms for two processes of 2 GiB and 80 ms for
+  246 processes of 30 MiB, against about 30 ms for the whole process table, during which the companion answers nothing.
+- **Why 2 GiB**: measured on a 32 GB computer, a worker alone holds about 0.2 GB, with its commands usually 0.3 to 0.6 GB,
+  and 7.9 GB in one large drill. With 13 GiB available that is six workers, and one at 7.9 GB beside five at 0.6 GB
+  still leaves about 2 GiB; 1.5 GiB each (eight workers) would leave under 1 GiB, and 1 GiB each (thirteen) would run out.
+
+| Available with no worker running (32 GB computer on Linux, 8 or more cores) | 1.4 GiB | 4 GiB | 8 GiB | 13 GiB | 20 GiB | 28 GiB |
+| --- | --- | --- | --- | --- | --- | --- |
+| Cap when the companion starts, or once memory fell to this | 1 | 2 | 4 | 6 | 10 | 14 |
+| Cap once memory rose to this, from a cap of 1 | 1 | 1 | 3 | 6 | 9 | 13 |
+
+A changed cap is logged (`agy_shared_acp_limit`). A higher one at once lets in the starts still waiting in the companion,
+as many as it has slots for; a task queued on the hub starts with the hub's next sweep, once a minute. The pool reports
+its limit, busy and waiting counts to the node (`runtime.pools`), and the hub treats `agy_pool_full` / `agy_upgrading` /
+`agy_cold_start_timeout` as a wait, not a failure: a refused start queues until there is room, bounded by
+`runtime_busy_max_wait_minutes` (one hour).
 At capacity, retire the least recently used idle worker; active turns, permissions, exports and native background work
 pin only their own worker (never the default shared worker from unrelated directories). If every slot stays busy past
 `PERSONA_AGY_SHARED_ADMISSION_WAIT_MS` (default five seconds), `session.start` fails promptly with `agy_pool_full`

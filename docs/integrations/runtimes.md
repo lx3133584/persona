@@ -1403,7 +1403,11 @@ persisted closed, and retired if its shared worker is otherwise idle. Existing t
 proceeds even if work remains: this reduces agy restart-revival collisions but cannot guarantee mutual exclusion.
 External CLI starts and other companions still require an upstream live-process lock. Shared Agent workers retain their
 existing five-minute idle deadline, scale their default cap `PERSONA_AGY_SHARED_MAX` from available system memory
-and CPU (the smaller of 1 worker per 2 GiB and 2 per usable core, clamped to 1–64, fallback 4; #23413), report the
+and CPU (the smaller of 1 worker per 2 GiB and 2 per usable core, clamped to 1–64, fallback 4; #23413), on Linux keep
+that default in step with memory while the companion runs (read every 10 seconds; memory running workers hold counts as
+room up to 2 GiB each; a lower cap applies at once and by itself only holds new starts back, a higher one after a minute
+of room; on Windows and macOS the cap stays as worked out at the start, and an explicit `PERSONA_AGY_SHARED_MAX` never
+moves; [agents.md](../lessons/agents.md#a-non-assistant-acp-worker-belongs-to-one-resolved-working-directory-18977)), report the
 pool's limit and occupancy to the node (`runtime.pools`) so the hub's admission gate waits while it is full, fail fast with `agy_pool_full` after `PERSONA_AGY_SHARED_ADMISSION_WAIT_MS`
 (default 5 seconds) when all slots stay busy, and cut over live to an updated `agy` binary (`runtime.binary_update`)
 while active turns finish on their existing workers.

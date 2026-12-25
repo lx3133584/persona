@@ -120,8 +120,15 @@ func TestRuntimeBusyMaxWaitSettingAndStretch(t *testing.T) {
 	}
 }
 
-// The gate holds a start back while the launcher's runtime pool is full; the first sweep with a free slot starts it.
+// The gate holds a start back while the launcher's runtime pool is full; the first sweep with a free slot starts it,
+// whether a running task ended or the runtime raised its limit.
 func TestAdmissionWaitsForFullRuntimePool(t *testing.T) {
+	t.Run("a task ended", func(t *testing.T) { admissionWaitsForPool(t, func(p *proto.RuntimePool) { p.Busy = 1 }) })
+	t.Run("the limit rose", func(t *testing.T) { admissionWaitsForPool(t, func(p *proto.RuntimePool) { p.Limit = 6 }) })
+}
+
+func admissionWaitsForPool(t *testing.T, makeRoom func(*proto.RuntimePool)) {
+	t.Helper()
 	s, f, d := admissionHub(t)
 	busyHealthy(d)
 	d.samples["busy"].RuntimePools = []proto.RuntimePool{{Name: "shared", Launchers: []string{"work"}, Limit: 2, Busy: 2}}
@@ -130,7 +137,7 @@ func TestAdmissionWaitsForFullRuntimePool(t *testing.T) {
 		t.Fatalf("a full pool must queue the task at the gate, outside the generic bounds: %+v", q)
 	}
 	s.sweepAdmissionQueue(context.Background())
-	d.samples["busy"].RuntimePools[0].Busy = 1
+	makeRoom(&d.samples["busy"].RuntimePools[0])
 	s.sweepAdmissionQueue(context.Background())
 	queueSettle(t, s)
 	if starts := taskStartMachines(f); len(starts) != 1 || loadedQueue(t, s, p.ID) != nil {

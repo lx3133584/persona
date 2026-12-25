@@ -1,4 +1,4 @@
-import { readFileSync as fsReadFileSync } from "node:fs";
+import { readdirSync as fsReaddirSync, readFileSync as fsReadFileSync } from "node:fs";
 import { availableParallelism as osAvailableParallelism, cpus as osCpus, freemem as osFreemem, totalmem as osTotalmem } from "node:os";
 import { performance } from "node:perf_hooks";
 import { setTimeout as delay } from "node:timers/promises";
@@ -6,7 +6,13 @@ import { setTimeout as delay } from "node:timers/promises";
 export const SHARED_ACP_MIN = 1;
 export const SHARED_ACP_MAX = 64;
 export const SHARED_ACP_FALLBACK = 4;
+// One worker's share of memory. A worker with the commands it runs usually holds 0.3 to 0.6 GB and once reached 7.9 GB:
+// with 13 GiB available, 2 GiB each still leaves room for one such worker among five ordinary ones.
 export const SHARED_ACP_BYTES_PER_WORKER = 2 * 1024 * 1024 * 1024;
+// The live cap (createSharedAcpCap) moves only once memory is this far past a step, in either direction.
+export const SHARED_ACP_SLACK_BYTES = 512 * 1024 * 1024;
+export const SHARED_ACP_REFRESH_MS = 10_000;
+export const SHARED_ACP_RAISE_HOLD_MS = 60_000;
 // SHARED_ACP_WORKERS_PER_CORE bounds the default cap by CPU as well as memory (#23413): a worker mostly waits on the
 // model, so two per core keep a computer with plenty of memory and few cores responsive.
 export const SHARED_ACP_WORKERS_PER_CORE = 2;
@@ -43,6 +49,34 @@ export interface ReadCpuCoresOptions {
   readFileSync?: (path: string, encoding: BufferEncoding) => string;
   availableParallelism?: () => number;
   cpus?: () => unknown[];
+}
+
+export interface ReadWorkerMemoryOptions {
+  readFileSync?: (path: string, encoding: BufferEncoding) => string;
+  readdirSync?: (path: string) => string[];
+}
+
+export interface CreateSharedAcpCapOptions {
+  platform?: string;
+  option?: number | string;
+  env?: string;
+  readAvailable?: () => number;
+  readWorkers?: (pids: readonly number[]) => number;
+  readCores?: () => number;
+  raiseHoldMs?: number;
+  now?: () => number;
+}
+
+export interface SharedAcpCapChange {
+  limit: number;
+  previous: number;
+  roomBytes: number;
+}
+
+export interface SharedAcpCap {
+  readonly limit: number;
+  readonly live: boolean;
+  refresh(pids: readonly number[]): SharedAcpCapChange | undefined;
 }
 
 export type ColdStartBusyResult = boolean | string;
@@ -86,6 +120,26 @@ function readIntFile(
   } catch {
     return NaN;
   }
+}
+
+// cgroupRemainingBytes is what a memory cgroup still allows. Clean file cache it can drop counts as free, or a
+// long-running container would look full: the inactive file pages less all that are still to be written back, and
+// nothing unless memory.stat has the three counters. Never 0, which readers take for unknown.
+function cgroupRemainingBytes(
+  max: number,
+  usagePath: string,
+  counters: readonly [inactive: string, dirty: string, writeback: string],
+  readFileSync: (path: string, encoding: BufferEncoding) => string,
+): number {
+  const usage = readIntFile(usagePath, readFileSync);
+  if (!Number.isFinite(usage)) return max;
+  let clean = NaN;
+  try {
+    const stat = String(readFileSync(usagePath.replace(/[^/]+$/, "memory.stat"), "utf8"));
+    const [inactive, dirty, writeback] = counters.map((name) => Number(new RegExp(`^${name} (\\d+)$`, "m").exec(stat)?.[1]));
+    clean = inactive! - dirty! - writeback!;
+  } catch {}
+  return Math.max(1, max - Math.max(0, usage - (clean > 0 ? clean : 0)));
 }
 
 function parseLinuxMeminfoBytes(text: string): number {
@@ -134,15 +188,13 @@ export function readAvailableMemoryBytes({
     if (!Number.isFinite(available) || available <= 0) available = total;
     const cgroupV2Max = readIntFile("/sys/fs/cgroup/memory.max", readFileSync);
     if (Number.isFinite(cgroupV2Max) && cgroupV2Max > 0) {
-      const current = readIntFile("/sys/fs/cgroup/memory.current", readFileSync);
-      const remaining = Number.isFinite(current) ? Math.max(0, cgroupV2Max - current) : cgroupV2Max;
+      const remaining = cgroupRemainingBytes(cgroupV2Max, "/sys/fs/cgroup/memory.current", ["inactive_file", "file_dirty", "file_writeback"], readFileSync);
       available = Number.isFinite(available) ? Math.min(available, remaining) : remaining;
     } else {
       const cgroupV1Max = readIntFile("/sys/fs/cgroup/memory/memory.limit_in_bytes", readFileSync);
       const cap = Number.isFinite(total) && total > 0 ? total * 2 : 1e15;
       if (Number.isFinite(cgroupV1Max) && cgroupV1Max > 0 && cgroupV1Max < cap) {
-        const usage = readIntFile("/sys/fs/cgroup/memory/memory.usage_in_bytes", readFileSync);
-        const remaining = Number.isFinite(usage) ? Math.max(0, cgroupV1Max - usage) : cgroupV1Max;
+        const remaining = cgroupRemainingBytes(cgroupV1Max, "/sys/fs/cgroup/memory/memory.usage_in_bytes", ["total_inactive_file", "total_dirty", "total_writeback"], readFileSync);
         available = Number.isFinite(available) ? Math.min(available, remaining) : remaining;
       }
     }
@@ -153,6 +205,34 @@ export function readAvailableMemoryBytes({
     return Number.isFinite(free) ? free : safeTotal();
   }
   return safeTotal();
+}
+
+// readWorkerMemoryBytes is the memory the workers would give back by exiting: each one's process and everything it
+// started, counted up to one share, because what it uses past that is not room for another worker. Linux only; NaN
+// without /proc. Pages a forked pool shares count once for each process: Pss_Anon would not, but walks every page.
+export function readWorkerMemoryBytes(pids: readonly number[], {
+  readFileSync = fsReadFileSync,
+  readdirSync = fsReaddirSync as (path: string) => string[],
+}: ReadWorkerMemoryOptions = {}): number {
+  if (!pids.length) return 0;
+  const held = new Map<number, number>(), children = new Map<number, number[]>();
+  try {
+    for (const name of readdirSync("/proc")) {
+      const pid = Number(name);
+      if (!(pid > 0)) continue;
+      let status: string;
+      try { status = String(readFileSync(`/proc/${name}/status`, "utf8")); } catch { continue; } // it just exited
+      const field = (key: string) => Number(new RegExp(`^${key}:\\s+(\\d+)`, "m").exec(status)?.[1] ?? 0);
+      const parent = field("PPid"), siblings = children.get(parent);
+      if (siblings) siblings.push(pid);
+      else children.set(parent, [pid]);
+      held.set(pid, field("RssAnon") * 1024);
+    }
+    const tree = (pid: number): number => (children.get(pid) ?? []).reduce((sum, child) => sum + tree(child), held.get(pid) ?? 0);
+    return pids.reduce((sum, pid) => sum + Math.min(SHARED_ACP_BYTES_PER_WORKER, tree(pid)), 0);
+  } catch {
+    return NaN; // no /proc, or a pid reused during the scan made the tree loop
+  }
 }
 
 export function estimateSharedAcpMax(availableBytes: number): number {
@@ -237,6 +317,53 @@ export function resolveSharedAcpMax({
     source: cpuBound ? "cpu" : known ? "memory" : "fallback",
     availableBytes: known ? bytes : NaN,
     cores: knownCores ? Math.floor(cpuCount) : NaN,
+  };
+}
+
+// createSharedAcpCap keeps the default cap in step with memory while the companion runs. Only on Linux: elsewhere what
+// the running workers hold is unknown and the cap stays as worked out at the start. An explicit cap never moves.
+// Room is what is available plus what the running workers hold, so a worker using its share leaves the cap where it was.
+// Less room lowers the cap at once, which only holds new starts back. More room raises it once every reading for
+// raiseHoldMs allowed it, and only as far as the lowest of them, so memory that comes and goes does not make it flap.
+export function createSharedAcpCap({
+  platform = process.platform,
+  option,
+  env,
+  readAvailable = readAvailableMemoryBytes,
+  readWorkers = readWorkerMemoryBytes,
+  readCores = readCpuCores,
+  raiseHoldMs = SHARED_ACP_RAISE_HOLD_MS,
+  now = () => performance.now(),
+}: CreateSharedAcpCapOptions = {}): SharedAcpCap {
+  const first = resolveSharedAcpMax({ option, env, readAvailable, readCores });
+  const live = platform === "linux" && first.source !== "option" && first.source !== "env";
+  const estimate = (bytes: number) => resolveSharedAcpMax({ availableBytes: Math.max(1, bytes), readCores }).limit;
+  let limit = first.limit;
+  let rise: { since: number; to: number } | undefined;
+  return {
+    live,
+    get limit() { return limit; },
+    refresh(pids) {
+      if (!live) return undefined;
+      const roomBytes = readWorkers(pids) + readAvailable();
+      const pending = rise;
+      rise = undefined;
+      if (!Number.isFinite(roomBytes)) return undefined; // an unreadable value says nothing: keep the cap
+      const lowered = estimate(roomBytes + SHARED_ACP_SLACK_BYTES);
+      const raised = estimate(roomBytes - SHARED_ACP_SLACK_BYTES);
+      let next = limit;
+      if (lowered < limit) next = lowered;
+      else if (raised > limit) {
+        const at = now();
+        rise = { since: pending?.since ?? at, to: Math.min(pending?.to ?? raised, raised) };
+        if (at - rise.since >= raiseHoldMs) next = rise.to;
+      }
+      if (next === limit) return undefined;
+      const previous = limit;
+      limit = next;
+      rise = undefined;
+      return { limit, previous, roomBytes };
+    },
   };
 }
 

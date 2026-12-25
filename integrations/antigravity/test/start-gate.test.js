@@ -1,12 +1,16 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
+import { once } from 'node:events'
 import { test } from 'node:test'
 import { performance } from 'node:perf_hooks'
 import {
   boundedOption,
   createColdStartGate,
+  createSharedAcpCap,
   estimateSharedAcpCpuMax,
   estimateSharedAcpMax,
   readCpuCores,
+  readWorkerMemoryBytes,
   readAvailableMemoryBytes,
   resolveSharedAcpMax,
   waitForColdStart,
@@ -295,4 +299,149 @@ test('waitForColdStart and createColdStartGate.wait handle omitted signal', asyn
   assert.equal(await waitForColdStart({ busy: () => false, maxMs: 40, pollMs: 10 }), 'idle')
   const gate = createColdStartGate({ cooldownMs: 100 })
   assert.equal(await gate.wait({ busy: () => 'tracked', maxMs: 25, pollMs: 10 }), 'timeout')
+})
+
+test('a cgroup counts the clean file cache it can drop as available, and a full one is not read as unknown', () => {
+  const read = (files) => (path) => {
+    if (path === '/proc/meminfo') return `MemAvailable:   ${32 * 1024 * 1024} kB\n`
+    if (Object.hasOwn(files, path)) return files[path]
+    throw new Error('ENOENT')
+  }
+  const v2 = (current, stat) => readAvailableMemoryBytes({
+    platform: 'linux', totalmem: () => 64 * GiB,
+    readFileSync: read({ '/sys/fs/cgroup/memory.max': String(12 * GiB), '/sys/fs/cgroup/memory.current': String(current), '/sys/fs/cgroup/memory.stat': stat }),
+  })
+  const cache = (dirty, writeback) => `anon ${2 * GiB}\ninactive_file ${8 * GiB}\nactive_file 0\nfile_dirty ${dirty * GiB}\nfile_writeback ${writeback * GiB}\n`
+  assert.equal(v2(11 * GiB, cache(0, 0)), 9 * GiB)
+  assert.equal(v2(12 * GiB, 'inactive_file 0\nfile_dirty 0\nfile_writeback 0\n'), 1)
+  // Pages still to be written back are not free yet, whichever list they are on.
+  assert.equal(v2(11 * GiB, cache(3, 1)), 5 * GiB)
+  assert.equal(v2(11 * GiB, cache(8, 0)), 1 * GiB)
+  assert.equal(v2(11 * GiB, cache(8, 2)), 1 * GiB)
+  // Without all three counters nothing is added.
+  for (const stat of ['', `inactive_file ${8 * GiB}\n`, `inactive_file ${8 * GiB}\nfile_dirty 0\n`, 'file_dirty 0\nfile_writeback 0\n']) {
+    assert.equal(v2(11 * GiB, stat), 1 * GiB, stat)
+  }
+  const v1 = (stat) => readAvailableMemoryBytes({
+    platform: 'linux', totalmem: () => 64 * GiB,
+    readFileSync: read({
+      '/sys/fs/cgroup/memory/memory.limit_in_bytes': String(16 * GiB),
+      '/sys/fs/cgroup/memory/memory.usage_in_bytes': String(15 * GiB),
+      '/sys/fs/cgroup/memory/memory.stat': stat,
+    }),
+  })
+  const own = 'inactive_file 0\ndirty 0\nwriteback 0\n'
+  assert.equal(v1(`${own}total_inactive_file ${10 * GiB}\ntotal_dirty 0\ntotal_writeback 0\n`), 11 * GiB)
+  assert.equal(v1(`${own}total_inactive_file ${10 * GiB}\ntotal_dirty ${3 * GiB}\ntotal_writeback ${1 * GiB}\n`), 7 * GiB)
+  assert.equal(v1(`${own}total_inactive_file ${10 * GiB}\n`), 1 * GiB)
+})
+
+test('readWorkerMemoryBytes counts each worker with everything it started, up to one share', () => {
+  const kB = (gib) => gib * 1024 * 1024
+  const procs = {
+    10: [1, 0.25], 11: [10, 0.5], 12: [11, 0.25], // a worker, its shell and the shell's child
+    20: [1, 0.5], 21: [20, 7], // a worker whose command took 7 GiB
+    30: [1, 5], // not a worker
+  }
+  const options = {
+    readdirSync: () => ['self', 'meminfo', ...Object.keys(procs), '99'],
+    readFileSync: (path) => {
+      const pid = /^\/proc\/(\d+)\/status$/.exec(path)?.[1]
+      if (!procs[pid]) throw new Error('ENOENT') // 99 exited after the listing
+      return `Name:\tagy\nPPid:\t${procs[pid][0]}\nVmRSS:\t${kB(9)} kB\nRssAnon:\t${kB(procs[pid][1])} kB\n`
+    },
+  }
+  assert.equal(readWorkerMemoryBytes([10], options), GiB)
+  assert.equal(readWorkerMemoryBytes([20], options), 2 * GiB)
+  assert.equal(readWorkerMemoryBytes([10, 20, 99], options), 3 * GiB)
+  assert.equal(readWorkerMemoryBytes([], options), 0)
+  assert.equal(readWorkerMemoryBytes([10], { ...options, readdirSync: () => { throw new Error('EACCES') } }), NaN)
+})
+
+test('readWorkerMemoryBytes sees the memory a real worker\'s own child holds', { skip: process.platform !== 'linux' }, async (t) => {
+  const child = `const b = Buffer.alloc(300 * 1024 * 1024, 1); console.log('ready'); setInterval(() => b[0], 1000)`
+  const worker = spawn(process.execPath, ['-e', `require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(child)}], { stdio: ['pipe', 'inherit', 'inherit'] }); setInterval(() => {}, 1000)`], { stdio: ['ignore', 'pipe', 'inherit'], detached: true })
+  t.after(() => process.kill(-worker.pid, 'SIGKILL'))
+  await once(worker.stdout, 'data')
+  const held = readWorkerMemoryBytes([worker.pid])
+  assert.ok(held > 300 * 1024 * 1024 && held < 600 * 1024 * 1024, `held ${held}`)
+})
+
+// capOf is a live cap over readings the test sets: `available` is what the computer has left now.
+function capOf(available, options = {}) {
+  const state = { available: available * GiB, held: 0, at: 0 }
+  const cap = createSharedAcpCap({
+    platform: 'linux', readAvailable: () => state.available, readWorkers: () => state.held, readCores: () => 16, now: () => state.at, ...options,
+  })
+  // read takes one reading every 10 seconds for `seconds`, and returns the cap after the last.
+  const read = (gib, { held = 0, seconds = 10 } = {}) => {
+    state.available = gib * GiB
+    state.held = held * GiB
+    for (let i = 0; i < seconds; i += 10) {
+      state.at += 10_000
+      cap.refresh([1])
+    }
+    return cap.limit
+  }
+  return { cap, read }
+}
+
+test('the live cap of a 32 GB computer at several amounts of available memory', () => {
+  // available GiB: [cap when the companion starts, cap once memory rose to it, cap once memory fell to it]
+  const table = { 0.5: [1, 1, 1], 1.4: [1, 1, 1], 4: [2, 1, 2], 8: [4, 3, 4], 13: [6, 6, 6], 20: [10, 9, 10], 28: [14, 13, 14] }
+  for (const [gib, caps] of Object.entries(table)) {
+    assert.deepEqual([capOf(+gib).cap.limit, capOf(0.1).read(+gib, { seconds: 70 }), capOf(30).read(+gib)], caps, `${gib} GiB`)
+  }
+})
+
+test('running workers never talk the live cap down with their own memory, and one far over its share counts once', () => {
+  const { read } = capOf(13)
+  for (let running = 1; running <= 6; running++) {
+    for (const each of [0.3, 0.6, 2]) assert.equal(read(13 - running * each, { held: running * each }), 6, `${running} at ${each} GiB`)
+  }
+  // One of six workers takes 7.9 GiB: what it uses past its 2 GiB share is gone, so the cap falls below the six running.
+  const heavy = { held: 2 + 5 * 0.6 }
+  assert.equal(read(13 - 7.9 - 5 * 0.6, heavy), 3)
+  assert.equal(read(13 - 7.9 - 5 * 0.6, { ...heavy, seconds: 600 }), 3, 'and it stays there instead of falling reading by reading')
+  assert.equal(read(13 - 6 * 0.6, { held: 6 * 0.6, seconds: 70 }), 6)
+})
+
+test('the live cap falls at once, rises only after a minute of room, and does not flap', () => {
+  const { cap, read } = capOf(13)
+  assert.equal(read(5), 2)
+  assert.equal(read(13, { seconds: 60 }), 2)
+  assert.equal(read(13), 6)
+  // Memory swinging every 10 seconds settles on the lower cap; a reading near a step moves nothing.
+  const seen = new Set()
+  for (let i = 0; i < 60; i++) seen.add(read(i % 2 ? 13 : 5))
+  assert.deepEqual([...seen], [2])
+  assert.equal(read(12, { seconds: 70 }), 5)
+  for (const gib of [12.2, 11.8, 9.8, 12.4]) assert.equal(read(gib, { seconds: 300 }), 5, `${gib} GiB`)
+  // The rise goes only as far as the lowest reading of the minute.
+  assert.equal(read(30, { seconds: 30 }), 5)
+  assert.equal(read(17), 5)
+  assert.equal(read(30, { seconds: 30 }), 8)
+  assert.equal(cap.limit, 8)
+})
+
+test('the live cap keeps its value while memory is unreadable, stays under the CPU bound, and an explicit cap never moves', () => {
+  const { read } = capOf(8)
+  assert.equal(read(NaN, { seconds: 300 }), 4)
+  assert.equal(read(1, { held: NaN, seconds: 300 }), 4)
+  assert.equal(capOf(1, { readCores: () => 2 }).read(64, { seconds: 70 }), 4)
+  for (const explicit of [{ env: '3' }, { option: 3 }]) {
+    const fixed = capOf(1, explicit)
+    assert.equal(fixed.cap.live, false)
+    assert.equal(fixed.read(64, { seconds: 300 }), 3)
+    assert.equal(fixed.read(0.1, { seconds: 300 }), 3)
+  }
+  assert.equal(capOf(1, { env: '' }).cap.live, true)
+})
+
+test('only Linux moves the cap', () => {
+  for (const platform of ['win32', 'darwin']) {
+    const { cap, read } = capOf(13, { platform })
+    assert.equal(cap.live, false)
+    assert.deepEqual([read(2, { seconds: 300 }), read(64, { seconds: 300 })], [6, 6], platform)
+  }
 })

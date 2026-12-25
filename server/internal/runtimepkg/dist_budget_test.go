@@ -750,7 +750,10 @@ func TestDistBudget(t *testing.T) {
 	// agy (silent-finish.js), and not once anything but a compaction is recorded behind the batch (turnTip), with agy's
 	// notice of its restart held to its whole text. Main measured 532,421 B, 137 B under the ceiling before, which does not
 	// hold that rule: this adds 1,827 B for an exact ceiling of 534,248 B (Go 1.27.1).
-	const budget = 534_248
+	// Keeping the default Antigravity worker cap in step with memory while the companion runs (start-gate.js
+	// createSharedAcpCap, readWorkerMemoryBytes) adds 892 B. Main measured 534,255 B, 7 B over the ceiling before, for an
+	// exact ceiling of 535,147 B (Go 1.27.1).
+	const budget = 535_147
 	_, out := generateIntegrations(t)
 	entries, err := os.ReadDir(out)
 	if err != nil {

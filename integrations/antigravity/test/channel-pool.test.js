@@ -9,6 +9,9 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { startFakeNode, until } from '../../runtime-sdk/testing/fake-node.js'
 import { toAgyId } from '../lib/map.js'
 import { createAgyRuntime } from '../lib/runtime.js'
+import { readAvailableMemoryBytes } from '../lib/start-gate.js'
+
+const GiB = 1024 * 1024 * 1024
 
 const FAKE_ACP_SOURCE = `
 import { appendFileSync, existsSync, mkdirSync, unlinkSync, writeFileSync } from 'node:fs'
@@ -70,10 +73,21 @@ const recordExit = (signal) => {
   exitRecorded = true
   record({ kind: 'exit', signal })
 }
-process.on('SIGTERM', () => {
-  recordExit('SIGTERM')
+// With hold-exits a worker told to stop, by the end of its input or by SIGTERM, stays until the test lets it go.
+const held = () => existsSync(join(home, 'hold-exits'))
+let stopping = false
+const leave = (signal) => {
+  if (held()) {
+    if (!stopping) record({ kind: 'stopping' })
+    stopping = true
+    setTimeout(leave, 10, signal)
+    return
+  }
+  recordExit(signal)
   process.exit(0)
-})
+}
+process.on('SIGTERM', () => leave('SIGTERM'))
+process.stdin.on('end', () => held() && leave('EOF'))
 process.on('exit', () => recordExit('EOF'))
 
 createInterface({ input: process.stdin }).on('line', async (line) => {
@@ -232,6 +246,8 @@ async function poolFixture(t, options = {}) {
   chmodSync(bin, 0o700)
   const logs = []
   const node = await startFakeNode(t, { features: options.nodeFeatures ?? ['assistant_pids'], cancels: options.cancels })
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')
+  if (options.platform) Object.defineProperty(process, 'platform', { ...platform, value: options.platform })
   const runtime = createAgyRuntime({
     home,
     agyDir,
@@ -239,7 +255,10 @@ async function poolFixture(t, options = {}) {
     socketPath: node.path,
     sharedAcpIdleMs: options.sharedAcpIdleMs ?? 300_000,
     sharedAcpMax: options.sharedAcpMax,
-    availableMemoryBytes: options.availableMemoryBytes,
+    get availableMemoryBytes() { return options.availableMemoryBytes }, // a test may move it while the runtime runs
+    readWorkerMemory: options.readWorkerMemory,
+    sharedAcpRefreshMs: options.sharedAcpRefreshMs,
+    sharedAcpRaiseHoldMs: options.sharedAcpRaiseHoldMs,
     cpuCores: options.cpuCores,
     sharedAdmissionWaitMs: options.sharedAdmissionWaitMs,
     coldStartGateMs: options.coldStartGateMs,
@@ -253,6 +272,7 @@ async function poolFixture(t, options = {}) {
     fetchImpl: options.fetchImpl,
     log: (m) => logs.push(m),
   })
+  Object.defineProperty(process, 'platform', platform)
   t.after(async () => {
     await runtime.stop()
     rmSync(home, { recursive: true, force: true })
@@ -1495,6 +1515,235 @@ test('the shared pool reports its limit and occupancy to a node that takes runti
   writeFileSync(gate, 'go')
   await until('active turn finished', () => events().some((event) => event.kind === 'prompt_done'))
   await until('the freed slot reported', () => node.last('runtime.pools')?.pools[0].busy === 0)
+})
+
+// Only Linux can say what the running workers hold, so only there does the cap move.
+const LIVE_CAP_SKIP = process.platform !== 'linux' && 'the cap moves on Linux only'
+
+// livePool is a pool whose cap follows a memory reading the test moves: `free` is what the computer has left with no
+// worker running, and each worker takes `perWorker` of it until its process is gone, whether or not the runtime still
+// counts it. `counted` is the workers the last reading was asked for.
+async function livePool(t, { free, perWorker = 0, env = {}, ...rest }) {
+  const memory = { free, perWorker, counted: [] }
+  let fixture
+  const running = () => {
+    const all = fixture?.events() ?? [], gone = new Set(all.filter((e) => e.kind === 'exit').map((e) => e.pid))
+    return all.filter((e) => e.kind === 'spawn' && e.argv.includes('acp') && !gone.has(e.pid)).map((e) => e.pid)
+  }
+  fixture = await poolFixture(t, {
+    nodeFeatures: ['assistant_pids', 'runtime_pools'],
+    get availableMemoryBytes() { return (memory.free - new Set([...memory.counted, ...running()]).size * memory.perWorker) * GiB },
+    readWorkerMemory: (pids) => (memory.counted = pids).length * memory.perWorker * GiB,
+    cpuCores: 16,
+    sharedAcpIdleMs: 0,
+    sharedAcpRefreshMs: 20,
+    sharedAcpRaiseHoldMs: 100,
+    sharedAdmissionWaitMs: 150,
+    coldStartGateMs: 0,
+    env: { ...process.env, PERSONA_AGY_SHARED_MAX: '', ...env },
+    ...rest,
+  })
+  const { home, node, events } = fixture
+  const gate = join(home, 'release-live-pool')
+  let dirs = 0
+  const hold = () => {
+    const cwd = join(home, `live-pool-${++dirs}`)
+    mkdirSync(cwd)
+    return node.peer.call('session.start', { cwd, prompt: `hold:${gate}` })
+  }
+  const holding = (n) => until(`${n} workers busy`, () => events().filter((e) => e.kind === 'holding').length === n)
+  // idle starts a worker of its own directory, lets its turn finish and returns the session with the worker's pid.
+  const idle = async () => {
+    const cwd = join(home, `live-pool-${++dirs}`)
+    mkdirSync(cwd)
+    const { session } = await node.peer.call('session.start', { cwd, prompt: 'done at once' })
+    const done = await until('the idle worker finished its turn', () => events().find((e) => e.kind === 'prompt_done' && e.sessionId === toAgyId(session.session_id)))
+    return { id: session.session_id, pid: done.pid }
+  }
+  const exited = () => events().filter((e) => e.kind === 'exit').map((e) => e.pid)
+  const limits = () => node.all('runtime.pools').map((p) => p.pools[0].limit)
+  return { ...fixture, memory, running, gate, hold, holding, idle, exited, limits }
+}
+
+// retiringPool is a live pool over its lowered cap of three, with two workers busy: a third start has just told the three
+// idle ones to stop, and they stay until letGo.
+async function retiringPool(t, options) {
+  const pool = await livePool(t, { free: 11, perWorker: 0.65, ...options })
+  const { home, memory, node, hold, holding, idle, exited, events } = pool
+  await hold()
+  await hold()
+  await holding(2)
+  const spare = [await idle(), await idle(), await idle()].map((s) => s.pid)
+  await until('two workers busy', () => node.last('runtime.pools').pools[0].busy === 2)
+  memory.free = 7
+  await until('the lower cap reported', () => node.last('runtime.pools').pools[0].limit === 3, 2_000)
+  writeFileSync(join(home, 'hold-exits'), '')
+  const start = hold()
+  start.catch(() => {}) // the test looks at it later
+  await until('the idle workers told to stop', () => events().filter((e) => e.kind === 'stopping').length === 3)
+  assert.deepEqual(exited(), [])
+  return { ...pool, spare, start, letGo: () => unlinkSync(join(home, 'hold-exits')) }
+}
+
+test('the default cap follows memory back up without a restart, and the waiting start gets its slot at once', { timeout: 10_000, skip: LIVE_CAP_SKIP }, async (t) => {
+  const { memory, node, gate, hold, holding, logs, events } = await livePool(t, { free: 1.4, perWorker: 0.5, sharedAdmissionWaitMs: 3_000 })
+  await until('the starting cap reported', () => node.last('runtime.pools')?.pools[0].limit === 1)
+  await hold()
+  await holding(1)
+  const waiting = hold()
+  await until('the second start waiting', () => node.last('runtime.pools').pools[0].waiting === 1)
+  memory.free = 13
+  await waiting // before: refused with "pool is full (1/1 busy)", for as long as the companion ran
+  await holding(2)
+  assert.equal(events().filter((e) => e.kind === 'prompt_done').length, 0, 'the first worker still holds its slot')
+  assert.equal(node.last('runtime.pools').pools[0].limit, 6)
+  assert.ok(logs.some((line) => line.includes('"event":"agy_shared_acp_limit"') && line.includes('"limit":6')))
+  writeFileSync(gate, 'go')
+})
+
+test('a changed cap is reported at once while nothing runs', { timeout: 10_000, skip: LIVE_CAP_SKIP }, async (t) => {
+  const { memory, node, limits } = await livePool(t, { free: 1.4 })
+  await until('the starting cap reported', () => node.last('runtime.pools')?.pools[0].limit === 1)
+  memory.free = 13
+  await until('the higher cap reported', () => node.last('runtime.pools').pools[0].limit === 6, 2_000)
+  memory.free = 5
+  await until('the lower cap reported', () => node.last('runtime.pools').pools[0].limit === 2, 2_000)
+  assert.deepEqual(limits(), [1, 6, 2], 'one report for each change')
+})
+
+test('less memory only holds new starts back: running workers finish, and the cap is reported down and up again', { timeout: 10_000, skip: LIVE_CAP_SKIP }, async (t) => {
+  const { memory, node, gate, hold, holding, events } = await livePool(t, { free: 13, perWorker: 0.5 })
+  for (let i = 0; i < 3; i++) await hold()
+  await holding(3)
+  memory.free = 2
+  await until('the lower cap reported', () => node.last('runtime.pools').pools[0].limit === 1, 2_000)
+  await assert.rejects(hold(), { code: 'agy_pool_full' })
+  assert.equal(events().filter((e) => e.kind === 'exit').length, 0, 'no running worker is stopped')
+  writeFileSync(gate, 'go')
+  await until('every running turn finished', () => events().filter((e) => e.kind === 'prompt_done').length === 3)
+  memory.free = 13
+  await until('the cap back up', () => node.last('runtime.pools').pools[0].limit === 6)
+  await hold()
+})
+
+test('the memory running workers use never lowers the cap', { timeout: 10_000, skip: LIVE_CAP_SKIP }, async (t) => {
+  const { node, gate, hold, holding, limits } = await livePool(t, { free: 13, perWorker: 1.9 })
+  for (let i = 1; i <= 6; i++) {
+    await hold()
+    await holding(i)
+    await delay(60) // a few readings with this many running
+  }
+  assert.equal(node.last('runtime.pools').pools[0].busy, 6)
+  assert.deepEqual([...new Set(limits())], [6])
+  writeFileSync(gate, 'go')
+})
+
+test('a start that retiring idle workers would not let in retires none of them', { timeout: 10_000, skip: LIVE_CAP_SKIP }, async (t) => {
+  const { memory, node, gate, hold, holding, idle, exited, events } = await livePool(t, { free: 5, sharedAdmissionWaitMs: 420 })
+  await hold()
+  await holding(1)
+  const spare = await idle()
+  await until('one worker busy', () => node.last('runtime.pools').pools[0].busy === 1)
+  memory.free = 2
+  await until('the lower cap reported', () => node.last('runtime.pools').pools[0].limit === 1, 2_000)
+  await assert.rejects(hold(), { code: 'agy_pool_full' })
+  assert.deepEqual(exited(), [], 'the busy worker alone fills the cap: retiring the idle one frees no slot')
+  await node.peer.call('session.send', { session_id: spare.id, text: 'go on' })
+  const again = await until('the idle session went on', () => events().filter((e) => e.kind === 'prompt_done' && e.sessionId === toAgyId(spare.id))[1])
+  assert.equal(again.pid, spare.pid)
+  writeFileSync(gate, 'go')
+})
+
+test('a start over a lowered cap retires as many idle workers as it takes, the least recently used first', { timeout: 10_000, skip: LIVE_CAP_SKIP }, async (t) => {
+  const { memory, node, gate, hold, holding, idle, exited } = await livePool(t, { free: 11, sharedAdmissionWaitMs: 3_000 })
+  await hold()
+  await holding(1)
+  const spare = [await idle(), await idle(), await idle(), await idle()]
+  await until('one worker busy', () => node.last('runtime.pools').pools[0].busy === 1)
+  memory.free = 7
+  await until('the lower cap reported', () => node.last('runtime.pools').pools[0].limit === 3, 2_000)
+  assert.deepEqual(exited(), [], 'the lower cap itself stops nobody')
+  await hold() // five run and three may: two over the cap, and one more for this start
+  await holding(2)
+  assert.deepEqual(exited().sort(), spare.slice(0, 3).map((s) => s.pid).sort())
+  writeFileSync(gate, 'go')
+})
+
+test('workers told to stop count as running until they are gone, so retiring them does not lower the cap', { timeout: 10_000, skip: LIVE_CAP_SKIP }, async (t) => {
+  const { memory, node, gate, holding, running, exited, limits, spare, start, letGo } = await retiringPool(t, { sharedAdmissionWaitMs: 2_000 })
+  await delay(100) // a few readings with all three still there
+  assert.deepEqual(exited(), [])
+  assert.equal(node.last('runtime.pools').pools[0].limit, 3, 'nothing but the pool itself changed') // before: 2
+  assert.deepEqual([...memory.counted].sort(), running().sort())
+  letGo()
+  await start // before: refused after the whole wait, with the idle workers stopped for nothing
+  await holding(3)
+  assert.deepEqual(exited().sort(), [...spare].sort())
+  await until('only the three running workers counted', () => memory.counted.length === 3)
+  assert.deepEqual([...memory.counted].sort(), running().sort())
+  assert.deepEqual([...new Set(limits())], [5, 3])
+  writeFileSync(gate, 'go')
+})
+
+test('memory that really falls while workers are on their way out lowers the cap before they are gone', { timeout: 10_000, skip: LIVE_CAP_SKIP }, async (t) => {
+  const { memory, node, gate, exited, events, limits, start, letGo } = await retiringPool(t, { sharedAdmissionWaitMs: 1_000 })
+  memory.free = 5
+  await until('the lower cap reported', () => node.last('runtime.pools').pools[0].limit < 3)
+  assert.deepEqual(exited(), [], 'the reading did not wait for them')
+  letGo()
+  await until('the retired workers gone', () => exited().length === 3)
+  await assert.rejects(start, { code: 'agy_pool_full' })
+  assert.equal(events().filter((e) => e.kind === 'holding').length, 2)
+  assert.deepEqual([...new Set(limits())], [5, 3, 2], 'one step for what others took, none for the workers that left')
+  writeFileSync(gate, 'go')
+})
+
+for (const platform of ['win32', 'darwin']) {
+  test(`the cap worked out at the start is kept on ${platform}, which cannot say what workers hold`, { timeout: 10_000 }, async (t) => {
+    const { memory, gate, hold, holding, limits } = await livePool(t, {
+      free: 13, platform, readWorkerMemory: (pids) => pids.length ? NaN : 0,
+    })
+    memory.free = 2 // a moment of low memory while nothing runs
+    await delay(240)
+    await hold()
+    await holding(1)
+    memory.free = 13
+    await delay(300)
+    await hold() // before: refused, the cap was stuck at 1 for as long as a worker ran
+    await holding(2)
+    assert.deepEqual([...new Set(limits())], [6])
+    writeFileSync(gate, 'go')
+  })
+}
+
+test('file pages a container has yet to write back do not let a second worker in', { timeout: 10_000, skip: LIVE_CAP_SKIP }, async (t) => {
+  const files = {
+    '/proc/meminfo': `MemAvailable: ${32 * 1024 * 1024} kB\n`,
+    '/sys/fs/cgroup/memory.max': `${6 * GiB}`,
+    '/sys/fs/cgroup/memory.current': `${Math.round(4.1 * GiB)}`,
+    '/sys/fs/cgroup/memory.stat': `inactive_file ${Math.round(2.2 * GiB)}\nfile_dirty ${Math.round(0.45 * GiB)}\nfile_writeback 0\n`,
+  }
+  const free = readAvailableMemoryBytes({ platform: 'linux', totalmem: () => 64 * GiB, readFileSync: (path) => files[path] ?? assert.fail(path) }) / GiB
+  const { gate, hold, holding } = await livePool(t, { free })
+  await hold()
+  await holding(1)
+  await assert.rejects(hold(), { code: 'agy_pool_full' })
+  writeFileSync(gate, 'go')
+})
+
+test('PERSONA_AGY_SHARED_MAX is kept whatever memory does', { timeout: 10_000 }, async (t) => {
+  const { memory, node, gate, hold, holding, limits } = await livePool(t, { free: 1.4, env: { PERSONA_AGY_SHARED_MAX: '2' } })
+  await hold()
+  await hold()
+  await holding(2)
+  for (const free of [0.1, 60]) {
+    memory.free = free
+    await delay(200)
+    await assert.rejects(hold(), { code: 'agy_pool_full' })
+  }
+  assert.deepEqual([...new Set(limits())], [2])
+  assert.equal(node.last('runtime.pools').pools[0].busy, 2)
+  writeFileSync(gate, 'go')
 })
 
 test('a node without runtime_pools hears nothing of the shared pool', { timeout: 10_000 }, async (t) => {

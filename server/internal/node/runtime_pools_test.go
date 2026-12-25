@@ -41,6 +41,14 @@ func TestRuntimePoolsReportedWithLaunchers(t *testing.T) {
 	if got := rh.reg.runtimePools(); len(got) != 1 || got[0].Busy != 1 || got[0].Full() {
 		t.Fatalf("after a freed slot = %+v", got)
 	}
+	rh.event(h, "runtime.pools", json.RawMessage(`{"pools":[{"name":"shared","limit":1,"busy":1}]}`))
+	if got := rh.reg.runtimePools(); len(got) != 1 || !got[0].Full() {
+		t.Fatalf("after the limit fell to what is running = %+v", got)
+	}
+	rh.event(h, "runtime.pools", json.RawMessage(`{"pools":[{"name":"shared","limit":6,"busy":1}]}`))
+	if got := rh.reg.runtimePools(); len(got) != 1 || got[0].Limit != 6 || got[0].Full() {
+		t.Fatalf("after the limit rose = %+v", got)
+	}
 
 	h.mu.Lock()
 	h.updateOnly = true

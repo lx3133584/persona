@@ -1,8 +1,10 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -334,6 +336,39 @@ func (s *Service) sweepCoveredByLookbacks(ctx context.Context) {
 	}
 }
 
+// coverSettled reports whether src no longer waits on target, so the look-back has nothing to ask: src was cancelled or
+// moved to another covering task, or its supervisor has since sent it back, parked it on something else or accepted it.
+// An acceptance counts while the task is closed: one that asks the owner to look first (user_check) closes it when the
+// owner passes it. One from before target ended may have left the rest to target; unless the review says it did not,
+// the look-back is told. The same goes for whatever else leaves this open: one message too many, never one too few.
+func coverSettled(src, target Todo) bool {
+	if src.Cancelled() {
+		return true
+	}
+	if by := strings.TrimSpace(src.CoveredBy); by != "" && by != target.ID {
+		return true
+	}
+	if src.Supervision == nil {
+		return false
+	}
+	for _, r := range slices.Backward(src.Supervision.Reviews) {
+		if r.By != "" || r.AgentWait != nil || r.Automatic != nil {
+			continue // not the supervisor's own decision
+		}
+		switch r.Verdict {
+		case reviewRework:
+			return true
+		case reviewParked:
+			return r.WaitingOn != parkCoveredBy
+		case reviewAccepted:
+			ended := cmp.Or(target.DoneAt, target.CancelledAt)
+			return src.DoneAt != nil && (r.CoverReleased || ended != nil && !r.At.Before(*ended))
+		}
+		return false
+	}
+	return false
+}
+
 // coveredByDoneDigestEntry builds the supervision entry for a covered_by_done signal, revalidating the terminal
 // target and the marker key at delivery time.
 func (s *Service) coveredByDoneDigestEntry(ctx context.Context, g superviseSignal, web string) (prompts.SuperviseEntry, bool, bool) {
@@ -355,6 +390,9 @@ func (s *Service) coveredByDoneDigestEntry(ctx context.Context, g superviseSigna
 	}
 	if !(target.DoneAt != nil || target.Cancelled() || target.StartError != "") {
 		return prompts.SuperviseEntry{}, false, true // transient: retry on a later sweep
+	}
+	if coverSettled(src, target) {
+		return prompts.SuperviseEntry{}, false, false
 	}
 	lang := answerLanguage(string(s.botLang(ctx)))
 	if g.To == "" && src.Supervision != nil && s.isLeaderRef(src.Supervision.Supervisor) {

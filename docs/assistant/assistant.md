@@ -1853,8 +1853,9 @@ the text, and the rule has no target field: the reply always goes to the chat or
 
 **Skip one occurrence (#12075).** In Web Scheduled tasks, open the actions for an active daily, interval or
 cron task and choose **Skip next run**. On iPhone, iPad and Mac, long-press (right-click) the task, or open it: the
-action is under **When**. The row shows the scheduled time you selected, and that run is no longer under **Up next**,
-whichever device it was skipped on. **Cancel skip** is available before the chosen time. The hub checks the selected
+action is under **When**. The row and the task's own page show the scheduled time you selected as **Will skip**, and that
+run is no longer under **Up next** or on Overview's list of today, whichever device it was skipped on; a cron task's
+later run today is listed instead. **Cancel skip** is available before the chosen time. The hub checks the selected
 time and the saved skip before applying a change, so an outdated page cannot clear a later skip. The web and the
 Apple apps replay the same cases, `spec/fixtures/schedule-skip`.
 
@@ -1862,9 +1863,10 @@ The occurrence appears in history as **Skipped by you** and does not count as a 
 scheduled occurrence follows the existing rule and its usual catch-up behavior after a restart.
 **Run now** is still available and leaves the scheduled skip pending.
 
-Editing the schedule's time, rule, or enabled state can replace the selected occurrence. After
-a conflict, review the current time before trying again. Older managers keep their existing schedule
-actions. To verify the Web flow, run the mock hub with `MOCK_SKIP_OCCURRENCE=1` and use
+Editing the schedule's time, rule, or enabled state can replace the selected occurrence; a new title, prompt or
+delivery keeps it. The apps save an interval task without `at` for that: its next run cut to the millisecond would be
+taken for another start. After a conflict, review the current time before trying again. Older managers keep their
+existing schedule actions. To verify the Web flow, run the mock hub with `MOCK_SKIP_OCCURRENCE=1` and use
 `node web/e2e/task-skip-occurrence.mjs`. Use `MOCK_SKIP_OCCURRENCE=legacy` and the script's
 `--legacy` option to check older-manager behavior.
 

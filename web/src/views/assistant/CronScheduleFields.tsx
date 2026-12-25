@@ -2,7 +2,7 @@
 // expression is a custom rule and stays in the open raw editor until its owner deliberately changes it.
 import { useEffect, useId, useRef, useState } from "react";
 import { api, enc, errorText } from "../../lib/api";
-import { CRON_EXAMPLES, type CronPreview } from "../../lib/routines";
+import { CRON_EXAMPLES, parseTime, type CronPreview } from "../../lib/routines";
 import { formatDate, t } from "../../i18n";
 import { cx } from "../../ui/atoms";
 import { DisclosureBody, DisclosureHeader } from "../../ui/DisclosureSection";
@@ -23,7 +23,8 @@ function cronMoment(iso: string, zone: string): string {
   }
 }
 
-export function CronScheduleFields({ cron, onChange, onProblem }: { cron: string; onChange: (cron: string) => void; onProblem: (problem: string) => void }) {
+/** `skipped`: the run of this expression marked to be skipped, left out of its next runs. */
+export function CronScheduleFields({ cron, skipped, onChange, onProblem }: { cron: string; skipped?: string; onChange: (cron: string) => void; onProblem: (problem: string) => void }) {
   const rule = parseCronSchedule(cron);
   const custom = !rule;
   const [advanced, setAdvanced] = useState(custom);
@@ -108,7 +109,8 @@ export function CronScheduleFields({ cron, onChange, onProblem }: { cron: string
     } else selected.add(day);
     compile({ ...rule, weekdays: [...selected] });
   };
-  const runs = preview?.next_runs ?? [];
+  const skippedAt = parseTime(skipped)?.getTime();
+  const runs = (preview?.next_runs ?? []).filter((run) => parseTime(run)?.getTime() !== skippedAt);
   const dayNames = t("lib-routines.day_names").split(",");
 
   return (

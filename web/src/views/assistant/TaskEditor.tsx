@@ -9,7 +9,7 @@ import { conversationPage } from "../../lib/conversation-page";
 import { shownManager } from "../../lib/manager-choice";
 import { navigate } from "../../lib/router";
 import {
-  BYPASS, DAY_NAMES, everyLabel, fromLocalInput, grantKinds, INTERVALS, lastRunText, MAX_EVERY, MIN_EVERY, momentLabel, nextRun, normalizeDays,
+  BYPASS, DAY_NAMES, everyLabel, fromLocalInput, grantKinds, INTERVALS, lastRunText, MAX_EVERY, MIN_EVERY, momentLabel, nextRun, nextText, normalizeDays,
   parseTime, permissionModeOptions, repeatsLabel, sameTask, taskBody, taskStartsFresh, taskTitle, toLocalInput, untilLabel, validateTask,
   INBOX_SOURCE_LABELS_FEATURE, TASK_CRON_FEATURE, TASK_INBOX_FEATURE, TASK_PUSH_FEATURE, WEEKEND, withPush, withRepeat, WORKDAYS, type GrantKind, type InboxMode, type Push, type Repeat, type Run, type Task, type TaskLauncherName, type RunHistory, historyRuns,
 } from "../../lib/routines";
@@ -238,8 +238,8 @@ export function TaskEditor({
     </>
   );
 
-  const next = nextRun(saved ?? draft);
   const summary = latest ?? saved;
+  const next = summary && nextRun(summary);
   const last = summary ? lastRunText(summary, now) : null;
   const own = saved?.run_session_id;
   const freshEachRun = taskStartsFresh(draft);
@@ -286,12 +286,14 @@ export function TaskEditor({
               {draft.repeat === "once" && <OnceWhen draft={draft} now={now} onChange={(at) => set({ at })} />}
               {draft.repeat === "daily" && <DailyWhen draft={draft} onChange={set} />}
               {draft.repeat === "interval" && <IntervalWhen minutes={draft.every_minutes ?? 0} onChange={(m) => set({ every_minutes: m })} />}
-              {draft.repeat === "cron" && <CronScheduleFields cron={draft.cron ?? ""} onChange={(cron) => set({ cron })} onProblem={setCronProblem} />}
+              {draft.repeat === "cron" && <CronScheduleFields cron={draft.cron ?? ""} skipped={draft.cron?.trim() === saved?.cron?.trim() ? summary?.skip_next_at : undefined} onChange={(cron) => set({ cron })} onProblem={setCronProblem} />}
               {draft.repeat !== "once" && <UntilWhen draft={draft} now={now} onChange={(until) => set({ until })} />}
             </div>
             <p className={HINT}>
-              {draft.enabled && next && saved && !changed
-                ? t("assistant-taskeditor.next_run", { when: momentLabel(next, now), until: untilLabel(next, now) })
+              {draft.enabled && next && !changed
+                ? parseTime(summary.skip_next_at)
+                  ? nextText(summary, now)
+                  : t("assistant-taskeditor.next_run", { when: momentLabel(next, now), until: untilLabel(next, now) })
                 : draft.repeat === "once"
                   ? t("assistant-taskeditor.once_hint")
                   : draft.repeat === "daily"

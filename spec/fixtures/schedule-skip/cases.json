@@ -1013,5 +1013,276 @@
       "offers": null,
       "says": null
     }
+  ],
+  "today": [
+    {
+      "name": "a run that is due today",
+      "now": "2099-01-02T04:00:00Z",
+      "task": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "13:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T13:00:00+08:00",
+        "can_skip_next": true
+      },
+      "lists": [
+        "2099-01-02T05:00:00Z"
+      ]
+    },
+    {
+      "name": "a marked daily run is not listed",
+      "now": "2099-01-02T04:00:00Z",
+      "task": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "13:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T13:00:00+08:00",
+        "can_skip_next": true,
+        "skip_next_at": "2099-01-02T05:00:00Z",
+        "skip_next_token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+      },
+      "lists": []
+    },
+    {
+      "name": "a mark this device may not take back is not listed either",
+      "now": "2099-01-02T04:00:00Z",
+      "task": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "13:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T13:00:00+08:00",
+        "can_skip_next": false,
+        "skip_next_at": "2099-01-02T05:00:00Z"
+      },
+      "lists": []
+    },
+    {
+      "name": "a marked cron run gives way to the run after it",
+      "now": "2099-01-02T04:00:00Z",
+      "task": {
+        "id": "task-1",
+        "title": "Patrol",
+        "prompt": "Check the agents",
+        "repeat": "cron",
+        "cron": "0 * * * *",
+        "enabled": true,
+        "next_run": "2099-01-02T05:00:00Z",
+        "next_runs": [
+          "2099-01-02T13:00:00+08:00",
+          "2099-01-02T14:00:00+08:00"
+        ],
+        "can_skip_next": true,
+        "skip_next_at": "2099-01-02T05:00:00Z",
+        "skip_next_token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+        "until": "0001-01-01T00:00:00Z"
+      },
+      "lists": [
+        "2099-01-02T06:00:00Z"
+      ]
+    },
+    {
+      "name": "a marked cron run with no other run today",
+      "now": "2099-01-02T04:00:00Z",
+      "task": {
+        "id": "task-1",
+        "title": "Patrol",
+        "prompt": "Check the agents",
+        "repeat": "cron",
+        "cron": "0 13 * * *",
+        "enabled": true,
+        "next_run": "2099-01-02T05:00:00Z",
+        "next_runs": [
+          "2099-01-02T13:00:00+08:00",
+          "2099-01-03T13:00:00+08:00"
+        ],
+        "can_skip_next": true,
+        "skip_next_at": "2099-01-02T05:00:00Z",
+        "skip_next_token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+        "until": "0001-01-01T00:00:00Z"
+      },
+      "lists": []
+    },
+    {
+      "name": "a marked interval run is not listed",
+      "now": "2099-01-02T04:00:00Z",
+      "task": {
+        "id": "task-1",
+        "title": "Patrol",
+        "prompt": "Check the agents",
+        "repeat": "interval",
+        "every_minutes": 30,
+        "enabled": true,
+        "at": "2099-01-02T05:00:00.123456789Z",
+        "next_run": "2099-01-02T05:00:00.123456789Z",
+        "can_skip_next": true,
+        "skip_next_at": "2099-01-02T05:00:00.123456789Z",
+        "skip_next_token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+      },
+      "lists": []
+    }
+  ],
+  "saves": [
+    {
+      "name": "renaming an interval task leaves its next run, and the skip marked on it, to the hub",
+      "saved": {
+        "id": "task-1",
+        "title": "Patrol",
+        "prompt": "Check the agents",
+        "repeat": "interval",
+        "every_minutes": 30,
+        "enabled": true,
+        "at": "2099-01-02T01:23:00.123456789Z",
+        "next_run": "2099-01-02T01:23:00.123456789Z",
+        "can_skip_next": true,
+        "skip_next_at": "2099-01-02T01:23:00.123456789Z",
+        "skip_next_token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+      },
+      "draft": {
+        "id": "task-1",
+        "title": "Patrol, renamed",
+        "prompt": "Check the agents",
+        "repeat": "interval",
+        "every_minutes": 30,
+        "enabled": true,
+        "at": "2099-01-02T01:23:00.123456789Z",
+        "next_run": "2099-01-02T01:23:00.123456789Z",
+        "can_skip_next": true,
+        "skip_next_at": "2099-01-02T01:23:00.123456789Z",
+        "skip_next_token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+      },
+      "sends_at": null
+    },
+    {
+      "name": "so does another interval, which counts from the save",
+      "saved": {
+        "id": "task-1",
+        "title": "Patrol",
+        "prompt": "Check the agents",
+        "repeat": "interval",
+        "every_minutes": 30,
+        "enabled": true,
+        "at": "2099-01-02T01:23:00.123456789Z",
+        "next_run": "2099-01-02T01:23:00.123456789Z",
+        "can_skip_next": true,
+        "skip_next_at": "2099-01-02T01:23:00.123456789Z",
+        "skip_next_token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+      },
+      "draft": {
+        "id": "task-1",
+        "title": "Patrol",
+        "prompt": "Check the agents",
+        "repeat": "interval",
+        "every_minutes": 45,
+        "enabled": true,
+        "at": "2099-01-02T01:23:00.123456789Z",
+        "next_run": "2099-01-02T01:23:00.123456789Z",
+        "can_skip_next": true,
+        "skip_next_at": "2099-01-02T01:23:00.123456789Z",
+        "skip_next_token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+      },
+      "sends_at": null
+    },
+    {
+      "name": "a new interval task counts from the save",
+      "saved": null,
+      "draft": {
+        "id": "",
+        "title": "Patrol",
+        "prompt": "Check the agents",
+        "repeat": "interval",
+        "every_minutes": 30,
+        "enabled": true
+      },
+      "sends_at": null
+    },
+    {
+      "name": "a one-time task made an interval does not keep its time as the start",
+      "saved": {
+        "id": "task-1",
+        "title": "Look at CI",
+        "prompt": "Look at CI again",
+        "repeat": "once",
+        "at": "2099-01-02T01:00:00Z",
+        "enabled": true,
+        "next_run": "2099-01-02T01:00:00Z"
+      },
+      "draft": {
+        "id": "task-1",
+        "title": "Look at CI",
+        "prompt": "Look at CI again",
+        "repeat": "interval",
+        "at": "2099-01-02T01:00:00Z",
+        "enabled": true,
+        "next_run": "2099-01-02T01:00:00Z",
+        "every_minutes": 30
+      },
+      "sends_at": null
+    },
+    {
+      "name": "a one-time task sends the time it was given",
+      "saved": {
+        "id": "task-1",
+        "title": "Look at CI",
+        "prompt": "Look at CI again",
+        "repeat": "once",
+        "at": "2099-01-02T01:00:00Z",
+        "enabled": true,
+        "next_run": "2099-01-02T01:00:00Z"
+      },
+      "draft": {
+        "id": "task-1",
+        "title": "Look at CI, renamed",
+        "prompt": "Look at CI again",
+        "repeat": "once",
+        "at": "2099-01-02T01:00:00Z",
+        "enabled": true,
+        "next_run": "2099-01-02T01:00:00Z"
+      },
+      "sends_at": "2099-01-02T01:00:00Z"
+    },
+    {
+      "name": "a new one-time task sends the time picked for it",
+      "saved": null,
+      "draft": {
+        "id": "",
+        "title": "Look at CI",
+        "prompt": "Look at CI again",
+        "repeat": "once",
+        "at": "2099-01-02T02:30:00Z",
+        "enabled": true,
+        "next_run": "2099-01-02T01:00:00Z"
+      },
+      "sends_at": "2099-01-02T02:30:00Z"
+    }
   ]
 }

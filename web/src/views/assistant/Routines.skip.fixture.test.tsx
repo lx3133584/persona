@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
-// Replays spec/fixtures/schedule-skip/cases.json through Scheduled tasks: when a run can be skipped, what the row says,
-// and what a tap sends and tells the owner. The Apple apps replay the same cases (ScheduleSkipFixtureTests.swift).
+// Replays spec/fixtures/schedule-skip/cases.json through Scheduled tasks and Overview: when a run can be skipped, what the
+// row and the task's own page say, what today still lists, what a save sends for the next run, and what a tap sends and
+// tells the owner. The Apple apps replay the same cases (ScheduleSkipFixtureTests.swift).
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,8 +9,10 @@ import fixture from "../../../../spec/fixtures/schedule-skip/cases.json";
 import { t } from "../../i18n";
 import { setToken } from "../../lib/api";
 import { resetManagerChoice } from "../../lib/manager-choice";
-import { momentLabel, nextText, parseTime, skipNextTarget, upcoming, type Task } from "../../lib/routines";
+import { agendaRows } from "../../lib/morning";
+import { momentLabel, nextText, parseTime, skipNextTarget, taskBody, upcoming, type Task } from "../../lib/routines";
 import { Routines } from "./Routines";
+import { TaskEditor } from "./TaskEditor";
 
 vi.hoisted(() => {
   const g = globalThis as Record<string, unknown>;
@@ -39,6 +42,59 @@ describe("what a task offers and says (spec/fixtures/schedule-skip/cases.json)",
     if (state.says === "next") expect(said).toContain(line("next", task, now));
     else expect(said).toBe(line(state.says, task, now));
     expect(upcoming([task])).toHaveLength(state.coming_up ? 1 : 0);
+  });
+});
+
+describe("what today still lists (spec/fixtures/schedule-skip/cases.json)", () => {
+  it.each(fixture.today)("$name", ({ now, task, lists }) => {
+    expect(agendaRows(undefined, [], [task as Task], new Date(now)).map((row) => row.at)).toEqual(lists.map((at) => new Date(at)));
+  });
+});
+
+describe("the next run a save sends (spec/fixtures/schedule-skip/cases.json)", () => {
+  it.each(fixture.saves)("$name", ({ saved, draft, sends_at }) => {
+    const { at } = taskBody(draft as Task, saved as Task | null);
+    expect(parseTime(at as string | undefined)).toEqual(parseTime(sends_at));
+  });
+});
+
+describe("the task's own page (spec/fixtures/schedule-skip/cases.json)", () => {
+  let host: HTMLDivElement;
+  let root: Root;
+
+  beforeEach(() => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.resolve(json({ error: "not found" }, 404))));
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+  });
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  });
+  const open = (task: Task, latest?: Task) => act(async () => root.render(<TaskEditor task={task} latest={latest} onClose={() => {}} onSaved={() => {}} onDeleted={() => {}} />));
+  const page = () => document.querySelector('[role="dialog"]')!.textContent!;
+  const NEXT = t("assistant-taskeditor.next_run", { when: "", until: "|" }).split("（")[0];
+
+  it.each(fixture.states)("$name", async (state) => {
+    const task = state.task as Task;
+    await open(task);
+    if (state.says === "will_skip") expect(page()).toContain(line("will_skip", task, new Date()));
+    else expect(page()).not.toContain(t("lib-routines.skip_next_pending", { when: "" }).trim());
+    if (state.says === "next") expect(page()).toContain(NEXT + momentLabel(parseTime(task.next_run)!, new Date()));
+    else expect(page()).not.toContain(NEXT);
+  });
+
+  it("says a skip marked, and taken back, on another device while it is open", async () => {
+    const [plain, marked] = ["a daily task that can be skipped", "a marked daily run, on any device"].map((name) => fixture.states.find((state) => state.name === name)!.task as Task);
+    await open(plain, plain);
+    expect(page()).toContain(NEXT);
+    await open(plain, marked);
+    expect(page()).toContain(line("will_skip", marked, new Date()));
+    expect(page()).not.toContain(NEXT);
+    await open(plain, plain);
+    expect(page()).toContain(NEXT);
   });
 });
 

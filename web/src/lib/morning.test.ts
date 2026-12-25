@@ -142,4 +142,12 @@ describe("agendaRows", () => {
     expect(agendaRows(today, todos, tasks, now).map((r) => r.title)).toEqual(["Renew TLS", "Morning brief", "Weekly", "1:1", "Evening review"]);
     expect(agendaRows(today, todos, [task({ id: "b", title: "B", last_run: iso(1, 3), last_status: "failed" })], now).find((r) => r.kind === "routine")?.ran).toBe("failed");
   });
+
+  it("keeps what a routine did today when its next run is to be skipped, and lists no run past its end", () => {
+    const cron = { repeat: "cron" as const, next_run: iso(1, 12), next_runs: [iso(1, 12), iso(1, 15), iso(1, 18)], skip_next_at: iso(1, 12) };
+    const times = (list: Task[]) => agendaRows(undefined, [], list, now).map((r) => [r.key, r.at?.getHours()]);
+    expect(times([task({ id: "c", last_run: iso(1, 8), last_status: "ok", ...cron })])).toEqual([["ran:c", 8], ["next:c", 15]]);
+    expect(times([task({ id: "c", ...cron, until: iso(1, 15) })])).toEqual([]);
+    expect(times([task({ id: "c", ...cron, enabled: false })])).toEqual([]);
+  });
 });

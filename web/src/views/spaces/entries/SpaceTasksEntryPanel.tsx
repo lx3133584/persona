@@ -19,6 +19,8 @@ import { Empty, Field, IconTile, Segmented, Switch, Tag, inputClass, textareaCla
 import { TASK_INTERVAL_OPTIONS } from "./labels";
 import { PanelError, PanelLoading } from "./EntryBits";
 
+const runTime = (at: string) => formatDate(at, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
 function scheduleSummary(task: Task): string {
   if (task.repeat === "interval" && task.every_minutes) {
     const preset = TASK_INTERVAL_OPTIONS.find((o) => o.minutes === task.every_minutes);
@@ -252,7 +254,7 @@ export function SpaceTasksEntryPanel({ slug, spaceTitle, readOnly, onMutated }: 
                     </Tag>
                     {task.next_run && (
                       <span data-testid="space-task-next">
-                        {t("space-entries.task_next_run", { time: formatDate(task.next_run, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) })}
+                        {task.skip_next_at ? t("lib-routines.skip_next_pending", { when: runTime(task.skip_next_at) }) : t("space-entries.task_next_run", { time: runTime(task.next_run) })}
                       </span>
                     )}
                   </p>

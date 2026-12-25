@@ -570,7 +570,7 @@ export function taskInputSettings(d: Task, saved?: Task | null): Record<string, 
 
 /** The JSON for POST (no `saved`) or PUT. Execution overrides are sparse; empty explicitly restores inheritance.
  *  On PUT `push` goes only when changed from `saved`; on POST recurring tasks always send `push` (so explicit "" overrides the hub's "asked" default) while one-offs omit "".
- *  `session_id` "" makes runs use the task's own conversation; `at` is left out when there is none (Go can't read "").
+ *  `session_id` "" makes runs use the task's own conversation; `at` is a one-off's, left out when there is none (Go can't read "").
  *  `until` follows untilBody: omit to keep, null to clear. Changed state text includes the revision the editor started with. */
 export function taskBody(d: Task, saved?: Task | null): Record<string, unknown> {
   const prompt = d.prompt.trim();
@@ -587,7 +587,9 @@ export function taskBody(d: Task, saved?: Task | null): Record<string, unknown> 
     every_minutes: d.repeat === "interval" ? d.every_minutes ?? 0 : 0,
     permission_mode: d.permission_mode ?? "",
   };
-  const at = d.repeat === "daily" || d.repeat === "cron" ? null : parseTime(d.at);
+  // Only a one-off's time is picked here. An interval's next run is the hub's own: left out it stays, while cut to the
+  // millisecond it would be taken for another start, and a skip marked on that run would be gone.
+  const at = d.repeat === "once" ? parseTime(d.at) : null;
   if (at) body.at = at.toISOString();
   const until = untilBody(d, saved);
   if (until !== undefined) body.until = until;

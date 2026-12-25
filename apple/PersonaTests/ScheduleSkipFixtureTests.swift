@@ -4,8 +4,8 @@ import Testing
 @testable import Persona
 
 /// Replays spec/fixtures/schedule-skip/cases.json: when a scheduled task's next run can be skipped or a skip taken back,
-/// what its row says, whether it is coming up, and what a tap sends and tells the owner. The web replays the same cases
-/// (Routines.skip.fixture.test.tsx).
+/// what its row says, whether it is coming up, what today still lists, what a save sends for the next run, and what a tap
+/// sends and tells the owner. The web replays the same cases (Routines.skip.fixture.test.tsx).
 @MainActor struct ScheduleSkipFixtureTests {
     private struct Fixture: Decodable {
         struct State: Decodable {
@@ -16,6 +16,18 @@ import Testing
             var says: String?
             var comingUp: Bool
             enum CodingKeys: String, CodingKey { case name, task, offers, at, says, comingUp = "coming_up" }
+        }
+        struct Today: Decodable {
+            var name: String
+            var now: Date
+            var task: APIClient.ScheduledTask
+            var lists: [Date]
+        }
+        struct Save: Decodable {
+            var name: String
+            var draft: APIClient.ScheduledTask
+            var sendsAt: Date?
+            enum CodingKeys: String, CodingKey { case name, draft, sendsAt = "sends_at" }
         }
         struct Sent: Decodable, Equatable {
             var method: String
@@ -36,6 +48,8 @@ import Testing
             var says: String?
         }
         var states: [State]
+        var today: [Today]
+        var saves: [Save]
         var taps: [Tap]
     }
 
@@ -69,6 +83,24 @@ import Testing
             #expect(s.task.skipTarget?.at == s.at, "\(s.name)")
             #expect(AssistantUpcoming.merge([s.task]).count == (s.comingUp ? 1 : 0), "\(s.name)")
             expect(s.task, says: s.says, s.name)
+        }
+    }
+
+    /// Overview's Today: the runs of the day `now` is in.
+    @Test func todayListsWhatTheWebDoes() {
+        #expect(Self.fixture.today.count >= 6)
+        for c in Self.fixture.today {
+            let items = OverviewScheduleNormalizer.normalize(meetings: [], todos: [], routines: [c.task], extra: [], calendar: .current)
+            let runs = items.compactMap { item in if case .timed(let start, _) = item.timing { start } else { nil } }
+            #expect(runs.filter { Calendar.current.isDate($0, inSameDayAs: c.now) } == c.lists, "\(c.name)")
+        }
+    }
+
+    @Test func everySaveSendsTheTimeTheWebDoes() throws {
+        #expect(Self.fixture.saves.count >= 6)
+        for c in Self.fixture.saves {
+            let body = try JSONDecoder().decode(JSONValue.self, from: JSON.encoder.encode(c.draft))
+            #expect(body["at"]?.string.flatMap(JSON.parseDate) == c.sendsAt, "\(c.name)")
         }
     }
 

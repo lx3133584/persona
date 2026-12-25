@@ -3,7 +3,7 @@
 // @vitest-environment jsdom
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 
 const fixtures = vi.hoisted(() => ({
   captures: [
@@ -48,7 +48,8 @@ vi.mock("../../../lib/space-entries", async (orig) => {
 
 import { navigate } from "../../../lib/router";
 import * as entries from "../../../lib/space-entries";
-import { t } from "../../../i18n";
+import { formatDate, t } from "../../../i18n";
+import type { Task } from "../../../lib/routines";
 import { SpaceEntriesSection } from "./SpaceEntriesSection";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -210,6 +211,18 @@ describe("SpaceEntriesSection", () => {
     await click(document.querySelector('[data-testid="space-attention-apply"]'));
 
     expect(entries.setAttention).toHaveBeenCalledWith({ mode: "immersive", minutes: 120, focus: { track: "money" } });
+  });
+
+  it("says a run marked to be skipped is not the task's next run", async () => {
+    const task = fixtures.tasks[0] as Task;
+    task.skip_next_at = "2026-12-08T09:00:00Z";
+    onTestFinished(() => { delete task.skip_next_at; });
+    act(() => root.render(<SpaceEntriesSection slug="money" spaceTitle="Money" />));
+    await flush();
+    await click(document.querySelector('[data-testid="space-entry-card-tasks"]'));
+    await waitForTestId("space-task-next");
+    const said = [...document.querySelectorAll('[data-testid="space-task-next"]')].map((el) => el.textContent);
+    expect(said).toEqual([t("lib-routines.skip_next_pending", { when: formatDate("2026-12-08T09:00:00Z", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) })]);
   });
 
   it("creates a weekday task with topic policy new, toggles it and deletes it", async () => {

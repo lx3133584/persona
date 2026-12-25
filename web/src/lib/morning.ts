@@ -124,9 +124,10 @@ export type AgendaRow = {
 };
 
 const sameDay = (a: Date, b: Date) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
+/** The moment, none when it is missing or unreadable or is Go's zero time, as an unset `until` comes. */
 const at = (iso?: string | null) => {
   const d = iso ? new Date(iso) : undefined;
-  return d && !Number.isNaN(d.getTime()) ? d : undefined;
+  return d && d.getTime() > 0 ? d : undefined;
 };
 
 /** Today: the meetings on the main chat's Today card (Lark's), the to-dos due today and the routines that run today, by
@@ -145,7 +146,10 @@ export function agendaRows(today: TodayBody | undefined, todos: readonly Todo[],
     if (task.repeat === "interval") continue;
     const last = at(task.last_phase_at ?? task.last_run);
     if (last && sameDay(last, now)) rows.push({ key: `ran:${task.id}`, kind: "routine", title: task.title, at: last, ran: task.last_status, phase: task.last_phase, id: task.id });
-    const next = task.enabled ? at(task.next_run) : undefined;
+    // The run marked to be skipped is not coming up; a cron task's next one after it is, unless the task ends first.
+    const skipped = at(task.skip_next_at), until = at(task.until);
+    const later = skipped && task.next_runs?.map(at).find((run) => run && run > skipped && !(until && run >= until));
+    const next = task.enabled ? (skipped ? later : at(task.next_run)) : undefined;
     if (next && sameDay(next, now) && next > now) rows.push({ key: `next:${task.id}`, kind: "routine", title: task.title, at: next, id: task.id });
   }
   return rows.sort((a, b) => (a.at?.getTime() ?? -1) - (b.at?.getTime() ?? -1));

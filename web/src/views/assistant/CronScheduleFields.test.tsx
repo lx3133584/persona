@@ -18,6 +18,7 @@ let host: HTMLDivElement;
 let root: Root;
 let writes: Record<string, unknown>[];
 let task: Task;
+let nextRuns: string[];
 const onSaved = vi.fn();
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
@@ -25,6 +26,7 @@ beforeAll(() => initI18n("en"));
 afterAll(() => initI18n("zh-Hans"));
 beforeEach(() => {
   writes = [];
+  nextRuns = [];
   onSaved.mockClear();
   task = { ...withRepeat(blankTask(), "cron", new Date()), id: "job", title: "Review", prompt: "Review notes", cron: "30 9 * * 1-5" };
   Object.assign(getState(), { features: ["task_cron"], assistant: { machine_id: "server", timezone: "UTC", conversations: [] }, machines: [] });
@@ -33,7 +35,7 @@ beforeEach(() => {
     if (url.pathname === "/api/v1/assistant/tasks/cron") {
       const cron = url.searchParams.get("cron") ?? "";
       if (cron === "bad" || cron.startsWith("bad ")) return json({ error: "Invalid Cron expression" }, 400);
-      return json({ cron, text: "Validated by the hub", timezone: "UTC", next_runs: [] });
+      return json({ cron, text: "Validated by the hub", timezone: "UTC", next_runs: nextRuns });
     }
     if (url.pathname === "/api/v1/assistant/tasks/job" && init?.method === "PUT") {
       const body = JSON.parse(String(init.body));
@@ -97,6 +99,31 @@ describe("structured Cron editor", () => {
     await flush();
     expect(writes).toHaveLength(1);
     expect(writes[0]).toMatchObject({ repeat: "cron", cron: "45 10 * * 1-5" });
+  });
+
+  it("leaves the run marked to be skipped out of the next runs, until the expression changes", async () => {
+    nextRuns = ["2099-01-05T09:30:00Z", "2099-01-06T09:30:00Z", "2099-01-07T09:30:00Z"];
+    const runs = () => [...advanced().querySelectorAll("li")].map((run) => run.textContent);
+    await open();
+    await click(advancedHeader());
+    await flush(40);
+    const all = runs();
+    expect(all).toHaveLength(3);
+
+    act(() => root.unmount());
+    root = createRoot(host);
+    task = { ...task, next_run: nextRuns[0], skip_next_at: "2099-01-05T09:30:00Z", skip_next_token: "token" };
+    await open();
+    await click(advancedHeader());
+    await flush(40);
+    expect(runs()).toEqual(all.slice(1));
+    await change(raw(), task.cron + " "); // the same rule
+    await flush(40);
+    expect(runs()).toEqual(all.slice(1));
+
+    await change(time(), "10:45"); // another rule: the hub drops the mark with the save
+    await flush(40);
+    expect(runs()).toEqual(all);
   });
 
   it("supports multiple weekdays and monthly dates, including day 31", async () => {

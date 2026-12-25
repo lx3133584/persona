@@ -2,19 +2,14 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
-	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/convswitch"
 	"github.com/nwverse/persona/server/internal/assistant/notifylog"
 	"github.com/nwverse/persona/server/internal/assistant/outboundreceipt"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/pushgrade"
-	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal/refusalcontinue"
 	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal/refusalstop"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -39,8 +34,7 @@ type notificationBook struct {
 	feishuCopied      map[string]time.Time
 	p0FallbackClaimed map[string]time.Time
 	deliveryWG        sync.WaitGroup
-	refusals          refusalstop.Component     // the conversations that stopped on a safety refusal, told once each
-	goesOn            refusalcontinue.Component // those of them that go on by themselves
+	refusals          refusalstop.Component // the conversations that stopped on a safety refusal, told once each
 	warmMu            sync.Mutex
 	warmCh            chan struct{} // closed when the read that fills the log's view is over; nil when none is under way
 }
@@ -189,88 +183,29 @@ func (h refusalHost) Audience(ctx context.Context, machine string, sess proto.Se
 	return s.justMeNow(machine, id) || s.meetingTurnNow(machine, id) || s.isInboxAgent(id) || s.isAside(ctx, id), s.muted(machine, id)
 }
 
-func (h refusalHost) Redacted(ctx context.Context, sess proto.Session, title, body string) (string, string) {
-	if space := spaceOf(sess); h.s.exitPolicy(ctx, title+"\n"+body, sess.SessionID, space).Redact {
-		return h.s.redactedNotice(ctx, h.s.lang(ctx), space)
-	}
-	return title, body
-}
-
 func (h refusalHost) Tell(ctx context.Context, machine string, sess proto.Session, n Notification) {
-	n.Track = spaceOf(sess)
-	h.s.pushRecorded(ctx, cardRefusalStop, true, n.Level != assistantwire.LevelP0, notificationEntry{needsOwner: true, deliverySuppressWake: true}, n)
+	known := true
+	if n.Track = spaceOf(sess); sess.Cwd == "" && n.Track == "" { // nobody lists it now
+		n.Track, known = h.s.conversationSpace(ctx, sess.SessionID)
+	}
+	if h.s.exitPolicy(ctx, n.Title+"\n"+n.Body, sess.SessionID, n.Track).Redact {
+		n.Title, n.Body = h.s.redactedNotice(ctx, h.s.lang(ctx), n.Track)
+	}
+	h.s.pushRecorded(ctx, cardRefusalStop, known, n.Level != assistantwire.LevelP0, notificationEntry{needsOwner: true, deliverySuppressWake: true}, n)
 }
 
-func (h refusalHost) Seat(ctx context.Context, machine string, sess proto.Session) (supervised, dispatches, ok bool, err error) {
-	s, id := h.s, sess.SessionID
-	class := s.dispatchConversationClass(ctx, machine, id)
-	if skip, _ := h.Audience(ctx, machine, sess); skip || !s.isAssistantRow(sess) || sess.PaneID != "" || sess.Archived || sess.IsDeleted() || sess.HiddenByDirectory() ||
-		class == dispatchClassBackgroundSupervisor || class == dispatchClassScheduled || class == dispatchClassOther && spaceOf(sess) != "" || s.isReviewer(machine, id) {
-		return false, false, false, nil
-	}
-	if _, guest, err := s.guestOf(ctx, machine, id); err != nil || guest {
-		return false, false, false, err
-	}
-	dispatches = slices.ContainsFunc(s.ToolsFor(ctx, machine, id), func(t proto.Tool) bool { return t.Name == "task_plan" || t.Name == "agent_start" })
-	supervised, err = s.logicalRoleRequired(ctx, machine, id)
-	return supervised, dispatches, err == nil, err
-}
-
-func (h refusalHost) Work(ctx context.Context, _, session string) (work []refusalcontinue.Work, err error) {
+func (h refusalHost) Unfinished(ctx context.Context, session string) (n int) {
 	todos, _, err := h.s.conversationTodos(ctx, session)
-	slices.SortFunc(todos, func(a, b Todo) int { return b.UpdatedAt.Compare(a.UpdatedAt) })
+	if err != nil {
+		h.Logf("refusal stop: could not read the to-dos of %s: %v", short(session), err)
+	}
 	for _, t := range todos {
-		if t.DoneAt != nil || t.CancelledAt != nil {
-			continue
-		}
 		v := t.Supervision
-		w := refusalcontinue.NewWork(t.ID, t.WaitState != nil || v != nil && (v.Parked != nil || v.Waits != nil))
-		if v != nil {
-			for _, c := range v.Criteria {
-				w.DoneWhen(c.State == "met")
-			}
+		if t.DoneAt == nil && t.CancelledAt == nil && t.WaitState == nil && (v == nil || v.Parked == nil && v.Waits == nil) {
+			n++
 		}
-		work = append(work, w)
 	}
-	return work, err
-}
-
-func (h refusalHost) LatestStop(ctx context.Context, machine, session string) (proto.RefusalStop, error) {
-	return h.s.turnRecords().LatestStop(ctx, machine, session)
-}
-func (h refusalHost) Busy(machine string, sess proto.Session) bool {
-	return h.s.conversationSwitchBusy(machine, sess.SessionID, sess)
-}
-func (h refusalHost) Backups(ctx context.Context) (names []string, on bool) {
-	v := h.s.settings(ctx)
-	return limitFallbacksOf(v), !v.LimitFallbacksOff
-}
-func (h refusalHost) Executions() refusalcontinue.Executions { return h.s.models() }
-
-func (h refusalHost) Takes(ctx context.Context, machine, launcher, mode string, supervised bool) error {
-	target, err := h.s.logicalTarget(ctx, machine, launcher)
-	if err == nil && supervised && !target.SupervisionPolicy {
-		err = h.s.supervisionRuntimeRefusal(ctx, machine)
-	}
-	if err == nil && !h.s.startPermissionModeSupported(ctx, machine, launcher, mode) {
-		err = errors.New("it has no permission mode " + mode)
-	}
-	return err
-}
-
-func (h refusalHost) Switch(ctx context.Context, machine, session string, p convswitch.LogicalSwitchRequest) error {
-	_, err := h.s.beginLogicalSwitch(ctx, machine, session, p)
-	return err
-}
-
-func (h refusalHost) Continuation(ctx context.Context, session, id string) (json.RawMessage, error) {
-	return marshalLogicalInput(ctx, DeviceSessionSend, map[string]any{"session_id": session, "text": continueText,
-		"client_msg_id": id, "message_source": autoContinueSource()})
-}
-
-func (h refusalHost) Note(ctx context.Context, id, session, text string) error {
-	_, err := h.s.appendFeedOnce(ctx, id, session, feedNotice, "", noticeBody{Text: text})
-	return err
+	return n
 }
 
 // notifylogHost is the notifications log's Host: the Service it forwards to, held in a field (platform_host.go says

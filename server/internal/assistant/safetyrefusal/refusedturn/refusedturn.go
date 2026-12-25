@@ -14,7 +14,6 @@ import (
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/nodeproto"
-	"github.com/nwverse/persona/server/internal/proto"
 )
 
 // wait bounds the question: a node reads the end of a transcript for it.
@@ -142,28 +141,4 @@ func (r Records) MayGoOn(ctx context.Context, c *db.LogicalConversation, segment
 		}
 	}
 	return false, nil
-}
-
-// LatestStop is the refusal the latest turn of session, one node's own, ended on, by the node's record of it as it is
-// now; the zero one when that turn did not end on a refusal, or the session does not stand on it any more: its user
-// stopped it since, or it was given something to do. Its time is not part of the answer. ErrUnread when the node
-// does not say which refusal it was, or whether the session moved on: an older one, or a turn whose words alone tell.
-func (r Records) LatestStop(ctx context.Context, machine, session string) (proto.RefusalStop, error) {
-	ctx, cancel := context.WithTimeout(ctx, wait)
-	defer cancel()
-	raw, err := r.ask(ctx, machine, nodeproto.TurnRefusedParams{SessionID: nodeproto.TurnSessionID(session)})
-	if err != nil {
-		return proto.RefusalStop{}, errors.Join(ErrUnread, err)
-	}
-	var turn nodeproto.TurnRefused
-	if err := json.Unmarshal(raw, &turn); err != nil {
-		return proto.RefusalStop{}, errors.Join(ErrUnread, err)
-	}
-	if !turn.Stood || !turn.MovedOn.Valid() || turn.Refused != (turn.StopID != "") {
-		return proto.RefusalStop{}, ErrUnread
-	}
-	if turn.MovedOn == nodeproto.TurnMovedOnYes {
-		return proto.RefusalStop{}, nil
-	}
-	return proto.RefusalStop{ID: proto.RefusalStopID(turn.StopID), Category: turn.Category}, nil
 }

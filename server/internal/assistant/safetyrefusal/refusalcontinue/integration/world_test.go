@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -21,11 +20,9 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/db/dbtest"
 	devicestate "github.com/nwverse/persona/server/internal/devices"
-	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/link"
 	"github.com/nwverse/persona/server/internal/modapi"
-	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/testhome"
@@ -70,26 +67,21 @@ type computer struct {
 	cut      map[string]bool          // the sessions that say nothing else
 	calls    []nodeCall
 	pushes   []assistantwire.Notification
-	made     map[any]string   // the segments, by the operation that asked for them
-	route    string           // the revision of the route it has for the provider that needs one (world.routed)
-	fail     map[string]error // by method
-	hold     map[string]chan struct{}
-	restarts int // how many more requests for a segment it turns down because it restarts
-	// turn changes what the node's own record says of the latest turn; before and after are called around every question.
-	turn   func(answer map[string]any) error
-	before func(ctx context.Context, method string)
-	after  func(ctx context.Context, method string) error // an error of its own is all the caller gets
+	made     map[any]string // the segments, by the operation that asked for them
+	member   bool           // its hub follows another one
 }
 
 // movedOn is how a node says whether a session moved on from its latest turn.
 var movedOn = map[bool]any{true: "yes", false: "no"}
 
 func newComputer() *computer {
-	return &computer{sessions: map[string]proto.Session{}, refused: map[string]bool{}, spoken: map[string]bool{}, working: map[string]bool{}, took: map[string]bool{}, tools: map[string]string{}, cut: map[string]bool{}, made: map[any]string{}, fail: map[string]error{}, hold: map[string]chan struct{}{}}
+	return &computer{sessions: map[string]proto.Session{}, refused: map[string]bool{}, spoken: map[string]bool{}, working: map[string]bool{}, took: map[string]bool{}, tools: map[string]string{}, cut: map[string]bool{}, made: map[any]string{}}
 }
 
 func (c *computer) Hello(context.Context) (assistant.Hello, error) {
-	return assistant.Hello{Owner: "owner", Locale: "en", DoneDelayMS: 1, Assistant: assistantwire.Placement{MachineID: server, Launcher: "claude"}}, nil
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return assistant.Hello{Owner: "owner", Locale: "en", DoneDelayMS: 1, Assistant: assistantwire.Placement{MachineID: server, Launcher: "claude", Standby: c.member}}, nil
 }
 func (c *computer) CredentialRevoked(context.Context, string) (bool, error) { return false, nil }
 func (c *computer) AppCall(context.Context, assistant.AppCall) (json.RawMessage, error) {
@@ -120,35 +112,12 @@ func (c *computer) launchers() []proto.Launcher {
 	}
 }
 
-func (c *computer) CallNode(ctx context.Context, _, method string, raw json.RawMessage) (answered json.RawMessage, err error) {
-	c.mu.Lock()
-	held, before, after := c.hold[method], c.before, c.after
-	c.mu.Unlock()
-	if before != nil {
-		before(ctx, method)
-	}
-	if after != nil {
-		defer func() { // the lock is free again by then
-			if lost := after(ctx, method); lost != nil {
-				answered, err = nil, lost
-			}
-		}()
-	}
-	if held != nil {
-		select {
-		case <-held:
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
+func (c *computer) CallNode(_ context.Context, _, method string, raw json.RawMessage) (json.RawMessage, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var p map[string]any
 	_ = json.Unmarshal(raw, &p)
 	c.calls = append(c.calls, nodeCall{method, p})
-	if err := c.fail[method]; err != nil {
-		return nil, err
-	}
 	id, _ := p["session_id"].(string)
 	row, known := c.sessions[id]
 	answer := func(v any) (json.RawMessage, error) { return json.Marshal(v) }
@@ -163,23 +132,18 @@ func (c *computer) CallNode(ctx context.Context, _, method string, raw json.RawM
 		}
 		return answer(map[string]any{"models": []proto.AgentModel{{ID: "claude-opus-5", Name: "Opus", Default: true, Efforts: []string{"low", "medium", "high"}, DefaultEffort: "high"}}})
 	case "assistant.segment.check":
-		engine := map[any]string{"claude": "claude", "codex": "codex", "routed": "claude"}[p["launcher"]]
+		engine := map[any]string{"claude": "claude", "codex": "codex"}[p["launcher"]]
 		return answer(map[string]any{"registered": engine != "", "engine": engine, "supervision_policy": true, "prepare": engine != ""})
 	case "assistant.segment.prepare":
-		if c.restarts > 0 {
-			c.restarts--
-			return nil, &rpc.Error{Code: nodeproto.CodeRestarting, Message: nodeproto.CodeRestarting}
-		}
 		launcher, _ := p["launcher"].(string)
 		next := proto.Session{SessionID: fmt.Sprintf("segment-%d", len(c.sessions)), MachineID: server, Cwd: dir, Assistant: true, Agent: launcher, Launcher: launcher,
 			Status: proto.StatusIdle, State: proto.StateIdle, UpdatedAt: time.Now()}
+		next.Title, _ = p["title"].(string)
 		next.Model, _ = p["model"].(string)
 		next.Effort, _ = p["effort"].(string)
 		next.PermissionMode, _ = p["permission_mode"].(string)
 		c.sessions[next.SessionID], c.made[p["operation_id"]] = next, next.SessionID
 		return answer(map[string]any{"session_id": next.SessionID, "prepared": true})
-	case "launchers.machine_route.check":
-		return answer(map[string]any{"rev": c.route})
 	case "assistant.segment.receipt":
 		made := c.made[p["operation_id"]]
 		return answer(map[string]any{"session_id": made, "prepared": made != "", "unknown": made == ""})
@@ -190,11 +154,6 @@ func (c *computer) CallNode(ctx context.Context, _, method string, raw json.RawM
 		turn := map[string]any{"refused": c.refused[id], "stood": c.spoken[id], "moved_on": movedOn[c.working[id] || row.Capabilities != nil && row.Capabilities.StopCause.UserStopped()]}
 		if stop := row.RefusalStop(); stop != nil {
 			turn["stop_id"], turn["category"] = stop.ID, stop.Category
-		}
-		if c.turn != nil {
-			if err := c.turn(turn); err != nil {
-				return nil, err
-			}
 		}
 		return answer(turn)
 	case "assistant.segment.input":
@@ -230,8 +189,13 @@ func (c *computer) CallNode(ctx context.Context, _, method string, raw json.RawM
 			c.sessions[id] = row
 		}
 	case assistant.DeviceSessionSend, assistant.DeviceAssistantSend:
-		c.spoken[id], c.working[id] = true, true // its transcript has the message a moment later
+		c.spoken[id], c.working[id], c.refused[id] = true, true, false // its transcript has the message a moment later
 		c.took[fmt.Sprint(p["client_msg_id"])] = true
+		if known {
+			row.SetRefusalStop(nil)
+			row.Status, row.State, row.TurnError, row.TurnErrorKind, row.Capabilities, row.UpdatedAt = proto.StatusWorking, proto.StateWorking, "", "", nil, time.Now()
+			c.sessions[id] = row
+		}
 		return answer(map[string]any{"ok": true, "session_id": id})
 	}
 	return json.RawMessage(`{"ok":true}`), nil
@@ -284,22 +248,6 @@ func (c *computer) told() (out []assistantwire.Notification) {
 type devices struct{ *computer }
 
 var _ assistant.Devices = devices{}
-
-// CallNode asks the computer. As the real connection does, it asks again after a refusal that says that nothing was
-// started, but for a call that is to be made in one try.
-func (d devices) CallNode(ctx context.Context, id, method string, raw json.RawMessage) (json.RawMessage, error) {
-	for {
-		answer, err := d.computer.CallNode(ctx, id, method, raw)
-		var refused *rpc.Error
-		switch {
-		case !errors.As(err, &refused) || refused.Code != nodeproto.CodeRestarting:
-			return answer, err
-		case devicewire.OneTry(ctx):
-			return nil, rpc.NotSent(err)
-		}
-		time.Sleep(20 * time.Millisecond) // sleep-ok: it is what the connection does
-	}
-}
 
 func (devices) Hello(json.RawMessage) {}
 func (devices) BusUp()                {}
@@ -388,6 +336,8 @@ func newWorld(t *testing.T, backups ...string) *world {
 	} {
 		w.must(st.PutSetting(ctx, key, v))
 	}
+	var lead string
+	w.must(st.QueryRow(ctx, `INSERT INTO assistant_supervisors(conversation_id,scope,space_slug) VALUES ($1,'direction','') RETURNING conversation_id`, leadChat).Scan(&lead))
 	for _, id := range []string{mainChat, leadChat, plain} {
 		w.pc.sessions[id] = proto.Session{SessionID: id, MachineID: server, Cwd: dir, Assistant: true, Agent: "claude", Launcher: "claude", Model: "claude-opus-5", Effort: "high",
 			PermissionMode: "acceptEdits", Status: proto.StatusIdle, State: proto.StateIdle, Title: "Chat " + id, UpdatedAt: time.Now()}
@@ -487,17 +437,6 @@ func (w *world) notes(chat string) (out []string) {
 	for _, r := range rows {
 		if strings.HasPrefix(r.ID, "refusal-continue-") {
 			out = append(out, string(r.Body))
-		}
-	}
-	return out
-}
-
-// noted are the notes of chat once there are n of them, or as many as there are when that does not happen.
-func (w *world) noted(chat string, n int) (out []string) {
-	w.t.Helper()
-	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) { // sleep-ok: the database gives no signal
-		if out = w.notes(chat); len(out) >= n {
-			break
 		}
 	}
 	return out

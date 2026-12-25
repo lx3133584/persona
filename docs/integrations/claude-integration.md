@@ -1614,10 +1614,13 @@ broader policy after it remains a proposal.
 
 When Claude Code's turn ends refused and nothing goes on from it, Persona stops there, leaves a line in the
 conversation and tells the owner once. It does not send the refused request again, reword it, move it to another model
-or cut it out of the transcript. Four kinds of conversation are covered alike: the main conversation, a direction's
-lead, an ordinary conversation and a task's Agent. For the first three, a stop of one category is followed by the work
-the check did not touch, in a segment that has nothing of the refused turn ([Going on by
-itself](#going-on-by-itself-after-a-refusal)).
+or cut it out of the transcript, and it does not go on because of the refusal: in a new segment, after a compaction or
+with a message of its own. That is so from the first refusal on, for every category. Four kinds of conversation are
+covered alike: the main conversation, a direction's lead, an ordinary conversation and a task's Agent. What an earlier
+version had begun by itself is [taken back or settled](#what-an-earlier-version-had-begun). Upkeep that has nothing to do
+with the refusal goes by its own rules: the automatic compaction at the end of a turn (`assistant/maincompact`), where it
+is on and the context has reached its size, can still run on a conversation that stopped here, as after any other turn.
+It is no continuation: it summarizes what is there, and no work goes on from it.
 
 - **What counts** (`transcript/refusal_stop.go`): a `system/model_refusal_no_fallback` record, a synthetic reply with
   `stop_reason: "refusal"`, or `stop_details.type: "refusal"`. All of them in one turn, in whatever order, are one stop,
@@ -1675,8 +1678,12 @@ itself](#going-on-by-itself-after-a-refusal)).
 - **The refused turn stays in the transcript**, and so in the context the next message is sent with, on resume and
   compaction too. The same conversation may therefore be refused again; the notification says a new conversation or
   another model is the way on.
-- **The notification** (`assistant/safetyrefusal/refusalstop`) names the conversation, the category and what the owner can do, never
-  the request or the refusal's own words. It goes out at the ordinary notification levels: P0, and P2 (silent) for a
+- **The notification** (`assistant/safetyrefusal/refusalstop`) names the conversation, the category and what the owner
+  can do: in a conversation of Persona's, open it, pick another model at the model name and send “Go on”; for an Agent, go
+  on in a new conversation or switch the model. For a conversation of Persona's it also says how many of its to-dos are
+  not finished and wait for nothing, never which: a to-do's title can be the first words of what the owner asked, and
+  would take the refused words to a lock screen. It says that Persona does not send the turn again and does not go on by
+  itself or switch models because of it, and has nothing of the request or the refusal's own words. It goes out at the ordinary notification levels: P0, and P2 (silent) for a
   muted conversation or another stop of the same conversation within 30 minutes. A stop is told once: its notification
   has the stop's own ID, and one that is in the notification log already is not sent again, after a restart, a second
   read or a reconnect too; a send a restart cut off left no record there and is made at the next look. When the
@@ -1685,73 +1692,47 @@ itself](#going-on-by-itself-after-a-refusal)).
   seen are not news. A sub-Agent's, an archived or a private conversation's, and an offline session Persona did not
   start, are not told.
 
-### Going on by itself after a refusal
+### What an earlier version had begun
 
-The refused turn stays in a conversation's context, so a check that was wrong once stops everything else the
-conversation has to do. `assistant/safetyrefusal/refusalcontinue` gets the rest going again. `refusalstop` asks it about
-every stop before it tells the owner, so there is one reading of what a refusal is; a stop it does not take, or cannot
-finish, is told as above, with the reason in front.
+An earlier version had the first three kinds of conversation go on by themselves after a refusal of the category
+`frontier_llm`: in a blank segment after the first one within 24 hours, on a saved backup launcher after the second.
+None does now, whatever the category and the count. `assistant/safetyrefusal/refusalcontinue` only closes what that version
+wrote down (`assistant.refusal_continuations`; no stop is added to it any more), so an update leaves no conversation
+standing without its owner knowing:
 
-- **When**: the category is `frontier_llm`, the stop is at most 15 minutes old, and nothing else goes on there (a turn, a
-  card, a background task, a queued message, a switch). While something does, it looks again every minute until the 15
-  minutes are over. A conversation with no open to-do that can be worked on now is only told of: nothing then says what
-  to go on with.
-- **Looked at twice**: the node is asked for its record of the conversation's latest turn (`assistant.turn_refused`)
-  before anything is written down, and once more as the last thing before the request for the new segment, after every
-  other check of the switch and everything that can keep that request waiting (`Onward.Confirm`, `PhysicalCtx.last`).
-  Each time it has to name the same stop and the same category, and to say that the session has not moved on from it:
-  that the user has not stopped it since, and that it has no message its transcript may not show yet. The second time
-  the database, read once the node has answered, must have no message and no Stop of the owner's from after the decision
-  either. Anything else is only told and no segment is made, and so is an answer that leaves any of it out, as an older
-  node's does; the session row never stands in for it.
-- **One try**: a node that restarts or is away when the new segment is asked for, and has not started on it, is not asked
-  again when it is back, as it is for any other call: the look before it would be an old one by then
-  (`devicewire.WithOneTry`). The move has failed, and the owner is told.
-- **Who**: the main conversation, a direction's lead and an ordinary conversation in the owner's own space. A task's
-  Agent, a reviewer, a guest, a schedule's conversation and one in a separate space are only told.
-- **How often**: by the count of these stops in any 24 hours for one conversation, whatever became of each. After the
-  first it gets a blank segment on the same computer with the launcher, model, effort and permission mode it has. After
-  the second the blank segment runs on the first launcher of `assistant.limit_fallbacks` that is declared for that
-  computer, whose model is known to be another vendor's, at no lower an effort, in the same permission mode, with the
-  supervision the conversation needs, and that is not unusable, out of capacity or over its quota. Only what the owner
-  saved there counts, not a list Persona made: a launcher they put there is taken as good enough to take over. A second
-  stop without one that fits is told and counts all the same, and a third stop is always told.
-- **What the new segment is told** (`prompts/agents/refusal_handoff.md`): that a step was stopped and its category, and the
-  open to-dos by ID with how many of their criteria are met and whether they wait. No summary, nothing of the refused
-  request, nothing of the provider's words, and no to-do's title, note or criterion, which can be the very text that was
-  refused; the Agent reads a to-do itself before it works on it. The step is not done again there. A conversation that
-  can hand work out is told to give it to an Agent on another vendor's model, without the stopped text and without
-  rewording it for another try; any other is told to leave it open and say so.
-- **Later handoffs**: a switch after that, the owner's own or an automatic one, writes its summary, recent messages and
-  tool results from the segment the conversation went on in and what follows it (`ConversationReadyFloor`), never from
-  the refused one. Earlier segments stay as they are, and the owner reads them in the conversation as before.
-- **What the owner sees**: one line in the conversation for each time it went on, naming the launcher and model when they
-  changed. It is over only when that line is written: while it cannot be, it is tried again, by the next manager as well,
-  and it is there once. A move that comes to nothing is told
-  once, by the notification: the lines an ordinary switch leaves in the conversation and the main one when it is
-  rejected or runs out of time are not written for it.
-- **The owner first**: with a message or a Stop from before the second look the conversation stays where it is. A message
-  after it goes with the handoff instead of Persona's own "go on"; Stop drops that and takes the switch back. Both are
-  looked for in the last step before the input leaves, in one transaction with the record that it did
-  (`DispatchConversationContinuation`), under the conversation's row that a Stop and a queued message need too. A Stop
-  after that is an ordinary Stop of a running turn.
-- **On record first** (`assistant.refusal_continuations`, a setting edited under its row lock): the stop is counted
-  before anything is started, so one that fails counts too. The switch and its first input carry IDs made from the
-  stop, and the input is sent only into the segment of its own switch (`Component.Go`, asked right before it goes).
-- **After a restart** the records are only read. An input the manager before did not get to send is not sent by the next
-  one: the new segment stays, the owner is told, and what they write next goes there with the handoff. One that was on
-  its way is settled by the node's receipt, and told when that does not come within 30 minutes. A switch that had not had
-  its second look is taken back.
-- **Known limits**: between the computer's last answer and the request for the segment, the database reads after that
-  answer included, there is a moment in which what was looked at is not looked at again. A message that comes just
-  then goes into the new segment with the handoff, once, and is not lost;
-  a Stop leaves an empty segment, which is taken back, and nothing is sent; another category on the record is not seen
-  any more. A manager that ends just then leaves the switch to be taken back by the limit every switch has (5 minutes),
-  and messages wait until then. A
-  Stop that reaches the computer after the input was recorded as sent but before the input itself got there finds
-  nothing to stop, and the turn runs; a second Stop ends it. And when the owner's Stop took the switch back and they
-  then switch models themselves, that switch's handoff is the ordinary one, which includes the refused segment, as it
-  does for any switch of theirs.
+- **Nothing is carried on.** A switch of its own (operation ID `refusal-continue-…`) that has not put its segment in
+  place is taken back at the first look, whatever its age: the conversation stays in the segment it was in, which takes
+  messages again, and a segment that was made for it is closed. A message of the owner's that waited behind the switch
+  goes where the conversation was. An input of its own (`refusal-continue:…`) that has not left is dropped.
+- **What was in place stays.** A conversation that is in the new segment already is not moved back. What the owner writes
+  next goes there with the handoff that version left for it, and a later switch writes its handoff from that segment on,
+  never from the refused one before it (`ConversationReadyFloor`).
+- **Each stop left open is looked at once** after a start, and closed by that look (`refusalstop.Component.Start`): as soon
+  as its conversation is listed, or 2 minutes after the start when its computer has not listed it by then. The owner is
+  told by the notification above with one more sentence, that Persona had begun to go on by itself before an update, and
+  does not do so any more. There is no second look, and nobody waits for a receipt.
+- **Not told** is one the conversation clearly went on from: a turn runs there or waits on a card, a later turn was
+  refused, a reply came with no stop after it, or the computer took the input that version sent. That something was marked
+  as sent, or waits to go, does not count, since the marks of a message that never arrived stay as well. Nor is one told
+  that stopped a day ago or whose conversation is archived. In doubt the owner is told: once too often does no harm, and a
+  conversation that stands there with nobody knowing does.
+- **Known limit**: an update can fall between the moment a computer has made the new segment and the moment the manager
+  writes that down. The conversation is given back all the same, but that segment is known to its computer alone, so an
+  idle session with nothing in it stays there until it is closed by hand. To keep clear of it, and of a notification
+  for a conversation that is just getting going, look for what that version has under way before the update and let it end
+  first (a switch is given up 5 minutes after it began); this only reads the manager's database, and no row means that
+  there is nothing:
+
+  ```sql
+  SELECT logical_machine, logical_session, phase AS state FROM conversation_switches
+  WHERE operation_id LIKE 'refusal-continue-%' AND phase IN ('preparing', 'in_doubt', 'prepared')
+  UNION ALL
+  SELECT logical_machine, logical_session, state FROM conversation_inputs
+  WHERE client_msg_id LIKE 'refusal-continue:%' AND state IN ('queued', 'sending', 'in_doubt');
+  ```
+
+- The records matter for a day. The package, the `ready` part of a handoff and the texts that go with them can be
+  removed a week after the last manager of that version ended.
 
 ## Safety blocks and automatic fallback (broader proposal; narrow headless recovery implemented in #3204)
 

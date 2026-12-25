@@ -6,6 +6,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/inboxrun"
 	"github.com/nwverse/persona/server/internal/assistant/mcpdedup"
+	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal/refusalcontinue"
 	"github.com/nwverse/persona/server/internal/assistant/startops"
 	"github.com/nwverse/persona/server/internal/db"
 )
@@ -41,6 +42,8 @@ func (s *Service) Run(ctx context.Context) {
 	cancel()
 	s.fleet.mcpOps.Start(ctx, mcpdedup.StoreOf(s.store()), s.logf)
 	s.main.startOps.Start(ctx, startops.StoreOf(s.store()), s.logf)
+	// What an earlier version began by itself after a safety refusal is looked at once, on a member of a group of hubs too.
+	s.notifs.refusals.Start(refusalHost{s, s}, refusalcontinue.Of(s.store()))
 	if !s.schedule().RestoreDelayedWaits(ctx) {
 		go s.schedule().DelayedWaitsRecoveryLoop(ctx) // usage-limit retries, pending dispatches and task receipt rechecks left by the previous manager
 	}

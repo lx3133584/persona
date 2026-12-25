@@ -104,7 +104,7 @@ func (c *Component) LogicalRoutes(begin func(context.Context, string, string, Lo
 				i18n.Args{"field": "auto_fresh_segment"}))
 			return
 		}
-		p.AllowOfflineSource, p.MachineFallback, p.FollowsDefault, p.ReadyHandoff = false, nil, false, ""
+		p.AllowOfflineSource, p.MachineFallback, p.FollowsDefault = false, nil, false
 		if p.Carry != assistantwire.SegmentCarryUnset {
 			apierr.Write(w, http.StatusBadRequest, i18n.Err("assistant-conversation_segments.unavailable"))
 			return

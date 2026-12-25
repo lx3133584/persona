@@ -219,11 +219,6 @@ func (s *Service) logicalPhysical(pc PhysicalCtx, machine, method string, params
 			return nil, err
 		}
 	}
-	if pc.last != nil {
-		if ctx, err = pc.last(ctx); err != nil {
-			return nil, err
-		}
-	}
 	if err = sendLeaves(ctx, method); err != nil {
 		return nil, err
 	}

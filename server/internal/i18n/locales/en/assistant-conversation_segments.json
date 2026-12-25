@@ -39,7 +39,5 @@
   "clear_signed_out_notice": "Claude Code isn’t signed in for new conversations on {launcher} on this computer, so the cleared conversation continues on {fallback}.",
   "switching": "This conversation is moving to another launcher, so it can’t take messages for a moment. Nothing was delivered; your message can be sent again once the switch finishes. A switch that does not finish is rolled back within a few minutes.",
   "target_unhealthy": "Cannot switch to {launcher}: launcher health is {state}{reason}.",
-  "target_unhealthy_alternatives": "Cannot switch to {launcher}: launcher health is {state}{reason}. Try a healthy launcher instead: {alternatives}.",
-  "refusal_continued": "The model service's safety check stopped the last turn (category: {category}). Persona goes on in a new, blank session of this conversation with the to-dos it did not touch; the stopped step was not sent again. Model, effort and permissions stay the same, and everything above is kept.",
-  "refusal_continued_elsewhere": "The model service's safety check stopped this conversation for the second time within 24 hours (category: {category}). Persona goes on in a new, blank session on {launcher} ({model}) with the to-dos it did not touch; the stopped step was not sent again. Everything above is kept, and you can switch back at any time."
+  "target_unhealthy_alternatives": "Cannot switch to {launcher}: launcher health is {state}{reason}. Try a healthy launcher instead: {alternatives}."
 }

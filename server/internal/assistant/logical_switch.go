@@ -53,7 +53,7 @@ type logicalInput struct {
 type segmentHandoff struct {
 	mainHandoff
 	Clear               bool   `json:"clear,omitempty"`
-	Ready               string `json:"ready,omitempty"` // logicalSwitchRequest.ReadyHandoff
+	Ready               string `json:"ready,omitempty"` // what an earlier version wrote for a segment it went on in by itself (refusalcontinue)
 	PreparedSupervision string `json:"prepared_supervision,omitempty"`
 }
 
@@ -363,8 +363,8 @@ func (s *Service) beginLogicalSwitchWithBinding(ctx context.Context, machine, id
 	if p.Carry.Valid() {
 		cfg := s.settings(ctx)
 		_, guest, guestErr := s.guestOf(ctx, machine, id)
-		if guestErr != nil || guest || p.ReadyHandoff == "" && (id == cfg.Main || row.Status == proto.StatusOffline) || id == cfg.BackgroundSupervisor || row.Archived || row.IsDeleted() || row.LogicalPlaceholder ||
-			row.Status == proto.StatusUnknown {
+		if guestErr != nil || guest || id == cfg.Main || id == cfg.BackgroundSupervisor || row.Archived || row.IsDeleted() || row.LogicalPlaceholder ||
+			row.Status == proto.StatusUnknown || row.Status == proto.StatusOffline {
 			return nil, logicalRefusal(ctx, "unavailable")
 		}
 	}
@@ -614,17 +614,25 @@ func logicalSourceMayBeRetired(c *db.LogicalConversation) bool {
 // expireLogicalSwitch rejects c's switch when it is still before activation (preparing, prepared, or an unconfirmed
 // preparation) past logicalSwitchPrepareLimit, so the switch ends with a reason instead of retrying for good and
 // a batch item waiting on it ends refused. An activated switch, its first-turn delivery and an ambiguous input
-// delivery are never timed out. It reports whether it handled this pass: a cancel that could not take the lock is
-// retried on the next sweep rather than racing a new attempt.
+// delivery are never timed out. A switch that an earlier version began by itself after a refusal ends here at once: no
+// conversation is moved for that any more. It reports whether it handled this pass: a cancel that could not take the
+// lock is retried on the next sweep rather than racing a new attempt.
 func (s *Service) expireLogicalSwitch(ctx context.Context, st logicalSwitchStore, c *db.LogicalConversation, now time.Time) bool {
 	op := c.Switch
-	if op == nil || op.ExpectedEpoch != c.Epoch || op.CreatedAt.IsZero() || now.Sub(op.CreatedAt) < logicalSwitchPrepareLimit {
+	if op == nil || op.ExpectedEpoch != c.Epoch {
+		return false
+	}
+	earlier := refusalcontinue.Started(op.OperationID)
+	if !earlier && (op.CreatedAt.IsZero() || now.Sub(op.CreatedAt) < logicalSwitchPrepareLimit) {
 		return false
 	}
 	if op.Phase != "preparing" && op.Phase != "prepared" && op.Phase != "in_doubt" {
 		return false
 	}
 	reason := convswitch.ExpiredReason(op, logicalSwitchPrepareLimit)
+	if earlier {
+		reason = refusalcontinue.ErrWithheld.Error()
+	}
 	cancelled, err := st.CancelConversationSwitch(ctx, c.MachineID, c.SessionID, op.OperationID, op.ExpectedEpoch, reason)
 	if err != nil {
 		s.logf("assistant: switch %s past its limit: cancel: %v", op.OperationID, err)
@@ -672,10 +680,13 @@ func (s *Service) logicalSwitchNoticeContext(ctx context.Context, c *db.LogicalC
 			source = a.Launcher
 		}
 	}
-	if main := s.settings(ctx).Main; main != "" && p.ReadyHandoff == "" { // of Persona's own move after a refusal, refusalstop tells
+	if refusalcontinue.Started(op.OperationID) {
+		return title, cmp.Or(p.Launcher, "?"), cmp.Or(source, "?"), nil // refusalstop tells of it
+	}
+	if main := s.settings(ctx).Main; main != "" {
 		targets = append(targets, main)
 	}
-	if p.ReadyHandoff == "" && !slices.Contains(targets, c.SessionID) {
+	if !slices.Contains(targets, c.SessionID) {
 		targets = append(targets, c.SessionID)
 	}
 	return title, cmp.Or(p.Launcher, "?"), cmp.Or(source, "?"), targets
@@ -882,7 +893,7 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 			}
 		} else if len(handoff) == 0 && p.Carry == assistantwire.SegmentCarryNone {
 			// Keep the visible segment history, but never forward even a pending zero-turn handoff.
-			if err = st.PutConversationHandoff(ctx, c.MachineID, c.SessionID, op.OperationID, p.BlankHandoff()); err != nil {
+			if err = st.PutConversationHandoff(ctx, c.MachineID, c.SessionID, op.OperationID, json.RawMessage(directionClearHandoff)); err != nil {
 				return err
 			}
 		} else if len(handoff) == 0 {
@@ -997,12 +1008,7 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 			if p.AllowOfflineSource && method == "assistant.segment.prepare" && !s.machineFallbackReady(ctx, c, p) {
 				return s.cancelMachineFallback(ctx, st, c)
 			}
-			pc := switchProtocolPhysical(ctx, c.Epoch)
-			pc.last = s.notifs.goesOn.For(refusalHost{s, s}).Confirms(c)
-			raw, err := s.logicalPhysical(pc, p.MachineID, method, params)
-			if errors.Is(err, refusalcontinue.ErrYields) {
-				return s.rejectLogicalSwitchPreparation(context.WithoutCancel(ctx), st, c, op, clear, "preparation unavailable", err)
-			}
+			raw, err := s.logicalPhysical(switchProtocolPhysical(ctx, c.Epoch), p.MachineID, method, params)
 			// A failed receipt lookup leaves the earlier prepare unconfirmed. Only
 			// a definite failure of the initial prepare can reject it here.
 			if err != nil && method == "assistant.segment.prepare" && logicalNotTaken(err) {
@@ -1121,7 +1127,7 @@ func (s *Service) advanceLogicalSwitch(ctx context.Context, st logicalSwitchStor
 			// Standing memory is pinned by public identity, which survives the rotation.
 			s.live.standing.Reset(c.MachineID, c.SessionID)
 		}
-		if p.ReadyHandoff == "" && isMainSession(s.settings(ctx), c.MachineID, c.SessionID) {
+		if isMainSession(s.settings(ctx), c.MachineID, c.SessionID) {
 			s.retireOpenPlans(ctx, c.SessionID)
 		}
 		retiredEpoch := c.Epoch
@@ -1476,18 +1482,11 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 				return err
 			}
 		}
-		if refusalcontinue.Sends(input.ClientMsgID) { // it marks the segment itself, in one step with its last look
-			if err := s.notifs.goesOn.Go(lease.ctx, st, current, *input); err != nil {
-				if !errors.Is(err, safetyrefusal.ErrRefused) {
-					err = errors.Join(errTurnUnread, err) // its switch stands
-				}
-				if !refusalcontinue.Withdrawn(err) {
-					return err
-				}
-				dispatched, sendErr = true, err
-				return nil
-			}
-		} else if active.Ordinal > 1 {
+		if refusalcontinue.Sends(input.ClientMsgID) {
+			dispatched, sendErr = true, refusalcontinue.ErrWithheld
+			return nil
+		}
+		if active.Ordinal > 1 {
 			marker, ok := s.store().(logicalSegmentInputStore)
 			if !ok {
 				return logicalRefusal(ctx, "unavailable")
@@ -1604,7 +1603,7 @@ func (s *Service) drainLogicalInput(ctx context.Context, st logicalSwitchStore, 
 
 // queuedInputWithdrawn: this input is not to go any more, whatever becomes of the conversation and the input behind it.
 func queuedInputWithdrawn(err error) bool {
-	return errors.Is(err, errTurnUnread) || errors.Is(err, externalsourcestore.ErrOwnerHasInboxItem)
+	return errors.Is(err, errTurnUnread) || errors.Is(err, refusalcontinue.ErrWithheld) || errors.Is(err, externalsourcestore.ErrOwnerHasInboxItem)
 }
 
 // logicalStartupRefused requires both a startup refusal code and explicit non-delivery.

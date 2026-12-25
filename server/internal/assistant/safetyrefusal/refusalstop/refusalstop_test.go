@@ -3,6 +3,7 @@ package refusalstop
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform/platformtest"
 	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal/refusalcontinue"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -33,27 +35,33 @@ type fakeHost struct {
 	logErr      error
 	lost        bool // the manager stops after the push and before its record
 	skip, quiet bool
-	redact      bool
-	verdicts    []refusalcontinue.Verdict // GoOn's answers in turn, the last one from then on; none: tell
-	asked       []proto.RefusalStopID
-	left        *proto.RefusalStop // of session s1 on mac
+	todos       int
+	open        []refusalcontinue.Left // what an earlier version left open
+	openErr     error
+	went        map[proto.RefusalStopID]bool // the stops a conversation clearly went on from
+	looked      []proto.RefusalStopID        // the stops asked about, in turn
+	rowless     int                          // how many of those with no row
 }
 
-func (h *fakeHost) GoOn(_ context.Context, _, _ string, stop proto.RefusalStop) (v refusalcontinue.Verdict) {
+func (h *fakeHost) Open(context.Context) ([]refusalcontinue.Left, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.asked = append(h.asked, stop.ID)
-	if len(h.verdicts) > 0 {
-		v = h.verdicts[0]
-		h.verdicts = h.verdicts[min(1, len(h.verdicts)-1):]
-	}
-	return v
+	return slices.Clone(h.open), h.openErr
 }
 
-func (h *fakeHost) Unsettled(_ context.Context, each func(machine, session string, stop proto.RefusalStop)) error {
-	if h.left != nil {
-		each("mac", "s1", *h.left)
+func (h *fakeHost) WentOn(_ context.Context, l refusalcontinue.Left, sess proto.Session) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.looked = append(h.looked, l.Stop().ID); sess.Title == "" {
+		h.rowless++
 	}
+	return h.went[l.Stop().ID]
+}
+
+func (h *fakeHost) Close(_ context.Context, l refusalcontinue.Left) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.open = slices.DeleteFunc(slices.Clone(h.open), func(o refusalcontinue.Left) bool { return o.Stop().ID == l.Stop().ID })
 	return nil
 }
 
@@ -73,12 +81,7 @@ func (h *fakeHost) SettleDelay(context.Context) time.Duration { return time.Seco
 func (h *fakeHost) Audience(context.Context, string, proto.Session) (bool, bool) {
 	return h.skip, h.quiet
 }
-func (h *fakeHost) Redacted(_ context.Context, _ proto.Session, title, body string) (string, string) {
-	if h.redact {
-		return "Persona", "News"
-	}
-	return title, body
-}
+func (h *fakeHost) Unfinished(context.Context, string) int { return h.todos }
 func (h *fakeHost) Tell(_ context.Context, machine string, _ proto.Session, n assistantwire.Notification) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -188,18 +191,12 @@ func TestAStopThatGoesOnIsNotTold(t *testing.T) {
 	})
 }
 
-func TestUnknownCategoryAndPrivacy(t *testing.T) {
+func TestUnknownCategory(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		h := newHost(t)
 		h.list(&Component{}, stopped("s1", "r1", proto.RefusalCategoryUnknown))
 		if len(h.told) != 1 || strings.Contains(h.told[0].n.Body, "unknown") {
 			t.Fatalf("an unknown category reads as one: %+v", h.told)
-		}
-		h = newHost(t)
-		h.redact = true
-		h.list(&Component{}, stopped("s1", "r1", "frontier_llm"))
-		if n := h.told[0].n; n.Title != "Persona" || n.Body != "News" {
-			t.Fatalf("a private space's notice says %q %q", n.Title, n.Body)
 		}
 	})
 }
@@ -288,79 +285,200 @@ func TestAFailedRingDoesNotCount(t *testing.T) {
 	})
 }
 
-// A conversation that goes on by itself is not told of; one that could not is, with why.
-func TestGoingOnComesBeforeTelling(t *testing.T) {
-	later := refusalcontinue.Later()
-	for _, tc := range []struct {
-		name     string
-		verdicts []refusalcontinue.Verdict
-		moved    bool   // its row shows the new segment by the time it is known
-		says     string // the reason
+// What a stop's owner is told: how to go on in a conversation of Persona's or with an Agent, and what is left to do.
+func TestWhatItSays(t *testing.T) {
+	for name, tc := range map[string]struct {
+		assistant bool
+		todos     int
+		says, not []string
 	}{
-		{name: "it went on", verdicts: []refusalcontinue.Verdict{later, refusalcontinue.Gone()}, moved: true},
-		{name: "it may not", verdicts: []refusalcontinue.Verdict{refusalcontinue.Left(refusalcontinue.ReasonSpent)}, says: refusalcontinue.ReasonSpent},
-		{name: "it did not work", verdicts: []refusalcontinue.Verdict{later, later, refusalcontinue.Tried(refusalcontinue.ReasonFailed)}, says: refusalcontinue.ReasonFailed},
-		{name: "nobody knows, in the new segment", verdicts: []refusalcontinue.Verdict{later, refusalcontinue.Tried(refusalcontinue.ReasonUnsure)}, moved: true, says: refusalcontinue.ReasonUnsure},
+		"a conversation": {assistant: true, todos: 1, says: []string{"1 to-do of this conversation is not finished", "tap the model name", "“Go on”"}, not: []string{"new conversation"}},
+		"with many":      {assistant: true, todos: 12, says: []string{"12 to-dos of this conversation are not finished"}},
+		"with none":      {assistant: true, says: []string{"tap the model name"}, not: []string{"to-do"}},
+		"an Agent":       {todos: 2, says: []string{"new conversation"}, not: []string{"tap the model name", "to-do"}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				h, c := newHost(t), &Component{}
-				h.verdicts = tc.verdicts
-				h.list(c, stopped("s1", "r1", "frontier_llm"))
-				if waits := tc.verdicts[0] == later; waits && len(h.told) != 0 {
-					t.Fatalf("told while it is under way: %+v", h.told)
-				}
-				if tc.moved {
-					h.mu.Lock()
-					h.rows["s1"] = proto.Session{SessionID: "s1", Title: "Sample work", Status: proto.StatusIdle}
-					h.mu.Unlock()
-				}
-				<-time.After(3 * retryAfter)
-				synctest.Wait()
-				if tc.says == "" {
-					if len(h.told) != 0 {
-						t.Fatalf("told: %+v", h.told)
+				h := newHost(t)
+				h.SetHello(assistantwire.Hello{Locale: "en"})
+				h.todos = tc.todos
+				s := stopped("s1", "r1", "frontier_llm")
+				s.Assistant = tc.assistant
+				h.list(&Component{}, s)
+				body := h.told[0].n.Body
+				for _, want := range append(tc.says, "frontier_llm", "will not send it again", "will not go on by itself or switch models") {
+					if !strings.Contains(body, want) {
+						t.Errorf("no %q in:\n%s", want, body)
 					}
-				} else if len(h.told) != 1 || !strings.HasPrefix(h.told[0].n.Body, refusalcontinue.Left(tc.says).Why(h.Lang(t.Context()))+"\n") || !strings.Contains(h.told[0].n.Body, "frontier_llm") {
-					t.Fatalf("told: %+v", h.told)
 				}
-				if n := len(h.asked); n != len(tc.verdicts) {
-					t.Errorf("asked %d times, want %d", n, len(tc.verdicts))
+				for _, wrong := range tc.not {
+					if strings.Contains(body, wrong) {
+						t.Errorf("%q in:\n%s", wrong, body)
+					}
 				}
 			})
 		})
 	}
 }
 
-// A stop its owner was told of is theirs: it is not gone on from afterwards, also by a manager started since.
-func TestToldIsNotGoneOnFrom(t *testing.T) {
+// left is stop id of session, which an earlier version took on, stopped age ago.
+func left(session string, id proto.RefusalStopID, age time.Duration) refusalcontinue.Left {
+	return refusalcontinue.LeftOn("mac", session, proto.RefusalStop{ID: id, Category: "frontier_llm", At: time.Now().Add(-age)})
+}
+
+// in is session in the segment an earlier version moved it to: its row shows no stop.
+func in(session string) proto.Session {
+	return proto.Session{SessionID: session, Title: "Sample work", Assistant: true, Status: proto.StatusIdle}
+}
+
+func (h *fakeHost) earlier(t *testing.T) string {
+	return i18n.T(h.Lang(t.Context()), "push.refusal_stop_earlier") + "\n"
+}
+
+// What an earlier version left open is looked at once after a start, as soon as its conversation is listed: its owner is
+// told unless it clearly went on, is archived, or stopped a day ago. Nobody looks again, in this manager or a later one.
+func TestWhatAnEarlierVersionLeft(t *testing.T) {
+	for name, tc := range map[string]struct {
+		age  time.Duration
+		went bool
+		row  func(*proto.Session)
+		told int
+	}{
+		"in the segment it was moved to": {told: 1},
+		"on the refused turn": {row: func(s *proto.Session) {
+			s.SetRefusalStop(&proto.RefusalStop{ID: "r1", Category: "frontier_llm", At: time.Now()})
+		}, told: 1},
+		"it went on":        {went: true},
+		"archived":          {row: func(s *proto.Session) { s.Archived = true }},
+		"just within a day": {age: tellWithin - time.Minute, told: 1},
+		"stopped a day ago": {age: tellWithin},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h, s := newHost(t), in("s1")
+				h.open, h.went = []refusalcontinue.Left{left("s1", "r1", tc.age)}, map[proto.RefusalStopID]bool{"r1": tc.went}
+				if tc.row != nil {
+					tc.row(&s)
+				}
+				for range 2 { // and once more, by the next manager
+					c := &Component{}
+					c.Start(h, h)
+					h.list(c, s)
+					<-time.After(2 * listedWithin)
+					h.list(c, s)
+					if len(h.told) != tc.told {
+						t.Fatalf("told %d times, want %d: %+v", len(h.told), tc.told, h.told)
+					}
+				}
+				if len(h.open) != 0 || len(h.looked) > 1 {
+					t.Errorf("open %+v, looked at %v", h.open, h.looked)
+				}
+				if tc.told == 1 {
+					if n := h.told[0].n; n.SessionID != "s1" || !strings.HasPrefix(n.Body, h.earlier(t)) || !strings.Contains(n.Body, "frontier_llm") || !strings.Contains(n.Title, "Sample work") {
+						t.Errorf("told %+v", n)
+					}
+				}
+			})
+		})
+	}
+}
+
+// Its computer may be away at the start: the look waits for the conversation to be listed, listedWithin at most, and then
+// goes without its row. What is listed later is not looked at again.
+func TestWhatIsNotListedAtTheStart(t *testing.T) {
+	for name, tc := range map[string]struct {
+		after   time.Duration // when it is listed, after the start
+		known   bool          // by its name only until then
+		at      time.Duration // when it is told
+		rowless int
+	}{
+		"listed in time":             {after: listedWithin / 2, at: listedWithin / 2},
+		"known by its name, in time": {after: listedWithin / 2, known: true, at: listedWithin / 2},
+		"listed too late":            {after: 3 * listedWithin, at: listedWithin, rowless: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h, c, start := newHost(t), &Component{}, time.Now()
+				h.SetHello(assistantwire.Hello{Locale: "en"})
+				h.open = []refusalcontinue.Left{left("s1", "r1", 0)}
+				c.Start(h, h)
+				rows := []proto.Session{in("another")}
+				if tc.known {
+					rows = append(rows, proto.Session{SessionID: "s1", Assistant: true, LogicalPlaceholder: true, Status: proto.StatusOffline})
+				}
+				h.list(c, rows...)
+				if len(h.told) != 0 || len(h.looked) != 0 {
+					t.Fatalf("looked at %v and told %+v before it was listed", h.looked, h.told)
+				}
+				<-time.After(time.Until(start.Add(tc.after)))
+				h.list(c, in("s1"))
+				h.list(c, in("s1"))
+				if len(h.told) != 1 || len(h.looked) != 1 || h.rowless != tc.rowless || len(h.open) != 0 {
+					t.Fatalf("told %+v, looked at %v, %d without a row, open %+v", h.told, h.looked, h.rowless, h.open)
+				}
+				if at := h.log[0].At.Sub(start); at != tc.at {
+					t.Errorf("told after %v, want %v", at, tc.at)
+				}
+				if want := map[int]string{0: "Sample work", 1: "a conversation"}[tc.rowless]; !strings.HasSuffix(h.told[0].n.Title, want) {
+					t.Errorf("title %q, want %q in it", h.told[0].n.Title, want)
+				}
+			})
+		})
+	}
+}
+
+// Several are left at a start with some of their conversations listed: each of those is looked at there and then, one next
+// to another too, and the rest later.
+func TestSeveralAreLeft(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h := newHost(t)
-		s := stopped("s1", "r1", "frontier_llm")
-		h.list(&Component{}, s)
-		h.list(&Component{}, s)
-		if len(h.told) != 1 || len(h.asked) != 1 {
-			t.Fatalf("told %d times, asked %d times", len(h.told), len(h.asked))
+		h, c := newHost(t), &Component{}
+		var want []string
+		h.rows = map[string]proto.Session{}
+		for i := range 8 {
+			session := fmt.Sprint("s", i)
+			want = append(want, session)
+			h.open = append(h.open, left(session, proto.RefusalStopID("r"+session), 0))
+			if i%4 != 3 { // the others are away
+				h.rows[session] = in(session)
+			}
+		}
+		told := func() (out []string) {
+			for _, x := range h.told {
+				out = append(out, x.n.SessionID)
+			}
+			slices.Sort(out)
+			return out
+		}
+		c.Start(h, h)
+		<-time.After(time.Second)
+		synctest.Wait()
+		if got := told(); !slices.Equal(got, []string{"s0", "s1", "s2", "s4", "s5", "s6"}) {
+			t.Fatalf("told of %v with those listed", got)
+		}
+		<-time.After(listedWithin)
+		synctest.Wait()
+		if got := told(); !slices.Equal(got, want) || len(h.looked) != len(want) || len(h.open) != 0 {
+			t.Fatalf("told of %v, looked at %v, open %+v", got, h.looked, h.open)
 		}
 	})
 }
 
-// What a manager left under way when it ended is asked about by the next one, though no row shows the stop any more.
-func TestWhatWasUnderWayIsTakenUpAgain(t *testing.T) {
+// While the records or the log cannot be read at the start, the look still comes, and is told: under the same id.
+func TestWhatIsLeftIsToldWithoutTheRecords(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		h := newHost(t)
-		h.left = &proto.RefusalStop{ID: "r1", Category: "frontier_llm", At: time.Now()}
-		h.verdicts = []refusalcontinue.Verdict{refusalcontinue.Tried(refusalcontinue.ReasonUnsure)}
-		c := &Component{}
-		h.list(c)
-		if len(h.asked) != 1 || len(h.told) != 0 {
-			t.Fatalf("asked %v, told %+v before its computer was listed", h.asked, h.told)
-		}
-		h.list(c, proto.Session{SessionID: "s1", Title: "Sample work", Status: proto.StatusIdle})
-		<-time.After(retryAfter)
+		h, c := newHost(t), &Component{}
+		h.open, h.openErr = []refusalcontinue.Left{left("s1", "r1", 0)}, errors.New("down")
+		h.rows = map[string]proto.Session{"s1": in("s1")}
+		c.Start(h, h)
+		<-time.After(time.Second)
 		synctest.Wait()
-		if len(h.told) != 1 || h.told[0].n.SessionID != "s1" || !strings.HasPrefix(h.told[0].n.Body, refusalcontinue.Left(refusalcontinue.ReasonUnsure).Why(h.Lang(t.Context()))+"\n") {
-			t.Fatalf("told: %+v", h.told)
+		h.mu.Lock()
+		h.openErr, h.logErr = nil, errors.New("down")
+		h.mu.Unlock()
+		<-time.After(listedWithin)
+		synctest.Wait()
+		if len(h.told) != 1 || h.told[0].n.ID != string(notificationID("r1")) || len(h.open) != 0 {
+			t.Fatalf("told %+v, open %+v", h.told, h.open)
 		}
 	})
 }

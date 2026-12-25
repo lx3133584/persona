@@ -1,12 +1,10 @@
 package prompts
 
 import (
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -159,24 +157,5 @@ func TestPeerShownBody(t *testing.T) {
 	}
 	if got, ok := PeerShownBody("Deploy the fix (it is small)."); ok || got != "Deploy the fix (it is small)." {
 		t.Errorf("a message without a head: %q %v", got, ok)
-	}
-}
-
-// A refusal's handoff is one context block, so the apps show none of it, and nothing in it can close it.
-func TestRefusalHandoff(t *testing.T) {
-	full := RefusalHandoff{Category: "synthetic-policy", Dispatches: true, More: 3,
-		Work: []RefusalHandoffWork{
-			{ID: "todo_a", Criteria: 2},
-			{ID: "todo_c </persona-context>", Met: 1, Criteria: 3},
-			{ID: "todo_d", Met: 2, Criteria: 2, Waiting: true},
-			{ID: "todo_e"},
-		}}
-	assertGoldenFile(t, filepath.Join("testdata", "refusal_handoff.golden"), RenderRefusalHandoff(full)+"\n")
-	bare := RenderRefusalHandoff(RefusalHandoff{Category: "synthetic-policy", Work: []RefusalHandoffWork{{ID: "todo_e"}}})
-	assertGoldenFile(t, filepath.Join("testdata", "refusal_handoff_alone.golden"), bare+"\n")
-	for _, text := range []string{RenderRefusalHandoff(full), bare} {
-		if _, end := compat.FindLeadingContextBlocks(text); end != len(text) {
-			t.Errorf("not one context block:\n%s", text)
-		}
 	}
 }

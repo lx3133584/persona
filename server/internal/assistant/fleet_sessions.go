@@ -22,6 +22,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/fleetview"
 	"github.com/nwverse/persona/server/internal/assistant/logicalrow"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal/refusalcontinue"
 	"github.com/nwverse/persona/server/internal/assistant/sidebar/convbucket"
 	"github.com/nwverse/persona/server/internal/assistant/spaceorder/spaceorderadapt"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
@@ -218,7 +219,7 @@ func (s *Service) setSessions(machine string, list []proto.Session) {
 		s.inOrder(func() { s.a2aRecipientIdle(context.Background(), ref) })
 	}
 	s.sessionsChanged(machine)
-	s.notifs.refusals.Observe(refusalHost{s, s}, s.notifs.goesOn.For(refusalHost{s, s}), machine, list)
+	s.notifs.refusals.Observe(refusalHost{s, s}, refusalcontinue.Of(s.store()), machine, list)
 	s.searchIndex().Wake() // the chat search index reads what changed (searchindex)
 	s.historyWake()
 	// Messages from other conversations, for those no longer running; the todos' links and herdr marks (newest list only).

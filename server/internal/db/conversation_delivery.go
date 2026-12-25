@@ -23,8 +23,7 @@ const deliveryLockWait = 500 * time.Millisecond
 // lockConversationRootForDelivery takes the conversation's row for a drain's claim or receipt, waiting up to
 // deliveryLockWait for a short holder. It runs first in the transaction, so the transaction's own NOWAIT locks on that
 // row that follow succeed at once; it restores the transaction's lock_timeout, so every other lock keeps its rule. Only
-// ClaimConversationInput, DispatchConversationContinuation and ResolveClaimedConversationDelivery call it: every other
-// path keeps NOWAIT.
+// ClaimConversationInput and ResolveClaimedConversationDelivery call it: every other path keeps NOWAIT.
 func lockConversationRootForDelivery(ctx context.Context, tx pgx.Tx, machine, session string) error {
 	var was string
 	if err := tx.QueryRow(ctx, `SELECT current_setting('lock_timeout')`).Scan(&was); err != nil {

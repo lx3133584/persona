@@ -69,6 +69,14 @@ func TestHoldReleasesWhenTheBusyRecipientIsFree(t *testing.T) {
 	if !ok || free.Pending(now) {
 		t.Fatal("the recipient's turn ended but the hold stayed")
 	}
+	stopped := proto.Session{SessionID: "conv1", Status: proto.StatusDone}
+	stopped.SetRefusalStop(&proto.RefusalStop{ID: "line-1"})
+	if InTurn(stopped, true, "conv1") != "conv1" {
+		t.Fatal("a recipient that a safety check stopped is not waited for")
+	}
+	if _, ok := h.Release([]proto.Session{stopped}); ok {
+		t.Fatal("the hold ended although a safety check stopped the recipient")
+	}
 	if next := free.Defer(now, time.Time{}, ""); next.Due(time.Time{}).Sub(now) != 2*HoldMin {
 		t.Fatal("releasing the hold reset its backoff")
 	}

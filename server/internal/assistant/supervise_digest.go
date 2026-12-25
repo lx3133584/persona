@@ -953,6 +953,7 @@ func (s *Service) deliverDigest(ctx context.Context, here Settings, to string, l
 		}
 		if s.restoreDeferred(preCoalesceKept, now, prev, supervisequeue.InTurn(c, ok, to)) {
 			s.logf("supervise: %d signal(s) put back until conversation %s can take them", len(entries), short(to))
+			s.publish(ctx) // shown waiting while a safety check has it stopped (gatheredForStopped)
 		}
 		return false
 	}
@@ -1045,6 +1046,9 @@ func (s *Service) deliverDigest(ctx context.Context, here Settings, to string, l
 		b.mu.Lock()
 		b.setQueuedLocked(to, nil)
 		b.mu.Unlock()
+	}
+	if slices.ContainsFunc(delivered, supervisionSignalMustStayPending) {
+		s.publish(ctx) // no longer shown waiting (gatheredForStopped)
 	}
 	return true
 }
@@ -1313,7 +1317,7 @@ func digestRelayMsg(kept []superviseSignal, now time.Time) relayMsg {
 // directRelayBlocked reports whether msg can't go into conversation to directly now and has to queue instead: c is
 // the node's session for to (listed: it has one).
 func (s *Service) directRelayBlocked(ctx context.Context, machine string, c proto.Session, listed bool, to string, msg relayMsg) bool {
-	return !listed || c.Starting || supervisequeue.HoldForSession(&c, msg.Tool == superviseTool, msg.Continuation) ||
+	return !listed || c.Starting || msg.waitsOut(c) || supervisequeue.HoldForSession(&c, msg.Tool == superviseTool, msg.Continuation) ||
 		s.relayReplacing(to) || s.relayHasUnresolvedSupervision(to) || s.directionClearInProgress(ctx, machine, to) ||
 		!msg.Interject && (c.Status == proto.StatusWorking || s.relayWaits(to, msg))
 }

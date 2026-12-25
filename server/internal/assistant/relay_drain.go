@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/nwverse/persona/server/internal/assistant/externalsourcestore"
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
+	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -257,16 +258,28 @@ func (b *relayBook) pickLocked(to string, lead bool, now time.Time, urgentRelay 
 	last, hasStuck := b.stuck[to]
 	items := make([]supervisequeue.RelayCandidate, len(q))
 	for j, m := range q {
-		lookAfter, backoff := m.LookAfter.Sub(now), b.msgBackoffLocked(to, m, now)
-		if m.Withdrawn || m.Ended != "" {
-			lookAfter, backoff = 0, 0
-		}
-		if m.InboxOf.Ended != "" { // others go while its item cannot say so
-			backoff = supervisequeue.MsgBackoff(0, relayRetryGap, 0, false, now, b.msgFailedAt[to][relayMsgID(to, m)], now)
-		}
-		items[j] = supervisequeue.NewRelayCandidate(max(b.holdLocked(to, m, now, urgentRelay), lookAfter, backoff), hasStuck && m == last, m.Owner, urgentRelay && m.Tool == "conversation_send" && relaypriority.IsUrgent(m.Priority, false), m.rankInWith(lead, urgentRelay), m.queuedSince())
+		items[j] = supervisequeue.NewRelayCandidate(b.waitLocked(to, m, now, urgentRelay), hasStuck && m == last, m.Owner, urgentRelay && m.Tool == "conversation_send" && relaypriority.IsUrgent(m.Priority, false), m.rankInWith(lead, urgentRelay), m.queuedSince())
 	}
 	return supervisequeue.PickRelayIndex(items, now, relayRankMaxWait, urgentRelay)
+}
+
+// waitLocked is how long m, in conversation to's queue, still waits for a reason of its own.
+func (b *relayBook) waitLocked(to string, m relayMsg, now time.Time, urgentRelay bool) time.Duration {
+	lookAfter, backoff := m.LookAfter.Sub(now), b.msgBackoffLocked(to, m, now)
+	if m.Withdrawn || m.Ended != "" {
+		lookAfter, backoff = 0, 0
+	}
+	if m.InboxOf.Ended != "" { // others go while its item cannot say so
+		backoff = supervisequeue.MsgBackoff(0, relayRetryGap, 0, false, now, b.msgFailedAt[to][relayMsgID(to, m)], now)
+	}
+	return max(b.holdLocked(to, m, now, urgentRelay), lookAfter, backoff)
+}
+
+// pastStopLocked is the message of c's queue that goes in although c stands on a refusal (waitsOut), -1 without one.
+func (b *relayBook) pastStopLocked(c proto.Session, now time.Time, urgentRelay bool) int {
+	return slices.IndexFunc(b.st.Queue[c.SessionID], func(m relayMsg) bool {
+		return !m.waitsOut(c) && b.waitLocked(c.SessionID, m, now, urgentRelay) <= 0
+	})
 }
 
 // awaitedLocked is the message a reminder tells of (relayMsg.Awaits), nil when that does not wait any more.
@@ -455,6 +468,7 @@ func sameRelayValue(a, b relayMsg) bool {
 		for _, t := range []*time.Time{&m.At, &m.QueuedAt, &m.DecisionAt, &m.Due, &m.WakeAt, &m.LookBy, &m.TriedAt, &m.LookAfter, &m.DoubtedAt} {
 			*t = t.Round(0).UTC()
 		}
+		m.HeldAt = time.Time{}
 		m.Stall = supervisequeue.Stall{} // a wait that a change elsewhere ended makes it no other message (HeadStall)
 		if m.Quote != nil {
 			q := *m.Quote
@@ -606,6 +620,9 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 			continue
 		}
 		s.noteTakenBackLocked(c)
+		if safetyrefusal.Holds(c) && b.heldByStopLocked(id, now) {
+			s.saveRelayBestEffortLocked()
+		}
 		if over := b.expiredLocked(id, now); over >= 0 { // whatever the conversation is doing: nothing is sent to it
 			take(over, dueRelay{id: id})
 			continue
@@ -660,6 +677,11 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 		if i < 0 {
 			held[id] = wait
 			continue
+		}
+		if b.st.Queue[id][i].waitsOut(c) {
+			if i = b.pastStopLocked(c, now, cfg.UrgentRelay); i < 0 {
+				continue
+			}
 		}
 		if msg := b.st.Queue[id][i]; unlisted && msg.InboxOf.Ended == "" && msg.TriedAt.IsZero() && msg.DoubtedAt.IsZero() || supervisequeue.HoldForSessionInto(held, id, &c, msg.Tool == superviseTool, msg.Continuation, now) {
 			continue
@@ -1456,15 +1478,18 @@ func (s *Service) sweepRelayQueueAlerts(ctx context.Context, now time.Time) {
 			continue
 		}
 		since, attemptWait := a.queuedSince(), a.attemptWaitKey()
-		name, running, starting := short(a.to), false, false
+		name, running, starting, stopped := short(a.to), false, false, false
 		if c, ok := s.session(ctx, machine, a.to); ok {
-			name = conversationName(c, here.Main)
+			name, stopped = conversationName(c, here.Main), safetyrefusal.Holds(c)
 			running, starting, offline = c.Status == proto.StatusWorking, c.Starting, offline || c.Status == proto.StatusOffline
 		} else if machine != "" && s.a2aTargetMachineOffline(ctx, a2aRef{Machine: machine, Session: a.to}) {
 			offline = true
 		}
 		if offline {
 			attemptWait = "" // nothing is checked while its computer is away
+		}
+		if stopped {
+			attemptWait = "assistant-conversations.relay_wait_refused"
 		}
 		text := supervisequeue.RenderRelayQueueTimeout(lang, promptLang, loc, a.to, name, clip(oneLine(a.Text), 120), since, now.Sub(since), running, starting, a.ownerTurn, a.ownerPres, a.Due.After(now), offline, a.idx+1, a.total, attemptWait)
 		if n, err := s.admitRelay(a.From, relayMsg{From: a.to, FromTitle: name, Tool: relaypriority.RelayAlertTool, Text: text, At: now.UTC(), Awaits: relayMsgID(a.to, a.relayMsg)}, true); err != nil {

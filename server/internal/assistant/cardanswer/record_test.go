@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"testing"
 
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/dialogwire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -101,6 +102,30 @@ func TestRedactedContent(t *testing.T) {
 		kept := Redacted(proto.Interaction{Elicitation: elicitation}, r)
 		if kept.Content["access_token"] != RedactedValue || kept.Content["label"] != "example" {
 			t.Fatal("credential names were not redacted without a valid schema")
+		}
+	}
+}
+
+// Only an allow or a deny that the owner pressed themselves is their own answer.
+func TestByOwner(t *testing.T) {
+	yes, no := true, false
+	for _, c := range []struct {
+		name    string
+		r       proto.Resolution
+		endedBy string
+		want    bool
+	}{
+		{"allowed on a device", proto.Resolution{Allow: &yes}, db.EndedByDevice, true},
+		{"denied on a device", proto.Resolution{Allow: &no}, db.EndedByDevice, true},
+		{"allowed by a route that does not say", proto.Resolution{Allow: &yes}, "", true},
+		{"allowed by an extension", proto.Resolution{Allow: &yes}, db.EndedByExtension, false},
+		{"allowed by the assistant", proto.Resolution{Allow: &yes, AnsweredBy: proto.AnsweredByAssistant}, db.EndedByAssistant, false},
+		{"allowed by a kept rule", proto.Resolution{Allow: &yes, Remembered: true}, db.EndedByRemembered, false},
+		{"its time ran out", proto.Resolution{Dismiss: true, Reason: proto.DismissedExpired}, db.EndedByExpired, false},
+		{"its asker withdrew it", proto.Resolution{Dismiss: true, Reason: proto.DismissedWithdrawn}, db.EndedByWithdrawn, false},
+	} {
+		if got := ByOwner(c.r, c.endedBy); got != c.want {
+			t.Errorf("%s: by the owner is %t, want %t", c.name, got, c.want)
 		}
 	}
 }

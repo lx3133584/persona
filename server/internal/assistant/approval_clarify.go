@@ -32,6 +32,7 @@ type preparedApproval struct {
 	finished     bool
 	quiet        bool // its own conversation withdrew it: no result message goes there
 	reportStatus string
+	byOwner      bool // the owner answered it themselves (cardanswer.ByOwner), whatever became of the change
 
 	clarified  bool
 	waiting    bool // its decision window ended unanswered and it was kept for the owner (keepWaiting)

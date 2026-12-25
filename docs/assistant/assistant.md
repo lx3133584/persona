@@ -2462,6 +2462,15 @@ other conversations) goes through one per-conversation queue (`assistant.relay`,
   `conversation_send`, supervision messages, task notices and late answers. Rate limits, explicit `wake: false`,
   not-before times and delivery retry safeguards still apply. Concurrent owner input and relays retain their
   existing queue and node delivery handling.
+- **A conversation that a safety check stopped gets none of them** until its owner writes there or it goes on in another
+  segment (`relayMsg.waitsOut`; [what stops it](../integrations/claude-integration.md#a-turn-that-ends-on-a-safety-refusal)).
+  There is no longest wait: the owner was told of the stop. Only what the owner themselves decided goes in: the late answer to
+  a question asked without waiting (`relayMsg.Owner`), and what they answered on an approval card or in an expired question's
+  to-do (`relayMsg.ByOwner`). A default taken at its deadline, a card that ran out or was withdrawn, and an answer that
+  something else gave for them wait with the rest. The queue shows what waits; signals that are gathered and never queued
+  have a row there as well (`gatheredForStopped`). `conversation_send` answers that the message is held and not delivered,
+  and a reminder that it still waits gives the same reason. A supervisor that was stopped keeps what it has to decide when
+  its process ends too: `supervisorRelayEscalateAfter` hands on only what waits for one that is gone.
 - **What ends the hold.** A timer per conversation drains its queue when the first hold ends. The supervision tick (30
   seconds) rechecks queued conversations even when a hold timer still exists: the timer may reflect an owner turn
   whose completion event was missed. It also recovers after a manager restart (the queue and `spoke` are in settings,
@@ -2758,7 +2767,9 @@ operation then read as accepted and the bubble waited for the transcript and wen
   What one conversation sent another (`conversation_send`, `conversation_new`: `supervisequeue.Ordinary`) also has an end of its own: 24 hours
   after it was sent, by the clock, it goes back whole to the conversation that sent it and is not sent any more. Nothing else counts: not
   whether the receiver's computer was offline, for how long, or whether the receiver was busy all the time. `relayMsg.expired` is the only place
-  that decides it, whether the receiver is at rest or in a turn. Until then the message waits, and goes in as
+  that decides it, whether the receiver is at rest or in a turn. The one exception is a receiver that a safety check stopped: its owner takes
+  the time they take, so the day begins when the message was last seen held for that (`supervisequeue.DayFrom`, noted at once and then
+  hourly in `relayMsg.HeldAt`, which no other message has). Until then the message waits, and goes in as
   soon as it can; only a failed start still ends it after 8 tries and 2 hours, as above, and a try that the computer cut off by going offline
   is none of these. Before one that was sent goes back, its computer, if it is online, is asked once more: a message that is in the conversation, or still
   in its own queue there, was delivered and does not go back. Only a list from the computer's current connection says so, and when it

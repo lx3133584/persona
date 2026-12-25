@@ -436,7 +436,7 @@ func TestDirectRefusalForGoodEndsByKind(t *testing.T) {
 	})
 	t.Run("card answer", func(t *testing.T) {
 		s, f, tries := relayRefusalEnv(t, refusal)
-		if err := s.relayToAsker(ctx, askTodo{TodoID: "todo_2", MachineID: "server", SessionID: "side1"}, "待办「y」", "the owner chose B", true); err != nil {
+		if err := s.relayToAskerMsg(ctx, askTodo{TodoID: "todo_2", MachineID: "server", SessionID: "side1"}, relayMsg{From: "todo_2", FromTitle: "待办「y」", Tool: askAnswerTool, Text: "the owner chose B", At: time.Now().UTC(), Owner: true}); err != nil {
 			t.Fatal(err)
 		}
 		waitFor(t, "the answer in the main conversation", func() bool { return f.sentTo("conv1") == 1 })

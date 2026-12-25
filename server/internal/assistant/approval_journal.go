@@ -11,6 +11,7 @@ import (
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
+	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/commandgate"
 	"github.com/nwverse/persona/server/internal/db"
@@ -57,6 +58,7 @@ type approvalJournalEntry struct {
 	WaitingUntil time.Time `json:"waiting_until,omitzero"`
 	Continuation bool      `json:"continuation,omitempty"`
 	Accepted     bool      `json:"accepted,omitempty"`
+	ByOwner      bool      `json:"by_owner,omitempty"` // the result is of the owner's own answer (relayMsg.ByOwner)
 	UpdatedAt    time.Time `json:"updated_at"`
 	// live is process-local and never persisted. A delayed startup retry must not
 	// mistake an approval created by this process for an interrupted old one.
@@ -267,7 +269,7 @@ func (b *approvalBook) upsertJournalOccurrenceLocked(ix proto.Interaction, creat
 	return a, prevSummary
 }
 
-func (s *Service) approvalJournalFinished(ctx context.Context, ix proto.Interaction, status, text string, finalized bool) approvalJournalEntry {
+func (s *Service) approvalJournalFinished(ctx context.Context, ix proto.Interaction, status, text string, finalized, byOwner bool) approvalJournalEntry {
 	createdAt, fingerprint, err := approvalJournalOccurrence(ix)
 	if err != nil {
 		finalized = false
@@ -290,6 +292,7 @@ func (s *Service) approvalJournalFinished(ctx context.Context, ix proto.Interact
 		if !preserveRecorded {
 			a.Result = approvalResultTextWithSummary(ix.ID, status, a.Summary, text)
 		}
+		a.ByOwner = byOwner || preserveRecorded && a.ByOwner
 		a.Continuation = ix.Detachable && status == "approved"
 		a.UpdatedAt = time.Now().UTC()
 	}
@@ -380,7 +383,7 @@ func recoveredTerminalJournalStatus(ix proto.Interaction, status string, resolut
 // fleet.mu and has no matching live claimed card, so a live finalizer cannot be
 // between its history and journal writes. In particular an owner Allow keeps
 // its continuation grant instead of being revoked as a restart cancellation.
-func (s *Service) adoptRecoveredTerminal(ctx context.Context, entry approvalJournalEntry, ix proto.Interaction, status string, resolution *proto.Resolution) (approvalJournalEntry, error) {
+func (s *Service) adoptRecoveredTerminal(ctx context.Context, entry approvalJournalEntry, ix proto.Interaction, status string, resolution *proto.Resolution, endedBy string) (approvalJournalEntry, error) {
 	journalStatus := recoveredTerminalJournalStatus(ix, status, resolution)
 	text := "The terminal outcome already recorded for this exact approval was preserved; restart recovery did not replace it."
 	b := &s.approvals
@@ -396,6 +399,7 @@ func (s *Service) adoptRecoveredTerminal(ctx context.Context, entry approvalJour
 	b.list[i].Status = journalStatus
 	b.list[i].Result = approvalResultText(ix.ID, journalStatus, text)
 	b.list[i].Continuation = ix.Detachable && journalStatus == "approved"
+	b.list[i].ByOwner = resolution != nil && cardanswer.ByOwner(*resolution, endedBy)
 	b.list[i].UpdatedAt = time.Now().UTC()
 	if err := s.saveApprovalJournalLocked(ctx); err != nil {
 		return approvalJournalEntry{}, fmt.Errorf("adopt the durable approval outcome: %w", err)
@@ -580,7 +584,7 @@ func (s *Service) deliverApprovalResult(a approvalJournalEntry) error {
 	}
 	msg := relayMsg{From: approvalResultFrom + a.ID, FromTitle: title, Tool: askAnswerTool,
 		Text: a.Result, ApprovalResultMarker: a.resultMarker(), At: a.UpdatedAt, Private: a.Private,
-		Continuation: a.Continuation, ContinuationDigest: a.Fingerprint}
+		Continuation: a.Continuation, ContinuationDigest: a.Fingerprint, ByOwner: a.ByOwner}
 	if msg.At.IsZero() {
 		msg.At = time.Now().UTC()
 	}
@@ -1209,7 +1213,7 @@ func (s *Service) finishRecoveredApproval(entry approvalJournalEntry) error {
 						matches = recoveredTerminalJournalStatus(rec.Interaction, rec.Status, rec.Resolution) == journalStatus
 					}
 					if !matches && !(journalStatus == "failed" && rec.Status == "cancelled") {
-						entry, err = s.adoptRecoveredTerminal(context.Background(), entry, rec.Interaction, rec.Status, rec.Resolution)
+						entry, err = s.adoptRecoveredTerminal(context.Background(), entry, rec.Interaction, rec.Status, rec.Resolution, rec.EndedBy)
 						if err != nil {
 							s.fleet.mu.Unlock()
 							return err

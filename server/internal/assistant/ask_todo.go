@@ -184,19 +184,13 @@ func (s *Service) askTarget(ctx context.Context, a askTodo) (machine, to string,
 	return "", "", fmt.Errorf("conversation %s is gone and there is no main conversation", short(string(a.SessionID)))
 }
 
-// relayToAsker puts text into the conversation a came from: now, or queued behind its turn (the queue
-// conversation_send uses, kept across a restart), under the queue's label from. owner: text is the answer the owner
-// just gave on that card, which their presence in the conversation does not hold (relayMsg.Owner).
-func (s *Service) relayToAsker(ctx context.Context, a askTodo, from, text string, owner bool) error {
-	return s.relayToAskerMsg(ctx, a, relayMsg{From: string(a.TodoID), FromTitle: from, Tool: askAnswerTool, Text: text, At: time.Now().UTC(), Owner: owner})
+// tellAsker puts text into the conversation a came from: now, or queued behind its turn (the queue conversation_send
+// uses, kept across a restart), under the to-do's own label. byOwner: it is the owner's own answer (relayMsg.ByOwner).
+func (s *Service) tellAsker(ctx context.Context, a askTodo, title, text string, byOwner bool) error {
+	return s.relayToAskerMsg(ctx, a, relayMsg{From: string(a.TodoID), FromTitle: "待办「" + title + "」", Tool: askAnswerTool, Text: text, At: time.Now().UTC(), ByOwner: byOwner}) // i18n-ignore: a label of the relay queue, as a task notice's
 }
 
-// tellAsker is relayToAsker under the to-do's own label.
-func (s *Service) tellAsker(ctx context.Context, a askTodo, title, text string) error {
-	return s.relayToAsker(ctx, a, "待办「"+title+"」", text, false) // i18n-ignore: a label of the relay queue, as a task notice's
-}
-
-// relayToAskerMsg takes what msg says from note, if there is one, once the conversation is found: no text, no message.
+// relayToAskerMsg is tellAsker for any msg, and takes what msg says from note, if there is one, once the conversation is found: no text, no message.
 func (s *Service) relayToAskerMsg(ctx context.Context, a askTodo, msg relayMsg, note ...func() (from, title, text string)) error {
 	machine, to, err := s.askTarget(ctx, a)
 	if err != nil || msg.Tool == pushDeliveryFailedTool && to != string(a.SessionID) { // for the asker alone
@@ -262,7 +256,8 @@ func (s *Service) relayAskDecision(ctx context.Context, row db.TodoDecisionRow, 
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
 		choice := askChoice{Question: row.Question, Choice: row.Choice, Reason: row.Reason}
-		if err := s.returnAskTodoAnswer(ctx, a, title, []askChoice{choice}, run); err != nil {
+		byHand := row.Source == db.DecisionManual && row.SourceSession == "" // else a conversation wrote down what the owner said to it
+		if err := s.returnAskTodoAnswer(ctx, a, title, []askChoice{choice}, byHand, run); err != nil {
 			s.logf("ask_user to-do %s: the decision goes nowhere: %v", row.TodoID, err)
 			s.settleAskClaim(ctx, row.TodoID, false)
 		}
@@ -271,8 +266,8 @@ func (s *Service) relayAskDecision(ctx context.Context, row db.TodoDecisionRow, 
 
 // returnAskTodoAnswer is the manual decision form's background delivery. Inline choices instead commit their entire
 // answer, completion and relay together (commitExpiredQuestionAnswer), before starting delivery.
-func (s *Service) returnAskTodoAnswer(ctx context.Context, a askTodo, title string, choices []askChoice, runs ...*db.TodoRun) error {
-	if err := s.tellAsker(ctx, a, title, askround.AnswerTo(a, s.location(ctx), choices, false, false, false)); err != nil {
+func (s *Service) returnAskTodoAnswer(ctx context.Context, a askTodo, title string, choices []askChoice, byOwner bool, runs ...*db.TodoRun) error {
+	if err := s.tellAsker(ctx, a, title, askround.AnswerTo(a, s.location(ctx), choices, false, false, false), byOwner); err != nil {
 		return err
 	}
 	return askround.FinishAnswer(
@@ -309,7 +304,7 @@ func (s *Service) askTodoClosed(ctx context.Context, id, title string) {
 	go func() { // the send may wait on the node: the request that closed it does not
 		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 		defer cancel()
-		if err := s.tellAsker(ctx, a, title, askround.AnswerTo(a, s.location(ctx), nil, false, true, false)); err != nil {
+		if err := s.tellAsker(ctx, a, title, askround.AnswerTo(a, s.location(ctx), nil, false, true, false), false); err != nil {
 			s.logf("ask_user to-do %s: closing it goes nowhere: %v", id, err)
 		}
 	}()

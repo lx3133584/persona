@@ -1639,6 +1639,10 @@ func (s *Service) snapshot(ctx context.Context) Snapshot {
 	for id, q := range queued {
 		view(id, s.directionMachine(ctx, cfg, id)).Queued = q
 	}
+	for _, c := range s.gatheredForStopped(ctx, cfg) {
+		v := view(c.SessionID, c.MachineID)
+		v.Queued = append(v.Queued, "督办消息") // i18n-ignore: the queue's label, as queuedRelays'
+	}
 	kept, ok := s.keptMessages().Views(ctx)
 	snap.Partial = snap.Partial || !ok
 	for id, q := range kept {

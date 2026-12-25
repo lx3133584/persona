@@ -1682,6 +1682,17 @@ It is no continuation: it summarizes what is there, and no work goes on from it.
   (`assistantwire.SafetyRefusalText`). Ordinary 5xx and throttling recovery is unchanged, and so is everything the user
   does: sending, Continue, answering a card, switching the model. What is left is a record written in the milliseconds
   between the answer and the message.
+- **What Persona would send by itself waits**: a supervision message, another conversation's message, a task's notice and
+  an extension's event do not start a turn in a conversation that stands on a refusal (`safetyrefusal.Holds`, which goes
+  by `refusal_stop` alone), however long that lasts. They wait where they would behind a running turn, in the
+  conversation's relay queue or gathered with the supervision signals, across a restart too, and go in under the queue's
+  own order once the owner writes there or the conversation goes on in another segment
+  ([Messages from the system wait for the owner](../assistant/assistant.md#messages-from-the-system-wait-for-the-owner-4925)).
+  A task's leader is an Agent and has no such queue: what its workers report stays gathered, and goes to the Agent that
+  leads the task by then. What the owner sends goes in as ever, and so does what they answered on a card or in a
+  question's to-do. Not held, since they go another way: a scheduled run or follow-up, an Agent-to-Agent task's message,
+  an external watch's, what a tool sends an Agent (`agent_send`, a rework after a review), and what a computer had already
+  taken into its own queue.
 - **The refused turn stays in the transcript**, and so in the context the next message is sent with, on resume and
   compaction too. The same conversation may therefore be refused again; the notification says a new conversation or
   another model is the way on.

@@ -43,6 +43,19 @@ func Expired(ordinary bool, sent, now time.Time) bool {
 	return ordinary && !sent.IsZero() && now.Sub(sent) >= ReturnAfter
 }
 
+// HeldNoted is how exactly it is noted when a message was last held for a receiver that a safety check stopped.
+const HeldNoted = time.Hour
+
+// DayFrom is when the day of a message sent at sent begins (Expired). It has not begun while the receiver stands on a
+// refusal, since the owner takes the time they take: held is when the message was last seen waiting for that (HeldNoted),
+// zero when it never did.
+func DayFrom(sent, held time.Time) time.Time {
+	if held.After(sent) {
+		return held
+	}
+	return sent
+}
+
 // ErrExpired is what an expired message ends with.
 func ErrExpired(tried bool) error {
 	if tried {

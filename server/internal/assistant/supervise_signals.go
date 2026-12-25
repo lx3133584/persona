@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/leaderdown"
 	"github.com/nwverse/persona/server/internal/assistant/matter/truth"
 	"github.com/nwverse/persona/server/internal/assistant/reportline"
+	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/stallpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
@@ -2062,6 +2063,27 @@ func (s *Service) releaseHolds(list []proto.Session) {
 			s.scheduleDigestLocked(time.Now())
 		}
 	}
+}
+
+// gatheredForStopped are the conversations that a safety check stopped with signals still gathered for them: those that the
+// relay queue cannot keep, since only a digest looks at them again (supervisionSignalMustStayPending).
+func (s *Service) gatheredForStopped(ctx context.Context, cfg Settings) (stopped []proto.Session) {
+	waits := map[string]bool{}
+	b := &s.supervise
+	b.mu.Lock()
+	for _, g := range b.pending {
+		waits[g.hold.To()] = true
+	}
+	b.mu.Unlock()
+	delete(waits, "")
+	for id := range waits {
+		machine := s.supervisionRecipientMachine(ctx, cfg, id)
+		if c, ok := s.session(ctx, machine, id); ok && c.Assistant && safetyrefusal.Holds(c) {
+			c.MachineID = machine
+			stopped = append(stopped, c)
+		}
+	}
+	return stopped
 }
 
 // scheduleDigestLocked sets the timer for when the pending signals are due; s.supervise.mu is held.

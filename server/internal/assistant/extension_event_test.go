@@ -125,6 +125,20 @@ func TestExtensionEventTextCannotImpersonate(t *testing.T) {
 	}
 }
 
+// What Persona tells a conversation leaves by one way (tryDirectRelay), which is shut while a safety check has it stopped.
+func TestExtensionEventIsQueuedForAStoppedConversation(t *testing.T) {
+	s, f := eventService(t)
+	stopped := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Cwd: "/home/me/.persona/assistant", Status: proto.StatusDone}
+	stopped.SetRefusalStop(&proto.RefusalStop{ID: "line-1", Category: "frontier_llm"})
+	f.setSessions("server", stopped)
+	if res, err := event(s, "example-monitor", `{"key":"disk","title":"Disk 92%"}`); err != nil || res.Delivery != assistantwire.EventQueued {
+		t.Fatalf("the extension was told %+v %v, want that it is queued", res, err)
+	}
+	if n, q := f.sent(), queueOf(s, "conv1"); n != 0 || len(q) != 1 {
+		t.Fatalf("%d sent and %d queued, want it queued", n, len(q))
+	}
+}
+
 func TestExtensionEventWaitsBehindARunningTurnAndFoldsSameKey(t *testing.T) {
 	s, f := eventService(t)
 	mainStatus(f, proto.StatusWorking)

@@ -554,7 +554,7 @@ func (h approvaldurableHost) ExecuteRepositoryAdd(ctx context.Context, d approva
 }
 
 func (h approvaldurableHost) FinishJournal(ctx context.Context, ix proto.Interaction, status, text string, finalized bool) {
-	h.s.approvalJournalFinished(ctx, ix, status, text, finalized)
+	h.s.approvalJournalFinished(ctx, ix, status, text, finalized, false) // a restart ended it
 }
 
 func (h approvaldurableHost) HasApprovalJournal(ctx context.Context, ix proto.Interaction) (bool, error) {

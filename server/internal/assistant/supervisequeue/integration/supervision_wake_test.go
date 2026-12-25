@@ -196,6 +196,7 @@ type wakeDevices struct {
 	autoReviewDevices
 	hub  *setupTestHub
 	away *atomic.Bool // the laptop cannot be reached
+	home string       // the server's home directory, for a test whose rows are told apart by where they run
 }
 
 func (d wakeDevices) ConnectedNodeIDs() (ids []string) {
@@ -205,7 +206,7 @@ func (d wakeDevices) ConnectedNodeIDs() (ids []string) {
 	return ids
 }
 func (d wakeDevices) List() []devicestate.Summary {
-	list := []devicestate.Summary{{ID: "server", Name: "workstation", Online: true, Reachable: true}}
+	list := []devicestate.Summary{{ID: "server", Name: "workstation", Home: d.home, Online: true, Reachable: true}}
 	if _, ok := d.Sessions("laptop"); ok {
 		list = append(list, devicestate.Summary{ID: "laptop", Name: "laptop", Online: !d.away.Load(), Reachable: !d.away.Load()})
 	}
@@ -255,6 +256,7 @@ type wakeWorld struct {
 	away   atomic.Bool   // the laptop cannot be reached
 	front  assistant.Hub // what the assistant talks to when it is not hub itself
 	stop   func()        // stops the assistant, for a test that restarts it
+	home   string        // wakeDevices.home
 }
 
 // newWakeWorld is a to-do of wakeLead's with one Agent, idle. Nothing runs yet.

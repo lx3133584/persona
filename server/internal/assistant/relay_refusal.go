@@ -10,6 +10,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/cardpolicy"
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
+	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -84,7 +85,24 @@ func (msg relayMsg) ordinary(to string) bool {
 	return supervisequeue.Ordinary(msg.Tool, msg.From, to)
 }
 func (msg relayMsg) expired(to string, now time.Time) bool {
-	return supervisequeue.Expired(msg.ordinary(to), msg.At, now)
+	return supervisequeue.Expired(msg.ordinary(to), supervisequeue.DayFrom(msg.At, msg.HeldAt), now)
+}
+
+// waitsOut reports whether msg waits because its receiver c stands on a refusal: until the owner writes there or it goes on
+// in another segment. What the owner did or decided themselves does not, nor what is only taken off the queue.
+func (msg relayMsg) waitsOut(c proto.Session) bool {
+	return !msg.Owner && !msg.ByOwner && !msg.Withdrawn && msg.Ended == "" && safetyrefusal.Holds(c)
+}
+
+// heldByStopLocked notes that conversation to's queue is held by a refusal at now, for the day of its messages (DayFrom):
+// at once, then hourly.
+func (b *relayBook) heldByStopLocked(to string, now time.Time) (changed bool) {
+	for i := range b.st.Queue[to] {
+		if m := &b.st.Queue[to][i]; m.ordinary(to) && m.Ended == "" && (m.HeldAt.IsZero() || now.Sub(m.HeldAt) >= supervisequeue.HeldNoted) {
+			m.HeldAt, changed = now.UTC(), true
+		}
+	}
+	return changed
 }
 func (msg relayMsg) stillWaits(to string, now time.Time, offline bool) bool {
 	return !msg.NoWake && !msg.Withdrawn && !msg.QueueAlerted && msg.Ended == "" && supervisequeue.StillWaits(msg.ordinary(to), msg.At, now, offline, msg.Stall)

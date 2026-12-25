@@ -241,7 +241,7 @@ func (s *Service) commitExpiredQuestionAnswer(ctx context.Context, st todoStore,
 			Source: db.DecisionManual, CreatedAt: now.Add(time.Duration(i) * time.Microsecond)})
 	}
 	msg := relayMsg{From: string(a.TodoID), FromTitle: "待办「" + title + "」", Tool: askAnswerTool, // i18n-ignore: existing relay label
-		Text: askround.AnswerTo(a, s.location(ctx), choices, false, false, false), At: now, QueuedAt: now}
+		Text: askround.AnswerTo(a, s.location(ctx), choices, false, false, false), At: now, QueuedAt: now, ByOwner: true} // both routes here are the owner's own answer
 	var inserted []db.TodoDecisionRow
 	var doneKeys [][2]string
 	err = func() error {

@@ -3,6 +3,7 @@ package supervisequeue
 import (
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -74,22 +75,27 @@ func (h Hold) Due(notBefore time.Time) time.Time {
 	return notBefore
 }
 
-// Release ends h's wait, keeping its backoff, when list shows its busy recipient out of its turn; ok reports a change.
+// To is the recipient that h waits for: one in its turn, or one that a safety check stopped (InTurn). "" for none.
+func (h Hold) To() string { return h.to }
+
+// Release ends h's wait, keeping its backoff, when list shows its recipient out of its turn and not stopped by a safety
+// check; ok reports a change.
 func (h Hold) Release(list []proto.Session) (Hold, bool) {
 	if h.to == "" {
 		return h, false
 	}
 	for _, c := range list {
-		if c.SessionID == h.to && c.Status != proto.StatusWorking && !c.Starting {
+		if c.SessionID == h.to && InTurn(c, true, h.to) == "" {
 			return Hold{count: h.count}, true
 		}
 	}
 	return h, false
 }
 
-// InTurn is to when its listed session c is in its turn (Defer's busyTo), otherwise empty.
+// InTurn is to when its listed session c is in its turn, or stands on a refusal until its owner goes on (Defer's busyTo),
+// otherwise empty.
 func InTurn(c proto.Session, listed bool, to string) string {
-	if listed && (c.Status == proto.StatusWorking || c.Starting) {
+	if listed && (c.Status == proto.StatusWorking || c.Starting || safetyrefusal.Holds(c)) {
 		return to
 	}
 	return ""

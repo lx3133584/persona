@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"fmt"
+	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal"
 	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"slices"
 	"time"
@@ -71,13 +72,24 @@ func (s *Service) escalateStaleSupervisorRelays(ctx context.Context, now time.Ti
 		if !missing[candidate.to] {
 			continue
 		}
-		to := candidate.to
+		to, stopped := candidate.to, false
+		if c, ok := s.session(ctx, s.supervisionRecipientMachine(ctx, here, to), to); ok {
+			stopped = safetyrefusal.Holds(c) // not passed over: it waits for its owner, and what it has to decide with it
+		}
+		if signals, _ := decodeDigestSignals(candidate.msg.Signals); stopped && !slices.ContainsFunc(signals, func(g superviseSignal) bool {
+			return s.recheckDigestTarget(ctx, here, s.currentSupervisorSignal(g)) != to
+		}) {
+			continue
+		}
 		_, _, keep := s.recheckQueuedDigestAt(ctx, to, candidate.msg, true, func(g superviseSignal) (superviseSignal, bool) {
 			if !g.waitsOnDecision() {
 				return g, false // keep progress and other informational entries with their assigned supervisor
 			}
 			if s.recheckDigestTarget(ctx, here, g) != to {
 				return g, false // a reassignment follows current routing, not the old recipient's timeout
+			}
+			if stopped {
+				return g, false
 			}
 			why := fmt.Sprintf("Its assigned supervisor conversation %s could not receive this supervision within %s; take over the worker's follow-up (%s: %s).", short(to), supervisorRelayEscalateAfter, g.Kind, clip(oneLine(g.Detail), 300))
 			seat, _ := s.activeSupervisor(ctx, to)

@@ -31,6 +31,12 @@ func EndedBy(status string, r *proto.Resolution) string {
 	return endedByStatus(status)
 }
 
+// ByOwner reports whether answer r to a permission card is what the owner themselves pressed on it: not a rule they keep, not
+// what somebody or something answered for them (endedBy, EndedBy), and not a card that ended otherwise.
+func ByOwner(r proto.Resolution, endedBy string) bool {
+	return (r.UserAllowed() || r.UserDenied()) && !r.Remembered && endedBy != db.EndedByExtension
+}
+
 // endedByStatus is who or what ended a card nobody answered, by its history's status: its time ran out (expired), or
 // its asker went away (cancelled). "" for any other status.
 func endedByStatus(status string) string {

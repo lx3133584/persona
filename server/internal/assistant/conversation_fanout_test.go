@@ -4,6 +4,7 @@ package assistant
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -665,4 +666,35 @@ func TestRefusedDeferredWakeIsToldToItsSender(t *testing.T) {
 	if text, _ := lastSendTo(f, "worker")["text"].(string); f.sentTo("lead3") != 0 || !strings.Contains(text, "Please rebase.") {
 		t.Fatalf("the receiver was woken, or the notice does not name the message:\n%s", text)
 	}
+}
+
+// A letter that was to be sent later and then waited for the rate has its day from when it was written, as ever: only a
+// receiver that a safety check stopped puts it off.
+func TestDeferredLetterPastTheRateIsReturnedOnItsDay(t *testing.T) {
+	fanoutBubble(t, time.Hour, func(t *testing.T, st Store, f *fakeHub) {
+		s, ctx, _ := newFanoutTestService(t, st, f, "target")
+		f.setSessions("server", proto.Session{SessionID: "main", MachineID: "server", Assistant: true, Status: proto.StatusIdle},
+			proto.Session{SessionID: "target", MachineID: "server", Assistant: true, Status: proto.StatusWorking, State: proto.StateWorking})
+		sent := time.Now().Add(-4 * time.Hour).UTC()
+		if _, ok := s.keepRelayLater("target", relayMsg{From: "main", FromTitle: "Main", Tool: "conversation_send", Text: "written hours ago", At: sent, DeferredWake: true, WakeAt: time.Now()}); !ok {
+			t.Fatal("the letter was not kept")
+		}
+		s.relays.mu.Lock()
+		for range relayPairMax {
+			s.relays.sent[[2]string{"main", "target"}] = append(s.relays.sent[[2]string{"main", "target"}], time.Now())
+		}
+		s.relays.mu.Unlock()
+		if promoted, _, _, transient, _ := s.promoteFanoutWake(ctx, "main", "target", time.Now()); !promoted || transient {
+			t.Fatalf("not queued: %t %t", promoted, transient)
+		}
+		s.relays.mu.Lock()
+		q := slices.Clone(s.relays.st.Queue["target"])
+		s.relays.mu.Unlock()
+		if len(q) != 1 || q[0].Due.Sub(q[0].At) < time.Hour {
+			t.Fatalf("queued %+v, want the letter put off by the rate", q)
+		}
+		if q[0].expired("target", sent.Add(24*time.Hour-time.Minute)) || !q[0].expired("target", sent.Add(24*time.Hour+time.Second)) {
+			t.Fatalf("written at %s and put off until %s: its day does not end a day after it was written", q[0].At, q[0].Due)
+		}
+	})
 }

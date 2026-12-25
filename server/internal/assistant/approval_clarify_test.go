@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -369,6 +370,82 @@ func TestClarifiedApprovalRejectsAttributedAndRememberedAllow(t *testing.T) {
 			ft.waitPending(0)
 			waitApprovalResult(t, ft, p.ix.ID)
 		})
+	}
+}
+
+// The result of a card that the owner answered goes into its conversation although a safety check has that stopped. What became
+// of a card without them waits there with the rest. A restart before the result is told changes neither.
+func TestClarifiedApprovalResultInAStoppedConversation(t *testing.T) {
+	allow, deny := true, false
+	const id = "ix_stopped"
+	for _, tc := range []struct {
+		name   string
+		end    func(*Service, *pending) error
+		goesIn bool
+	}{
+		{"the owner declines", func(s *Service, _ *pending) error { return s.resolve(id, proto.Resolution{Allow: &deny}) }, true},
+		{"the owner approves", func(s *Service, _ *pending) error { return s.resolve(id, proto.Resolution{Allow: &allow}) }, true},
+		{"an assistant answers for them", func(s *Service, p *pending) error {
+			return s.resolvePreparedAnswer(context.Background(), p, proto.Resolution{Allow: &allow, AnsweredBy: proto.AnsweredByAssistant}, false, nil)
+		}, false},
+		{"its time runs out", func(s *Service, p *pending) error { s.endPrepared(p, "expired", "nobody answered"); return nil }, false},
+		{"its asker withdraws it", func(s *Service, p *pending) error { s.endPrepared(p, "cancelled", "withdrawn"); return nil }, false},
+	} {
+		for _, restart := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, restart %t", tc.name, restart), func(t *testing.T) {
+				ft := newFleetTest(t)
+				preparedTestConversation(ft)
+				done := startPreparedTest(t, ft, id, "", nil)
+				if err := ft.s.clarify(context.Background(), id, "Question", "owner-message-stopped", nil); err != nil {
+					t.Fatal(err)
+				}
+				awaitPreparedTest(t, done)
+				goesOn := proto.Session{MachineID: "mac", SessionID: "s1", Assistant: true, Agent: "claude", Status: proto.StatusDone, State: proto.StateIdle}
+				stopped := refusedRow(goesOn)
+				show := func(rows ...proto.Session) {
+					ft.f.setSessions("mac", rows...)
+					ft.d.setSessions("mac", rows)
+				}
+				if show(stopped); restart {
+					show() // the computer's list is not in yet: the result stays in the journal
+				}
+				ft.s.fleet.mu.Lock()
+				p := ft.s.fleet.interactions[id]
+				ft.s.fleet.mu.Unlock()
+				if err := tc.end(ft.s, p); err != nil {
+					t.Fatal(err)
+				}
+				if restart {
+					waitFor(t, "the result in the journal", func() bool {
+						list := storedApprovalJournal(t, ft)
+						return len(list) == 1 && list[0].Result != ""
+					})
+					reloadApprovalJournalForRestart(ft.s)
+					show(stopped)
+					ft.s.recoverApprovalJournals(context.Background())
+				}
+				told := func() int {
+					return strings.Count(strings.Join(sendsToConversation(ft.f, "s1"), "\n"), "Approval "+id+" ")
+				}
+				waitFor(t, "the result told or queued", func() bool { return told() > 0 || ft.s.queuedFor("s1") > 0 })
+				if tc.goesIn {
+					if n := ft.s.queuedFor("s1"); n != 0 || told() != 1 {
+						t.Fatalf("the result of the owner's own answer: %d queued, %d told, want it told", n, told())
+					}
+					return
+				}
+				ft.s.relays.mu.Lock()
+				ft.s.relays.now = func() time.Time { return time.Now().Add(time.Hour) } // past the hold for the owner, who asked a question there
+				ft.s.relays.mu.Unlock()
+				ft.s.drainRelays("mac", []proto.Session{stopped})
+				if n := ft.s.queuedFor("s1"); n != 1 || told() != 0 {
+					t.Fatalf("what became of the card without the owner: %d queued, %d told, want it to wait", n, told())
+				}
+				show(goesOn)
+				ft.s.drainRelays("mac", []proto.Session{goesOn})
+				waitApprovalResult(t, ft, id)
+			})
+		}
 	}
 }
 

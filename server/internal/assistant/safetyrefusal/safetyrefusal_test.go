@@ -192,5 +192,8 @@ func TestRecordedStopBlocksAutoRetry(t *testing.T) {
 		if got := Stopped(c); got != tc.stopped {
 			t.Errorf("%s: stopped %v, want %v", tc.session, got, tc.stopped)
 		}
+		if got := Holds(c); got != tc.blocks {
+			t.Errorf("%s: holds %v, want %v", tc.session, got, tc.blocks)
+		}
 	}
 }

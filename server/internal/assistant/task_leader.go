@@ -19,6 +19,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/codereview"
 	"github.com/nwverse/persona/server/internal/assistant/deliveryverify"
 	"github.com/nwverse/persona/server/internal/assistant/reworkescalation"
+	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	todoruntime "github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/assistant/toolscope"
@@ -562,6 +563,13 @@ func (s *Service) deliverToLeaderAgent(ctx context.Context, lead TodoAgent, list
 		s.ackSupervisePending(batch)
 		return false
 	}
+	if c, ok := s.session(ctx, lead.MachineID, lead.SessionID); ok && safetyrefusal.Holds(c) {
+		s.ackSupervisePending(moot)
+		if s.restoreDeferred(kept, now, prev, lead.SessionID) {
+			s.logf("supervise: %d signal(s) wait: a safety check stopped task leader %s", len(kept), short(lead.SessionID))
+		}
+		return false
+	}
 	entries, kept = s.screenModelSupervision(ctx, leaderKey, entries, kept, now, prev)
 	entries, kept, waiting := s.returnBorrowedDigestMembers(entries, kept, time.Now(), digestPolicy)
 	if len(waiting) > 0 {
@@ -829,6 +837,9 @@ func (s *Service) leaderSupervisionText(ctx context.Context, lead TodoAgent, tex
 }
 
 func (s *Service) sendLeaderSupervision(ctx context.Context, lead TodoAgent, text string, list []superviseSignal) error {
+	if c, ok := s.session(ctx, lead.MachineID, lead.SessionID); ok && safetyrefusal.Holds(c) {
+		return beforeNodeWrite(DeviceSessionSend, safetyrefusal.ErrRefused) // a retry that was already running ends with it (escalateLeaderMessage)
+	}
 	text, err := s.leaderSupervisionText(ctx, lead, text, list)
 	if err != nil {
 		return beforeNodeWrite(DeviceSessionSend, err)
@@ -1040,6 +1051,14 @@ func (s *Service) escalateLeaderMessage(lead TodoAgent, all, sent, receipts []su
 			}
 			if err == nil {
 				took()
+				return
+			}
+			if errors.Is(err, safetyrefusal.ErrRefused) && !uncertain {
+				// The gather waits for it instead (deliverToLeaderAgent), or tells whoever leads by then.
+				s.supervise.dedupMu.Lock()
+				sending.end()
+				s.restoreDeferred(sent, time.Now(), time.Time{}, lead.SessionID)
+				s.supervise.dedupMu.Unlock()
 				return
 			}
 			if nodeMayHaveTaken(err) {

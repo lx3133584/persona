@@ -107,6 +107,46 @@ func TestMissingSupervisorEscalatesQueuedOrphanAfterTimeout(t *testing.T) {
 	}
 }
 
+// A supervisor whose process ended waits for its owner while a safety check has it stopped: what it has to decide stays with it.
+// One that is only gone is passed over, and a task that got another supervisor goes to that one.
+func TestSupervisorTimeoutLeavesAStoppedSupervisorItsDecisions(t *testing.T) {
+	offline := proto.Session{SessionID: "conv2", MachineID: "server", Assistant: true, Status: proto.StatusOffline}
+	for _, tc := range []struct {
+		name       string
+		side       proto.Session
+		reassigned bool
+		stays      bool
+	}{
+		{name: "stopped by a safety check", side: refusedRow(offline), stays: true},
+		{name: "gone", side: offline},
+		{name: "stopped, and the task has another supervisor", side: refusedRow(offline), reassigned: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f, todo := queuedSideOrphan(t)
+			ageQueuedSideDigest(t, s, 31*time.Minute)
+			f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}, tc.side)
+			if tc.reassigned {
+				if err := s.superviseTodo(context.Background(), todo.ID, "conv1", []string{"Verified"}, 0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			s.drainHeldRelays(context.Background(), time.Now())
+			if tc.stays {
+				if side, main := s.queuedFor("conv2"), s.queuedFor("conv1"); side != 1 || main != 0 || len(f.notices()) != 0 {
+					t.Fatalf("%d queued for the stopped supervisor and %d for main, told %q; want it left where it is", side, main, f.notices())
+				}
+				return
+			}
+			if s.queuedFor("conv1") > 0 {
+				drainQueuedDigest(t, s, f)
+			}
+			if notices := f.noticesTo("conv1"); s.queuedFor("conv2") != 0 || len(notices) != 1 || !strings.Contains(notices[0], todo.ID) {
+				t.Fatalf("%d still queued for the old supervisor, main told %q; want main told once", s.queuedFor("conv2"), notices)
+			}
+		})
+	}
+}
+
 func TestSupervisorTimeoutKeepsFreshWorkingUnknownAndNoMainQueues(t *testing.T) {
 	for _, tc := range []struct {
 		name    string

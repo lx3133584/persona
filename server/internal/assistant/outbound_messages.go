@@ -1031,7 +1031,7 @@ func (s *Service) toolMessageSend(ctx context.Context, machine, session string, 
 					cancelPlaceholder := func(cctx context.Context, msg string) {
 						ixCancel := placeholderIx
 						ixCancel.Private = needsPrivacyReview || s.justMeNow(machine, session)
-						s.approvalJournalFinished(cctx, ixCancel, "cancelled", msg, true)
+						s.approvalJournalFinished(cctx, ixCancel, "cancelled", msg, true, false)
 					}
 					pendingID, _, asyncErr := s.outboundComposers().RunAsyncDetachedDeduplicated(
 						asyncReq.WithOnAbort(func(abortCtx context.Context) {

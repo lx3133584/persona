@@ -8,6 +8,7 @@ import (
 
 	approvalops "github.com/nwverse/persona/server/internal/approval"
 	"github.com/nwverse/persona/server/internal/assistant/approvaldurable"
+	"github.com/nwverse/persona/server/internal/assistant/cardanswer"
 	"github.com/nwverse/persona/server/internal/assistant/outboundvoice"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -99,6 +100,7 @@ func (s *Service) resolvePreparedAnswerAt(ctx context.Context, p *pending, r pro
 	}
 	a := p.prepared
 	a.terminal = true
+	a.byOwner = cardanswer.ByOwner(r, p.endedBy)
 	clarified := a.clarified
 	caller := a.caller
 	stopPreparedTimersLocked(a)
@@ -316,7 +318,7 @@ func (s *Service) finishPrepared(p *pending, status string) error {
 	}
 	a.finished = true
 	r := a.result
-	clarified := a.clarified
+	clarified, byOwner := a.clarified, a.byOwner
 	if status == "expired" && !clarified {
 		// The original tool call is still waiting, so its result is the one place
 		// to identify the expired interaction. A clarified card instead uses its
@@ -360,7 +362,7 @@ func (s *Service) finishPrepared(p *pending, status string) error {
 		// The delivery drain retries an unfinalized occurrence before it can hand
 		// off or remove this result. A failed history write therefore cannot leave
 		// a pending row behind without its recovery journal.
-		s.approvalJournalFinished(context.Background(), p.ix, journalStatus, text, historyErr == nil)
+		s.approvalJournalFinished(context.Background(), p.ix, journalStatus, text, historyErr == nil, byOwner)
 	}
 	if kept != nil {
 		s.channelsEnded(p.ix, kept)

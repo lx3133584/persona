@@ -31,7 +31,7 @@ func startRestartable(t *testing.T, w *wakeWorld) func() {
 	}
 	w.svc = assistant.New(assistant.Options{
 		Hub:     front,
-		Devices: wakeDevices{hub: w.hub, away: &w.away},
+		Devices: wakeDevices{hub: w.hub, away: &w.away, home: w.home},
 		Store:   func() assistant.Store { return w.st },
 		Modules: []modapi.Module{},
 		Logf: func(format string, args ...any) {

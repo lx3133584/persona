@@ -185,3 +185,21 @@ func TestOnlyOrdinaryMessagesExpireAfterADay(t *testing.T) {
 		t.Error("a message that does not say when it was sent never expires")
 	}
 }
+
+// The day of a message begins when it was last held for a stopped receiver. The due that the rate of messages gives is
+// minutes away and does not move it.
+func TestDayBeginsOnceTheReceiverIsNotStopped(t *testing.T) {
+	sent := time.Date(2026, 12, 25, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name       string
+		held, from time.Time
+	}{
+		{"never held", time.Time{}, sent},
+		{"held at once", sent.Add(time.Second), sent.Add(time.Second)},
+		{"held for three days", sent.Add(72 * time.Hour), sent.Add(72 * time.Hour)},
+	} {
+		if got := DayFrom(sent, tc.held); !got.Equal(tc.from) {
+			t.Errorf("%s: its day begins at %s, want %s", tc.name, got, tc.from)
+		}
+	}
+}

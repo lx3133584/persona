@@ -46,5 +46,10 @@ func Stopped(c proto.Session) bool {
 	return false
 }
 
+// Holds reports whether what Persona sends session c by itself waits, a supervision message or one of another
+// conversation: the session stands on a recorded refusal, and a message would start a turn that has the refused one in its
+// context. It counts while the session is compacted too, which goes on from nothing. What the user sends never asks.
+func Holds(c proto.Session) bool { return c.RefusalStop() != nil }
+
 // Text reports whether text reads as a provider safety refusal, in the words the node's recovery goes by too.
 func Text(text string) bool { return assistantwire.SafetyRefusalText(text) }

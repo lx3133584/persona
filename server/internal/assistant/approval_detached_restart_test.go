@@ -610,7 +610,7 @@ func TestPostStartupRecoveryLeavesApprovedHistoryToDelivery(t *testing.T) {
 	}
 	// The owner Allow's history write failed. Delivery has claimed that write
 	// when the timer requests another pass for missing cards.
-	s.approvalJournalFinished(t.Context(), ix, "approved", "Retry the exact call.", false)
+	s.approvalJournalFinished(t.Context(), ix, "approved", "Retry the exact call.", false, true)
 	<-started
 	done := make(chan struct{})
 	go func() {

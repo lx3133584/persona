@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/assistant/requestrole"
+	"github.com/nwverse/persona/server/internal/assistant/safetyrefusal"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
 	"github.com/nwverse/persona/server/internal/assistant/sidebar/convbucket"
 	"github.com/nwverse/persona/server/internal/assistant/spaceborrow"
@@ -288,6 +289,9 @@ type relayMsg struct {
 	DecisionAt time.Time `json:"decision_at,omitzero"`
 	// Owner: what the owner themselves just did, their answer on the card of a question asked without waiting
 	Owner bool `json:"owner,omitempty"`
+	// ByOwner: it brings what the owner themselves decided on a card or a to-do (an approval's result, the late answer to a question). A
+	// conversation that a safety check stopped takes it (waitsOut). Unlike Owner it changes nothing else, not its place nor the hold for their presence.
+	ByOwner bool `json:"by_owner,omitempty"`
 	// Private renews Just me when the message is actually dispatched, including
 	Private bool `json:"private,omitempty"`
 	// Continuation marks a detached approval's one-time retry instruction. Its
@@ -300,6 +304,8 @@ type relayMsg struct {
 	Answer bool `json:"answer,omitempty"`
 	// Due: past the relay rate it waits for the window (relayAdmit, #10400) and goes in no sooner than this, once.
 	Due time.Time `json:"due,omitzero"`
+	// HeldAt is when it was last seen waiting for a receiver that a safety check stopped (heldByStopLocked), zero for one that never did.
+	HeldAt time.Time `json:"held_at,omitzero"`
 	// TriedAt is the start of the earliest try that may have gone in. Save it before sending from the queue.
 	TriedAt      time.Time            `json:"tried_at,omitzero"`
 	Looks        int                  `json:"looks,omitempty"`
@@ -1949,6 +1955,10 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 	if err != nil {
 		return "", err
 	}
+	stopped := safetyrefusal.Holds(c) // nothing goes in before its owner goes on there, whatever else it waits for
+	held := func(n int, note string) string {
+		return i18n.T(s.lang(ctx), "assistant-conversations.relay_held_refused", i18n.Args{"name": conversationName(c, s.settings(ctx).Main), "count": n, "note": note})
+	}
 	if mode == keptwatch.WakeNever {
 		n, ok := s.keepRelayLater(c.SessionID, relayMsg{From: self, FromTitle: from, Tool: "conversation_send", Text: a.Text, At: time.Now().UTC(), NoWake: true})
 		if !ok {
@@ -1967,6 +1977,9 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 		s.scheduleDeferredWake(ctx, self, c.SessionID, c.MachineID, wakeAt, now)
 		s.spawnReported(self, c.SessionID)
 		s.publish(ctx)
+		if stopped {
+			return held(n, ""), nil
+		}
 		return keptwatch.KeptDeadlineAnswer(conversationName(c, s.settings(ctx).Main), n, wakeAt, s.location(ctx), now), nil
 	}
 	quote, err := s.resolveQuote(ctx, self, a.Quote) // before relayAllowed: a refused quote uses up no rate
@@ -1993,6 +2006,9 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 			due := s.scheduleDeferredWake(ctx, self, c.SessionID, c.MachineID, time.Time{}, fanoutAt)
 			s.spawnReported(self, c.SessionID)
 			s.publish(ctx)
+			if stopped {
+				return held(n, ""), nil
+			}
 			return keptwatch.KeptAnswer(conversationName(c, cfg.Main), n, due.Sub(fanoutAt)), nil
 		}
 		fanoutChecked, fanoutPrev, fanoutHadPrev = true, prev, hadPrev
@@ -2040,6 +2056,9 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 		fanoutAccepted = true
 		s.publish(ctx)                                 // the receiver shows it waiting above its composer
 		s.drainRelays(c.MachineID, []proto.Session{c}) // a timer takes it in when its time comes
+		if stopped {
+			return held(n, back), nil
+		}
 		at := msg.Due.In(s.location(ctx))
 		return fmt.Sprintf("Queued for %q: %d %s in the last %d minutes already (at most %d). It goes in at about %s (in %d min), once, after what waits before it (%d waiting); no need to send it again.%s", name, adm.count, adm.what, int(relayWindow.Minutes()), adm.limit, at.Format("15:04"), int(math.Ceil(time.Until(msg.Due).Minutes())), n, back), nil
 	}
@@ -2048,7 +2067,7 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 		!s.directionClearInProgress(ctx, c.MachineID, c.SessionID) &&
 		relaypriority.OwnerTurnPreemptAllowed(relaypriority.BoolPtrOn(s.settings(ctx).RelayNoInterruptOwnerTurn), s.a2aOwnerTurnActive(c.SessionID, time.Now()), quote != nil)
 	running := c.Status == proto.StatusWorking || c.Starting
-	if !interject && (running || s.relayWaitsWith(c.SessionID, msg, cfg.UrgentRelay) || s.directionClearInProgress(ctx, c.MachineID, c.SessionID)) {
+	if !interject && (running || stopped || s.relayWaitsWith(c.SessionID, msg, cfg.UrgentRelay) || s.directionClearInProgress(ctx, c.MachineID, c.SessionID)) {
 		n := s.queueRelay(c.SessionID, msg)
 		if n == 0 {
 			return "", errors.New("not queued: the relay queue could not be read or saved; try again shortly")
@@ -2065,6 +2084,9 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 			return fmt.Sprintf("%q is running: the message is queued (%d waiting) and goes in after the turn.%s", name, n, back), nil
 		}
 		s.drainRelays(c.MachineID, []proto.Session{c}) // deliver eligible messages after the current turn
+		if stopped {
+			return held(n, back), nil
+		}
 		return fmt.Sprintf("%q has messages waiting: the message is queued (%d waiting) and goes in after them.%s", name, n, back), nil
 	}
 	msg.Interject = interject

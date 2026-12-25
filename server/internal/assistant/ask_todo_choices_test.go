@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -48,6 +49,65 @@ func answerExpiredQuestion(e *askTodoEnv, id string, at time.Time, answer map[st
 	}
 	raw, _ := json.Marshal(body)
 	return e.do("POST", "/api/v1/todos/"+id+"/accept", string(raw)).Code
+}
+
+// What the owner answers in the to-do of an expired question goes into the conversation that asked although a safety check has it
+// stopped. What Persona says of the question by itself, and what a conversation wrote down for them, wait there with the rest.
+func TestExpiredQuestionOfAStoppedConversation(t *testing.T) {
+	const asker = "c1x1x1"
+	accepted := func(e *askTodoEnv, code int) {
+		if code != http.StatusOK {
+			e.t.Fatalf("the answer was not taken: HTTP %d", code)
+		}
+	}
+	for _, tc := range []struct {
+		name   string
+		end    func(*askTodoEnv, proto.Interaction, string)
+		goesIn bool
+	}{
+		{"the owner picks an option", func(e *askTodoEnv, ix proto.Interaction, id string) {
+			accepted(e, answerExpiredQuestion(e, id, ix.CreatedAt, map[string]any{"option": "Wait"}))
+		}, true},
+		{"the owner writes a decision", func(e *askTodoEnv, _ proto.Interaction, id string) {
+			e.must("POST", "/api/v1/todos/"+id+"/decisions", `{"question":"Merge the release PR now?","choice":"Wait"}`)
+		}, true},
+		{"a conversation wrote down what the owner said", func(e *askTodoEnv, _ proto.Interaction, id string) {
+			e.s.askTodoDecided(context.Background(), db.TodoDecisionRow{TodoID: id, Question: "Merge the release PR now?", Choice: "Wait",
+				Source: db.DecisionManual, SourceMachine: "server", SourceSession: "m1"})
+		}, false},
+		{"its default is taken at the deadline", func(e *askTodoEnv, _ proto.Interaction, id string) {
+			e.s.askTodoDue(context.Background(), id, false, time.Now().Add(7*time.Hour))
+		}, false},
+		{"it is closed without an answer", func(e *askTodoEnv, _ proto.Interaction, id string) {
+			e.must("PATCH", "/api/v1/todos/"+id, `{"done":true}`)
+		}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newAskTodoEnv(t, todoTestDB(t))
+			ix, _ := e.expireWith(strings.Replace(strings.Replace(askDeadlineArgsJSON, "%s", "6h", 1), "%s", "true", 1))
+			row := proto.Session{MachineID: "server", SessionID: asker, Assistant: true, Status: proto.StatusDone, State: proto.StateIdle}
+			show := func(row proto.Session) {
+				e.sessions("server", proto.Session{MachineID: "server", SessionID: "m1", Assistant: true, Status: proto.StatusIdle}, row)
+			}
+			show(refusedRow(row))
+			tc.end(e, ix, e.onlyAskTodo().ID)
+			waitFor(t, "the asker told, or a message queued for it", func() bool { return len(e.told(asker)) > 0 || e.s.queuedFor(asker) > 0 })
+			e.s.drainHeldRelays(t.Context(), time.Now())
+			if tc.goesIn {
+				waitFor(t, "the owner's own answer told", func() bool {
+					told := e.told(asker)
+					return len(told) == 1 && strings.Contains(told[0], "Wait") && e.s.queuedFor(asker) == 0
+				})
+				return
+			}
+			if n, told := e.s.queuedFor(asker), e.told(asker); n != 1 || len(told) != 0 {
+				t.Fatalf("%d queued and told %q, want it to wait", n, told)
+			}
+			show(row)
+			e.s.drainHeldRelays(t.Context(), time.Now())
+			waitFor(t, "the asker told once it goes on", func() bool { return len(e.told(asker)) == 1 && e.s.queuedFor(asker) == 0 })
+		})
+	}
 }
 
 func TestExpiredQuestionNeedsYouAndOriginalChoiceReturnsOnce(t *testing.T) {

@@ -818,6 +818,9 @@ final class AppModel {
     /// Moves on each `assistant_watches` push from the hub-level group's hub (#21594), naming the assistant whose watches
     /// changed: an open Watching for You reads them again when they are the ones it shows.
     private(set) var assistantWatchesEvent = AssistantWatchesEvent()
+    /// How many `assistant_schedule` pushes the hub-level group's hub sent about each assistant's scheduled tasks ("": the
+    /// default one's): an open Scheduled Tasks reads the list again when its own count moves.
+    private(set) var assistantScheduleRevisions: [String: Int] = [:]
     /// Bumped on hub changes relevant to `GET /api/v1/agents/highlights` while Highlights is enabled.
     private(set) var highlightsInvalidationRevision = 0
     /// GET /api/v1/assistant failed while no settings are held: the new-conversation page shows Couldn't Load Settings with a retry
@@ -5400,6 +5403,8 @@ final class AppModel {
             #endif
         case .assistantWatches(let manager):
             if isHub { assistantWatchesEvent = assistantWatchesEvent.next(manager: manager) }
+        case .assistantSchedule(let manager):
+            if isHub { assistantScheduleRevisions[manager ?? "", default: 0] += 1 }
         case .pushGrading(let enabled):
             #if os(iOS)
             if isHub { AssistantNotificationsStore.shared.handlePushGradingChanged(enabled: enabled) }
@@ -5713,6 +5718,7 @@ final class AppModel {
         case .starredMessages: "assistant_starred"
         case .assistantNotifications: "assistant_notifications"
         case .assistantWatches: "assistant_watches"
+        case .assistantSchedule: "assistant_schedule"
         case .pushGrading: "push_grading"
         case .conversationTopics: "conversation_topics"
         case .assistantSettings: "assistant_settings"

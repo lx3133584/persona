@@ -276,6 +276,22 @@ struct AssistantScheduleTests {
         #expect(up[0].key == SessionKey(machineID: "m", sessionID: "s"))
     }
 
+    /// Marked to be skipped, on whichever device: the row says so in place of the next run, and it is not coming up (web: Up next).
+    @Test func aSkippedRunIsSaidAndNotComingUp() throws {
+        let at = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: .now)!
+        let stamp = at.formatted(.iso8601)
+        func task(_ more: String) throws -> APIClient.ScheduledTask {
+            try JSON.decoder.decode(APIClient.ScheduledTask.self, from: Data(#"""
+                {"id":"r","title":"早报","prompt":"p","repeat":"daily","time":"09:00","enabled":true,"next_run":"\#(stamp)"\#(more)}
+                """#.utf8))
+        }
+        let skipped = try task(#","skip_next_at":"\#(stamp)","skip_next_token":"t""#)
+        #expect(AssistantUpcoming.merge([try task(""), skipped]).count == 1)
+        #expect(AssistantScheduleText.next(skipped) == "将跳过 今天 09:00")
+        #expect(AssistantScheduleText.next(skipped, countdown: false) == "将跳过 今天 09:00")
+        #expect(AssistantScheduleText.next(try task(""), countdown: false) == "下次 今天 09:00")
+    }
+
     @Test func runDetail() {
         let due = Date(timeIntervalSince1970: 1_000_000)
         func run(_ late: TimeInterval, _ status: String = "ok", manual: Bool? = nil) -> APIClient.ScheduleRun {

@@ -1852,9 +1852,11 @@ the text, and the rule has no target field: the reply always goes to the chat or
   rules never reply on their own. To restore an automatic reply, create the rule again and confirm its card.
 
 **Skip one occurrence (#12075).** In Web Scheduled tasks, open the actions for an active daily, interval or
-cron task and choose **Skip next run**. The row shows the scheduled time you selected. **Cancel skip**
-is available before the chosen time. The hub checks the selected time and the saved skip
-before applying a change, so an outdated page cannot clear a later skip.
+cron task and choose **Skip next run**. On iPhone, iPad and Mac, long-press (right-click) the task, or open it: the
+action is under **When**. The row shows the scheduled time you selected, and that run is no longer under **Up next**,
+whichever device it was skipped on. **Cancel skip** is available before the chosen time. The hub checks the selected
+time and the saved skip before applying a change, so an outdated page cannot clear a later skip. The web and the
+Apple apps replay the same cases, `spec/fixtures/schedule-skip`.
 
 The occurrence appears in history as **Skipped by you** and does not count as a failed run. The next
 scheduled occurrence follows the existing rule and its usual catch-up behavior after a restart.

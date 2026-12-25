@@ -1,4 +1,5 @@
 import Foundation
+import PersonaWire
 import Testing
 @testable import Persona
 
@@ -260,6 +261,130 @@ struct AssistantRoutinesModelTests {
         await page.load()
         #expect(page.latestRun(for: "p1")?.id == "run_leg")
         #expect(page.latestRun(for: "p1")?.resolvedPhase == .legacyRan)
+    }
+
+    // MARK: Skip Next Run (every case both clients share: ScheduleSkipFixtureTests)
+
+    private static func skippable(_ more: String = #""can_skip_next":true"#, id: String = "r1") -> String {
+        #"{"id":"\#(id)","title":"早报","prompt":"写早报","repeat":"daily","time":"09:00","enabled":true,"next_run":"2099-01-02T01:00:00Z",\#(more)}"#
+    }
+    private static let skipped = skippable(#""can_skip_next":true,"skip_next_at":"2099-01-02T01:00:00Z","skip_next_token":"t1""#)
+
+    /// An open page reads the list again on a push about its own assistant (`AppModel.assistantScheduleRevisions`).
+    @Test func aSchedulePushNamesTheAssistantWhoseTasksChanged() {
+        func manager(_ json: String) -> String?? {
+            guard case .assistantSchedule(let manager) = ServerEvent.decode(Data(json.utf8)) else { return nil }
+            return .some(manager)
+        }
+        #expect(manager(#"{"type":"assistant_schedule"}"#) == .some(nil))
+        #expect(manager(#"{"type":"assistant_schedule","manager":"m-2"}"#) == .some("m-2"))
+        let hub = FakeHub()
+        func page(_ api: APIClient) -> AssistantRoutinesModel {
+            AssistantRoutinesModel(deps: .init(api: { api }, report: { _ in }, toast: { _ in }, open: { _ in }))
+        }
+        #expect(page(hub.client).assistantID == "")
+        #expect(page(hub.client.showing("m-2")).assistantID == "m-2")
+    }
+
+    @Test func aSecondTapWaitsForTheFirstAndAnOldReadDoesNotPutTheRowBack() async throws {
+        let held = HeldHub("GET", "/api/v1/assistant/tasks")
+        let path = "/api/v1/assistant/tasks/r1/skip-next"
+        held.hub.on("GET", "/api/v1/assistant/runs", json: #"{"runs":[]}"#)
+        held.hub.on("POST", path, json: #"{"task":\#(Self.skipped)}"#)
+        let sink = Sink(), page = make(held.hub, sink)
+        async let first: Void = page.load()
+        #expect(await held.asked(1))
+        held.answer(0, #"{"tasks":[\#(Self.skippable())]}"#)
+        await first
+        let task = try #require(page.tasks.first), target = try #require(task.skipTarget)
+
+        async let refresh: Void = page.load() // on its way as the owner taps
+        #expect(await held.asked(2))
+        async let tap: Void = page.changeSkip(task, target)
+        async let again: Void = page.changeSkip(task, target)
+        #expect(await held.asked(3))
+        #expect(page.tasks.first?.skipNextToken == "t1")
+        held.answer(1, #"{"tasks":[\#(Self.skippable())]}"#)
+        await refresh
+        #expect(page.tasks.first?.skipNextToken == "t1", "read before the skip")
+        held.answer(2, #"{"tasks":[\#(Self.skipped)]}"#)
+        if await held.asked(4, within: .milliseconds(50)) { held.answer(3, nil) } // the second tap's own read, had it gone
+        await tap
+        await again
+        #expect(held.hub.sent("POST", path).count == 1)
+        #expect(sink.toasts.isEmpty && page.upcoming.isEmpty)
+    }
+
+    /// A timeout is not worth a toast on a list that refreshes itself; after a tap it is: the row alone does not say that
+    /// nothing changed.
+    @Test func aSkipThatTimedOutSaysSo() async throws {
+        let hub = hub()
+        hub.on("GET", "/api/v1/assistant/tasks", json: #"{"tasks":[\#(Self.skippable())]}"#)
+        hub.on("POST", "/api/v1/assistant/tasks/r1/skip-next") { _ in throw URLError(.timedOut) }
+        let sink = Sink(), page = make(hub, sink)
+        await page.load()
+        let task = try #require(page.tasks.first)
+        await page.changeSkip(task, try #require(task.skipTarget))
+        #expect(sink.toasts == ["没能更新跳过设置：连不上 Persona 服务器"])
+    }
+
+    /// The answer comes once the page shows another assistant: it is not about any row there.
+    @Test func anAnswerForTheAssistantBeforeIsLeftOut() async throws {
+        let held = HeldHub("POST", "/api/v1/assistant/tasks/r1/skip-next")
+        held.hub.on("GET", "/api/v1/assistant/tasks", json: #"{"tasks":[\#(Self.skippable())]}"#)
+        held.hub.on("GET", "/api/v1/assistant/runs", json: #"{"runs":[]}"#)
+        var current = "m-1"
+        let sink = Sink()
+        let page = AssistantRoutinesModel(deps: .init(api: { held.hub.client.showing(current) }, report: { _ in },
+                                                      toast: { sink.toasts.append($0.message) }, open: { _ in }))
+        await page.load()
+        let task = try #require(page.tasks.first), target = try #require(task.skipTarget)
+        async let tap: Void = page.changeSkip(task, target)
+        #expect(await held.asked(1))
+        #expect(held.hub.sent("POST", "/api/v1/assistant/tasks/r1/skip-next").first?.headers[APIClient.managerHeader] == "m-1")
+        current = "m-2"
+        await page.restart()
+        let reads = held.hub.sent("GET", "/api/v1/assistant/tasks").count
+        held.answer(0, nil)
+        await tap
+        #expect(sink.toasts.isEmpty && !page.changingSkip)
+        #expect(held.hub.sent("GET", "/api/v1/assistant/tasks").count == reads)
+    }
+
+    /// The hub takes a time that differs by less than a second for a new start, and drops the skip marked on the old one.
+    @Test func savingAnIntervalLeavesItsNextRunToTheHub() async throws {
+        let hub = hub()
+        var body: [String: Any] = [:]
+        hub.on("PUT", "/api/v1/assistant/tasks/p1") { req in
+            body = try JSONSerialization.jsonObject(with: req.body ?? Data()) as! [String: Any]
+            return Data(#"{"task":{"id":"p1","title":"新名字","prompt":"看看 Agent","repeat":"interval","every_minutes":30,"enabled":true}}"#.utf8)
+        }
+        let page = make(hub, Sink())
+        await page.load()
+        var patrol = page.repeating[1]
+        #expect(patrol.at != nil)
+        patrol.title = "新名字"
+        _ = await page.save(patrol)
+        #expect(body["title"] as? String == "新名字" && body["every_minutes"] as? Int == 30)
+        #expect(body["at"] == nil)
+        // A follow-up's own time still goes up.
+        let once = try JSONSerialization.jsonObject(with: JSON.encoder.encode(page.oneOff[0])) as? [String: Any]
+        #expect(once?["at"] as? String == "2026-10-31T10:00:00Z")
+    }
+
+    /// In the editor the skip belongs to the rule the hub has: a new title leaves it there, another time does not.
+    @Test func theEditorOffersASkipOnlyWhileTheRuleIsTheHubs() {
+        let task = APIClient.ScheduledTask(id: "r", title: "早报", prompt: "写", time: "09:00", weekdays: [1, 2])
+        var edited = task
+        edited.title = "晨报"
+        edited.effort = "low"
+        #expect(AssistantTaskEditor.sameRule(task, edited) && !AssistantTaskEditor.same(task, edited))
+        for change: (inout APIClient.ScheduledTask) -> Void in [{ $0.time = "10:00" }, { $0.weekdays = [1] }, { $0.enabled = false },
+                                                                { $0.repeats = .interval }] {
+            var other = task
+            change(&other)
+            #expect(!AssistantTaskEditor.sameRule(task, other) && !AssistantTaskEditor.same(task, other))
+        }
     }
 }
 

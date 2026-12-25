@@ -3289,6 +3289,26 @@ for `standing_authorizations` opens it. The frozen Mac app compiles the same vie
   `StandingAuthorizationsUITests` against the mock hub (list, page, confirmation, revoke; light / dark shots with
   `TEST_RUNNER_PERSONA_SHOTS`).
 
+## Skipping a scheduled task's next run (#12075)
+
+Scheduled Tasks offers the web's **Skip Next Run** and **Cancel Skip** (`docs/assistant/assistant.md`, "Skip one
+occurrence"), once on each screen: in the long-press menu of a task's row, with the run it is about under the title, and
+as a row of the task's own page under **When**, above the line that says the next run. That row is there while the page's
+rule is still the hub's; an unsaved change of the time or the repeat takes it away.
+
+- **When**: `ScheduledTask.skipTarget`, the web's `skipNextTarget`: an active repeating task whose `can_skip_next` is
+  true, or whose pending skip came with its token. The hub's own time string goes back as it came.
+- **Said as**: "Will skip Today 09:00" in place of the next run (`AssistantScheduleText.next`). A skipped run is not under
+  Up Next, on Assistant Profile or on Overview's Today list (`ScheduledTask.skipNextAt`).
+- **A tap** (`AssistantRoutinesModel.changeSkip`) is about the run that was shown. When the list has moved on, or the hub
+  answers 409, a toast says the run came due or was changed elsewhere; any other failure, a timeout included, says the
+  skip was not changed. The list is then read again, and no other run is ever skipped instead.
+- **Live**: `assistant_schedule` (`ServerEvent.assistantSchedule`, `AppModel.assistantScheduleRevisions`) reads an open
+  Scheduled Tasks again, so a skip, an edit or a run on another device shows without leaving the page.
+- Saving an interval task leaves out `at`: a time cut to the second reads as another start and would drop the skip.
+
+`ScheduleSkipFixtureTests` replays `spec/fixtures/schedule-skip`, the cases the web replays.
+
 ## Watching for you (#21594)
 
 The web's "Watching for you" (`docs/web/web.md`, #22482) on iPhone and iPad: **Assistant Profile › On Its Own ›

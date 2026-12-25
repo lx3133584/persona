@@ -705,10 +705,10 @@ struct AssistantUpcoming: Identifiable, Hashable {
     var detail: String
     var key: SessionKey?
 
-    /// Soonest first; what is switched off is not coming up.
+    /// Soonest first; what is switched off, or marked to skip its next run, is not coming up (as on the web's Up next).
     static func merge(_ tasks: [APIClient.ScheduledTask]) -> [AssistantUpcoming] {
         var out: [AssistantUpcoming] = []
-        for t in tasks where t.enabled {
+        for t in tasks where t.enabled && t.skipNextAt == nil {
             guard let next = t.nextRun ?? t.at else { continue }
             if t.repeats == .once {
                 out.append(.init(id: "t-" + t.id, at: next, title: AssistantScheduleText.title(t), routine: false,

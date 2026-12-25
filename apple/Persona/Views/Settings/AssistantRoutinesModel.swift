@@ -32,6 +32,8 @@ struct AssistantDeps {
     private(set) var loaded = false
     /// Why the list could not be read; the page shows it only when it has none to show.
     private(set) var error: String?
+    /// A skip or its cancel is on its way: the next one waits for it.
+    private(set) var changingSkip = false
     @ObservationIgnored private let deps: Deps
     @ObservationIgnored private var centralModels: Bool?
     /// The hub's client as the page first read with it (it names the current assistant then, `APIClient.showing`): what
@@ -43,6 +45,8 @@ struct AssistantDeps {
     private var api: APIClient? { client ?? deps.api() }
     /// The scoped assistant client backing this list, shared with the task editor for Cron previews.
     var scopedAPI: APIClient? { api }
+    /// The assistant whose tasks these are, as `assistant_schedule` names it: "" for the default one.
+    var assistantID: String { api.flatMap { $0.managerID ?? $0.shownManager } ?? "" }
 
     init(deps: Deps = .live) { self.deps = deps }
 
@@ -133,6 +137,32 @@ struct AssistantDeps {
             if let fresh = try? await api.scheduledTasks() { tasks = fresh }
             return nil
         }
+    }
+
+    /// Skip Next Run, or Cancel Skip, for the occurrence `target` names: the one shown where the owner tapped. A list that
+    /// has moved on since, and a hub that has, both say so and change nothing: another occurrence is never skipped instead.
+    func changeSkip(_ t: Item, _ target: Item.SkipTarget) async {
+        guard !changingSkip, let api else { return }
+        guard tasks.first(where: { $0.id == t.id })?.skipTarget == target else {
+            deps.toast(Toast(AssistantScheduleText.skipOutdated, style: .error))
+            await load()
+            return
+        }
+        changingSkip = true
+        defer { changingSkip = false }
+        do {
+            let changed = try await api.changeSkip(task: t.id, target)
+            guard api.sameSettingsScope(as: self.api) else { return } // the page moved on to another assistant
+            if let i = tasks.firstIndex(where: { $0.id == changed.id }) {
+                withAnimation(Theme.Motion.standard) { tasks[i] = changed }
+            }
+            Haptics.success()
+        } catch {
+            guard api.sameSettingsScope(as: self.api) else { return }
+            deps.toast(Toast(AssistantScheduleText.skipFailure(error), style: .error))
+            Haptics.error()
+        }
+        await load()
     }
 
     func delete(_ t: Item) async {

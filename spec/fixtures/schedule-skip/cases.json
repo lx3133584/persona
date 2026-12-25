@@ -1,0 +1,1017 @@
+{
+  "states": [
+    {
+      "name": "a daily task that can be skipped",
+      "task": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "can_skip_next": true
+      },
+      "offers": "skip",
+      "at": "2099-01-02T09:00:00+08:00",
+      "says": "next",
+      "coming_up": true
+    },
+    {
+      "name": "an interval keeps its run's time to the nanosecond",
+      "task": {
+        "id": "task-1",
+        "title": "Patrol",
+        "prompt": "Check the agents",
+        "repeat": "interval",
+        "every_minutes": 30,
+        "enabled": true,
+        "at": "2099-01-02T01:23:00.123456789Z",
+        "next_run": "2099-01-02T01:23:00.123456789Z",
+        "can_skip_next": true
+      },
+      "offers": "skip",
+      "at": "2099-01-02T01:23:00.123456789Z",
+      "says": "next",
+      "coming_up": true
+    },
+    {
+      "name": "a cron task that can be skipped",
+      "task": {
+        "id": "task-1",
+        "title": "Monthly report",
+        "prompt": "Write the report",
+        "repeat": "cron",
+        "cron": "0 10 1 * *",
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "next_runs": [
+          "2099-01-02T09:00:00+08:00",
+          "2099-01-05T09:00:00+08:00"
+        ],
+        "can_skip_next": true
+      },
+      "offers": "skip",
+      "at": "2099-01-02T09:00:00+08:00",
+      "says": "next",
+      "coming_up": true
+    },
+    {
+      "name": "a hub from before skipping offers nothing",
+      "task": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00"
+      },
+      "offers": null,
+      "at": null,
+      "says": "next",
+      "coming_up": true
+    },
+    {
+      "name": "the hub says this device or this run cannot be skipped",
+      "task": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "can_skip_next": false
+      },
+      "offers": null,
+      "at": null,
+      "says": "next",
+      "coming_up": true
+    },
+    {
+      "name": "a one-time follow-up is never skipped",
+      "task": {
+        "id": "task-1",
+        "title": "Look at CI",
+        "prompt": "Look at CI again",
+        "repeat": "once",
+        "at": "2099-01-02T01:00:00Z",
+        "enabled": true,
+        "next_run": "2099-01-02T01:00:00Z",
+        "can_skip_next": true
+      },
+      "offers": null,
+      "at": null,
+      "says": "next",
+      "coming_up": true
+    },
+    {
+      "name": "a task that is off",
+      "task": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": false,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "can_skip_next": true
+      },
+      "offers": null,
+      "at": null,
+      "says": "off",
+      "coming_up": false
+    },
+    {
+      "name": "a task that is off with a mark left on it",
+      "task": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": false,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "can_skip_next": true,
+        "skip_next_at": "2099-01-02T01:00:00Z",
+        "skip_next_token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+      },
+      "offers": null,
+      "at": null,
+      "says": "off",
+      "coming_up": false
+    },
+    {
+      "name": "a task with no next run",
+      "task": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "0001-01-01T00:00:00Z",
+        "can_skip_next": true
+      },
+      "offers": null,
+      "at": null,
+      "says": null,
+      "coming_up": false
+    },
+    {
+      "name": "a marked daily run, on any device",
+      "task": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "can_skip_next": true,
+        "skip_next_at": "2099-01-02T01:00:00Z",
+        "skip_next_token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+      },
+      "offers": "cancel",
+      "at": "2099-01-02T01:00:00Z",
+      "says": "will_skip",
+      "coming_up": false
+    },
+    {
+      "name": "a marked interval run",
+      "task": {
+        "id": "task-1",
+        "title": "Patrol",
+        "prompt": "Check the agents",
+        "repeat": "interval",
+        "every_minutes": 30,
+        "enabled": true,
+        "at": "2099-01-02T01:23:00.123456789Z",
+        "next_run": "2099-01-02T01:23:00.123456789Z",
+        "can_skip_next": true,
+        "skip_next_at": "2099-01-02T01:23:00.123456789Z",
+        "skip_next_token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+      },
+      "offers": "cancel",
+      "at": "2099-01-02T01:23:00.123456789Z",
+      "says": "will_skip",
+      "coming_up": false
+    },
+    {
+      "name": "a marked cron run, with later runs known",
+      "task": {
+        "id": "task-1",
+        "title": "Monthly report",
+        "prompt": "Write the report",
+        "repeat": "cron",
+        "cron": "0 10 1 * *",
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "next_runs": [
+          "2099-01-02T09:00:00+08:00",
+          "2099-01-05T09:00:00+08:00"
+        ],
+        "can_skip_next": true,
+        "skip_next_at": "2099-01-02T01:00:00Z",
+        "skip_next_token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+      },
+      "offers": "cancel",
+      "at": "2099-01-02T01:00:00Z",
+      "says": "will_skip",
+      "coming_up": false
+    },
+    {
+      "name": "a mark the hub no longer says can change, still with its token",
+      "task": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "can_skip_next": false,
+        "skip_next_at": "2099-01-02T01:00:00Z",
+        "skip_next_token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+      },
+      "offers": "cancel",
+      "at": "2099-01-02T01:00:00Z",
+      "says": "will_skip",
+      "coming_up": false
+    },
+    {
+      "name": "a mark this device may not take back has no token",
+      "task": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "skip_next_at": "2099-01-02T01:00:00Z"
+      },
+      "offers": null,
+      "at": null,
+      "says": "will_skip",
+      "coming_up": false
+    }
+  ],
+  "taps": [
+    {
+      "name": "skipping the next run",
+      "listed": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "can_skip_next": true
+      },
+      "tap": "skip",
+      "answer": {
+        "status": 200,
+        "body": {
+          "task": {
+            "id": "task-1",
+            "title": "Morning briefing",
+            "prompt": "Write the briefing",
+            "repeat": "daily",
+            "time": "09:00",
+            "weekdays": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "enabled": true,
+            "next_run": "2099-01-02T09:00:00+08:00",
+            "can_skip_next": true,
+            "skip_next_at": "2099-01-02T01:00:00Z",
+            "skip_next_token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+          }
+        }
+      },
+      "after": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "can_skip_next": true,
+        "skip_next_at": "2099-01-02T01:00:00Z",
+        "skip_next_token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+      },
+      "sent": [
+        {
+          "method": "POST",
+          "at": "2099-01-02T09:00:00+08:00"
+        }
+      ],
+      "notice": null,
+      "offers": "cancel",
+      "says": "will_skip"
+    },
+    {
+      "name": "taking the skip back",
+      "listed": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "can_skip_next": true,
+        "skip_next_at": "2099-01-02T01:00:00Z",
+        "skip_next_token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+      },
+      "tap": "cancel",
+      "answer": {
+        "status": 200,
+        "body": {
+          "task": {
+            "id": "task-1",
+            "title": "Morning briefing",
+            "prompt": "Write the briefing",
+            "repeat": "daily",
+            "time": "09:00",
+            "weekdays": [
+              1,
+              2,
+              3,
+              4,
+              5
+            ],
+            "enabled": true,
+            "next_run": "2099-01-02T09:00:00+08:00",
+            "can_skip_next": true
+          }
+        }
+      },
+      "after": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "can_skip_next": true
+      },
+      "sent": [
+        {
+          "method": "DELETE",
+          "at": "2099-01-02T01:00:00Z",
+          "token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+        }
+      ],
+      "notice": null,
+      "offers": "skip",
+      "says": "next"
+    },
+    {
+      "name": "the run started as it was being skipped: the run after it is left alone",
+      "listed": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "can_skip_next": true
+      },
+      "tap": "skip",
+      "answer": {
+        "status": 409,
+        "body": {
+          "error": "The next occurrence changed. Refresh the schedule and try again.",
+          "code": "schedule_skip_changed"
+        }
+      },
+      "after": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-05T09:00:00+08:00",
+        "can_skip_next": true
+      },
+      "sent": [
+        {
+          "method": "POST",
+          "at": "2099-01-02T09:00:00+08:00"
+        }
+      ],
+      "notice": "outdated",
+      "offers": "skip",
+      "says": "next"
+    },
+    {
+      "name": "the skipped run's time came as the skip was being taken back",
+      "listed": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "can_skip_next": true,
+        "skip_next_at": "2099-01-02T01:00:00Z",
+        "skip_next_token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+      },
+      "tap": "cancel",
+      "answer": {
+        "status": 409,
+        "body": {
+          "error": "The next occurrence changed. Refresh the schedule and try again.",
+          "code": "schedule_skip_changed"
+        }
+      },
+      "after": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-05T09:00:00+08:00",
+        "can_skip_next": true
+      },
+      "sent": [
+        {
+          "method": "DELETE",
+          "at": "2099-01-02T01:00:00Z",
+          "token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+        }
+      ],
+      "notice": "outdated",
+      "offers": "skip",
+      "says": "next"
+    },
+    {
+      "name": "moved to another time on another device, which this page has not heard of",
+      "listed": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "can_skip_next": true
+      },
+      "tap": "skip",
+      "answer": {
+        "status": 409,
+        "body": {
+          "error": "The next occurrence changed. Refresh the schedule and try again.",
+          "code": "schedule_skip_changed"
+        }
+      },
+      "after": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "10:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T10:00:00+08:00",
+        "can_skip_next": true
+      },
+      "sent": [
+        {
+          "method": "POST",
+          "at": "2099-01-02T09:00:00+08:00"
+        }
+      ],
+      "notice": "outdated",
+      "offers": "skip",
+      "says": "next"
+    },
+    {
+      "name": "moved to another time on another device while the menu was open",
+      "listed": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "can_skip_next": true
+      },
+      "meanwhile": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "10:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T10:00:00+08:00",
+        "can_skip_next": true
+      },
+      "tap": "skip",
+      "answer": null,
+      "after": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "10:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T10:00:00+08:00",
+        "can_skip_next": true
+      },
+      "sent": [],
+      "notice": "outdated",
+      "offers": "skip",
+      "says": "next"
+    },
+    {
+      "name": "skipped on another device while the menu was open",
+      "listed": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "can_skip_next": true
+      },
+      "meanwhile": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "can_skip_next": true,
+        "skip_next_at": "2099-01-02T01:00:00Z",
+        "skip_next_token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+      },
+      "tap": "skip",
+      "answer": null,
+      "after": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "can_skip_next": true,
+        "skip_next_at": "2099-01-02T01:00:00Z",
+        "skip_next_token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+      },
+      "sent": [],
+      "notice": "outdated",
+      "offers": "cancel",
+      "says": "will_skip"
+    },
+    {
+      "name": "taken back and skipped again on another device while the menu was open",
+      "listed": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "can_skip_next": true,
+        "skip_next_at": "2099-01-02T01:00:00Z",
+        "skip_next_token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+      },
+      "meanwhile": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "can_skip_next": true,
+        "skip_next_at": "2099-01-02T01:00:00Z",
+        "skip_next_token": "ffeeddccbbaa99887766554433221100"
+      },
+      "tap": "cancel",
+      "answer": null,
+      "after": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "can_skip_next": true,
+        "skip_next_at": "2099-01-02T01:00:00Z",
+        "skip_next_token": "ffeeddccbbaa99887766554433221100"
+      },
+      "sent": [],
+      "notice": "outdated",
+      "offers": "cancel",
+      "says": "will_skip"
+    },
+    {
+      "name": "the hub cannot be reached",
+      "listed": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "can_skip_next": true
+      },
+      "tap": "skip",
+      "answer": "unreachable",
+      "after": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "can_skip_next": true
+      },
+      "sent": [
+        {
+          "method": "POST",
+          "at": "2099-01-02T09:00:00+08:00"
+        }
+      ],
+      "notice": "failed",
+      "offers": "skip",
+      "says": "next"
+    },
+    {
+      "name": "the hub cannot be reached to take the skip back",
+      "listed": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "can_skip_next": true,
+        "skip_next_at": "2099-01-02T01:00:00Z",
+        "skip_next_token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+      },
+      "tap": "cancel",
+      "answer": "unreachable",
+      "after": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "can_skip_next": true,
+        "skip_next_at": "2099-01-02T01:00:00Z",
+        "skip_next_token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+      },
+      "sent": [
+        {
+          "method": "DELETE",
+          "at": "2099-01-02T01:00:00Z",
+          "token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+        }
+      ],
+      "notice": "failed",
+      "offers": "cancel",
+      "says": "will_skip"
+    },
+    {
+      "name": "the hub cannot save it",
+      "listed": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "can_skip_next": true
+      },
+      "tap": "skip",
+      "answer": {
+        "status": 503,
+        "body": {
+          "error": "The schedule could not be saved."
+        }
+      },
+      "after": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "can_skip_next": true
+      },
+      "sent": [
+        {
+          "method": "POST",
+          "at": "2099-01-02T09:00:00+08:00"
+        }
+      ],
+      "notice": "failed",
+      "offers": "skip",
+      "says": "next"
+    },
+    {
+      "name": "deleted on another device",
+      "listed": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00+08:00",
+        "can_skip_next": true
+      },
+      "tap": "skip",
+      "answer": {
+        "status": 404,
+        "body": {
+          "error": "This scheduled task no longer exists."
+        }
+      },
+      "after": null,
+      "sent": [
+        {
+          "method": "POST",
+          "at": "2099-01-02T09:00:00+08:00"
+        }
+      ],
+      "notice": "failed",
+      "offers": null,
+      "says": null
+    }
+  ]
+}

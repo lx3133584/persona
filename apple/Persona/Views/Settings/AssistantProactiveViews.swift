@@ -100,6 +100,34 @@ enum AssistantScheduleText {
         r.repeats == .once ? (r.sessionID == nil ? String(localized: "Once · New chat") : String(localized: "Once · Continues the chat")) : sentence(r)
     }
 
+    /// A row's line about the next run: "Next Today 09:00 · in 2 hours", "Will skip Today 09:00" once that run is marked to
+    /// be skipped, "Off", or nil when the hub has no time for it. `countdown`: whether it says how long until then.
+    static func next(_ r: APIClient.ScheduledTask, countdown: Bool = true) -> String? {
+        guard r.enabled else { return String(localized: "Off [Git Hub Thread Models 6744b4]") }
+        if let skipped = r.skipNextAt { return willSkip(skipped) }
+        guard let next = r.nextRun ?? r.at else { return nil }
+        let m = moment(next)
+        return countdown ? String(localized: "Next \(m) · \(until(next))") : String(localized: "Next \(m) [Session Panes 0881ca]")
+    }
+
+    static func willSkip(_ date: Date) -> String { let m = moment(date); return String(localized: "Will skip \(m)") }
+
+    /// The action on that run, for a menu or a button.
+    static func skipAction(_ target: APIClient.ScheduledTask.SkipTarget) -> (title: String, symbol: String) {
+        target.token == nil ? (String(localized: "Skip Next Run"), Theme.Icon.skipped) : (String(localized: "Cancel Skip"), Theme.Icon.undo)
+    }
+
+    /// The run the owner tapped on is no longer the one coming up: its time came, or it was changed on another device.
+    static var skipOutdated: String { String(localized: "This run already came due, or was just changed elsewhere. Check the next run, then try again.") }
+
+    /// Why a skip or its cancel did not go through. The hub's 409 is the same news as `skipOutdated`; no answer at all is said
+    /// too, though a toast usually leaves that to the title: the row alone does not show that nothing was changed.
+    static func skipFailure(_ error: Error) -> String {
+        if let refused = error as? APIError, refused.status == 409, refused.hubCompat == nil { return skipOutdated }
+        let reason = error.shown ?? String(localized: "Can't reach the hub")
+        return String(localized: "Couldn't change the skip: \(reason)")
+    }
+
     /// The mark for a task whose Push When Done is Only Its Alerts; nil when it pushes after every run.
     static func pushMark(_ r: APIClient.ScheduledTask) -> String? {
         r.pushesOnlyAsked ? String(localized: "Pushes only when it alerts you") : nil
@@ -321,10 +349,10 @@ struct AssistantRoutinesView: View {
             }
         }
         .navigationDestination(item: $editing) { t in
-            AssistantTaskEditor(task: t, save: page.save, delete: page.delete, apiProvider: { page.scopedAPI })
+            AssistantTaskEditor(task: t, page: page, save: page.save, delete: page.delete, apiProvider: { page.scopedAPI })
         }
         .sheet(item: $creating) { t in
-            NavigationStack { AssistantTaskEditor(task: t, save: page.save, delete: page.delete, apiProvider: { page.scopedAPI }) }
+            NavigationStack { AssistantTaskEditor(task: t, page: page, save: page.save, delete: page.delete, apiProvider: { page.scopedAPI }) }
         }
         .task { await load() }
         .refreshable { await page.load() }
@@ -335,6 +363,8 @@ struct AssistantRoutinesView: View {
             creating = nil
             Task { await page.restart() }
         }
+        // A run, an edit or a skip on any device moved the list.
+        .onChange(of: model.assistantScheduleRevisions[page.assistantID]) { Task { await page.load() } }
     }
 
     private func row(_ t: APIClient.ScheduledTask) -> some View {
@@ -353,6 +383,15 @@ struct AssistantRoutinesView: View {
         }
         .contextMenu {
             Button { Task { await page.run(t) } } label: { Label("Run Now", systemImage: Theme.Icon.run) }
+            if let target = t.skipTarget {
+                let action = AssistantScheduleText.skipAction(target)
+                Button { Task { await page.changeSkip(t, target) } } label: {
+                    Text(action.title)
+                    Text(AssistantScheduleText.moment(target.date))
+                    Theme.Icon.image(action.symbol)
+                }
+                .disabled(page.changingSkip)
+            }
             Button { editing = t } label: { Label("Edit [Message Menu 051836]", systemImage: Theme.Icon.compose) }
             Button(role: .destructive) { Task { await page.delete(t) } } label: { Label("Delete", systemImage: Theme.Icon.delete) }
         }
@@ -437,8 +476,7 @@ struct AssistantTaskRow: View {
     private var capsule: some View {
         let t = task
         let with = AssistantScheduleText.runsWith(t)
-        let next = t.enabled ? (t.nextRun ?? t.at) : nil
-        let notes = [t.enabled ? next.map { let m = AssistantScheduleText.moment($0); return String(localized: "Next \(m) [Session Panes 0881ca]") } : String(localized: "Off [Git Hub Thread Models 6744b4]"),
+        let notes = [AssistantScheduleText.next(t, countdown: false),
                      with?.text, AssistantScheduleText.lastRun(t, latestRun: latestRun)?.text,
                      t.createdBy == "assistant" && t.repeats != .once ? String(localized: "By Persona") : nil].compactMap { $0 }
         return TaskRow(TaskItem(id: t.id, title: AssistantScheduleText.title(t),
@@ -485,17 +523,13 @@ struct AssistantTaskRow: View {
                     .font(Theme.Font.secondary)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                Group {
-                    if !t.enabled {
-                        Text("Off [Git Hub Thread Models 6744b4]")
-                    } else if let next = t.nextRun ?? t.at {
-                        Text("Next \(AssistantScheduleText.moment(next)) · \(AssistantScheduleText.until(next))")
-                    }
+                if let next = AssistantScheduleText.next(t) {
+                    Text(next)
+                        .font(Theme.Font.label)
+                        .foregroundStyle(.secondary)
+                        .monospacedDigit()
+                        .lineLimit(1)
                 }
-                .font(Theme.Font.label)
-                .foregroundStyle(.secondary)
-                .monospacedDigit()
-                .lineLimit(1)
                 if let with = AssistantScheduleText.runsWith(t) {
                     Label(with.text, systemImage: with.danger ? Theme.Icon.allowEverything : Theme.Icon.effort)
                         .labelStyle(AssistantCompactLabel())
@@ -653,17 +687,20 @@ struct AssistantTaskEditor: View {
     private let opened: APIClient.ScheduledTask
     /// The conversation it came from, to switch back to after turning Continue in Original Chat off.
     private let conversation: String?
+    /// The list it was opened from: the task as the hub has it now, and what skips its next run.
+    private let page: AssistantRoutinesModel
     var save: (APIClient.ScheduledTask) async -> APIClient.ScheduledTask?
     var delete: (APIClient.ScheduledTask) async -> Void
     private let apiProvider: () -> APIClient?
 
-    init(task: APIClient.ScheduledTask, save: @escaping (APIClient.ScheduledTask) async -> APIClient.ScheduledTask?,
+    init(task: APIClient.ScheduledTask, page: AssistantRoutinesModel, save: @escaping (APIClient.ScheduledTask) async -> APIClient.ScheduledTask?,
          delete: @escaping (APIClient.ScheduledTask) async -> Void,
          apiProvider: @escaping () -> APIClient? = { nil }) {
         _editor = State(initialValue: EditorState(task: task))
         creating = task.id.isEmpty
         opened = task
         conversation = task.sessionID
+        self.page = page
         self.save = save
         self.delete = delete
         self.apiProvider = apiProvider
@@ -671,6 +708,11 @@ struct AssistantTaskEditor: View {
 
     private var draft: APIClient.ScheduledTask { editor.draft }
     private var saved: APIClient.ScheduledTask? { editor.saved }
+    /// The task as the list has it now, while the rule here is still the one the hub runs it by: its next run is said and
+    /// skipped. Nil once that rule is edited: saving it (on leaving) sets another next run.
+    private var scheduled: APIClient.ScheduledTask? {
+        page.tasks.first { $0.id == saved?.id && Self.sameRule($0, draft) }
+    }
     private var scopedAPI: APIClient? { apiProvider() ?? model.api }
 
     private var isValid: Bool {
@@ -1056,10 +1098,20 @@ struct AssistantTaskEditor: View {
                 }
                 #endif
             }
+            if let scheduled, let target = scheduled.skipTarget {
+                let action = AssistantScheduleText.skipAction(target)
+                Button { Task { await page.changeSkip(scheduled, target) } } label: {
+                    Label(action.title, systemImage: action.symbol).lineLimit(1)
+                }
+                .disabled(page.changingSkip)
+                .accessibilityIdentifier("task-skip-next")
+            }
         } header: {
             Text("When")
         } footer: {
-            if draft.enabled, let next = saved?.nextRun, saved.map({ Self.same($0, draft) }) == true {
+            if draft.enabled, let skipped = scheduled?.skipNextAt {
+                Text(AssistantScheduleText.willSkip(skipped))
+            } else if draft.enabled, let next = scheduled?.nextRun {
                 Text("Next run: \(AssistantScheduleText.moment(next)) (\(AssistantScheduleText.until(next)))")
             } else {
                 switch draft.repeats {
@@ -1180,9 +1232,14 @@ struct AssistantTaskEditor: View {
 
     /// Ignores the hub-only fields (last / next run) and, outside its rule, the fields another rule uses.
     static func same(_ a: APIClient.ScheduledTask, _ b: APIClient.ScheduledTask) -> Bool {
-        guard a.title == b.title, a.prompt == b.prompt, a.repeats == b.repeats, a.enabled == b.enabled, a.sessionID == b.sessionID,
-              a.launcher == b.launcher, a.permissionMode == b.permissionMode, a.effort == b.effort,
-              (a.push ?? "") == (b.push ?? ""), (a.inbox ?? "") == (b.inbox ?? "") else { return false }
+        a.title == b.title && a.prompt == b.prompt && a.sessionID == b.sessionID
+            && a.launcher == b.launcher && a.permissionMode == b.permissionMode && a.effort == b.effort
+            && (a.push ?? "") == (b.push ?? "") && (a.inbox ?? "") == (b.inbox ?? "") && sameRule(a, b)
+    }
+
+    /// Whether both run at the same times: on or off, and the fields of the rule they follow.
+    static func sameRule(_ a: APIClient.ScheduledTask, _ b: APIClient.ScheduledTask) -> Bool {
+        guard a.enabled == b.enabled, a.repeats == b.repeats else { return false }
         return switch a.repeats {
         case .once: a.at == b.at
         case .daily: a.time == b.time && Set(a.weekdays) == Set(b.weekdays)

@@ -87,6 +87,9 @@ nonisolated enum ServerEvent: Sendable {
     /// The assistant's watches changed (created, paused, resumed, deleted or matched, #21594): Watching for You re-reads
     /// `GET /api/v1/assistant/watches`. `manager`: the assistant whose watches they are when not the default one.
     case assistantWatches(manager: String?)
+    /// The assistant's scheduled tasks changed (a run, an edit, a skip, on any device): an open Scheduled Tasks re-reads
+    /// `GET /api/v1/assistant/tasks`. `manager`: the assistant whose tasks they are when not the default one.
+    case assistantSchedule(manager: String?)
     /// The hub's Low-Distraction Mode (push grading) switch changed (`push_grading`); nil when the event did not say to
     /// what: read it again, never take it as off (#22449).
     case pushGrading(enabled: Bool?)
@@ -425,6 +428,7 @@ nonisolated enum ServerEvent: Sendable {
         case "assistant_starred": return .starredMessages(manager: e.manager?.string)
         case "assistant_notifications": return .assistantNotifications(manager: e.manager?.string)
         case "assistant_watches": return .assistantWatches(manager: e.manager?.string)
+        case "assistant_schedule": return .assistantSchedule(manager: e.manager?.string)
         case "push_grading": return .pushGrading(enabled: e.enabled?.bool)
         case "conversation_topics":
             guard let conversation = e.conversation, !conversation.isEmpty else { return nil }
@@ -536,7 +540,7 @@ nonisolated extension ServerEvent {
         case .sendReceipt(let receipt): var receipt = receipt; receipt.key.group = group; return .sendReceipt(receipt)
         case .sessionsList, .hello, .counts, .interactionResolved, .interactionResolvedOccurrence, .interactionReanswered, .toolCall, .revs, .lark, .messaging, .agents, .inbox, .fleet, .hubUpdate, .desktops, .todos,
              .personas, .look, .managers, .directions, .healthIntake, .healthItems, .healthStrength, .assistantPages, .assistantFeed, .assistantTray, .assistantView, .assistantViewAction, .assistantViewBlock, .assistantSurfaceStream, .taskPlan, .pluginBadge,
-             .webBundleRevoked, .extensionInvalidate, .fsChanged, .extensionOperation, .extensionAuth, .meetingLive, .urgentCall, .savedPrompts, .starredMessages, .assistantNotifications, .assistantWatches, .pushGrading, .assistantSettings, .modelProfile,
+             .webBundleRevoked, .extensionInvalidate, .fsChanged, .extensionOperation, .extensionAuth, .meetingLive, .urgentCall, .savedPrompts, .starredMessages, .assistantNotifications, .assistantWatches, .assistantSchedule, .pushGrading, .assistantSettings, .modelProfile,
              .conversationTopics, .textLookupChanged, .navigation, .uiPlacementsChanged, .readSettings: return self
         }
     }

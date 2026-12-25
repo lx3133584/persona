@@ -468,6 +468,21 @@ struct OverviewModelTests {
         #expect(futRow.destination == .assistantChat(SessionKey(machineID: "mac-1", sessionID: "s_fut")))
     }
 
+    /// The run marked to be skipped is not on today's list; the cron task's later ones are.
+    @Test func aSkippedRunIsNotOnTodaysList() throws {
+        let list = try JSON.decoder.decode(APIClient.TasksBody.self, from: Data(#"""
+        {"tasks":[
+          {"id":"t_day","title":"Morning brief","prompt":"p","repeat":"daily","time":"11:00","enabled":true,
+           "next_run":"2026-12-05T11:00:00Z","skip_next_at":"2026-12-05T11:00:00Z","skip_next_token":"a"},
+          {"id":"t_cron","title":"PR patrol","prompt":"p","repeat":"cron","cron":"0 * * * *","enabled":true,"next_run":"2026-12-05T19:00:00+08:00",
+           "next_runs":["2026-12-05T19:00:00+08:00","2026-12-05T20:00:00+08:00"],"skip_next_at":"2026-12-05T11:00:00Z","skip_next_token":"b"}
+        ]}
+        """#.utf8))
+        let items = OverviewScheduleNormalizer.normalize(meetings: [], todos: [], routines: list.tasks, extra: [], calendar: Self.utcCalendar)
+        let later = try #require(JSON.parseDate("2026-12-05T12:00:00Z"))
+        #expect(items.map(\.id) == ["routine:t_cron:\(Int(later.timeIntervalSince1970))"])
+    }
+
     private final class AsyncGate {
         private var continuation: CheckedContinuation<Data, Never>?
         private var arrival: CheckedContinuation<Void, Never>?

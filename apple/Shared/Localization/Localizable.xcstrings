@@ -48665,6 +48665,29 @@
       },
       "extractionState": "manual"
     },
+    "Cancel Skip": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel Skip"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スキップを取り消す"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消跳过"
+          }
+        }
+      }
+    },
     "Cancel Switch": {
       "extractionState": "manual",
       "localizations": {
@@ -67737,6 +67760,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Couldn't change the skip: %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't change the skip: %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スキップの設定を変更できませんでした：%1$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "没能更新跳过设置：%1$@"
+          }
+        }
+      }
     },
     "Couldn't change thinking effort. Choose it again to send waiting messages.": {
       "localizations": {
@@ -217975,6 +218021,29 @@
         }
       }
     },
+    "Skip Next Run": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Skip Next Run"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "次回の実行をスキップ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "跳过下次运行"
+          }
+        }
+      }
+    },
     "Skipped": {
       "localizations": {
         "en": {
@@ -255240,6 +255309,29 @@
         }
       }
     },
+    "This run already came due, or was just changed elsewhere. Check the next run, then try again.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This run already came due, or was just changed elsewhere. Check the next run, then try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この回は実行時刻になったか、ほかの場所で変更されました。次回の予定を確認してから、もう一度お試しください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这次运行已经到点，或者刚在别处改过。看一下下次运行时间再试。"
+          }
+        }
+      }
+    },
     "This runs the command from the project's .claude/launch.json on %@, in a new terminal tab. Ctrl-C there stops it.": {
       "localizations": {
         "en": {
@@ -281831,6 +281923,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "将归入：%1$@"
+          }
+        }
+      }
+    },
+    "Will skip %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Will skip %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@の実行をスキップします"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将跳过 %1$@"
           }
         }
       }

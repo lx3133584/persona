@@ -2970,6 +2970,13 @@ nonisolated struct APIClient: Sendable {
         var lastPhaseAt: Date?    // read-only timestamp of lastPhase while a run is unresolved
         var lastError: String?
         var nextRun: Date?
+        /// Read-only (#12075), Skip Next Run's: `next_run` and `skip_next_at` as the hub wrote them, since it takes a skip
+        /// for the exact occurrence only and a `Date` drops what is past the millisecond; the pending skip's own token; and
+        /// whether the hub lets this device mark the next run. `skipTarget` is what they come to.
+        var nextRunStamp: String?
+        var skipNextStamp: String?
+        var skipNextToken: String?
+        var canSkipNext = false
         /// Read-only (#8045): the kinds of task this task's own runs start without the plan card. Only the owner adds to it,
         /// on one of its runs' cards; the editor shows it and removes kinds (`revokeStartGrant`), and never sends it.
         var startGrant: StartGrant?
@@ -2981,7 +2988,23 @@ nonisolated struct APIClient: Sendable {
             case lastStatus = "last_status", lastPhase = "last_phase", lastPhaseAt = "last_phase_at", lastError = "last_error"
             case runMachineID = "run_machine_id", runSessionID = "run_session_id"
             case cron, cronText = "cron_text", nextRuns = "next_runs"
+            case skipNextStamp = "skip_next_at", skipNextToken = "skip_next_token", canSkipNext = "can_skip_next"
         }
+        /// The one occurrence Skip Next Run or Cancel Skip is about, with the pending skip's token when it is to be cancelled.
+        struct SkipTarget: Hashable, Sendable {
+            var at: String // as the hub wrote it
+            var date: Date
+            var token: String?
+        }
+        /// What the task offers now: skipping its next run, taking back the skip already marked, or neither. The web's rule
+        /// (`skipNextTarget`, web/src/lib/routines.ts), replayed on both by spec/fixtures/schedule-skip.
+        var skipTarget: SkipTarget? {
+            guard enabled, repeats != .once, let at = skipNextStamp ?? nextRunStamp, let date = JSON.parseDate(at)?.realDate else { return nil }
+            if skipNextStamp != nil { return skipNextToken.map { SkipTarget(at: at, date: date, token: $0) } }
+            return canSkipNext ? SkipTarget(at: at, date: date) : nil
+        }
+        /// The occurrence marked to be skipped, whichever device marked it: it is not coming up.
+        var skipNextAt: Date? { skipNextStamp.flatMap(JSON.parseDate)?.realDate }
         /// Push When Done is Only Its Alerts: a run's answer is not pushed, only what it sends with notify_user.
         var pushesOnlyAsked: Bool { push == Self.pushAsked }
         static let pushAsked = "asked"
@@ -3043,13 +3066,19 @@ nonisolated struct APIClient: Sendable {
             lastRun = date(.lastRun); lastSessionID = text(.lastSessionID); lastStatus = text(.lastStatus)
             lastPhase = text(.lastPhase); lastPhaseAt = date(.lastPhaseAt); lastError = text(.lastError)
             nextRun = date(.nextRun)
+            nextRunStamp = text(.nextRun)
+            skipNextStamp = text(.skipNextStamp); skipNextToken = text(.skipNextToken)
+            canSkipNext = (try? c.decodeIfPresent(Bool.self, forKey: .canSkipNext)) == true
             runMachineID = text(.runMachineID); runSessionID = text(.runSessionID)
             startGrant = (try? c.decodeIfPresent(StartGrant.self, forKey: .startGrant)) ?? nil
         }
         func encode(to e: Encoder) throws { // only what the user edits; "" = the default
             var c = e.container(keyedBy: CodingKeys.self)
             try c.encode(id, forKey: .id); try c.encode(title, forKey: .title); try c.encode(prompt, forKey: .prompt)
-            try c.encode(repeats, forKey: .repeats); try c.encodeIfPresent(at, forKey: .at)
+            try c.encode(repeats, forKey: .repeats)
+            // An interval's next run is the hub's own: left out it stays, while a time cut to the second would be taken for
+            // another start, and a skip marked on that run would be gone.
+            if repeats != .interval { try c.encodeIfPresent(at, forKey: .at) }
             try c.encode(time, forKey: .time); try c.encode(weekdays, forKey: .weekdays); try c.encode(everyMinutes, forKey: .everyMinutes)
             if !cron.isEmpty { try c.encode(cron, forKey: .cron) } // only a cron task has one: an older hub never gets it
             try c.encode(enabled, forKey: .enabled); try c.encode(sessionID ?? "", forKey: .sessionID)
@@ -3124,6 +3153,18 @@ nonisolated struct APIClient: Sendable {
         return try JSON.decoder.decode(TaskBody.self, from: data).task
     }
     func deleteTask(_ id: String) async throws { try await delete("/api/v1/assistant/tasks/\(id)") }
+    /// Skip Next Run and Cancel Skip: marks the one occurrence `target` names, or takes that mark back; returns the task as
+    /// the hub then has it. 409 when the occurrence or its mark is no longer that one. `at` goes back as the hub wrote it:
+    /// a pending skip's is UTC, so nothing in the query needs a `+`.
+    func changeSkip(task id: String, _ target: ScheduledTask.SkipTarget) async throws -> ScheduledTask {
+        let path = "/api/v1/assistant/tasks/\(TodosLogic.pathComponent(id))/skip-next"
+        let data = if let token = target.token {
+            try await request("DELETE", path, query: ["at": target.at, "token": token])
+        } else {
+            try await request("POST", path, body: ["at": target.at])
+        }
+        return try JSON.decoder.decode(TaskBody.self, from: data).task
+    }
     /// Stops one kind (a trust key) from starting without asking in task `id`'s runs (#8045); returns the task as the hub
     /// then has it.
     func revokeStartGrant(task id: String, kind: String) async throws -> ScheduledTask {

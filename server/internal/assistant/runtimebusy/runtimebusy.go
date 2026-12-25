@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -53,16 +54,50 @@ func Refusal(err error) (code string, ok bool) {
 
 // FullPool reports whether a start on launcher would have to wait for a slot in one of the worker pools the computer's
 // runtimes reported (proto.MetricSample.RuntimePools, #23413): a pool that names the launcher and has
-// busy + waiting >= limit. busy and limit are that pool's numbers. An empty launcher, or no pool that names it, is
-// never full.
-func FullPool(pools []proto.RuntimePool, launcher string) (busy, limit int, full bool) {
+// busy + waiting >= limit, which it returns. An empty launcher, or no pool that names it, is never full.
+func FullPool(pools []proto.RuntimePool, launcher string) (pool proto.RuntimePool, full bool) {
 	if launcher == "" {
-		return 0, 0, false
+		return proto.RuntimePool{}, false
 	}
 	for _, p := range pools {
 		if slices.Contains(p.Launchers, launcher) && p.Full() {
-			return p.Busy + p.Waiting, p.Limit, true
+			return p, true
 		}
 	}
-	return 0, 0, false
+	return proto.RuntimePool{}, false
+}
+
+// PoolOf is the runtime whose full worker pool a busy refusal code is about, as its pools name it
+// (proto.RuntimePool.Runtime); "" when the code is about something else.
+func PoolOf(code string) string {
+	if code == proto.CodeAgyPoolFull {
+		return "agy"
+	}
+	return ""
+}
+
+// PoolWaitWords says what a start held back by runtime's full pool waits for: which computer's slots, how many it takes
+// now and how many are used, and that the start fails after the longest wait. pools are the computer's latest; without
+// one that is full (the node is away or older, or a slot freed and the next sweep is yet to start the task) it names no
+// numbers.
+func PoolWaitWords(l i18n.Lang, runtime, machine, wait string, pools []proto.RuntimePool) string {
+	args := i18n.Args{"pool": runtime, "machine": machine, "wait": wait}
+	used, limit, full := fullUse(pools, runtime)
+	if !full {
+		return i18n.T(l, "assistant-tasks.pool_wait", args)
+	}
+	args["limit"], args["used"] = limit, used
+	return i18n.T(l, "assistant-tasks.pool_wait_counts", args)
+}
+
+// fullUse is what runtime's full pool says to people: how many it takes at most and how many of those are used. A start
+// waiting in the runtime counts as using the free slot it is about to take, so a full pool never reads as one with room;
+// a limit that fell below the running workers reads as it is (used above limit). full is false when the pool has room,
+// and when the runtime reports none or several: which of them holds the start back is then not known.
+func fullUse(pools []proto.RuntimePool, runtime string) (used, limit int, full bool) {
+	i := slices.IndexFunc(pools, func(p proto.RuntimePool) bool { return p.Runtime == runtime })
+	if i < 0 || !pools[i].Full() || slices.ContainsFunc(pools[i+1:], func(p proto.RuntimePool) bool { return p.Runtime == runtime }) {
+		return 0, 0, false
+	}
+	return max(pools[i].Busy, pools[i].Limit), pools[i].Limit, true
 }

@@ -11,6 +11,7 @@ import { chooseManager, MANAGER_HEADER, resetManagerChoice } from "../../lib/man
 import { resetRoster, setRoster } from "../../lib/managers";
 import { applyCompleteSessions, patchAssistant, reset } from "../../lib/store";
 import { stateName } from "../../lib/state-labels";
+import { todoReadsChanged } from "../../lib/todo-read-changes";
 import { RESIZE_STEP } from "../../ui/ResizeHandle";
 import {
   resetTasksRailCollapsedForTest,
@@ -19,6 +20,7 @@ import {
   TASKS_SPLIT_MIN,
   TASKS_SPLIT_WIDTH_KEY,
 } from "./tasks-split-layout";
+import { QUEUED_WAIT_GAP } from "./queued-wait";
 import { TasksBasicPage } from "./TasksBasicPage";
 import { TaskDetailView } from "./TaskDetailView";
 
@@ -873,6 +875,90 @@ describe("TasksBasicPage", () => {
 
     const managerLabels = [...host.querySelectorAll('[data-testid="task-row-manager"]')].map((el) => el.textContent);
     expect(managerLabels).toEqual(["asuna", "team-mgr"]);
+  });
+
+  it("says beside Queued what a start behind a full agy pool waits for, on its row and its page, and nothing once it runs", async () => {
+    const words = "Waiting for a free agy slot: Mini PC allows 2 now, 2 in use. The start fails after 1 hour";
+    const queued = { phase: "idle", idle: { reason: "queued" } };
+    const row = (id: string, over: Record<string, unknown>) => ({ id, manager: "assistant", title: id, agents: [], created_at: "2026-12-01T10:00:00Z", updated_at: "2026-12-01T11:00:00Z", ...over });
+    const tasks = [
+      row("todo_slot", { ...queued, wait: { kind: "external", reason: words } }),
+      row("todo_load", queued),
+      row("todo_runs", { phase: "working" }),
+    ];
+    vi.stubGlobal("fetch", vi.fn((input: string) => {
+      const { pathname } = new URL(input, location.origin);
+      if (pathname === "/api/v1/tasks") return json({ tasks, counts: { open: 3, closed: 0, needs_you: 0 } });
+      if (pathname.endsWith("/timeline")) return json({ events: [] });
+      const task = tasks.find(({ id }) => pathname.endsWith(`/tasks/${id}`));
+      return task ? json({ task }) : json({ error: "not found" }, 404);
+    }));
+    act(() => root.render(<TasksBasicPage />));
+    await flush();
+    const said = (id: string) => host.querySelector(`[data-task-row="${id}"] .tasks-core-row-meta`)?.textContent;
+    expect(said("todo_slot")).toBe(`${stateName("queued")}·${words}`);
+    expect(said("todo_load")).toBe(stateName("queued"));
+    expect(said("todo_runs")).toBe(t("tasks-core.phase_working"));
+    const banner = async (id: string) => {
+      act(() => root.render(<TaskDetailView key={id} taskId={id} manager="assistant" />));
+      await flush();
+      expect(host.textContent).toContain(id);
+      return host.querySelector('[data-testid="task-detail-wait-banner"]')?.textContent;
+    };
+    expect(await banner("todo_slot")).toBe(words);
+    expect(await banner("todo_load")).toBeUndefined();
+    act(() => root.render(<TasksBasicPage key="again" />)); // the rows the two pages' reads left in the cache
+    expect([said("todo_slot"), said("todo_load")]).toEqual([`${stateName("queued")}·${words}`, stateName("queued")]);
+    await flush();
+  });
+
+  it.each(["list", "page"])("reads an open %s again on the hub's pushes only while it says what a queued start waits for", async (shown) => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      const queued = { phase: "idle", idle: { reason: "queued" } };
+      let over: Record<string, unknown> = queued;
+      let reads = 0;
+      vi.stubGlobal("fetch", vi.fn((input: string) => {
+        const { pathname } = new URL(input, location.origin);
+        const task = { id: "todo_slot", manager: "assistant", title: "Tidy the report", agents: [], created_at: "2026-12-01T10:00:00Z", updated_at: "2026-12-01T11:00:00Z", ...over };
+        if (pathname === (shown === "list" ? "/api/v1/tasks" : "/api/v1/tasks/todo_slot")) reads++;
+        if (pathname === "/api/v1/tasks") return json({ tasks: [task], counts: { open: 1, closed: 0, needs_you: 0 } });
+        if (pathname === "/api/v1/tasks/todo_slot") return json({ task });
+        return pathname.endsWith("/timeline") ? json({ events: [] }) : json({ error: "not found" }, 404);
+      }));
+      const push = async () => {
+        const before = reads;
+        for (let i = 0; i < 3; i++) act(() => todoReadsChanged("detail")); // a burst
+        await flush();
+        expect(reads).toBe(before);
+        await act(async () => { vi.advanceTimersByTime(QUEUED_WAIT_GAP); });
+        await flush();
+        return reads - before;
+      };
+      const open = async () => {
+        act(() => root.render(shown === "list" ? <TasksBasicPage /> : <TaskDetailView taskId="todo_slot" manager="assistant" />));
+        await flush();
+        expect(host.textContent).toContain("Tidy the report");
+      };
+      await open();
+      expect(await push()).toBe(0); // queued for another reason
+
+      over = { ...queued, wait: { kind: "external", reason: "Waiting for a free agy slot: Mini PC allows 2 now, 2 in use." } };
+      act(() => root.render(null));
+      await open();
+      expect(host.textContent).toContain("allows 2 now, 2 in use.");
+      over = { ...queued, wait: { kind: "external", reason: "Waiting for a free agy slot: Mini PC allows 3 now, 3 in use." } };
+      expect(await push()).toBe(1);
+      expect(host.textContent).toContain("allows 3 now, 3 in use.");
+
+      over = { phase: "working" };
+      expect(await push()).toBe(1);
+      expect(host.textContent).toContain(t("tasks-core.phase_working"));
+      expect(host.textContent).not.toContain("agy slot");
+      expect(await push()).toBe(0); // it runs: nothing moves by itself any more
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("invalidates sibling filter caches on Refresh so switching tabs fetches fresh tasks", async () => {

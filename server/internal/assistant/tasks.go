@@ -596,6 +596,8 @@ type tasksState struct {
 	admissionClaimsRecovered atomic.Bool
 	// admissionDispatching tracks admission-queue retries currently in flight in this process (by todo ID), under mu.
 	admissionDispatching map[string]int
+	// poolWaits is what each task waiting for a runtime's pool said it waits for (by todo ID) at the last sweep, under mu.
+	poolWaits map[string]string
 }
 
 func newTasksState() tasksState {

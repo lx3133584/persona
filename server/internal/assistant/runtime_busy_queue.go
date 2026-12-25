@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"maps"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/runtimebusy"
@@ -105,11 +106,14 @@ func (s *Service) queueRuntimeBusy(planID string, i int, t PlanTask, err error, 
 	now := time.Now().UTC()
 	reason := s.runtimeBusyReason(ctx, t.Machine, code)
 	var q TaskQueue
+	var before *TaskQueue
 	if perr := s.patchPlanTask(ctx, planID, i, func(pt *PlanTask) {
 		if pt.TodoID != t.TodoID {
 			return
 		}
-		q = runtimeBusyQueueEntry(now, reason, retry, pt.Queue)
+		before = pt.Queue
+		q = runtimeBusyQueueEntry(now, reason, retry, before)
+		q.Pool = poolWaitOf(runtimebusy.PoolOf(code), t.Machine)
 		pt.run = t.run
 		pt.Queue = &q
 		pt.Placement = queuedPlacement(t, &q)
@@ -123,4 +127,64 @@ func (s *Service) queueRuntimeBusy(planID string, i int, t PlanTask, err error, 
 	}
 	s.logf("task %s: runtime on %s refused the start as busy (%s); queued, attempt %d, waiting since %s",
 		t.TodoID, t.Machine, code, q.Attempt, q.QueuedAt.Format(time.RFC3339))
+	s.poolWaitTurned(before, &q)
+}
+
+// taskPoolWait is the full worker pool that holds a queued start back. Its numbers are not kept: they are read when they
+// are said (poolWaitWords), since the limit follows the computer's memory.
+type taskPoolWait struct {
+	Runtime string `json:"runtime"` // as its pools name it (proto.RuntimePool.Runtime)
+	Machine string `json:"machine"` // the computer that refused: a flexible task may have been moved there
+}
+
+func poolWaitOf(runtime, machine string) *taskPoolWait {
+	if runtime == "" {
+		return nil
+	}
+	return &taskPoolWait{Runtime: runtime, Machine: machine}
+}
+
+// poolWaitWords is what queued task t waits for while a full runtime pool holds it back (runtimebusy.PoolWaitWords), in
+// the owner's language; "" for every other wait, whose words stay the queue's own, and once the start is on its way. It
+// is the one text the Tasks pages (TaskSummary.wait), the task cards, the briefing and the supervisor's reads (todo_get,
+// the snapshot) all say, worked out at each read. A task's journey is history and keeps the queue's reason.
+func (s *Service) poolWaitWords(ctx context.Context, t *PlanTask) string {
+	if t == nil || t.Queue == nil || t.Queue.Pool == nil || t.Queue.Claimed {
+		return ""
+	}
+	l, machine := s.lang(ctx), t.Queue.Pool.Machine
+	d, _ := s.device(ctx, machine)
+	return runtimebusy.PoolWaitWords(l, t.Queue.Pool.Runtime, firstNonEmpty(d.Name, machine, i18n.T(l, "assistant-tasks.runtime_busy_this_computer")), startfailure.WaitWords(l, s.runtimeBusyMaxWait(ctx)), s.freshRuntimePools(machine))
+}
+
+// freshRuntimePools are the worker pools machineID's runtimes last reported; none when its sample is missing or older
+// than the admission gate takes.
+func (s *Service) freshRuntimePools(machineID string) []proto.RuntimePool {
+	if s.devs == nil {
+		return nil
+	}
+	_, sample, _ := s.devs.MachineResources(machineID)
+	if sample == nil || time.Since(time.Unix(sample.T, 0)) > admissionSampleFresh {
+		return nil
+	}
+	return sample.RuntimePools
+}
+
+// poolWaitTurned has the apps read the lists again when a refusal puts a task into a wait for a pool slot or out of it.
+func (s *Service) poolWaitTurned(before, now *TaskQueue) {
+	if waited := before != nil && before.Pool != nil; waited != (now.Pool != nil) {
+		s.todosPushSoon()
+	}
+}
+
+// tellPoolWaits has the apps read the lists again when what the tasks waiting for a pool slot say (waits, by todo ID)
+// differs from the last sweep: the numbers move with no write to a to-do.
+func (s *Service) tellPoolWaits(waits map[string]string) {
+	s.tasks.mu.Lock()
+	changed := !maps.Equal(s.tasks.poolWaits, waits)
+	s.tasks.poolWaits = waits
+	s.tasks.mu.Unlock()
+	if changed {
+		s.todosPushSoon()
+	}
 }

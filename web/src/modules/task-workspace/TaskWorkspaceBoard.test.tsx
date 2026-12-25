@@ -234,6 +234,50 @@ describe("TaskWorkspaceBoard", () => {
     expect(button("tw-more-tools")).toBeNull();
   });
 
+  it("says on a queued task's row what its start waits for behind a full agy pool", async () => {
+    const words = "Waiting for a free agy slot: Mini PC allows 2 now, 2 in use. The start fails after 1 hour";
+    vi.stubGlobal("fetch", vi.fn((input: string) => json(new URL(input, location.href).pathname.endsWith("/board") ? { ...FULL_BOARD, pending_decisions: [] } : {})));
+    const render = async (wait?: TaskSummary["wait"]) => {
+      const tasks = SAMPLE_TASKS.map((task): TaskSummary => task.id === "todo_release" ? { ...task, phase: "idle", idle: { reason: "queued" }, wait } : task);
+      act(() => root.render(
+        <TaskWorkspaceBoard manager="team-mgr" detailManager="team-mgr" tasks={tasks} canWrite narrow={false} refreshTick={0}
+          onSelectTask={vi.fn()} onSwitchToBasic={vi.fn()} onRefresh={vi.fn()} detailPane={null} />,
+      ));
+      await flush();
+      return host.querySelector('[data-tw-task="todo_release"]')?.textContent;
+    };
+    expect(await render({ kind: "external", reason: words as never })).toContain(words);
+    const started = await render();
+    expect(started).toContain("Prepare release");
+    expect(started).not.toContain("agy");
+  });
+
+  it("takes the wait from the list's summary over the older detail read for the title, in the tree and on the Kanban", async () => {
+    const words = "Waiting for a free agy slot: Mini PC allows 2 now, 2 in use. The start fails after 1 hour";
+    const [release, ...others] = SAMPLE_TASKS as [TaskSummary, ...TaskSummary[]];
+    const queued = { ...release, phase: "idle", idle: { reason: "queued" }, wait: { kind: "external", reason: words } };
+    vi.stubGlobal("fetch", vi.fn((input: string) => {
+      const path = new URL(input, location.href).pathname;
+      if (path.endsWith("/board")) return json({ ...FULL_BOARD, pending_decisions: [], status_groups: FULL_BOARD.status_groups.slice(0, 1) });
+      return json(path.endsWith("/tasks/todo_release") ? { task: queued } : {});
+    }));
+    const render = async (tasks: TaskSummary[]) => {
+      act(() => root.render(
+        <TaskWorkspaceBoard manager="team-mgr" detailManager="team-mgr" tasks={tasks} canWrite narrow={false} refreshTick={0}
+          onSelectTask={vi.fn()} onSwitchToBasic={vi.fn()} onRefresh={vi.fn()} detailPane={null} />,
+      ));
+      await flush();
+      return ['[data-tw-task="todo_release"]', '[data-testid="tw-kanban-card"][data-task-id="todo_release"]'].map((at) => host.querySelector(at)?.textContent);
+    };
+    await render(others);
+    act(() => host.querySelector<HTMLButtonElement>('[data-testid="tw-overview-mode-board"]')!.click());
+    for (const text of await render(others)) expect(text).toContain(words); // the list has no summary of it: the detail says it
+    for (const text of await render([{ ...release, phase: "working", wait: undefined }, ...others])) {
+      expect(text).toContain("Prepare release");
+      expect(text).not.toContain("agy");
+    }
+  });
+
   it("opens direction history automatically only without active tasks and pages into task details", async () => {
     const requests: URLSearchParams[] = [];
     const onSelectTask = vi.fn();

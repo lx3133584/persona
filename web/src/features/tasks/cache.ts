@@ -194,7 +194,7 @@ export function setCachedTaskDetail(
     fetchedAt: Date.now(),
   };
   detailCache.set(key, entry);
-  // Keep any matching summary row in sync with fresh title/phase/wait/updated_at.
+  // Keep any matching summary row in sync with fresh title/phase/wait/idle/updated_at.
   for (const [scopeKey, cachedList] of listCache) {
     const idx = cachedList.tasks.findIndex((row) => taskCompositeKey(row.manager, row.id) === key);
     if (idx >= 0) {
@@ -206,6 +206,7 @@ export function setCachedTaskDetail(
         phase: detail.task.phase,
         updated_at: detail.task.updated_at,
         ...(detail.task.wait ? { wait: detail.task.wait } : {}),
+        ...(detail.task.idle ? { idle: detail.task.idle } : {}),
       };
       listCache.set(scopeKey, { ...cachedList, tasks: updatedTasks });
     }

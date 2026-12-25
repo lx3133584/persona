@@ -183,6 +183,8 @@
   "runtime_busy_upgrading": "{machine} 上的 Antigravity 正在更新后重启",
   "runtime_busy_other": "{machine} 上的 Agent 暂时没有空位接新任务",
   "runtime_busy_this_computer": "这台电脑",
+  "pool_wait": "在等 {machine} 的 {pool} 名额。最多等 {wait}，等不到算启动失败",
+  "pool_wait_counts": "在等 {pool} 名额：{machine} 现在最多 {limit} 个，已用 {used} 个。最多等 {wait}，等不到算启动失败",
   "waiting_for_computer": "等待电脑上线，任务会自动启动。",
   "start_reconnect_expired": "等待电脑上线已超时。请先检查电脑，再重试。",
   "start_replay_requires_update": "请先更新这台电脑，再安全地重试启动 Agent。",

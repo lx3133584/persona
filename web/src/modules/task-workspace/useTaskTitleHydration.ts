@@ -19,6 +19,12 @@ export interface HydratedTaskMeta {
   manager?: string;
 }
 
+/** What a row or card says its task waits for. The list's summary decides, and one without a wait says there is none:
+ * the detail read for the title is older, and counts only while the list has no summary of the task. */
+export function taskWaitReason(summary: TaskSummary | undefined, hydrated: HydratedTaskMeta | undefined): string {
+  return (summary ? summary.wait?.reason : hydrated?.waitReason)?.trim() ?? "";
+}
+
 const DEFAULT_MAX_BATCH = 16;
 
 export function useTaskTitleHydration({

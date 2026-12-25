@@ -46,6 +46,7 @@ import {
   type TaskCreateRetry,
   type TaskSummary,
 } from "../../features/tasks";
+import { saysQueuedWait, useQueuedWaitReads } from "./queued-wait";
 import { TaskDetailView } from "./TaskDetailView";
 import { TasksRailToggle } from "./TasksRailToggle";
 import { useTasksRailCollapsed, useTasksSplitWidth } from "./tasks-split-layout";
@@ -161,6 +162,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
   const [emptyAutoPages, setEmptyAutoPages] = useState(0);
   const [continueEmptyPaging, setContinueEmptyPaging] = useState(false);
   const [refreshTick, setRefreshTick] = useState(0);
+  const [waitTick, setWaitTick] = useState(0);
   const listError = scopedListError?.scope === requestScope ? scopedListError.error : null;
   const kernelUnavailable = isTasksContractsUnavailableError(listError);
   const managerOffline = isTaskManagerOfflineError(listError);
@@ -289,7 +291,7 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
       loadMoreAbortRef.current = null;
       loadingMoreRef.current = false;
     };
-  }, [listManager, filter, apiFilter, search, owner, refreshTick, requestScope]);
+  }, [listManager, filter, apiFilter, search, owner, refreshTick, waitTick, requestScope]);
 
   const loadMore = useCallback(async () => {
     const current = getCachedTaskList(listManager, filter, search);
@@ -409,6 +411,8 @@ export function TasksBasicPage({ selectedId, manager: routeManager, onToggleSide
   };
 
   const tasks = useMemo(() => cachedList?.tasks ?? [], [cachedList]);
+  // a read keeps the first page alone, so a list scrolled past it stays as the reader has it
+  useQueuedWaitReads(tasks.length <= LIST_PAGE_LIMIT && tasks.some(saysQueuedWait), useCallback(() => setWaitTick((n) => n + 1), []));
   const counts = cachedList?.counts ?? getCachedTaskCounts(listManager) ?? { open: 0, closed: 0, needs_you: 0 };
   const visible = useMemo(() => filterTaskSummaries(tasks, filter, localWords), [tasks, filter, localWords]);
   const canLoadMore = useMemo(

@@ -208,6 +208,10 @@ func (s *Service) populateTodoStartWaits(ctx context.Context, rows []listedTodo,
 		row.StartWaiting = task.reconnectQueued()
 		row.startWait = &assistantwire.TodoWait{Kind: assistantwire.TodoWaitKindExternalEvent,
 			Reason: task.Queue.Reason, Since: task.Queue.QueuedAt}
+		if task.Queue.Pool != nil { // its numbers move with no write to the to-do or its plan
+			row.poolWait = s.poolWaitWords(ctx, task)
+			observeTodoListInput(ctx, row.poolWait, func(ctx context.Context) string { return s.poolWaitWords(ctx, task) })
+		}
 	}
 }
 
@@ -930,7 +934,7 @@ func projectionFacts(t listedTodo, sessions map[[2]string]proto.Session, loc *ti
 	if t.StartWaiting {
 		f.StartWait = t.startWait
 	} else if t.startWait != nil {
-		f.StartQueuedAt = t.startWait.Since
+		f.StartQueuedAt, f.StartQueuedFor = t.startWait.Since, t.poolWait
 	}
 	f.ActiveBlockers = t.ActiveBlockers
 	f.BlockerWaits = t.readinessWaits

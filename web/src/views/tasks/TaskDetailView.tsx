@@ -118,6 +118,7 @@ import {
 } from "./TaskDetailHeaderContext";
 import { BlockerTarget, TaskBlockedBySection, TaskBlocksSection, TaskTitleLink } from "./TaskBlockers";
 import { TaskStartFailureCard } from "./TaskStartFailureCard";
+import { saysQueuedWait, useQueuedWaitReads } from "./queued-wait";
 import { TaskPipelineUpgradeItem } from "./tasks-detail-toolbar-actions";
 import { TasksRailToggle, TasksSessionToggle } from "./TasksRailToggle";
 import { agentRefOf, paneAgentOf, paneDotState, primaryActiveAgent as primaryOf, splitLinkedAgents } from "./task-linked-agents";
@@ -819,6 +820,7 @@ export function TaskDetailView({
   }), [taskId, effectiveManager, reload]);
 
   const task = detail?.task;
+  useQueuedWaitReads(saysQueuedWait(task), reload);
   const rolesOn = useStore((s) => s.assistant?.collaboration_roles === true);
   const targetManager = task?.manager || requestedManager || undefined;
   const assistantDeliveryGate = useStore((s) =>

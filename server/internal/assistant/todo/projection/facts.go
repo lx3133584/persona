@@ -32,6 +32,8 @@ type Facts struct {
 	CanonicalWaitTodo *BlockerTodo                    `json:"-"`
 	StartWait         *assistantwire.TodoWait         `json:"-"`
 	StartQueuedAt     time.Time                       `json:"-"`
+	// StartQueuedFor says what the queued start waits for, where the manager has words for the reader ("" otherwise).
+	StartQueuedFor string `json:"-"`
 	// OrphanReason and OrphanSince: nobody is working on the open to-do, as the manager's orphan watch found (error,
 	// offline, closed or queued), and since when from stored facts; zero when none says (#24266).
 	OrphanReason string     `json:"-"`

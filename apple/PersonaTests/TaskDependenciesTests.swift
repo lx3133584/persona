@@ -35,6 +35,17 @@ struct TaskDependenciesTests {
         #expect(TasksKernelFormat.waitSummary(nil) == nil)
     }
 
+    /// A start held back by a full agy pool: the task still reads Queued, with the hub's own words for the wait beside it.
+    @Test func aQueuedTaskSaysWhatItsStartWaitsFor() throws {
+        let words = "Waiting for a free agy slot: Mini PC allows 2 now, 2 in use. The start fails after 1 hour"
+        let task = try JSON.decoder.decode(TaskSummary.self, from: Data(#"""
+        {"id": "todo_slot", "manager": "assistant", "title": "Tidy the sample report", "phase": "idle",
+         "updated_at": "2026-12-25T09:00:00Z", "idle": {"reason": "queued"}, "wait": {"kind": "external", "reason": "\#(words)"}}
+        """#.utf8))
+        #expect(TasksKernelFormat.statusTitle(task) == String(localized: "Queued [State Names]"))
+        #expect(TasksKernelFormat.waitSummary(task.wait) == words)
+    }
+
     /// The new words are in all three languages, the title and the count in place.
     @Test func theWaitWordsAreLocalizedInEveryLanguage() throws {
         let catalog = try Self.catalog()

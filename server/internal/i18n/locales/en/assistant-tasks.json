@@ -185,6 +185,8 @@
   "runtime_busy_upgrading": "Antigravity on {machine} is restarting after an update",
   "runtime_busy_other": "The Agent on {machine} has no room for another task right now",
   "runtime_busy_this_computer": "this computer",
+  "pool_wait": "Waiting for a free {pool} slot on {machine}. The start fails after {wait}",
+  "pool_wait_counts": "Waiting for a free {pool} slot: {machine} allows {limit} now, {used} in use. The start fails after {wait}",
   "waiting_for_computer": "Waiting for the computer to come online. The task will start automatically.",
   "start_reconnect_expired": "The wait for this computer ended. Check the computer before retrying.",
   "start_replay_requires_update": "Update the computer to safely retry this Agent start.",

@@ -80,6 +80,7 @@ type TaskQueue struct {
 	Gateway          *taskGatewayWait   `json:"gateway_wait,omitempty"`
 	Workspace        *taskWorkspaceWait `json:"workspace_wait,omitempty"`
 	Placement        *taskPlacementWait `json:"placement_wait,omitempty"`
+	Pool             *taskPoolWait      `json:"pool_wait,omitempty"`
 	ReconnectMachine string             `json:"reconnect_machine,omitempty"`
 }
 
@@ -95,8 +96,13 @@ func (s *Service) queueAdmissionRefusal(planID string, i int, t PlanTask, err er
 	now := time.Now().UTC()
 	reason := denied.msg.Text(s.lang(ctx))
 	key := ""
+	var pool *taskPoolWait
 	if denied.reason != nil {
 		key = denied.reason.Key
+		if key == admissionRuntimePoolFullKey {
+			runtime, _ := denied.reason.Args["runtime"].(string)
+			pool = poolWaitOf(runtime, t.Machine)
+		}
 	}
 	var q TaskQueue
 	before := t.Queue
@@ -104,12 +110,14 @@ func (s *Service) queueAdmissionRefusal(planID string, i int, t PlanTask, err er
 		// A peer can finish the task and clear this claim during the start's
 		// preflight. Only the exact claim may become an ordinary resource wait.
 		q = admissionQueueEntry(now, reason, key, retry, before)
+		q.Pool = pool
 		if !s.replaceTaskQueue(ctx, t, &q, queueQuotaStart) {
 			return
 		}
 	} else if err := s.patchPlanTask(ctx, planID, i, func(pt *PlanTask) {
 		before = pt.Queue
 		q = admissionQueueEntry(now, reason, key, retry, before)
+		q.Pool = pool
 		pt.run = t.run
 		pt.Queue = &q
 		pt.Placement = queuedPlacement(t, &q)
@@ -123,6 +131,7 @@ func (s *Service) queueAdmissionRefusal(planID string, i int, t PlanTask, err er
 		return // the plan was no longer started
 	}
 	s.logf("task %s: admission queued (attempt %d): %s", t.TodoID, q.Attempt, reason)
+	s.poolWaitTurned(before, &q)
 	// The current refusal and the last saved refusal must both be resource lines. The notice's durable
 	// fingerprint covers the entire queue stretch, so changed readings or a restart cannot repeat it.
 	// Only notify while queued if the queue has timed out or no causal upstream work will clear the refusal.
@@ -584,6 +593,13 @@ func (s *Service) sweepAdmissionQueue(ctx context.Context) {
 				b.todo.OwnerRequested, b.todo.OwnerPriorityOverride, b.todo.Priority, b.pt.Queue.QueuedAt, b.plan.CreatedAt, b.plan.ID, b.idx, b.pt.TodoID)
 		})
 	}
+	poolWaits := map[string]string{}
+	for _, e := range entries {
+		if words := s.poolWaitWords(cctx, &e.pt); words != "" {
+			poolWaits[e.pt.TodoID] = words
+		}
+	}
+	s.tellPoolWaits(poolWaits)
 	for _, e := range entries {
 		p, i, pt := e.plan, e.idx, e.pt
 		q := pt.Queue

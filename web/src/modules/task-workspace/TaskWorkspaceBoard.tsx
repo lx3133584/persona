@@ -58,7 +58,7 @@ import { TasksViewSwitcher } from "../../views/tasks/TasksViewSwitcher";
 import { TaskStatusIndicator } from "./TaskStatusMark";
 import { TaskWorkspaceCanvas, type WorkspaceCanvasTab } from "./TaskWorkspaceCanvas";
 import type { WorkspaceTaskOption } from "./TaskWorkspaceGovernance";
-import { useTaskTitleHydration } from "./useTaskTitleHydration";
+import { taskWaitReason, useTaskTitleHydration } from "./useTaskTitleHydration";
 import { useWorkspaceHistoryFeed, type WorkspaceHistoryFeed } from "./useWorkspaceHistory";
 import {
   usePublishWorkspaceScope,
@@ -573,7 +573,7 @@ export function TaskWorkspaceBoard({
           title: summary?.title || cachedDetail?.title || hydrated?.title || untitled,
           manager: summary?.manager || cachedDetail?.manager || hydrated?.manager || manager,
           updatedAt: summary?.updated_at || cachedDetail?.updated_at || hydrated?.updated_at,
-          waitReason: summary?.wait?.reason?.trim() || hydrated?.waitReason?.trim() || "",
+          waitReason: taskWaitReason(summary, hydrated),
           idleCue: closed ? undefined : taskIdleCue(summary),
           hasPendingDecision: pendingDecisionByTask.has(id),
           direction: directionByTask.get(id),

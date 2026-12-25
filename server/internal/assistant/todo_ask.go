@@ -71,6 +71,7 @@ type listedTodo struct {
 	PrimaryWait            *assistantwire.TodoPrimaryWait `json:"primary_wait,omitempty"`
 	readinessWaits         []assistantwire.TodoWait
 	startWait              *assistantwire.TodoWait
+	poolWait               string                               // what a start queued behind a full runtime pool waits for (poolWaitWords)
 	StartWaiting           bool                                 `json:"start_waiting,omitempty"`
 	PrerequisiteBlockers   []string                             `json:"prerequisite_blockers,omitzero"`
 	Prerequisites          []assistantwire.PlanTaskPrerequisite `json:"prerequisites,omitempty"`

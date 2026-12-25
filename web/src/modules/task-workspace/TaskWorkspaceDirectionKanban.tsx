@@ -37,7 +37,7 @@ import { When } from "../../ui/When";
 import { TaskDetailView } from "../../views/tasks/TaskDetailView";
 import { reorganizeWorkspaceTasks, type WorkspaceFilterOption } from "./api";
 import { TaskStatusIndicator } from "./TaskStatusMark";
-import type { HydratedTaskMeta } from "./useTaskTitleHydration";
+import { taskWaitReason, type HydratedTaskMeta } from "./useTaskTitleHydration";
 import {
   CLOSED_BUCKETS,
   UNCATEGORIZED_DIRECTION_KEY,
@@ -455,7 +455,7 @@ export function buildDirectionKanbanColumns({
             : undefined,
         activeSubtasks: [],
         hasPendingDecision: sidebarTask?.hasPendingDecision ?? pendingDecisionSet.has(id),
-        waitReason: sidebarTask?.waitReason || summary?.wait?.reason?.trim() || hydrated?.waitReason?.trim() || "",
+        waitReason: taskWaitReason(summary, hydrated),
         repoLabel: sidebarTask?.repos?.[0]?.label,
         directionId: serverDirId,
         rolePipeline: summary?.role_pipeline ?? cached?.role_pipeline,

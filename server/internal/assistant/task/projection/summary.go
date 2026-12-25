@@ -34,6 +34,9 @@ func Summary(manager assistantwire.TaskManagerID, facts *todoview.Facts, view as
 		task.Wait = waitOf(wait, gate)
 	case assistantwire.CoreTaskPhaseIdle:
 		task.Idle = idleOf(facts, view)
+		if facts.StartQueuedFor != "" && task.Idle != nil && task.Idle.Reason == assistantwire.CoreTaskIdleReasonQueued {
+			task.Wait = &assistantwire.CoreTaskWait{Kind: assistantwire.TaskWaitKindExternal, Reason: assistantwire.TaskWaitReason(facts.StartQueuedFor)}
+		}
 	}
 	return task
 }

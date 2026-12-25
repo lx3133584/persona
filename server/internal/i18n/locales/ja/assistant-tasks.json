@@ -183,6 +183,8 @@
   "runtime_busy_upgrading": "{machine} の Antigravity は更新後の再起動中です",
   "runtime_busy_other": "{machine} の Agent には今は新しいタスクを受ける空きがありません",
   "runtime_busy_this_computer": "このコンピューター",
+  "pool_wait": "{machine} の {pool} の空き待ち。最長 {wait}待ち、空かなければ開始失敗",
+  "pool_wait_counts": "{pool} の空き待ち：{machine} は現在最大 {limit} 件、使用中 {used} 件。最長 {wait}待ち、空かなければ開始失敗",
   "waiting_for_computer": "コンピューターの接続を待っています。接続するとタスクが自動で開始します。",
   "start_reconnect_expired": "コンピューターの接続待ちがタイムアウトしました。確認してから再試行してください。",
   "start_replay_requires_update": "エージェントの起動を安全に再試行するには、コンピューターを更新してください。",

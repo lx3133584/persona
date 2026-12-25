@@ -5,13 +5,17 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/admissionline"
 	"github.com/nwverse/persona/server/internal/assistant/startfailure"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -56,8 +60,7 @@ func TestRuntimeBusyRefusalQueuesUntilRoom(t *testing.T) {
 	if !s.stuckStartQueued(context.Background(), todoNow(s, todo.ID)) {
 		t.Fatal("the stuck watch must see a start on its way")
 	}
-	why := i18n.T(s.lang(context.Background()), "assistant-tasks.runtime_busy_pool_full", i18n.Args{"machine": "busy"})
-	if card := queuedCard(t, s, p.ID); card.State != "waiting" || !strings.Contains(card.Reason, why) {
+	if card := queuedCard(t, s, p.ID); card.State != "waiting" || card.Reason != "在等 Busy 的 agy 名额。最多等 1 小时，等不到算启动失败" {
 		t.Fatalf("card = %q (%s), want waiting with the pool-full words", card.State, card.Reason)
 	}
 
@@ -178,5 +181,259 @@ func TestRuntimeBusyQueueBoundsRequestGatedTask(t *testing.T) {
 		if starts := taskStartMachines(f); len(starts) != 0 || loadedQueue(t, s, p.ID) != nil {
 			t.Fatalf("direct=%v: an over-budget wait must fail without starting again and clear its queue: %v", direct, starts)
 		}
+	}
+}
+
+// agyPool is the shared Antigravity pool that launcher "work" runs in, as a computer's sample reports it.
+func agyPool(limit, busy int) []proto.RuntimePool {
+	return []proto.RuntimePool{{Runtime: "agy", Name: "shared", Launchers: []string{"work"}, Limit: limit, Busy: busy}}
+}
+
+// poolQueued parks a task on Busy, whose agy pool takes two tasks and runs two: the gate refuses the start (refusedBy
+// "gate"), or the node does because the last slot went after the gate read the pool ("runtime").
+func poolQueued(t *testing.T, refusedBy string) (*Service, *fakeHub, *resourceDevs, *TaskPlan, Todo) {
+	t.Helper()
+	s, f, d := admissionHub(t)
+	setAgentLanguage(f, "en")
+	busyHealthy(d)
+	if refusedBy == "gate" {
+		d.samples["busy"].RuntimePools = agyPool(2, 2)
+	} else {
+		f.setFailStart(&rpc.Error{Code: proto.CodeAgyPoolFull, Message: "pool full", Data: json.RawMessage(`{"delivered":"none","retryable":true}`)})
+	}
+	p, todo := queuedStart(t, s, "busy")
+	if p.Tasks[0].Queue == nil {
+		t.Fatalf("a full pool must queue the task: %+v", p.Tasks[0])
+	}
+	d.samples["busy"].RuntimePools = agyPool(2, 2)
+	return s, f, d, p, todo
+}
+
+// listedPoolWaitTask is the only task's row on the web's and the phone's Tasks pages now.
+func listedPoolWaitTask(t *testing.T, s *Service) assistantwire.TaskSummary {
+	t.Helper()
+	rows := decodeTaskReply[assistantwire.TaskList](t, serve(s, http.MethodGet, "/api/v1/tasks", "")).Tasks
+	if len(rows) != 1 {
+		t.Fatalf("task list = %+v, want the one task", rows)
+	}
+	return rows[0]
+}
+
+// saysWait checks that every reader of the queued task says it waits for want: the Tasks pages' row and detail, the
+// supervisor's todo_get and snapshot, and the plan's card. An empty want: none names a slot.
+func saysWait(t *testing.T, s *Service, p *TaskPlan, todo Todo, want string) {
+	t.Helper()
+	ctx := context.Background()
+	reads := map[string]string{}
+	row := listedPoolWaitTask(t, s)
+	detail := decodeTaskReply[struct{ Task assistantwire.TaskSummary }](t, serve(s, http.MethodGet, "/api/v1/tasks/"+todo.ID, "")).Task
+	for name, task := range map[string]assistantwire.TaskSummary{"task list": row, "task page": detail} {
+		reads[name] = ""
+		if task.Wait != nil {
+			reads[name] = string(task.Wait.Reason)
+		}
+		if want != "" && (task.Phase != assistantwire.CoreTaskPhaseIdle || task.Idle == nil || task.Idle.Reason != assistantwire.CoreTaskIdleReasonQueued) {
+			t.Errorf("%s: a queued task stays queued whatever it waits for: %s %+v", name, task.Phase, task.Idle)
+		}
+	}
+	got, err := runJSON(t, s, "conv1", "todo_get", map[string]any{"id": todo.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads["todo_get"] = got
+	reads["snapshot"] = prompts.RenderSnapshot(prompts.Snapshot{Tasks: s.snapshotTasks(ctx, "")})
+	reads["card"] = queuedCard(t, s, p.ID).Reason
+	for name, text := range reads {
+		if want == "" && strings.Contains(text, "agy slot") || !strings.Contains(text, want) {
+			t.Errorf("%s = %q, want %q", name, text, want)
+		}
+	}
+}
+
+// A task queued because the computer's agy slots are taken says so wherever it is read, with the numbers as they are at
+// that read; a sample that has none, or an old one, leaves them out; once a slot frees and the task starts, nothing is
+// left of it.
+func TestPoolWaitSaysTheSameEverywhere(t *testing.T) {
+	const noNumbers = "Waiting for a free agy slot on Busy. The start fails after 1 hour"
+	for _, refusedBy := range []string{"gate", "runtime"} {
+		t.Run(refusedBy, func(t *testing.T) {
+			s, f, d, p, todo := poolQueued(t, refusedBy)
+			sample := d.samples["busy"]
+			saysWait(t, s, p, todo, "Waiting for a free agy slot: Busy allows 2 now, 2 in use. The start fails after 1 hour")
+			sample.RuntimePools = agyPool(3, 3)
+			saysWait(t, s, p, todo, "Busy allows 3 now, 3 in use.")
+			sample.RuntimePools = agyPool(1, 2) // its memory ran low
+			saysWait(t, s, p, todo, "Busy allows 1 now, 2 in use.")
+
+			sample.T = time.Now().Add(-time.Minute).Unix()
+			saysWait(t, s, p, todo, noNumbers)
+			sample.T, sample.RuntimePools = time.Now().Unix(), nil // an older node
+			saysWait(t, s, p, todo, noNumbers)
+			delete(d.samples, "busy")
+			saysWait(t, s, p, todo, noNumbers)
+
+			d.samples["busy"] = sample
+			sample.RuntimePools = agyPool(2, 2)
+			for locale, want := range map[string]string{
+				"zh-Hans": "在等 agy 名额：Busy 现在最多 2 个，已用 2 个。最多等 1 小时，等不到算启动失败",
+				"ja":      "agy の空き待ち：Busy は現在最大 2 件、使用中 2 件。最長 1 時間待ち、空かなければ開始失敗",
+				"en":      "Waiting for a free agy slot: Busy allows 2 now, 2 in use. The start fails after 1 hour",
+			} {
+				setAgentLanguage(f, locale)
+				saysWait(t, s, p, todo, want)
+			}
+			setAgentLanguage(f, "en")
+
+			sample.RuntimePools = agyPool(2, 1)
+			saysWait(t, s, p, todo, noNumbers) // the slot is free, the sweep is yet to come
+			f.setFailStart(nil)
+			dueQueue(t, s, p, time.Now().Add(-10*time.Minute), 0)
+			s.sweepAdmissionQueue(context.Background())
+			queueSettle(t, s)
+			if starts := taskStartMachines(f); loadedQueue(t, s, p.ID) != nil || starts[len(starts)-1] != "busy" {
+				t.Fatalf("the freed slot must start the task: %v", starts)
+			}
+			saysWait(t, s, p, todo, "")
+			if row := listedPoolWaitTask(t, s); row.Wait != nil || row.Idle != nil && row.Idle.Reason == assistantwire.CoreTaskIdleReasonQueued {
+				t.Fatalf("a started task waits for nothing: %+v %+v", row.Wait, row.Idle)
+			}
+		})
+	}
+}
+
+// The longest wait and its end are what the setting says, on both ways into the queue.
+func TestPoolWaitSaysItsRealLimit(t *testing.T) {
+	for _, refusedBy := range []string{"gate", "runtime"} {
+		t.Run(refusedBy, func(t *testing.T) {
+			s, f, _, p, todo := poolQueued(t, refusedBy)
+			limit, on := 5, true
+			useAdmissionSettings(t, s, AdmissionSettings{Enabled: &on, RuntimeBusyMaxWaitMinutes: &limit})
+			const words = "Busy allows 2 now, 2 in use. The start fails after 5 minutes"
+			dueQueue(t, s, p, time.Now().Add(-4*time.Minute), 0)
+			s.sweepAdmissionQueue(context.Background())
+			queueSettle(t, s)
+			saysWait(t, s, p, todo, words)
+			if got := todoNow(s, todo.ID); got.StartError != "" || strings.Contains(feedKinds(s, "conv1"), feedReceipt) || len(f.pushed()) != 0 {
+				t.Fatalf("waiting tells nobody: %q, feed %s, pushes %v", got.StartError, feedKinds(s, "conv1"), f.pushed())
+			}
+			dueQueue(t, s, p, time.Now().Add(-6*time.Minute), 0)
+			s.sweepAdmissionQueue(context.Background())
+			waitFor(t, "the start to fail at its limit", func() bool { return todoNow(s, todo.ID).StartError != "" })
+			if row := listedPoolWaitTask(t, s); row.Wait != nil || loadedQueue(t, s, p.ID) != nil {
+				t.Fatalf("a failed start waits for nothing: %+v", row.Wait)
+			}
+		})
+	}
+}
+
+// Every other wait keeps its words: the row says it is queued and no more, the card the queue's reason.
+func TestOtherQueuedWaitsKeepTheirWords(t *testing.T) {
+	for _, tc := range []struct {
+		name, code string
+		load       float64
+		card       string
+	}{
+		{name: "the computer's load", load: 99, card: "Queued, the Persona server will retry automatically: "},
+		{name: "agy restarting", code: proto.CodeAgyUpgrading, load: 0.5,
+			card: "Queued, the Persona server will retry automatically: Antigravity on busy is restarting after an update."},
+		{name: "agy starting too slowly", code: proto.CodeAgyColdStartTimeout, load: 0.5,
+			card: "Queued, the Persona server will retry automatically: The Agent on busy has no room for another task right now."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f, d := admissionHub(t)
+			setAgentLanguage(f, "en")
+			busyHealthy(d)
+			d.samples["busy"].Load = &tc.load
+			if tc.code != "" {
+				f.setFailStart(&rpc.Error{Code: tc.code, Message: "busy", Data: json.RawMessage(`{"delivered":"none","retryable":true}`)})
+			}
+			p, todo := queuedStart(t, s, "busy")
+			d.samples["busy"].RuntimePools = agyPool(2, 2) // full as well, and not what holds the task
+			saysWait(t, s, p, todo, "")
+			q := loadedQueue(t, s, p.ID)
+			if row := listedPoolWaitTask(t, s); q == nil || row.Wait != nil || row.Idle == nil || row.Idle.Reason != assistantwire.CoreTaskIdleReasonQueued {
+				t.Fatalf("row = %+v %+v, queue %+v; want queued and no more", row.Wait, row.Idle, q)
+			}
+			if card := queuedCard(t, s, p.ID); !strings.HasPrefix(card.Reason, tc.card) || !strings.HasSuffix(card.Reason, q.Reason) {
+				t.Fatalf("card = %q, want %q and the queue's reason %q", card.Reason, tc.card, q.Reason)
+			}
+		})
+	}
+}
+
+// A flexible task moved off a loaded computer waits for the one whose runtime refused it, not the one it was planned on.
+func TestPoolWaitNamesTheComputerThatRefused(t *testing.T) {
+	s, f, d := admissionHub(t)
+	setAgentLanguage(f, "en")
+	busyOverloaded(d)
+	healthyIdle(d)
+	f.setFailStart(&rpc.Error{Code: proto.CodeAgyPoolFull, Message: "pool full", Data: json.RawMessage(`{"delivered":"none","retryable":true}`)})
+	ctx := context.Background()
+	todo, err := s.createTodo(ctx, "Moved", "Moved", "conv1", "plan_moved")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := admissionPlanTask("busy", machineFlexible)
+	task.TodoID = todo.ID
+	p := &TaskPlan{ID: "plan_moved", Conversation: "conv1", State: planStarted, Tasks: []PlanTask{*task}, CreatedAt: time.Now(), UpdatedAt: time.Now()}
+	if err := s.savePlan(ctx, p); err != nil {
+		t.Fatal(err)
+	}
+	s.startPlanTask(p.ID, p.Conversation, 0, *task, false)
+	d.samples["busy"].RuntimePools, d.samples["idle"].RuntimePools = agyPool(9, 9), agyPool(2, 2)
+	saysWait(t, s, p, todoNow(s, todo.ID), "Waiting for a free agy slot: Idle allows 2 now, 2 in use.")
+}
+
+// Open Tasks pages follow the numbers: the sweep has them read the list again when the words changed, and only then.
+func TestPoolWaitRefreshesOpenPagesWhenItsWordsChange(t *testing.T) {
+	s, f, d := admissionHub(t)
+	clock := newFakeClock()
+	s.tpush.SetAfter(clock.After)
+	busyHealthy(d)
+	d.samples["busy"].RuntimePools = agyPool(2, 2)
+	queuedStart(t, s, "busy")
+	refreshes := func() int {
+		count := func() (n int) {
+			for _, kind := range strings.Fields(f.eventTypes()) {
+				if kind == string(assistantwire.TodosChanged) {
+					n++
+				}
+			}
+			return n
+		}
+		before := count()
+		s.sweepAdmissionQueue(context.Background())
+		queueSettle(t, s)
+		clock.advance(todosSettle)
+		return count() - before
+	}
+	refreshes() // the first sweep of this process
+	sample := d.samples["busy"]
+	tag := serve(s, http.MethodGet, "/api/v1/tasks", "").Header().Get("ETag")
+	for _, step := range []struct {
+		name  string
+		pools []proto.RuntimePool
+		want  int
+	}{
+		{"nothing moved", agyPool(2, 2), 0},
+		{"the limit rose and filled up", agyPool(3, 3), 1},
+		{"nothing moved again", agyPool(3, 3), 0},
+		{"memory lowered the limit", agyPool(1, 3), 1},
+	} {
+		sample.RuntimePools = step.pools
+		if got := refreshes(); got != step.want {
+			t.Errorf("%s: %d list refreshes, want %d", step.name, got, step.want)
+		}
+		r := httptest.NewRequest(http.MethodGet, "/api/v1/tasks", nil)
+		r.Header.Set("If-None-Match", tag)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if tag == "" || (w.Code == http.StatusNotModified) != (step.want == 0) {
+			t.Errorf("%s: a page holding the last list got %d", step.name, w.Code)
+		}
+		tag = w.Header().Get("ETag")
+	}
+	if len(f.pushed()) != 0 {
+		t.Fatalf("the wait pushes nothing to the phone: %v", f.pushed())
 	}
 }

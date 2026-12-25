@@ -168,6 +168,19 @@ func TestIdleSaysWhy(t *testing.T) {
 			}
 		})
 	}
+	// What a queued start waits for goes with "queued" and with nothing else (#23413).
+	slot := todoview.Facts{StartQueuedAt: at, StartQueuedFor: "Waiting for a free agy slot"}
+	queued := assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseTodo, Reason: assistantwire.TodoReasonQueued}
+	if got := Summary("assistant", &slot, queued, nil, false); got.Wait == nil || got.Wait.Kind != assistantwire.TaskWaitKindExternal || got.Wait.Reason != "Waiting for a free agy slot" {
+		t.Fatalf("queued behind a full pool: wait %+v", got.Wait)
+	}
+	if got := Summary("assistant", &todoview.Facts{StartQueuedAt: at}, queued, nil, false); got.Wait != nil {
+		t.Fatalf("queued for another reason: wait %+v", got.Wait)
+	}
+	slot.DoneAt, slot.StartError = &at, "no slot in time"
+	if got := Summary("assistant", &slot, todo, nil, false); got.Wait != nil {
+		t.Fatalf("failed start still waits: %+v", got.Wait)
+	}
 	working := Summary("assistant", &todoview.Facts{Agents: linked}, assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseWorking}, nil, false)
 	if working.Idle != nil {
 		t.Fatalf("working task says why it is idle: %+v", working.Idle)

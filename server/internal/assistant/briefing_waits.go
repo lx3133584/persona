@@ -48,6 +48,7 @@ func (s *Service) briefDirections(ctx context.Context, now time.Time, l i18n.Lan
 		for _, pt := range p.Tasks {
 			if pt.Queue != nil && pt.TodoID != "" {
 				q := *pt.Queue
+				q.Reason = cmp.Or(s.poolWaitWords(ctx, &pt), q.Reason)
 				queued[pt.TodoID] = &q
 			}
 		}

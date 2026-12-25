@@ -499,7 +499,8 @@ A start that a runtime refuses because it has no room right now waits in the sam
 worker pool is at `PERSONA_AGY_SHARED_MAX`), `agy_upgrading` and `agy_cold_start_timeout`, and any other coded
 `session.start` refusal whose data says both `"delivered": "none"` and `"retryable": true` (a cancelled start is not
 one). Nothing ran on the computer, so a later start cannot open a second Agent. The task stays open, its card reads
-as waiting with the reason, its supervisor is not woken and the stuck watch treats it as starting. The queue loop starts
+as waiting with the reason, its supervisor is not woken and the stuck watch treats it as starting. While `agy_pool_full`
+holds it back, that reason is the live slot wait below. The queue loop starts
 it again on the next minute sweep until it starts. The admission queue's 10 attempts and 30 minutes do not apply: the
 wait is bounded by `runtime_busy_max_wait_minutes` in `assistant.admission` (one hour by default, a positive number of
 minutes, changed through the same approval card), counted from the first busy refusal. Only past that bound does the
@@ -516,6 +517,19 @@ That wait shares the busy-runtime budget above (`runtime_busy_max_wait_minutes`,
 runtime held the task back), not the 10 attempts and 30 minutes. The reading is at most one metrics sample old (10
 seconds), so a start can still race the last slot; the runtime's own `agy_pool_full` then queues it as above. An older
 node or runtime reports no pools and the line is skipped.
+
+**What a task waiting for a slot says.** Whether the gate or the runtime held the start back, its readers get one
+sentence (`PoolWaitWords` in `assistant/runtimebusy`): "Waiting for a free agy slot: Mini PC allows 3 now, 3 in use.
+The start fails after 1 hour". The Tasks pages read it from the task's `wait.reason` (web and phone; the task stays
+`idle`, `queued`), the supervisor from `todo_get` and its snapshot, and the task card and the briefing carry it too. The
+task's timeline and journey do not: they are history, and the journey keeps the reason the queue wrote. The numbers are
+worked out at each read from the computer's latest sample, because the limit follows its memory; the supervisor's
+snapshot is kept for 45 seconds, and longer when reading a new one takes over 1.5 seconds, so its numbers can be that
+old. Without a sample under 30 seconds old that shows the pool full, the sentence names the computer and the longest
+wait and no numbers. When the minute sweep finds the sentence changed it sends the apps `{"type":"todos"}`, and an open
+web Tasks page that shows one reads it again, except a list scrolled past its first page, which reads on opening; the
+phone's Tasks pages read on opening and pull to refresh. It goes away when the start is on its way or has failed. Other
+waits, `agy_upgrading` and `agy_cold_start_timeout` among them, keep their own words and no `wait.reason`.
 
 **Launcher groups** (#9674) cap tasks across launchers that draw on one shared resource, such as one subscription account pool behind several
 Claude Code compatible launchers, while other launchers stay free. Off by default: without `launcher_groups` no launcher line applies. Each

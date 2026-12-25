@@ -106,12 +106,12 @@ func CoreViolations(f ResourceFacts, minMemory int64, maxProcs int, loadPerCore,
 // PoolViolations evaluates the launcher runtime worker-pool line. Without a launcher or a pool
 // naming it, the line is skipped.
 func PoolViolations(pools []proto.RuntimePool, launcher string) []Violation {
-	busy, limit, full := runtimebusy.FullPool(pools, launcher)
+	pool, full := runtimebusy.FullPool(pools, launcher)
 	if !full {
 		return nil
 	}
 	return []Violation{violation("assistant-tasks.admission_runtime_pool_full", i18n.Args{
-		"launcher": launcher, "busy": busy, "limit": limit})}
+		"launcher": launcher, "busy": pool.Busy + pool.Waiting, "limit": pool.Limit, "runtime": pool.Runtime})}
 }
 
 // DiskViolations evaluates the optional free-disk floor. It runs after the machine-health line,

@@ -382,8 +382,11 @@ func (s *Service) pendingPlacementQueueEntry(ctx context.Context, planID string,
 }
 
 // placementWaitReason is the latest persisted diagnosis, or the initial scheduling
-// message before the first placement attempt.
+// message before the first placement attempt; for a task a full runtime pool holds back, what it waits for now.
 func (s *Service) placementWaitReason(ctx context.Context, task *PlanTask) string {
+	if words := s.poolWaitWords(ctx, task); words != "" {
+		return words
+	}
 	if task == nil || task.Queue == nil || task.Queue.Key != pendingPlacementQueueKey {
 		return ""
 	}

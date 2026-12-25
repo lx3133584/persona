@@ -1822,6 +1822,13 @@ nonisolated struct AgentArchiveSource: Codable, Hashable, Sendable {
     }
 }
 
+/// What this app notes on a value for itself: no part of what the value says, so not of its equality either.
+nonisolated struct LocalMark: Hashable, Sendable {
+    var on = false
+    static func == (_: Self, _: Self) -> Bool { true }
+    func hash(into _: inout Hasher) {}
+}
+
 nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
     var machineID: String
     /// The computer currently executing this logical conversation when switched away from its logical `machineID`
@@ -2023,6 +2030,12 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
     /// In a Persona chat, the owner's messages that could not go in and that the assistant keeps and sends again by
     /// itself, oldest first (#10194): drawn as the owner's bubbles marked not delivered, on every device.
     var undelivered: [UndeliveredMessage]? = nil
+    /// `undelivered` is not all that the hub keeps now: an earlier run of the app saved it, and it may be long over, or it
+    /// has only what was sent since this run read a row that leaves it out.
+    var undeliveredSaved = LocalMark()
+    /// `undelivered` is the hub's word in this run, also that there is none. A list's summary leaves it out, in a Persona
+    /// chat as in an Agent's.
+    var tellsUndelivered: Bool { !undeliveredSaved.on && (undelivered != nil || listWaiting == nil) }
     /// The user's own messages come first; only these can be edited, reordered, deleted or sent now.
     var ownQueuedCount: Int {
         let count = queued?.count ?? 0
@@ -3534,7 +3547,7 @@ nonisolated extension Session {
         row.background = old.background
         row.subagents = old.subagents
         row.workflows = old.workflows
-        if !row.assistant, row.undelivered == nil { row.undelivered = old.undelivered }
+        if row.undelivered == nil { (row.undelivered, row.undeliveredSaved) = (old.undelivered, old.undeliveredSaved) }
         row.queued = old.queued
         row.queuedUnconfirmed = old.queuedUnconfirmed
         row.queuedRelayed = old.queuedRelayed

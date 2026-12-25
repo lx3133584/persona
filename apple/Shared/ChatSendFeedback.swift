@@ -24,6 +24,8 @@ nonisolated struct ChatSendFeedback: Equatable, Sendable {
     let id: UUID
     let startedAt: Date
     let afterSequence: Int
+    /// The transcript that sequence is in.
+    var history: String? = nil
     private(set) var phase: Phase = .sending
     private(set) var acceptedAt: Date?
     private(set) var acceptance: Acceptance?

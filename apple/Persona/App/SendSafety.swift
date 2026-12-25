@@ -303,17 +303,22 @@ extension AppModel {
         }
     }
 
-    /// A kept send leaves the outbox for the row at once; the hub supplies its later status.
+    /// The row draws a kept send at once, over this phone's own (`followHeld`); the hub supplies its later status. With no
+    /// row to say so yet, this phone's own stays drawn, as sent.
     func keptUndelivered(_ key: SessionKey, _ id: UUID, _ kept: UndeliveredMessage?) {
-        chat(key).settleSendFeedback(id, state: SendOutcome.kept.state) // no Processing left hanging (`settleSend` finds no bubble)
-        chat(key).pending.removeAll { $0.id == id }
-        saveOutbox()
-        guard let kept else { return }
-        patchListedSession(key) { row in
-            var list = row.undelivered ?? []
-            if !list.contains(where: { $0.id == kept.id }) { list.append(kept) }
-            row.undelivered = list
+        let onRow = kept != nil && session(key) != nil
+        holdForHub(chat(key), id, covered: onRow)
+        if let kept, onRow {
+            patchListedSession(key) { row in
+                var list = row.undelivered ?? []
+                if !list.contains(where: { $0.id == kept.id }) { list.append(kept) }
+                row.undeliveredSaved.on = !row.tellsUndelivered // what the row left out is still not known
+                row.undelivered = list
+            }
+        } else {
+            followHeld(key, session(key)?.undelivered, current: false)
         }
+        saveOutbox()
     }
 
     func retryUndelivered(_ key: SessionKey, _ id: String, shown: HeldRetryOffer? = nil) async {
@@ -400,6 +405,7 @@ extension AppModel {
                 }
             } else {
                 try await client.deleteUndelivered(key, message)
+                dropHeld(key, id)
                 patchListedSession(key) { $0.undelivered?.removeAll { $0.id == id } }
                 if latest(key)?.undelivered?.contains(where: \.isBackgroundBlocked) != true {
                     stopBackgroundUndeliveredErrors.removeValue(forKey: key)
@@ -415,7 +421,10 @@ extension AppModel {
             do {
                 defer { heldActionRequests.remove(target) }
                 if retry { try await api.retryUndelivered(key, message) }
-                else { try await api.deleteUndelivered(key, message) }
+                else {
+                    try await api.deleteUndelivered(key, message)
+                    dropHeld(key, target.id)
+                }
             } catch let error as URLError where retry && (error.isTimeout || error.code == .networkConnectionLost) {
                 // The manager may already have checked the chat. Reconcile its instruction before allowing another Retry.
             }

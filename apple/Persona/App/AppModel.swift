@@ -1017,6 +1017,8 @@ final class AppModel {
     /// By message: which time it was settled as sent. Its bubble goes a while after that, and stays when it failed or was
     /// sent again since (`settleSend`).
     @ObservationIgnored var sentRounds: [UUID: UUID] = [:]
+    /// Messages this launch brought back from the outbox (`restoreOutbox`).
+    @ObservationIgnored var broughtBack: Set<UUID> = []
     /// One selective shell-question resend per conversation; ordinary outbox flushing remains independent.
     @ObservationIgnored var resendingShellStarts = Set<SessionKey>()
     #if DEBUG
@@ -3331,7 +3333,7 @@ final class AppModel {
             subscribers[k] == nil && !shown.contains { $0.key == k } && k != visibleSession && chats[k]?.pending.isEmpty != false
         }
         guard idle.count > Self.keptChats else { return }
-        for k in idle.sorted(by: { chatUse[$0, default: 0] < chatUse[$1, default: 0] }).prefix(idle.count - Self.keptChats) {
+        for k in idle.sorted(by: { chatUse[$0, default: 0] < chatUse[$1, default: 0] }).prefix(idle.count - Self.keptChats) where chats[k]?.held.isEmpty != false {
             chats[k]?.flushCache()
             chats[k]?.stopCaching()
             #if DEBUG && os(iOS)
@@ -5020,6 +5022,13 @@ final class AppModel {
         }
         // WatchSync drops unchanged content; repeated calls still drive its freshness resend and the widget writer.
         summariesChanged()
+        // Also by a row that is as it was at launch, or gone. What lands here for another chat's sake brings the rest of
+        // the list along as it was.
+        for (key, store) in chats where !(store.pending.isEmpty && store.held.isEmpty) {
+            guard let list = byMachine[key.machineRef] else { continue }
+            let row = list.first { $0.sessionID == key.sessionID }
+            followHeld(key, row?.undelivered, current: row?.tellsUndelivered ?? (complete && list.allSatisfy(\.tellsUndelivered)))
+        }
         var effortSettled = false
         var withdrawnSettled = false
         for (old, new) in olds {
@@ -7567,7 +7576,7 @@ final class AppModel {
             restoredAny = true
             #endif
             allMachines += snap.machines.map { var m = $0; m.group = g; return m }
-            allSessions += snap.sessions.map { var s = $0; s.group = g; return s }
+            allSessions += snap.sessions.map { var s = $0; s.group = g; s.undeliveredSaved.on = true; return s }
             allInteractions += snap.interactions.map { var i = $0; i.group = g; return i }
             if let a = snap.assistant { assistantByGroup[g] = a.strippingReadOnlyPinCapabilities() }
             // The roster and the current assistant's settings as they were: the pages start on the assistant picked

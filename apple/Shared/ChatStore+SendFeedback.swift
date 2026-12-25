@@ -11,7 +11,7 @@ extension ChatStore {
 
     func beginSendFeedback(_ message: PendingMessage, now: Date = .now) {
         guard sendFeedback?.id != message.id || sendFeedback?.phase != .sending else { return }
-        sendFeedback = ChatSendFeedback(id: message.id, startedAt: now, afterSequence: items.last?.seq ?? 0)
+        sendFeedback = ChatSendFeedback(id: message.id, startedAt: now, afterSequence: lastSeq, history: history)
     }
 
     /// Apply a trusted hub `message_send_state` receipt before the HTTP send response returns.
@@ -35,14 +35,15 @@ extension ChatStore {
     @discardableResult func settleWithdrawnQueued(_ ids: [String]) -> Bool {
         let wanted = Set(ids.map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }.filter { !$0.isEmpty })
         guard !wanted.isEmpty else { return false }
-        let before = pending.count
+        let before = pending.count + held.count
         pending.removeAll { wanted.contains($0.id.uuidString.lowercased()) }
+        held.removeAll { wanted.contains($0.id.uuidString.lowercased()) }
         if var feedback = sendFeedback, feedback.phase != .finished,
            wanted.contains(feedback.id.uuidString.lowercased()) {
             feedback.finish(feedback.id)
             if feedback != sendFeedback { sendFeedback = feedback }
         }
-        return pending.count != before
+        return pending.count + held.count != before
     }
 
     /// Only fresh session changes terminate a local attempt; an old idle/failure snapshot is not its result.

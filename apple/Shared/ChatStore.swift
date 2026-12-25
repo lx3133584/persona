@@ -592,6 +592,9 @@ final class ChatStore {
             restoreSendFeedbackIfNeeded()
         }
     }
+    /// Those of them the hub took to send later, while the chat's row lists them (`undelivered`): the row's bubble is drawn,
+    /// not this one, which is never sent again from here and stays for when the row lets go of it (AppModel.followHeld).
+    @ObservationIgnored var held: [PendingMessage] = []
     /// The Persona queue's own messages, kept to derive their photo marks again when the outbox changes.
     @ObservationIgnored private var ownQueue: [String] = []
     /// Local photo counts for the own queue rows, derived once per queue/outbox change rather than in a view body (P4).
@@ -842,6 +845,16 @@ final class ChatStore {
     }
 
     var lastSeq: Int { items.last?.seq ?? 0 }
+
+    var place: ChatPlace { ChatPlace(history: history, seq: lastSeq) }
+
+    /// Nothing was written since `place`, so a message sent there cannot be in the chat in other words. Said of the same
+    /// transcript only, as another may have it already, or of a chat that had none and is still empty (an agent starting).
+    /// Until the chat is read (a launch, its cached page) nothing says that it went on.
+    func silent(since place: ChatPlace) -> Bool {
+        if preview || items.isEmpty && !loadedOnce { return true }
+        return lastSeq <= place.seq && (history == place.history || place.history == nil && place.seq == 0)
+    }
 
     /// Streamed words came for the chat: its subscription is alive while a long reply is written, though no batch
     /// comes until it ends.
@@ -1343,11 +1356,10 @@ final class ChatStore {
             }
             return
         }
-        if !pending.isEmpty { // the real message arrived: drop the local copy, one per message
-            let before = pending.count
+        if !pending.isEmpty || !held.isEmpty { // the real message arrived: drop the local copy, one per message
             var arrived: [PendingMessage] = []
             for it in added {
-                if let i = pending.firstIndex(where: { PendingMessage.arrived($0, as: it) }) {
+                if let i = pending.firstIndex(where: { PendingMessage.arrived($0, as: it, in: history) }) {
                     let p = pending.remove(at: i)
                     arrived.append(p)
                     if sendFeedback?.id == p.id { sendFeedback?.echo(sequence: it.seq) }
@@ -1357,17 +1369,20 @@ final class ChatStore {
                     }
                     // A copy that came in withdrawn never gets a row: drawn while the rows are built, it flashed.
                     if !it.isWithdrawn { arriving.append(p) }
+                } else if let i = held.firstIndex(where: { PendingMessage.arrived($0, as: it, in: history) }) {
+                    arrived.append(held.remove(at: i))
                 }
             }
             // A withdrawn message is settled too, whichever way its copy came (#24231): never left Sending or turned
             // into a failed bubble.
             if !withdrawn.isEmpty {
-                for p in pending where withdrawn.contains(where: { $0.caseInsensitiveCompare(p.id.uuidString) == .orderedSame }) {
+                for p in pending + held where withdrawn.contains(where: { $0.caseInsensitiveCompare(p.id.uuidString) == .orderedSame }) {
                     arrived.append(p)
                 }
                 pending.removeAll { p in arrived.contains { $0.id == p.id } }
+                held.removeAll { p in arrived.contains { $0.id == p.id } }
             }
-            if pending.count != before {
+            if !arrived.isEmpty {
                 onArrived?()
                 onArrivedMessages?(arrived)
             }
@@ -2659,6 +2674,13 @@ nonisolated struct FollowUpDelivery: Hashable, Codable, Sendable {
     let model: String?
 }
 
+/// How far a chat was written: its last line, and the transcript (`ItemSpan.history`) that line is in. A transcript that
+/// takes its place numbers its lines from the start again, so a line says nothing without it.
+nonisolated struct ChatPlace: Hashable, Codable, Sendable {
+    var history: String?
+    var seq: Int
+}
+
 /// A message on its way: shown at once, the request runs in the background.
 nonisolated struct PendingMessage: Identifiable, Hashable, Codable, Sendable {
     /// waiting: no network or no hub; it goes by itself once the app is connected and caught up (AppModel.flushOutbox).
@@ -2722,11 +2744,18 @@ nonisolated struct PendingMessage: Identifiable, Hashable, Codable, Sendable {
     /// When its computer first said that it took it as queued. It can hold it for hours before it goes in, or is given
     /// up: the hub is asked before the sent bubble goes (AppModel.staysQueued).
     var queuedAt: Date? = nil
+    /// How far the chat was written when it went: its sent bubble waits longer while nothing was written since
+    /// (AppModel.settleSend), and no line up to there is its copy. Kept for the next launch, which has nothing of the chat
+    /// loaded yet. nil where that says nothing later: a line of a transcript with no name.
+    var after: ChatPlace? = nil
+    /// The hub took it to send later: `distantFuture` until its row lets go of it, which does not say whether it went in;
+    /// then the end of its last minute here (AppModel.followHeld).
+    var heldUntil: Date? = nil
 
     private enum CodingKeys: String, CodingKey {
         case id, text, images, state, failure, failureCode, inboxHandOff, createdAt, mayHaveArrived, refused, via, queuedMode, steer, delivery, requiredEffort
         case editGroupID, reuseImagesFromItemID, editClearDraft
-        case switchIntent, waitsForSwitch, switchDispatched, queuedAt
+        case switchIntent, waitsForSwitch, switchDispatched, queuedAt, after, heldUntil
     }
 
     /// Only on this phone as far as it knows: failed, or waiting for the network. Deleting it (its long press, its mark's
@@ -2754,9 +2783,13 @@ nonisolated struct PendingMessage: Identifiable, Hashable, Codable, Sendable {
     /// id, whatever its role, kind or words (a rewritten text, the notice `/compact` became), and no other: two "Continue"
     /// each take their own bubble. One it tied to none: a user message that arrived after it was written (two minutes'
     /// slack for the computer's clock), with its text — when the page cut a long one, its start. An older message with
-    /// the same words (a second "Continue") is not it: the bubble of one never sent stayed gone.
-    static func arrived(_ p: PendingMessage, as item: Item) -> Bool {
+    /// the same words (a second "Continue") is not it: the bubble of one never sent stayed gone. Nor is a line of this
+    /// same transcript (`history`) from before it went. One the hub took to send later goes by its id alone: the hub sends
+    /// it on under that, and the same words may be typed into the chat while it waits.
+    static func arrived(_ p: PendingMessage, as item: Item, in history: String? = nil) -> Bool {
         if let tied = tied(item, to: p.id) { return tied }
+        if p.heldUntil != nil { return false }
+        if let after = p.after, let history, after.history == history, item.seq <= after.seq { return false }
         guard item.role == "user", item.kind == .text, Injected.of(item) == nil, MessageSource.of(item) == nil else { return false }
         if let created = p.createdAt, let ts = item.ts, ts < created.addingTimeInterval(-120) { return false }
         guard item.fullSize != nil else { return same(item.text ?? "", p.text) }

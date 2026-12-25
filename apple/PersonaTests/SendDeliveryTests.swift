@@ -312,10 +312,24 @@ struct SendDeliveryTests {
         await clock.advance(by: 20)
         #expect(model.chat(key).pending.isEmpty)
     }
+
+    /// Another transcript that took the chat's place numbers its lines from the start: a lower number is no silence.
+    @Test(.timeLimit(.minutes(1))) func aDeliveredMessageGoesAfterAMinuteInAnotherTranscript() async throws {
+        let hub = FakeHub(), clock = StepClock()
+        let model = try opened(hub, clock)
+        hub.on("POST", messagesPath, json: #"{"ok":true}"#)
+        _ = model.chat(key).apply([item(12)], span: ItemSpan(history: "h1", to: 12), backlog: true, hasMore: false)
+        let id = try await sent("Hello", model)
+        await clock.advance(by: 120)
+        #expect(model.chat(key).pending.map(\.id) == [id])
+        _ = model.chat(key).apply([item(2)], span: ItemSpan(history: "h2", to: 2), backlog: true, hasMore: false)
+        await clock.advance(by: 20)
+        #expect(model.chat(key).pending.isEmpty)
+    }
 }
 
 /// A clock that moves only when told to, one waiter at a time.
-private final class StepClock: Clock {
+final class StepClock: Clock {
     struct Instant: InstantProtocol {
         var offset: Duration
         func advanced(by duration: Duration) -> Instant { Instant(offset: offset + duration) }

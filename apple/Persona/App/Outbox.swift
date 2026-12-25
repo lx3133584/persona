@@ -48,7 +48,7 @@ extension AppModel {
         let store = chat(key)
         // Echo can remove the pending bubble before the HTTP response. Its acknowledgement must not disappear.
         store.settleSendFeedback(id, state: outcome.state)
-        guard let i = store.pending.firstIndex(where: { $0.id == id }) else { return nil }
+        guard outcome != .kept, let i = store.pending.firstIndex(where: { $0.id == id }) else { return nil } // kept: `keptUndelivered`
         let linkUp = outboxLinkUp(key.group)
         let wait = OutboxWait.next(outcome, since: store.pending[i].stalledSince, now: .now, linkUp: linkUp)
         store.pending[i].state = wait.outcome.state
@@ -72,7 +72,10 @@ extension AppModel {
         case .sent:
             let round = UUID()
             sentRounds[id] = round
-            let sent = store.sendFeedback.flatMap { $0.id == id ? $0.afterSequence : nil } ?? store.items.last?.seq ?? 0
+            var sent = store.sendFeedback.flatMap { $0.id == id ? ChatPlace(history: $0.history, seq: $0.afterSequence) : nil } ?? store.place
+            // Nothing of the chat was loaded then, as at launch: the place kept with the message.
+            if sent == ChatPlace(history: nil, seq: 0), let kept = store.pending[i].after { sent = kept }
+            store.pending[i].after = sent.history != nil || sent.seq == 0 ? sent : nil
             let command = store.pending[i].text.hasPrefix("/")
             Task {
                 // Normally the transcript shows it within a second or two. Behind a long turn it may only be written
@@ -81,7 +84,7 @@ extension AppModel {
                 try? await clock.sleep(for: .seconds(60))
                 while sentRounds[id] == round, await staysQueued(key, id) { try? await clock.sleep(for: .seconds(60)) }
                 for _ in 0..<90 where sentRounds[id] == round && store.pending.contains(where: { $0.id == id })
-                    && (session(key)?.status.isActive == true || (!command && (store.items.last?.seq ?? 0) <= sent)) {
+                    && (session(key)?.status.isActive == true || (!command && store.silent(since: sent))) {
                     try? await clock.sleep(for: .seconds(10))
                 }
                 guard sentRounds[id] == round else { return }
@@ -300,9 +303,92 @@ extension AppModel {
         outboxWriter.run { [weak self] in self?.writeOutbox() }
     }
 
+    /// The chat's row lists the messages the hub keeps to send later (`kept`). Its bubble, with its Delete, covers this
+    /// phone's own, which stays: the row also lets go of a message that went in, before the chat has its line. One let go
+    /// of is drawn from here for a last minute, as it may have been taken back on another device. By id alone. Not one sent
+    /// just now, which the row can list for a moment on its way, nor one being sent, whose answer says the same. Only the
+    /// row as it is now (`current`) says that one was let go of, or is kept again: a row from before this launch covers it no
+    /// less, and leaves that minute as it runs.
+    func followHeld(_ key: SessionKey, _ kept: [UndeliveredMessage]?, current: Bool) {
+        guard let store = existingChat(key), !store.pending.isEmpty || !store.held.isEmpty else { return }
+        let listed = Set((kept ?? []).map { $0.id.uppercased() })
+        if current { // on its last minute behind the bubble of a row from before
+            for msg in store.held where msg.heldUntil != .distantFuture {
+                store.held.removeAll { $0.id == msg.id }
+                putBack(msg, in: store)
+            }
+        }
+        let covered = store.pending.filter { msg in
+            listed.contains(msg.id.uuidString) && (msg.onlyHere || msg.heldUntil != nil || msg.state == .sent && broughtBack.contains(msg.id))
+        }
+        for msg in covered {
+            if !current, let until = msg.heldUntil, until != .distantFuture {
+                store.pending.removeAll { $0.id == msg.id }
+                store.held.append(msg)
+            } else {
+                holdForHub(store, msg.id, covered: true)
+            }
+        }
+        let letGo = current ? (store.held + store.pending).filter { $0.heldUntil == .distantFuture && !listed.contains($0.id.uuidString) } : []
+        for var msg in letGo {
+            store.held.removeAll { $0.id == msg.id }
+            store.pending.removeAll { $0.id == msg.id }
+            msg.heldUntil = Date().addingTimeInterval(60)
+            putBack(msg, in: store)
+            lastMinute(key, msg)
+        }
+        if !covered.isEmpty || !letGo.isEmpty { saveOutbox() }
+    }
+
+    /// Neither sent again from here nor given a Retry; not drawn either where the row's bubble covers it.
+    func holdForHub(_ store: ChatStore, _ id: UUID, covered: Bool) {
+        store.settleSendFeedback(id, state: SendOutcome.kept.state) // no Processing left hanging (`settleSend` finds no bubble)
+        guard let i = store.pending.firstIndex(where: { $0.id == id }) else { return }
+        sentRounds[id] = nil
+        var msg = store.pending[i]
+        msg.state = .sent
+        msg.failure = nil
+        msg.failureCode = nil
+        msg.mayHaveArrived = nil
+        msg.refused = nil
+        msg.queuedAt = nil
+        msg.heldUntil = .distantFuture
+        if covered {
+            store.pending.remove(at: i)
+            store.held.append(msg)
+        } else {
+            store.pending[i] = msg
+        }
+    }
+
+    private func putBack(_ msg: PendingMessage, in store: ChatStore) {
+        store.pending.insert(msg, at: store.pending.firstIndex { ($0.createdAt ?? .distantPast) > (msg.createdAt ?? .distantPast) } ?? store.pending.count)
+    }
+
+    /// Taken back on this phone (Delete on the row's bubble).
+    func dropHeld(_ key: SessionKey, _ id: String) {
+        guard let store = existingChat(key) else { return }
+        store.held.removeAll { $0.id.uuidString.caseInsensitiveCompare(id) == .orderedSame }
+        store.pending.removeAll { $0.heldUntil != nil && $0.id.uuidString.caseInsensitiveCompare(id) == .orderedSame }
+        saveOutbox()
+    }
+
+    private func lastMinute(_ key: SessionKey, _ msg: PendingMessage) {
+        let round = UUID(), store = chat(key)
+        sentRounds[msg.id] = round
+        Task {
+            try? await clock.sleep(for: .seconds(max(0, msg.heldUntil?.timeIntervalSinceNow ?? 0)))
+            guard sentRounds[msg.id] == round else { return }
+            sentRounds[msg.id] = nil
+            store.pending.removeAll { $0.id == msg.id }
+            store.held.removeAll { $0.id == msg.id }
+            saveOutbox()
+        }
+    }
+
     /// The first dispatch and debounced saves must reach disk in order, even for a large outbox.
     func writeOutbox() {
-        let list = chats.flatMap { key, store in store.pending.map { OutboxEntry(key: key, message: $0) } }
+        let list = chats.flatMap { key, store in (store.pending + store.held).map { OutboxEntry(key: key, message: $0) } }
         StateCache.saveIfChanged(Self.outboxName, list, in: stateFolder)
     }
 
@@ -320,17 +406,22 @@ extension AppModel {
             case .failed: // a failed one stays failed, the user decides
                 break
             case .sent:
-                if let at = msg.queuedAt ?? msg.createdAt, at < Date().addingTimeInterval(msg.queuedAt != nil ? -Self.queuedWait : -Self.sentWait) { continue }
+                if let until = msg.heldUntil, until <= Date() { continue }
+                let wait = msg.queuedAt != nil || msg.heldUntil != nil ? Self.queuedWait : Self.sentWait
+                if let at = msg.queuedAt ?? msg.createdAt, at < Date().addingTimeInterval(-wait) { continue }
             case .sending, .waiting:
                 msg.state = .waiting
             }
             let store = chat(e.key)
-            guard !store.pending.contains(where: { $0.id == msg.id }),
+            guard !(store.pending + store.held).contains(where: { $0.id == msg.id }),
                   !store.items.contains(where: { PendingMessage.tied($0, to: msg.id) == true }) else { continue }
-            store.pending.append(msg)
+            if msg.heldUntil != nil { putBack(msg, in: store) } else { store.pending.append(msg) } // `writeOutbox` has them last
             restored[e.key, default: []].insert(msg.id)
-            if msg.state == .sent { settleSend(e.key, msg.id, .sent) } // its wait for the copy starts again
+            broughtBack.insert(msg.id)
+            if msg.state == .sent, msg.heldUntil == nil { settleSend(e.key, msg.id, .sent) } // its wait for the copy starts again
+            if let until = msg.heldUntil, until != .distantFuture { lastMinute(e.key, msg) }
         }
+        for key in restored.keys { followHeld(key, session(key)?.undelivered, current: false) }
         let checks = restored.map { (key: $0.key, ids: $0.value, store: chat($0.key)) }
         for check in checks { check.store.checkingOutbox = true }
         let folder = stateFolder
@@ -346,6 +437,7 @@ extension AppModel {
                 store.resumeOutboxFlush = false
                 if !echoes.isEmpty {
                     store.pending.removeAll { echoes.contains($0.id) }
+                    store.held.removeAll { echoes.contains($0.id) }
                     saveOutbox()
                 }
             }

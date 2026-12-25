@@ -165,13 +165,10 @@ nonisolated final class MainThreadWatchdog: @unchecked Sendable {
         let main = mainThread
         lock.unlock()
         guard let main else { return MainThreadSample(addresses: [], failure: "main thread unavailable") }
-        let suspended = thread_suspend(main)
-        guard suspended == KERN_SUCCESS else {
-            return MainThreadSample(addresses: [], failure: "thread_suspend failed (\(suspended))")
+        let captured = MainThreadStack.sample(main, buffer: buffer, capacity: capacity)
+        guard captured.suspended == KERN_SUCCESS else {
+            return MainThreadSample(addresses: [], failure: "thread_suspend failed (\(captured.suspended))")
         }
-        // Nothing in this suspended region allocates: the buffer belongs to the worker and all Mach reads write into it.
-        let captured = MainThreadStack.capture(main, buffer: buffer, capacity: capacity)
-        _ = thread_resume(main)
         let addresses = Array(UnsafeBufferPointer(start: buffer, count: captured.count))
         let failure: String?
         if captured.result != KERN_SUCCESS {

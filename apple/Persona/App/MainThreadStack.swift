@@ -2,9 +2,13 @@ import Darwin
 import Foundation
 import MachO
 
-/// A stopped main thread's return addresses, read from another thread (the DEBUG `MainThreadWatchdog` and Developing
-/// Persona's `DevHangRecorder`, #28858). The caller suspends the thread, calls `capture` and resumes it; nothing here
-/// allocates, takes a lock or looks a symbol up, so the suspended thread cannot hold anything it needs.
+/// The main thread's return addresses, read from another thread (the DEBUG `MainThreadWatchdog` and Developing Persona's
+/// `DevHangRecorder`, #28858) while it is suspended.
+///
+/// The suspended thread may hold any lock, the allocator's too. Whatever `sample` allocates or locks before it resumes the
+/// thread can wait for that lock for ever, and the app freezes with it. So the whole suspended stretch is in `sample`, and
+/// `@_noLocks` makes the compiler refuse, in Debug as in Release, code there that allocates, locks or looks a type up in
+/// the Swift runtime. `scripts/test/test_apple_suspended_thread.py` keeps threads from being suspended anywhere else.
 nonisolated enum MainThreadStack {
     private struct Frame {
         var next: UInt64 = 0
@@ -20,20 +24,47 @@ nonisolated enum MainThreadStack {
         #endif
     }
 
-    private static func readFrame(_ address: UInt64) -> Frame? {
+    // The system calls `sample` makes. The compiler cannot see into C, so it takes each on trust: one call and nothing else.
+    @_semantics("no_performance_analysis")
+    private static func suspend(_ thread: thread_act_t) -> kern_return_t { thread_suspend(thread) }
+    @_semantics("no_performance_analysis")
+    private static func resume(_ thread: thread_act_t) -> kern_return_t { thread_resume(thread) }
+    @_semantics("no_performance_analysis")
+    private static func getState(_ thread: thread_act_t, _ flavor: thread_state_flavor_t, _ state: thread_state_t,
+                                 _ count: UnsafeMutablePointer<mach_msg_type_number_t>) -> kern_return_t {
+        thread_get_state(thread, flavor, state, count)
+    }
+    @_semantics("no_performance_analysis")
+    private static func read(_ task: vm_map_read_t, _ address: vm_address_t, _ size: vm_size_t, _ into: UnsafeMutableRawPointer,
+                             _ count: UnsafeMutablePointer<vm_size_t>) -> kern_return_t {
+        vm_read_overwrite(task, address, size, vm_address_t(UInt(bitPattern: into)), count)
+    }
+
+    private static func readFrame(_ task: vm_map_read_t, _ address: UInt64) -> Frame? {
         var frame = Frame()
         var out = vm_size_t()
-        let result = withUnsafeMutablePointer(to: &frame) {
-            vm_read_overwrite(mach_task_self_, vm_address_t(address), vm_size_t(MemoryLayout<Frame>.size),
-                              vm_address_t(UInt(bitPattern: $0)), &out)
-        }
+        let result = read(task, vm_address_t(address), vm_size_t(MemoryLayout<Frame>.size), &frame, &out)
         guard result == KERN_SUCCESS, Int(out) == MemoryLayout<Frame>.size else { return nil }
         return frame
     }
 
-    /// The suspended `thread`'s pc, link register and frame-pointer chain into `buffer`, innermost first.
-    static func capture(_ thread: thread_act_t, buffer: UnsafeMutablePointer<UInt64>, capacity: Int)
-        -> (count: Int, result: kern_return_t) {
+    /// Suspends `thread`, copies its pc, link register and frame-pointer chain into `buffer`, innermost first, and resumes
+    /// it. `result` is `thread_get_state`'s, when `suspended` is KERN_SUCCESS.
+    @_noLocks
+    static func sample(_ thread: thread_act_t, buffer: UnsafeMutablePointer<UInt64>, capacity: Int)
+        -> (count: Int, suspended: kern_return_t, result: kern_return_t) {
+        // Read before the thread stops: a Debug build reads a global through the Swift runtime, whose first use on a thread
+        // allocates, and `@_noLocks` does not count that.
+        let task = mach_task_self_
+        let suspended = suspend(thread)
+        guard suspended == KERN_SUCCESS else { return (0, suspended, suspended) }
+        let captured = capture(thread, of: task, buffer: buffer, capacity: capacity)
+        _ = resume(thread)
+        return (captured.count, suspended, captured.result)
+    }
+
+    private static func capture(_ thread: thread_act_t, of task: vm_map_read_t, buffer: UnsafeMutablePointer<UInt64>,
+                                capacity: Int) -> (count: Int, result: kern_return_t) {
         var pc: UInt64 = 0
         var lr: UInt64 = 0
         var fp: UInt64 = 0
@@ -42,7 +73,7 @@ nonisolated enum MainThreadStack {
         var count = mach_msg_type_number_t(MemoryLayout<arm_thread_state64_t>.size / MemoryLayout<natural_t>.size)
         let result = withUnsafeMutablePointer(to: &state) {
             $0.withMemoryRebound(to: natural_t.self, capacity: Int(count)) {
-                thread_get_state(thread, ARM_THREAD_STATE64, $0, &count)
+                getState(thread, ARM_THREAD_STATE64, $0, &count)
             }
         }
         if result == KERN_SUCCESS {
@@ -55,7 +86,7 @@ nonisolated enum MainThreadStack {
         var count = mach_msg_type_number_t(MemoryLayout<x86_thread_state64_t>.size / MemoryLayout<natural_t>.size)
         let result = withUnsafeMutablePointer(to: &state) {
             $0.withMemoryRebound(to: natural_t.self, capacity: Int(count)) {
-                thread_get_state(thread, x86_THREAD_STATE64, $0, &count)
+                getState(thread, x86_THREAD_STATE64, $0, &count)
             }
         }
         if result == KERN_SUCCESS {
@@ -76,8 +107,10 @@ nonisolated enum MainThreadStack {
             buffer[frames] = lr
             frames += 1
         }
-        for _ in 0..<(capacity + 2) {
-            guard frames < capacity, fp != 0, fp & 0x7 == 0, let frame = readFrame(fp) else { break }
+        var steps = 0
+        while steps < capacity + 2 {
+            steps += 1
+            guard frames < capacity, fp != 0, fp & 0x7 == 0, let frame = readFrame(task, fp) else { break }
             let returnAddress = strip(frame.returnAddress)
             if returnAddress != 0 {
                 buffer[frames] = returnAddress

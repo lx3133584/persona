@@ -3897,3 +3897,21 @@ says Not Turned On, and the main screen shows no outage notice (`PushHealth.stat
 device has registered (`PushRegistrar.refreshRoute` waits for an APNs token and no registration on its way): a
 never-asked device has none, and the read records a missing route that shows as an outage the moment the user allows.
 The first Allow also forgets a missing route read before, which an older version's Settings page wrote.
+
+## A thread that suspends another must not allocate (2026-12-26)
+
+`MainThreadWatchdog` and `DevHangRecorder` suspend the main thread and read its stack. In a Debug simulator build the app
+froze for good: the main thread was stopped inside `malloc` with the allocator's lock, and the sampler, before it resumed
+it, allocated too.
+
+- The code looked harmless: `for _ in 0..<n`, `withMemoryRebound`, reading `mach_task_self_`. In a Debug build generic code
+  is not specialized, so a range's iterator allocates its accessor's frame and looks its types up in the Swift runtime
+  (locks, and memory the first time), and a global is read through `swift_beginAccess`, whose first use on a thread
+  allocates. A Release build (`-O`) has none of it: only `thread_get_state` and `vm_read_overwrite` were left.
+- So reading the source does not settle it. `MainThreadStack.sample` holds the whole suspended stretch and is marked
+  `@_noLocks`: the compiler specializes what it calls in Debug builds too, and refuses code that allocates, locks or looks
+  types up. It does not count `swift_beginAccess`, so read globals before the thread stops.
+- The compiler cannot see into C. The system calls are one-line functions marked
+  `@_semantics("no_performance_analysis")`; `scripts/test/test_apple_suspended_thread.py` keeps them to that, and keeps
+  threads from being suspended anywhere else.
+- To check a build, list what the function calls: `llvm-objdump -d -r` on the object file.

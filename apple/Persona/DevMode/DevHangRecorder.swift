@@ -114,9 +114,7 @@ nonisolated final class DevHangRecorder: @unchecked Sendable {
 
     /// The main thread's return addresses at one moment: it is suspended only while they are copied.
     private func sample(_ main: thread_act_t, buffer: UnsafeMutablePointer<UInt64>, capacity: Int) -> [UInt64] {
-        guard thread_suspend(main) == KERN_SUCCESS else { return [] }
-        let captured = MainThreadStack.capture(main, buffer: buffer, capacity: capacity)
-        _ = thread_resume(main)
+        let captured = MainThreadStack.sample(main, buffer: buffer, capacity: capacity)
         guard captured.result == KERN_SUCCESS else { return [] }
         return Array(UnsafeBufferPointer(start: buffer, count: captured.count))
     }

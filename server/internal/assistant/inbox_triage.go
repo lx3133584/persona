@@ -156,7 +156,7 @@ func (s *Service) triage(ctx context.Context, it *InboxItem, onlyLast ...string)
 	b := &s.inbox
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if it.Last != last || (it.externallyRouted() && !it.nonSilentLayer1Routed()) { // the item moved on while the model answered
+	if it.Last != last || v.of != "" && v.of != it.version() || (it.externallyRouted() && !it.nonSilentLayer1Routed()) { // the item moved on while the model answered
 		return nil
 	}
 	ruled := it.RuleOf == last
@@ -247,7 +247,7 @@ func (s *Service) triage(ctx context.Context, it *InboxItem, onlyLast ...string)
 // not one it came in under, which goes on until somebody can say. Under b.mu.
 func (b *inboxBook) retryRuled(it *InboxItem) bool {
 	return it.open() && it.RuleOf == it.Last && it.TriagedAt != it.Last && it.Context != "" &&
-		(it.Follow == nil || it.waiting() && it.movedSinceWait()) && (it.Agent == nil || it.Agent.SessionID == "" || it.Agent.Of != it.Last)
+		(it.Follow == nil || it.waiting() && it.movedSinceWait()) && (it.Agent == nil || it.Agent.SessionID == "" || it.Agent.Of != it.version())
 }
 
 // retriageStale: an open "Needs you" item whose tier was given under older criteria (inboxTriageRev), not yet sorted
@@ -280,6 +280,7 @@ type triageVerdict struct {
 	state                 string                         // "" when answered
 	asked                 bool                           // the model was called; seen is what it was shown of the item (askTriage)
 	seen                  triagepace.Seen
+	of                    string // the item's version the model was shown
 	why                   string // the state for people: "model out of quota"
 	err                   error
 }
@@ -306,10 +307,10 @@ func (s *Service) askTriage(ctx context.Context, it *InboxItem, timeout time.Dur
 		b.mu.Unlock()
 		return last, v
 	}
-	input, rules, seen := prompts.RenderInboxItem(b.triagePromptItem(it, language)), strings.TrimSpace(it.Rules), triagepace.Saw(it.Context, it.Lark)
+	input, rules, seen, of := prompts.RenderInboxItem(b.triagePromptItem(it, language)), strings.TrimSpace(it.Rules), triagepace.Saw(it.Context, it.Lark), it.version()
 	b.mu.Unlock()
 	v = s.triageModelIn(ctx, input, rules, timeout, hello)
-	v.seen = seen
+	v.seen, v.of = seen, of
 	return last, v
 }
 

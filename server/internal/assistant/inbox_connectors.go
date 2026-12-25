@@ -331,6 +331,9 @@ func (b *inboxBook) applyConnector(id, name string, things []connector.InboxThin
 	return b.correlateReleases(changed, now)
 }
 
+// version names the newest message the item holds, its own or a merged row's. Last alone is its place in its own source.
+func (it *InboxItem) version() string { return inboxreconcile.Version(it.Last, it.MergedLast) }
+
 // holdsLast matches a connector's cursor against the current activity.
 func (it *InboxItem) holdsLast(last string) bool {
 	return inboxreconcile.HoldsLast(it.Last, it.LastAlias, last)

@@ -51,7 +51,7 @@ type InboxAgent struct {
 	// Changes are the status moves proposed with the draft (document items); "Send" makes them.
 	Changes []DocChange `json:"changes,omitempty"`
 	Error   string      `json:"error,omitempty"`
-	Of      string      `json:"of,omitempty"` // the item's Last the work answers
+	Of      string      `json:"of,omitempty"` // the item's version the work answers
 	// TodoID: the user's task the item is about (docs/assistant/unified-entry.md): the draft tells its progress, and the
 	// task's conversation gets a card for it. TaskMatchOf and TaskMatchHigh are a model's guess at it from before.
 	TodoID        string     `json:"todo_id,omitempty"`

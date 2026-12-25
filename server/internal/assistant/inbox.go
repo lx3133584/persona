@@ -137,8 +137,6 @@ type InboxItem struct {
 	MergedFrom   []InboxMergeRef `json:"merged_from,omitempty"`
 	MergedInto   string          `json:"merged_into,omitempty"`
 	PreMergeTier string          `json:"pre_merge_tier,omitempty"`
-	// MergedAt is since when it is part of MergedInto; zero for a row merged before this was kept.
-	MergedAt time.Time `json:"merged_at,omitzero"`
 	// PreMergeTitle and PreMergeTitleBy are the title this row had before the model wrote one for the merged row
 	// (MergeTitle), so Undo puts it back (inbox_merge_title.go, #7229). Kept, not listed.
 	PreMergeTitle   string `json:"pre_merge_title,omitempty"`
@@ -185,6 +183,8 @@ type InboxItem struct {
 	FolderOf     string   `json:"folder_of,omitempty"`     // Last when the model was asked for its folder
 	// LastAlias is the connector's current cursor for the same newest move after a connector update renamed it.
 	LastAlias string `json:"last_alias,omitempty"`
+	// MergedLast names the newest message a row merged into this one got since (followMerged): what version adds to Last.
+	MergedLast string `json:"merged_last,omitempty"`
 	// Rules are the item's own triage rules, from its connector (InboxThing.Rules): they replace inbox.rules for it.
 	Rules string `json:"rules,omitempty"`
 	// TriageRev is the tier criteria's revision (inboxTriageRev) the item was last sorted under (none: by nobody): an open "Needs
@@ -235,7 +235,7 @@ type InboxItem struct {
 	// OwnerResponse is the user's reply or reaction in the source a connector reported as evidence and the settle pass
 	// has yet to judge (inbox_owner_response.go), kept, not listed. A newer move replaces or clears it.
 	OwnerResponse *connectorwire.OwnerResponse `json:"owner_response,omitempty"`
-	// ArrivedAt is the clock here when the item first held Last (ArrivedOf), as listed or saved: a bulk "Done" over a
+	// ArrivedAt is the clock here when the item first held its version (ArrivedOf), as listed or saved: a bulk "Done" over a
 	// filter leaves what arrived after the list it acted on (inbox_bulk.go). Rows stored before have UpdatedAt.
 	ArrivedOf string    `json:"arrived_of,omitempty"`
 	ArrivedAt time.Time `json:"arrived_at,omitzero"`
@@ -366,7 +366,7 @@ func (it *InboxItem) listed() InboxItem {
 	c := *it
 	c.SuggestionAttempts = listedSuggestionAttempts(it.SuggestionAttempts)
 	c.Context, c.Last, c.TriagedAt, c.BodyOf, c.JudgedAt, c.Rules, c.ArrivedOf, c.FolderOf = "", "", "", "", "", "", "", ""
-	c.LastAlias = ""
+	c.LastAlias, c.MergedLast = "", ""
 	c.TriageRev, c.SettledOf, c.TaskEventMarks, c.RuleOf, c.RepliedOf = 0, "", nil, "", ""
 	c.GroupSummaryPending = false
 	c.OwnerResponse = nil
@@ -374,7 +374,7 @@ func (it *InboxItem) listed() InboxItem {
 	c.VisibilityContentRefs = nil
 	c.ReplyInstruction, c.RejectedReplyDraft = nil, ""
 	c.RejectedReplyDrafts = nil
-	c.ArrivedAt, c.MergedAt = time.Time{}, time.Time{}
+	c.ArrivedAt = time.Time{}
 	c.Meta, c.Group, c.MailReceipts = nil, nil, nil
 	if c.Connector != nil && c.Connector.OwnerPromise != nil {
 		connector := *c.Connector
@@ -489,14 +489,14 @@ func (it InboxItem) Listed() InboxItem { return it.listed() }
 // arrived stamps when the item came to hold what it holds (ArrivedAt), the first time it is listed or saved so. Under
 // b.mu.
 func (it *InboxItem) arrived(now time.Time) {
-	if it.ArrivedOf != it.Last || it.ArrivedAt.IsZero() {
-		it.ArrivedOf, it.ArrivedAt = it.Last, now
+	if v := it.version(); it.ArrivedOf != v || it.ArrivedAt.IsZero() {
+		it.ArrivedOf, it.ArrivedAt = v, now
 	}
 }
 
 // arrivedAfter: the item took what it holds after asOf (or has not been stamped yet: it is coming in now). Under b.mu.
 func (it *InboxItem) arrivedAfter(asOf time.Time) bool {
-	return it.ArrivedOf != it.Last || it.ArrivedAt.After(asOf)
+	return it.ArrivedOf != it.version() || it.ArrivedAt.After(asOf)
 }
 
 func (it *InboxItem) done(at time.Time, by string) {

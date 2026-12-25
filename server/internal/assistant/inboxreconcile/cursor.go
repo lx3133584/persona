@@ -6,6 +6,15 @@ import (
 	"github.com/nwverse/persona/server/internal/connectorwire"
 )
 
+// Version names the newest message an Inbox item holds: its own, at last in its source, or the one mergedLast names, which
+// a row merged into it got since ("" for none).
+func Version(last, mergedLast string) string {
+	if mergedLast == "" {
+		return last
+	}
+	return last + "+" + mergedLast
+}
+
 // HoldsLast reports whether the connector's cursor names the stored move.
 func HoldsLast(last, alias, cursor string) bool {
 	return last == cursor || cursor != "" && alias == cursor

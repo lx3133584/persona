@@ -324,7 +324,7 @@ func suggestionReplyTarget(it *InboxItem) string {
 		Mail                                                     *inboxMailTarget
 		Doc                                                      *DocReply
 		DocURL, DocLink, DocType                                 string
-	}{Source: it.Source, Account: it.Account, Kind: it.Kind, Last: it.Last, Thread: migratedThread(it), Mail: mailTarget(*it)}
+	}{Source: it.Source, Account: it.Account, Kind: it.Kind, Last: it.version(), Thread: migratedThread(it), Mail: mailTarget(*it)}
 	if it.Lark != nil {
 		target.ReplyTo, target.ThreadKind = it.Lark.ReplyTo, it.Lark.ThreadKind
 	}

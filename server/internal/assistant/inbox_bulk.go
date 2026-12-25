@@ -52,7 +52,7 @@ type inboxBulkResult struct {
 	Failed []string `json:"failed"`
 }
 
-func inboxVersion(it *InboxItem) string { return inboxreconcile.ItemVersion(it.ID, it.Last) }
+func inboxVersion(it *InboxItem) string { return inboxreconcile.ItemVersion(it.ID, it.version()) }
 
 // Bulk actions (POST /api/v1/inbox/bulk).
 const (

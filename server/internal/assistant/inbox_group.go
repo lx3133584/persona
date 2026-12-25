@@ -689,7 +689,7 @@ func (s *Service) appendEvent(ctx context.Context, source string, a connector.Gr
 func keepsWords(it *InboxItem) bool {
 	a := it.Agent
 	return it.TitleBy == TitleByUser || it.TitleBy == TitleByMerged || it.TitleBy == TitleByAssistant &&
-		a != nil && a.SessionID != "" && a.Of == it.Last
+		a != nil && a.SessionID != "" && a.Of == it.version()
 }
 
 // putEvent keeps an event the connector wrote (or the hub composed), under the item's id: the model's title, summary

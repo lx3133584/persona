@@ -261,11 +261,12 @@ func (s *deskStore) ApplyFeedDecision(ctx context.Context, before db.FeedRow, bo
 // desk is an assistant with one task and one open Inbox item about it, whose AI twin is retired. The twin's draft waits
 // on a card in the task's conversation.
 type desk struct {
-	t   *testing.T
-	db  *db.DB
-	st  *deskStore
-	hub *deskHub
-	svc *assistant.Service
+	t    *testing.T
+	db   *db.DB
+	st   *deskStore
+	hub  *deskHub
+	svc  *assistant.Service
+	taps int // on Hand to Main Chat so far
 }
 
 func newDesk(t *testing.T) (*desk, card) {

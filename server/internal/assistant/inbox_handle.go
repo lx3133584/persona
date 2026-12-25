@@ -119,7 +119,7 @@ func (it *InboxItem) retireTurn(reopening bool) {
 	}
 	clearClosedAgent(a)
 	if reopening {
-		a.Of = it.Last
+		a.Of = it.version()
 	}
 	if h := it.Handling; h != nil && (h.State == HandlingLooking || h.State == HandlingAgent) {
 		h.State = HandlingDone

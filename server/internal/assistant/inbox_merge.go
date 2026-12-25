@@ -68,7 +68,7 @@ func (b *inboxBook) mergeReleaseMembers(items []*InboxItem, now time.Time, sv *I
 		took = append(took, it)
 		for _, ref := range it.MergedFrom { // a survivor merged again: its members follow it
 			if m := b.items[ref.ID]; m != nil && m.MergedInto == it.ID {
-				b.mergeMember(m, sv.ID, now)
+				b.mergeMember(m, sv.ID)
 				took = append(took, m)
 				sv.MergedFrom = append(sv.MergedFrom, ref)
 			}
@@ -79,7 +79,7 @@ func (b *inboxBook) mergeReleaseMembers(items []*InboxItem, now time.Time, sv *I
 		it.ReplyContextTruncated = replyPolicyContextTruncated(it)
 		it.VisibilityContentRefs = inboxVisibilityRefUnion(it.VisibilityContentRefs, it.MergedFrom)
 		it.MergedFrom = nil
-		b.mergeMember(it, sv.ID, now)
+		b.mergeMember(it, sv.ID)
 		sv.MergedFrom = append(sv.MergedFrom, InboxMergeRef{ID: it.ID, Source: it.Source, AccountName: it.AccountName, Title: it.Title})
 		sv.VisibilityContentRefs = inboxVisibilityRefUnion(sv.VisibilityContentRefs, sv.MergedFrom, it.VisibilityContentRefs)
 		sv.ReplyContentSources = replyPolicySourceUnion(replyPolicySourceSet(sv), replyPolicySourceSet(it))
@@ -137,10 +137,7 @@ func (b *inboxBook) liftMerged(sv *InboxItem) bool {
 	if len(sv.MergedFrom) == 0 {
 		return false
 	}
-	tier, reason, urgent := "", "", false
-	if t := strings.TrimSuffix(sv.PreMergeTier, "|"); t != "" {
-		tier = t
-	}
+	tier, reason, urgent := strings.TrimSuffix(sv.PreMergeTier, "|"), "", false
 	for _, ref := range sv.MergedFrom {
 		m := b.items[ref.ID]
 		if m == nil || m.MergedInto != sv.ID {
@@ -168,10 +165,6 @@ func (b *inboxBook) liftMerged(sv *InboxItem) bool {
 // its members. Member evidence goes first so clipping cannot silently remove it; any clipping remains fail closed.
 // Under b.mu.
 func (b *inboxBook) replaceContextKeepingMergedMembers(it *InboxItem, context string) {
-	if len(it.MergedFrom) == 0 {
-		it.Context = context
-		return
-	}
 	members := make([]string, 0, len(it.MergedFrom))
 	for _, ref := range it.MergedFrom {
 		member := b.items[ref.ID]
@@ -192,7 +185,7 @@ func (b *inboxBook) replaceContextKeepingMergedMembers(it *InboxItem, context st
 
 // Only the member loses its turn. Keep its draft and receipts for Undo;
 // a merge does not settle tasks or stop a downstream Agent.
-func (b *inboxBook) mergeMember(it *InboxItem, survivor string, now time.Time) {
+func (b *inboxBook) mergeMember(it *InboxItem, survivor string) {
 	if a := it.Agent; a != nil && it.open() {
 		b.closing.Begin(it, inboxConversationRunning(it))
 		if a.SessionID != "" {
@@ -201,7 +194,7 @@ func (b *inboxBook) mergeMember(it *InboxItem, survivor string, now time.Time) {
 	}
 	it.detachTurn()
 	it.retireTurn(false)
-	it.MergedInto, it.MergedAt = survivor, now.UTC()
+	it.MergedInto = survivor
 }
 
 // unmerge gives the members of survivor sv their rows back. Under b.mu. It returns the rows that changed.
@@ -214,7 +207,7 @@ func (b *inboxBook) unmerge(sv *InboxItem, now time.Time) []*InboxItem {
 		}
 		m.detachTurn()
 		m.retireTurn(true)
-		m.MergedInto, m.MergedAt = "", time.Time{}
+		m.MergedInto = ""
 		restoreMergeTitle(m) // a row that was itself a merged row's survivor: its own title comes back too
 		sv.Count = max(sv.Count-m.Count, 1)
 		out = append(out, m)
@@ -255,7 +248,7 @@ func (b *inboxBook) followMerged(changed []*InboxItem, now time.Time) []*InboxIt
 		sv := b.items[it.MergedInto]
 		if sv == nil || sv.MergedInto != "" {
 			it.retireTurn(true)
-			it.MergedInto, it.MergedAt = "", time.Time{}
+			it.MergedInto = ""
 			continue
 		}
 		baseline, seen := roundStart[sv]
@@ -280,6 +273,9 @@ func (b *inboxBook) followMerged(changed []*InboxItem, now time.Time) []*InboxIt
 		sv.Count++
 		if sv.Connector == nil || sv.Connector.ReleaseEntity.Key() == "" {
 			sv.reopen()
+		}
+		if advanced { // after reopen, which counts what the survivor holds as handled
+			sv.MergedLast = inboxVersion(it)
 		}
 		if tierRank(it.Tier) > tierRank(sv.Tier) {
 			sv.Tier, sv.Reason = it.Tier, it.Reason
@@ -308,7 +304,7 @@ func (b *inboxBook) releaseMembers() []*InboxItem {
 	for _, it := range b.items {
 		if it.MergedInto != "" && b.items[it.MergedInto] == nil {
 			it.retireTurn(true)
-			it.MergedInto, it.MergedAt = "", time.Time{}
+			it.MergedInto = ""
 			out = append(out, it)
 		}
 	}

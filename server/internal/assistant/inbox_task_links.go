@@ -489,7 +489,7 @@ func (b *inboxBook) applyHandoffTaskFollowLocked(it *InboxItem, todoID, taskTitl
 		it.Follow = &InboxFollow{Who: rec.Who, Next: rec.Next, CheckAt: &at, TargetKind: rec.TargetKind, TaskID: rec.TaskID}
 	}
 	if currentSuggestion(it) == nil {
-		it.Agent.Of = it.Last
+		it.Agent.Of = it.version()
 		b.setHandling(it, HandlingWaiting, "", now)
 	}
 }
@@ -808,7 +808,7 @@ func applyInboxTaskRecovery(ctx context.Context, s *Service, taskID string, san 
 			continue
 		}
 		inFlight := it.Handling.State == HandlingAgent
-		hasUnread := it.Agent != nil && it.Agent.Of != "" && it.Agent.Of != it.Last
+		hasUnread := it.Agent != nil && it.Agent.Of != "" && it.Agent.Of != it.version()
 		if !taskapp.ShouldSelfHealItem(taskID, it.open(), inboxItemVisExcludedLocked(b, it, visCfg, providerAllowed), it.externallyRouted(), it.Tier, hasPendingInboxSuggestion(it), it.Handling.State == HandlingDone, inFlight, hasUnread, it.Handling.Since, it.Follow.TargetKind, it.Follow.TaskID, it.Follow.Checks, it.Follow.CheckAt != nil, realtimeEdge, activelyAdvancing, progressAt) {
 			continue
 		}
@@ -816,7 +816,7 @@ func applyInboxTaskRecovery(ctx context.Context, s *Service, taskID string, san 
 		at := inboxfollowadapt.DefaultFollow(assistantwire.FollowTargetTask, instant.At(now)).CheckAt
 		it.Follow.Checks, it.Follow.Due, it.Follow.CheckAt = 0, false, &at
 		if it.Agent != nil {
-			it.Agent.Of = it.Last
+			it.Agent.Of = it.version()
 		}
 		b.setHandling(it, HandlingWaiting, "", now)
 		clearTaskEventKey(it, assistantwire.TaskID(taskID))

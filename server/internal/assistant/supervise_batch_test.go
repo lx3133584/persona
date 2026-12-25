@@ -4,7 +4,9 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -1049,4 +1051,136 @@ func TestRound6RetryAndNewRoutineKeepStoreBackoff(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestStopHeldForTheOwnerIsNotBatched: a stop whose delivery waits for the owner's approval goes at once, also from the
+// outbox after a restart. One held by anything else is an ordinary stop and waits for its batch.
+func TestStopHeldForTheOwnerIsNotBatched(t *testing.T) {
+	for _, tc := range []struct {
+		unblock, gate string
+		waits         bool
+	}{{unblockUser, "the owner's approval", false}, {unblockOther, "the checks", true}, {unblockAgent, "a rebase", true}} {
+		t.Run(tc.unblock, func(t *testing.T) {
+			s, f, todo := newSupervisedService(t)
+			deliveryOn(t, s)
+			setSettings(t, s, func(v *Settings) { v.SupervisionBatchMinutes = new(120) })
+			f.judge = fmt.Sprintf(`{"verdict":"done","reason":"Synthetic result","delivery":"pr","gate":%q,"unblock":%q}`, tc.gate, tc.unblock)
+			artifactNodeProof(f, "https://github.com/example-org/example-repo/pull/901", "contributor", "contributor", "fix/work", "fix/work", "abc", "abc")
+			agentTurn(s, f, proto.StatusWorking, "", 0)
+			agentTurn(s, f, proto.StatusDone, "Done: https://github.com/example-org/example-repo/pull/901", 0)
+			told := func() bool {
+				return slices.ContainsFunc(f.notices(), func(n string) bool { return strings.Contains(n, "Synthetic result") && strings.Contains(n, tc.gate) })
+			}
+			if !tc.waits {
+				waitFor(t, "the stop to be told at once", told)
+				g := superviseSignal{Todo: todo.ID, Kind: sigIdle, Key: "held", OwnerGate: true}
+				kept, _ := decodeDigestSignals(encodeDigestSignals([]superviseSignal{g}))
+				s.applyBaseBatchTier(&kept[0], 2*time.Hour)
+				if !kept[0].immediate() {
+					t.Fatal("the stop waits for a batch after a restart")
+				}
+				return
+			}
+			waitFor(t, "the stop to wait", func() bool { return round5Pending(s, superviseSignal{Todo: todo.ID, Kind: sigIdle}).Key != "" })
+			s.sendDigest(t.Context())
+			g := round5Pending(s, superviseSignal{Todo: todo.ID, Kind: sigIdle})
+			s.applyBaseBatchTier(&g, 2*time.Hour)
+			if told() || g.Key == "" || g.immediate() {
+				t.Fatalf("an ordinary stop did not wait: told=%v, pending=%+v", told(), g)
+			}
+		})
+	}
+}
+
+// heldStop has the task's Agent finish a pull request that gate holds, and returns the stop, which waits untold.
+func heldStop(t *testing.T, s *Service, f *fakeHub, todo, unblock, gate string) (g superviseSignal) {
+	t.Helper()
+	f.mu.Lock()
+	f.judge = fmt.Sprintf(`{"verdict":"done","reason":"Synthetic result","delivery":"pr","gate":%q,"unblock":%q}`, gate, unblock)
+	f.mu.Unlock()
+	agentTurn(s, f, proto.StatusWorking, "", 0)
+	agentTurn(s, f, proto.StatusDone, "Done: https://github.com/example-org/example-repo/pull/901", 0)
+	waitFor(t, "the stop", func() bool {
+		g = round5Pending(s, superviseSignal{Todo: todo, Kind: sigIdle})
+		return strings.Contains(g.Detail, gate)
+	})
+	return g
+}
+
+func newHeldStopService(t *testing.T) (*Service, *fakeHub, Todo) {
+	t.Helper()
+	s, f, todo := newSupervisedService(t)
+	s.stopSuperviseTimers() // only the test sends
+	deliveryOn(t, s)
+	setSettings(t, s, func(v *Settings) { v.SupervisionBatchMinutes = new(120) })
+	artifactNodeProof(f, "https://github.com/example-org/example-repo/pull/901", "contributor", "contributor", "fix/work", "fix/work", "abc", "abc")
+	return s, f, todo
+}
+
+// TestHeldStopReplayedGoesAtOnce: a sweep and a restart tell a stop again from its turn's ledger. One that waits for the
+// owner's approval still goes at once when only the ledger, the turn's judgment or the waiting signal says that it does.
+func TestHeldStopReplayedGoesAtOnce(t *testing.T) {
+	for _, from := range []string{"ledger", "judgment", "waiting signal"} {
+		t.Run(from, func(t *testing.T) {
+			s, f, todo := newHeldStopService(t)
+			held := heldStop(t, s, f, todo.ID, unblockUser, "the owner's approval")
+			raw, err := json.Marshal(turnNow(t, s, todo.ID))
+			requireSupervisionOK(t, err)
+			var e taskTurn
+			requireSupervisionOK(t, json.Unmarshal(raw, &e)) // as after a restart
+			if from != "ledger" {                            // one from before the ledger kept it
+				e.Signal = &turnSignal{Kind: e.Signal.Kind, Key: e.Signal.Key, Machine: e.Signal.Machine, Detail: e.Signal.Detail}
+			}
+			if from != "judgment" {
+				e.Judged.Check.Delivery = nil
+			}
+			s.tasks.turns.mu.Lock()
+			s.tasks.turns.doc.Turns[todo.ID] = e
+			s.tasks.turns.mu.Unlock()
+			if from != "waiting signal" {
+				s.forgetSupervisePending(held.id())
+				s.supervise.mu.Lock()
+				clear(s.supervise.pending)
+				s.supervise.mu.Unlock()
+			}
+			s.replayTurnSignal(todo.ID, e)
+			if g := round5Pending(s, held); g.Key != held.Key || !g.immediate() {
+				t.Fatalf("the replayed stop waits for a batch: %+v", g)
+			}
+			waitFor(t, "the stop to be told", func() bool {
+				s.sendDigest(t.Context())
+				return slices.ContainsFunc(f.notices(), func(n string) bool { return strings.Contains(n, "the owner's approval") })
+			})
+		})
+	}
+}
+
+// TestStopAfterAHeldOneWaits: that a stop waited for the owner says nothing of the next turn's, also not when the first
+// still waits as that one is told again.
+func TestStopAfterAHeldOneWaits(t *testing.T) {
+	s, f, todo := newHeldStopService(t)
+	held := heldStop(t, s, f, todo.ID, unblockUser, "the owner's approval")
+	next := heldStop(t, s, f, todo.ID, unblockOther, "the checks")
+	if !held.immediate() || next.immediate() || next.Key == held.Key {
+		t.Fatalf("not a held stop and an ordinary one: %+v, %+v", held, next)
+	}
+	s.queueSignal(held)
+	s.replayTurnSignal(todo.ID, turnNow(t, s, todo.ID))
+	waitFor(t, "the stop to wait for its batch", func() bool {
+		s.sendDigest(t.Context())
+		g := round5Pending(s, next)
+		return g.Key == next.Key && g.batchUntil.After(time.Now().Add(20*time.Minute))
+	})
+	if got := f.notices(); slices.ContainsFunc(got, func(n string) bool { return strings.Contains(n, "the checks") }) {
+		t.Fatalf("an ordinary stop did not wait: %v", got)
+	}
+}
+
+func turnNow(t *testing.T, s *Service, todo string) taskTurn {
+	t.Helper()
+	e, ok := s.turnOf(t.Context(), todo)
+	if !ok || e.Signal == nil || e.Judged == nil {
+		t.Fatalf("the turn's stop is not on its ledger: %+v", e)
+	}
+	return e
 }

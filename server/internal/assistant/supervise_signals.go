@@ -192,6 +192,7 @@ type superviseSignal struct {
 	CoveredByDone  *coveredByDoneSignal `json:"covered_by_done,omitempty"`
 	PREventID      string               `json:"pr_event_id,omitempty"` // names a review or comment, including during owner decisions
 	Deliveries     []todoruntime.Key    `json:"todo_deliveries,omitempty"`
+	OwnerGate      bool                 `json:"owner_gate,omitempty"` // a sigIdle whose delivery waits for the owner's approval (TodoDelivery.waitsForOwner)
 	BlockerPRs     []string             `json:"blocker_prs,omitempty"`
 	MergeTrainTurn *mergeTrainTurnWake  `json:"merge_train_turn,omitempty"`
 	WriteConflict  *writeConflictWake   `json:"write_conflict,omitempty"`
@@ -635,7 +636,8 @@ func (g superviseSignal) batchAnchor(now time.Time) time.Time {
 }
 
 // plainStop reports whether g is a reminder that only batching holds back: an ordinary stop, or a review that waits
-// without a card. A handoff, a decision for the owner, a follow-up and the news of an outside run are none.
+// without a card. A handoff, a decision for the owner, a delivery that the owner has to approve, a follow-up and the news
+// of an outside run are none.
 func (g superviseSignal) plainStop() bool {
 	if g.P0 || g.TaskResultID != "" {
 		return false
@@ -643,7 +645,7 @@ func (g superviseSignal) plainStop() bool {
 	if g.Kind == sigCardlessWait {
 		return strings.HasPrefix(g.Key, "cardless@") || strings.HasPrefix(g.Key, "cardless-legacy@")
 	}
-	return g.Kind == sigIdle && !g.Handoff && len(g.Deliveries) == 0 && !g.supervisorFollowUp() &&
+	return g.Kind == sigIdle && !g.Handoff && !g.OwnerGate && len(g.Deliveries) == 0 && !g.supervisorFollowUp() &&
 		!strings.HasPrefix(g.Key, "external-run:") && !strings.HasPrefix(g.Detail, "要用户决定：")
 }
 
@@ -1725,6 +1727,18 @@ func preserveIdleHandoff(cur, next superviseSignal) superviseSignal {
 	return next
 }
 
+// preserveOwnerGate keeps that a stop waits for the owner when the same stop is raised again without it. Another turn's
+// stop says its own.
+func preserveOwnerGate(cur, next superviseSignal) superviseSignal {
+	if cur.OwnerGate && !next.OwnerGate && cur.Key == next.Key {
+		next.OwnerGate = true
+		if next.batchTier != batchTierOff {
+			next.batchTier = batchTierImmediate // as applyBaseBatchTier has it
+		}
+	}
+	return next
+}
+
 // reportStopHold is how long a report its Agent makes before it stops (report_to_supervisor: done, blocked, a
 // question) waits for that stop: the turn's end signal (idle, unjudged, review, interrupted) of the same task comes
 // seconds later, and the two then go out as one entry of one supervision message (joinTurnReports) instead of two
@@ -1939,7 +1953,7 @@ func (s *Service) queueSignalReplacing(old *superviseSignal, g superviseSignal) 
 			(currentSupervisor == "" || currentSupervisor == cur.Recipient) {
 			g.Recipient = cur.Recipient
 		}
-		g = preserveIdleHandoff(cur, g)
+		g = preserveOwnerGate(cur, preserveIdleHandoff(cur, g))
 		g.P0 = g.P0 || cur.P0
 		g.ParkWake = g.ParkWake || cur.ParkWake
 		if g.Kind == sigInbox {
@@ -1990,6 +2004,7 @@ func (s *Service) queueSignalReplacing(old *superviseSignal, g superviseSignal) 
 		// sendDigest may already have taken the older stretch out of b.pending. Its durable outbox entry remains until
 		// real delivery or queue admission, so it is the reliable evidence that this different Key replaces an unACKed one.
 		if cur, ok := pending[g.id()]; ok {
+			g = preserveOwnerGate(cur, g)
 			if g.Kind != sigReport {
 				g.P0 = g.P0 || cur.P0
 			} else if !mergedFromPending {

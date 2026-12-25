@@ -242,6 +242,10 @@ type TaskReview struct {
 	// WithdrewNeedsUser: this accepted review is the supervisor taking back the needs_user it had raised
 	// (task_review withdraw_needs_user): no owner answered it, and nothing was pushed or carded for it.
 	WithdrewNeedsUser bool `json:"withdrew_needs_user,omitempty"`
+	// CoverReleased: this accepted review of a covered task (todo_covered_by.go) named neither a covering task nor
+	// anything left over, so once the task is closed no other one still has to finish it. Absent on reviews from before
+	// it was kept.
+	CoverReleased bool `json:"cover_released,omitempty"`
 }
 
 // OwnerWait is a judgment that a supervised task's stretch of work (begun at Work) stopped on a decision its agent

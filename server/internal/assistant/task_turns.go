@@ -154,8 +154,9 @@ type turnSignal struct {
 	Detail    string     `json:"detail,omitempty"`
 	Handoff   bool       `json:"handoff,omitempty"`
 	Told      *time.Time `json:"told,omitempty"`
-	// JudgeDown: superviseSignal.JudgeDown, so a replay after a restart is batched as the first telling was.
+	// JudgeDown and OwnerGate: superviseSignal's, so a replay after a restart is batched as the first telling was.
 	JudgeDown bool `json:"judge_down,omitempty"`
+	OwnerGate bool `json:"owner_gate,omitempty"`
 	Unlinked  bool `json:"agy_unlinked,omitempty"`
 }
 
@@ -184,7 +185,10 @@ func (s *Service) replayTurnSignal(todo string, expected taskTurn) {
 	// Keep the ledger lock until queued, so an obsolete replay cannot replace a newer pending signal.
 	// The digest releases its mutex before consulting or marking the turn ledger.
 	g := superviseSignal{Todo: todo, Kind: sig.Kind, Key: sig.Key, Machine: cmp.Or(sig.Machine, current.Machine), Session: current.Session, Recipient: sig.Recipient, Detail: sig.Detail, Handoff: sig.Handoff,
-		JudgeDown: sig.JudgeDown, TurnInputIDs: slices.Clone(current.InputIDs)}
+		JudgeDown: sig.JudgeDown, OwnerGate: sig.OwnerGate, TurnInputIDs: slices.Clone(current.InputIDs)}
+	if j := current.Judged; j != nil && sig.Kind == sigIdle && sig.Key == current.Work.UTC().Format(time.RFC3339Nano) {
+		g.OwnerGate = g.OwnerGate || j.Check.Verdict == verdictUndelivered && j.Check.Delivery.waitsForOwner() // a ledger from before it was kept
+	}
 	if d := current.deferredAction(); d != nil && d.ResultID != "" && sig.Kind == sigReview && sig.Key == d.signalKey() {
 		if d.Outcome != "" {
 			return
@@ -839,7 +843,7 @@ func (s *Service) turnSignalled(g superviseSignal) (told bool) {
 	}
 	if !sameHandover && (!match || sig.Handoff != g.Handoff || sig.Unlinked != (len(g.Unlinked) > 0)) {
 		e.Signal = &turnSignal{Kind: g.Kind, Key: g.Key, Machine: g.Machine, Recipient: g.Recipient, Detail: g.Detail, Handoff: g.Handoff,
-			JudgeDown: g.JudgeDown, Unlinked: len(g.Unlinked) > 0}
+			JudgeDown: g.JudgeDown, OwnerGate: g.OwnerGate, Unlinked: len(g.Unlinked) > 0}
 		b.doc.Turns[g.Todo] = e
 		s.saveTurnsLocked(ctx)
 	}

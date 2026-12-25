@@ -6,8 +6,10 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/prompts"
+	"github.com/nwverse/persona/server/internal/proto"
 )
 
 func enableCoveredByTask(t *testing.T, s *Service) {
@@ -167,6 +169,133 @@ func TestCoveredByTerminalTargetEmitsOneLookback(t *testing.T) {
 	for _, want := range []string{source.Title, target.Title, target.ID} {
 		if !strings.Contains(e.CoveredByDone, want) {
 			t.Fatalf("look-back text missing %q:\n%s", want, e.CoveredByDone)
+		}
+	}
+}
+
+// TestCoveredByLookbackOnlyWhileTheSourceWaits: the look-back is checked against the source once more as it goes out,
+// at once or from the queue of a busy supervisor. It is told unless the source is seen to wait on the target no more.
+func TestCoveredByLookbackOnlyWhileTheSourceWaits(t *testing.T) {
+	park := func(t *testing.T, s *Service, source, target Todo) {
+		t.Helper()
+		if _, err := reviewErr(s, source.ID, map[string]any{"verdict": "parked", "reason": "The landing runs in the other task", "covered_by_todo_id": target.ID}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	accept := func(cover bool) func(*testing.T, *Service, Todo, Todo) {
+		return func(t *testing.T, s *Service, source, target Todo) {
+			t.Helper()
+			args := map[string]any{"verdict": reviewAccepted, "note": "Checked."}
+			if cover {
+				args["covered_by_todo_id"] = target.ID
+			}
+			reviewTask(t, s, source.ID, args)
+		}
+	}
+	rework := func(t *testing.T, s *Service, source, _ Todo) {
+		t.Helper()
+		reviewTask(t, s, source.ID, map[string]any{"verdict": reviewRework, "note": "The light theme is still missing."})
+	}
+	ledger := func(change func(*TaskReview)) func(*testing.T, *Service, Todo, Todo) {
+		return func(t *testing.T, s *Service, source, _ Todo) {
+			t.Helper()
+			s.todos.mu.Lock()
+			defer s.todos.mu.Unlock()
+			reviews := s.todos.todos[source.ID].Supervision.Reviews
+			change(&reviews[len(reviews)-1])
+		}
+	}
+	look := func(t *testing.T, s *Service, source, _ Todo) { // accepted, with the owner to look at it first
+		t.Helper()
+		reviewTask(t, s, source.ID, map[string]any{"verdict": reviewAccepted, "user_check": true, "reason": "The layout is yours to judge", "note": "Checked."})
+		if cur := todoNow(s, source.ID); cur.DoneAt != nil || cur.Supervision.state(cur) != reviewUserCheck {
+			t.Fatalf("the source does not wait for the owner's look: %+v", cur)
+		}
+	}
+	closed := func(at bool) func(*testing.T, *Service, Todo, Todo) { // by the owner's Pass, or opened again
+		return func(t *testing.T, s *Service, source, _ Todo) {
+			t.Helper()
+			now := time.Now().UTC()
+			s.todos.mu.Lock()
+			defer s.todos.mu.Unlock()
+			cur := s.todos.todos[source.ID]
+			if cur.DoneAt, cur.ReopenedAt = nil, &now; at {
+				cur.DoneAt, cur.ReopenedAt, cur.Supervision.State = &now, nil, reviewAccepted
+			}
+		}
+	}
+	type step = func(*testing.T, *Service, Todo, Todo)
+	for _, tc := range []struct {
+		name          string
+		before, after []step // the target is closed in between
+		told          bool
+	}{
+		{name: "only the target was closed", before: []step{park}, told: true},
+		{name: "sent back afterwards", before: []step{park}, after: []step{rework}},
+		{name: "accepted afterwards", before: []step{park}, after: []step{accept(false)}},
+		{name: "sent back first", before: []step{park, rework}},
+		{name: "accepted first, nothing left to the target", before: []step{park, accept(false)}},
+		{name: "accepted, the rest left to the target", before: []step{accept(true)}, told: true},
+		{name: "accepted before that was kept", before: []step{park, accept(false), ledger(func(r *TaskReview) { r.CoverReleased = false })}, told: true},
+		{name: "accepted, the owner still to look", before: []step{park, look}, told: true},
+		{name: "accepted afterwards, the owner still to look", before: []step{park}, after: []step{look}, told: true},
+		{name: "accepted and passed by the owner", before: []step{park, look, closed(true)}},
+		{name: "accepted first, passed by the owner afterwards", before: []step{park, look}, after: []step{closed(true)}},
+		{name: "accepted, then opened again", before: []step{park, accept(false), closed(false)}, told: true},
+		{name: "parked on something else", before: []step{park}, after: []step{ledger(func(r *TaskReview) { r.WaitingOn = parkSomeoneElse })}},
+		{name: "asked the owner", before: []step{park}, after: []step{ledger(func(r *TaskReview) { r.Verdict = reviewNeedsUser })}, told: true},
+		{name: "sent back by the reviewer, not the supervisor", before: []step{park}, after: []step{ledger(func(r *TaskReview) { r.Verdict, r.By = reviewRework, "reviewer" })}, told: true},
+		{name: "handed to another task", before: []step{park}, after: []step{func(t *testing.T, s *Service, source, _ Todo) {
+			t.Helper()
+			if err := s.persistCoveredBy(t.Context(), source.ID, seedCoveringTask(t, s, "Another task").ID); err != nil {
+				t.Fatal(err)
+			}
+		}}},
+	} {
+		for _, busy := range []bool{false, true} {
+			t.Run(tc.name+map[bool]string{false: "/at once", true: "/from the queue"}[busy], func(t *testing.T) {
+				s, f, source := newSupervisedService(t)
+				s.stopSuperviseTimers()
+				enableCoveredByTask(t, s)
+				target := seedCoveringTask(t, s, "Landing work")
+				lead := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle}
+				if busy {
+					lead.Status = proto.StatusWorking
+				}
+				f.setSessions("server", lead)
+				f.setSessions("box", reviewWorker(proto.StatusIdle)) // a rework reaches it
+				for _, do := range tc.before {
+					do(t, s, source, target)
+				}
+				mustComplete(t, s, target.ID)
+				s.stopSuperviseTimers()
+				if _, ok := pendingCoveredBy(s, source.ID); !ok {
+					t.Fatal("closing the target raised no look-back")
+				}
+				if busy {
+					s.sendDigest(t.Context())
+				}
+				for _, do := range tc.after {
+					do(t, s, source, target)
+				}
+				s.stopSuperviseTimers()
+				if busy {
+					lead.Status = proto.StatusIdle
+					f.setSessions("server", lead)
+					s.drainRelays("server", []proto.Session{lead})
+					waitFor(t, "the queue to empty", func() bool { return s.queuedFor("conv1") == 0 })
+				}
+				s.sendDigest(t.Context())
+				told := 0
+				for _, text := range f.sentTexts("conv1") {
+					if strings.Contains(text, sigCoveredByDone) {
+						told++
+					}
+				}
+				if want := map[bool]int{true: 1}[tc.told]; told != want {
+					t.Fatalf("the look-back went out %d times, want %d: %q", told, want, f.sentTexts("conv1"))
+				}
+			})
 		}
 	}
 }

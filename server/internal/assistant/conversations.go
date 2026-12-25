@@ -944,16 +944,54 @@ func (s *Service) queueRelayDurable(to string, msg relayMsg) (int, error) {
 
 // queuedRelays are the texts waiting for a conversation (shown above its composer, like typed-ahead input); false
 func (s *Service) queuedRelays() (map[string][]string, bool) {
+	out, letters, ok := s.queuedRelayRows()
+	for id, waiting := range letters {
+		out[id] = s.joinSupervisionRows(context.Background(), id, out[id], waiting)
+	}
+	return out, ok
+}
+
+// joinSupervisionRows makes one row of the letters (row to signals, queuedRelayRows) that go in as one message, where the
+// first of them waits. Those of a space kept apart go in by themselves (recheckQueuedDigestAtDetailed).
+func (s *Service) joinSupervisionRows(ctx context.Context, to string, rows []string, letters map[int][]superviseSignal) []string {
+	if len(letters) < 2 {
+		return rows
+	}
+	var groups [][]int
+	for _, row := range slices.Sorted(maps.Keys(letters)) {
+		if i := slices.IndexFunc(groups, func(g []int) bool { return s.samePrivateBucket(ctx, to, letters[g[0]], letters[row]) }); i >= 0 {
+			groups[i] = append(groups[i], row)
+		} else {
+			groups = append(groups, []int{row})
+		}
+	}
+	joined := map[int]bool{}
+	for _, g := range groups {
+		for _, row := range g[1:] {
+			rows[g[0]], joined[row] = fmt.Sprintf("督办消息（%d 封）", len(g)), true // i18n-ignore: the queue's label, as the others'
+		}
+	}
+	out := rows[:0]
+	for i, row := range rows {
+		if !joined[i] {
+			out = append(out, row)
+		}
+	}
+	return out
+}
+
+// queuedRelayRows is a row for each waiting message, and the signals of the rows that are supervision not sent yet.
+func (s *Service) queuedRelayRows() (map[string][]string, map[string]map[int][]superviseSignal, bool) {
 	b := &s.relays
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if !s.relayLocked(context.Background()) {
-		return nil, false
+		return nil, nil, false
 	}
 	if len(b.st.Queue) == 0 && len(b.st.Later) == 0 {
-		return nil, true
+		return nil, nil, true
 	}
-	out := map[string][]string{}
+	out, letters := map[string][]string{}, map[string]map[int][]superviseSignal{}
 	for id, q := range b.st.Later { // kept without waking it (relay_later.go): they go in with its next message
 		for _, msg := range q {
 			if msg.Internal {
@@ -976,6 +1014,12 @@ func (s *Service) queuedRelays() (map[string][]string, bool) {
 				continue
 			}
 			if msg.Tool == superviseTool { // the tasks to follow up (supervise_digest.go)
+				if signals, joins := eligibleBacklogSupervision(id, msg, b.doubted); joins {
+					if letters[id] == nil {
+						letters[id] = map[int][]superviseSignal{}
+					}
+					letters[id][len(out[id])] = signals
+				}
 				out[id] = append(out[id], "督办消息")
 				continue
 			}
@@ -990,7 +1034,7 @@ func (s *Service) queuedRelays() (map[string][]string, bool) {
 			out[id] = append(out[id], "来自「"+msg.FromTitle+"」："+msg.Text)
 		}
 	}
-	return out, true
+	return out, letters, true
 }
 
 // relayWaitingFor reports whether a conversation has any relay waiting, including one kept only for the assistant.

@@ -5,6 +5,8 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -309,6 +311,88 @@ func TestMatterUnattendedStaysInTheOutboxWhileItCannotBeRead(t *testing.T) {
 				}
 			} else if len(got) != 1 || !strings.Contains(got[0], root.Title) {
 				t.Fatalf("a valid alert must be told: %v", got)
+			}
+		})
+	}
+}
+
+// TestWaitingSupervisionIsOneRow: supervision messages that will go in together are one row above the composer, and say
+// how many they are. Those of a space kept apart go in by themselves and have rows of their own. Every other row stays,
+// and so does the count that keeps the apps' actions to the owner's own.
+func TestWaitingSupervisionIsOneRow(t *testing.T) {
+	const note, tried, own = "来自「Release Lead」：Synthetic note.", "督办消息", "The owner's own"
+	together := func(n int) string { return fmt.Sprintf("督办消息（%d 封）", n) }
+	for _, tc := range []struct {
+		name, queue string // s: supervision, p: that of a space kept apart, t: already being sent, n: another conversation's message
+		rows        []string
+	}{
+		{"one", "s", []string{"督办消息"}},
+		{"four", "ssss", []string{together(4)}},
+		{"between other messages", "nssns", []string{note, together(3), note}},
+		{"behind one being sent", "tss", []string{tried, together(2)}},
+		{"other messages only", "nn", []string{note, note}},
+		{"one of a space kept apart", "sp", []string{"督办消息", "督办消息"}},
+		{"a space kept apart in between", "spspp", []string{together(2), together(3)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s, f, _ := queuedDigestFixture(t, "Example")
+			ctx := context.Background()
+			titles := map[rune][]string{}
+			var queue []relayMsg
+			for i, kind := range tc.queue {
+				if kind == 'n' {
+					queue = append(queue, relayMsg{From: "conv2", FromTitle: "Release Lead", Text: "Synthetic note.", At: time.Now().UTC()})
+					continue
+				}
+				task, err := s.createTodo(ctx, fmt.Sprintf("Example %d", i), "Check the example", "conv1", "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				s.superviseTodo(ctx, task.ID, "conv1", []string{"Verified"}, 0)
+				g := superviseSignal{Todo: task.ID, Kind: sigInterrupted, Key: "interrupted", Detail: "Capacity unavailable"}
+				if kind == 'p' {
+					g.SpaceSlug = "synthetic-space"
+				}
+				msg := relayMsg{From: superviseTool, FromTitle: "督办", Tool: superviseTool, Text: task.Title, At: time.Now().UTC(),
+					Signals: encodeDigestSignals([]superviseSignal{g})}
+				if kind == 't' {
+					msg.TriedAt = time.Now().UTC()
+				}
+				titles[kind], queue = append(titles[kind], task.Title), append(queue, msg)
+			}
+			s.relays.mu.Lock()
+			s.relays.st.Queue["conv1"] = queue
+			requireSupervisionOK(t, s.saveRelayLocked())
+			s.relays.mu.Unlock()
+			s.publish(ctx)
+			if got := snapshotQueuedFor(f.lastSnapshot(), "conv1"); !slices.Equal(got, tc.rows) {
+				t.Fatalf("rows = %q, want %q", got, tc.rows)
+			}
+			s.fleet.rep.sessions = map[string]SessionView{}
+			for _, view := range f.lastSnapshot().Sessions {
+				s.fleet.rep.sessions[view.SessionID] = view
+			}
+			listed := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusWorking, Queued: []string{own}}
+			listed.LogicalPlaceholder = true // stays the assistant's with no computer to ask
+			row := s.decorateInventory("server", []proto.Session{listed}, false)[0]
+			if want := append([]string{own}, tc.rows...); !slices.Equal(row.Queued, want) || int(row.QueuedRelayed) != len(tc.rows) {
+				t.Fatalf("the conversation's row = %q with %d relayed, want %q with %d", row.Queued, row.QueuedRelayed, want, len(tc.rows))
+			}
+			if strings.Trim(tc.queue, "sp") != "" {
+				return
+			}
+			before := f.sentTo("conv1")
+			drainQueuedDigest(t, s, f)
+			sent := f.sentTexts("conv1")[before:]
+			if len(sent) == 0 || len(sent) > len(tc.rows) {
+				t.Fatalf("%d messages went in, want at most the %d rows", len(sent), len(tc.rows))
+			}
+			for kind, list := range titles { // the first row's letters, and no other
+				for _, title := range list {
+					if strings.Contains(sent[0], title) != (kind == 's') {
+						t.Errorf("%q (%c) in what went in first, want %v:\n%s", title, kind, kind == 's', sent[0])
+					}
+				}
 			}
 		})
 	}

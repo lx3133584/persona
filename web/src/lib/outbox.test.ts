@@ -1283,6 +1283,38 @@ describe("messages kept across a reload", () => {
     expect(outbox()["m/s"]).toBeUndefined();
   });
 
+  // The hub sends on what it kept under its id. The same words typed into the chat meanwhile are another message.
+  it.each([
+    { line: "no id", stays: true }, { line: "another id", stays: true }, { line: "its id", stays: false },
+  ])("settles a message the hub kept by its id alone: a line with $line", ({ line, stays }) => {
+    const seen = (id: string, client_msg_id?: string) => ({ id, client_msg_id, text: "Is the museum open?", images: [], ts: new Date().toISOString() });
+    for (const letGo of [false, true]) {
+      reload();
+      keepOutgoing("m/s", { id: "a1", text: "Is the museum open?", images: [], at: Date.now(), state: "sending" });
+      acceptOutgoing("m/s", "a1");
+      restoreOutbox("m", "s");
+      followHeld("m", "s", ["a1"], true);
+      if (letGo) followHeld("m", "s", [], true);
+      settleOutbox("m", "s", [seen(`typed-${letGo}`, { "no id": undefined, "another id": "b2", "its id": "a1" }[line])]);
+      followHeld("m", "s", [], true); // shows from here once the row let go of it
+      if (stays) expect(outbox()["m/s"]).toMatchObject([{ id: "a1", state: "sent", held: false }]);
+      else expect(outbox()["m/s"]).toBeUndefined();
+      expect(store.size).toBe(stays ? 1 : 0);
+      settleOutbox("m", "s", [seen(`own-${letGo}`, "a1")]);
+      expect(outbox()["m/s"]).toBeUndefined();
+      expect(store.size).toBe(0);
+    }
+  });
+
+  it("still settles a message the hub never kept by its words", () => {
+    keepOutgoing("m/s", { id: "a1", text: "Is the museum open?", images: [], at: Date.now(), state: "sending" });
+    acceptOutgoing("m/s", "a1");
+    restoreOutbox("m", "s");
+    settleOutbox("m", "s", [{ id: "line", text: "Is the museum open?", images: [], ts: new Date().toISOString() }]);
+    expect(outbox()["m/s"]).toBeUndefined();
+    expect(store.size).toBe(0);
+  });
+
   it("keeps the last minute of a message the hub's row let go of to one minute, over a row from an earlier visit too", () => {
     vi.useFakeTimers();
     try {

@@ -54,6 +54,9 @@ export interface Sent {
   inDoubt?: boolean;
   /** The last line of this same transcript when it was sent. */
   after?: number;
+  /** The hub took it to send later: it sends it on under this id, and the same words may be typed into the chat
+   *  meanwhile. Only a copy tied to it is its copy. */
+  byId?: boolean;
 }
 
 export interface Seen {
@@ -77,7 +80,7 @@ export interface Seen {
  *  one, its start. An older message with the same words (a second "Continue") is not it. */
 export function isEcho(sent: Sent, user: Seen): boolean {
   if (user.client_msg_id && sent.id) return user.client_msg_id === sent.id;
-  if (user.source || user.injected || user.from) return false;
+  if (sent.byId || user.source || user.injected || user.from) return false;
   if (user.seq !== undefined && sent.after !== undefined && user.seq <= sent.after) return false;
   const at = timeOrNaN(user.ts);
   if (!Number.isNaN(at) && at < sent.at - (sent.inDoubt ? 5_000 : CLOCK_SLACK_MS)) return false;

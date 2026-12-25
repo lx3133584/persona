@@ -122,14 +122,14 @@ export function outboxMessage(e: OutboxEntry): UserMessage {
   };
 }
 
-type Described = Pick<OutboxEntry, "text" | "images" | "at"> & Partial<Pick<OutboxEntry, "id" | "wordsOnly">>;
+type Described = Pick<OutboxEntry, "text" | "images" | "at"> & Partial<Pick<OutboxEntry, "id" | "wordsOnly" | "held">>;
 
 /** How far the chat `history` was written when it was sent; nothing where another transcript, or none, was kept with it. */
 export const linesBefore = (e: Pick<OutboxEntry, "after">, history?: string) => history && e.after?.history === history ? e.after.seq : undefined;
 
 export const outboxSent = (e: Described & Partial<Pick<OutboxEntry, "inDoubt" | "after">>, history?: string): Sent => ({
   id: e.wordsOnly ? undefined : e.id, text: parseUserText(e.text).text, images: e.images, at: e.at, inDoubt: e.inDoubt,
-  after: linesBefore(e, history),
+  after: linesBefore(e, history), byId: e.held !== undefined,
 });
 
 /** The transcript has this message: one of its latest user messages, or an item the hub tied to it, is its copy (lib/echo.ts). */

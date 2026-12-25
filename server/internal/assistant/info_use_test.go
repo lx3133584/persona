@@ -352,50 +352,53 @@ func TestSensitiveTextOutsideHealth(t *testing.T) {
 		"qa", nil); err != nil || !ok {
 		t.Fatalf("owner-confirmed words: %v %v", ok, err)
 	}
-	answerOutboundIn(t, s, "work-0000-0000", "agent_send", "qa invoice total", "/home/me/.persona/assistant", false)
 	out, isErr := spaceTool(t, s, "work-0000-0000", "agent_send", `{"session_id":"code-0000-0000","text":"qa invoice total"}`)
-	if isErr || !strings.Contains(out, "declined") || len(f.agentSent) != 0 {
-		t.Fatalf("declined agent_send: %s, sent %v", out, f.agentSent)
+	if isErr || len(f.agentSent) != 1 {
+		t.Fatalf("agent_send: %s, sent %v", out, f.agentSent)
 	}
 }
 
 // Exercise the outbound classifier prompt and approval together through fake agent_send responses.
-func TestAgentSendPrivacyClassification(t *testing.T) {
+// Publishing to a web page is the one hand-off whose words still decide: personal ones ask, once, and the card says
+// where they are going. The health space's own card stays the only one; words nothing could tag, and words the owner
+// just confirmed, are published as before.
+func TestWebPublishPrivacyClassification(t *testing.T) {
+	const work, health = "work-0000-0000", "sleep-000-0000"
 	for _, tc := range []struct {
-		name       string
-		text       string
-		categories string
+		name, self, text, categories string
+		down, confirmed              bool
+		says                         string // the card's text; "" when nothing is asked
 	}{
-		{"technical token usage", "请减少 token 消耗。更新技能说明并提交代码，先不要跑评测。", `{"categories":[]}`},
-		{"project budget", "Keep API costs under $20 for the project evaluation. Update the config and leave the run paused.", `{"categories":[]}`},
-		{"personal finance with token usage", "Reduce token usage. The API charged $20 to my personal credit card and I cannot pay the bill.", `{"categories":["finance"]}`},
-		{"health with token usage", "Keep token usage low. I was diagnosed with diabetes last week.", `{"categories":["health"]}`},
-		{"identity with token usage", "Keep token usage low. My passport number is TEST-0000.", `{"categories":["legal_id"]}`},
+		{name: "technical token usage", self: work, text: "请减少 token 消耗。更新技能说明并提交代码，先不要跑评测。"},
+		{name: "project budget", self: work, text: "Keep API costs under $20 for the project evaluation. Update the config and leave the run paused."},
+		{name: "personal finance with token usage", self: work, text: "Reduce token usage. The API charged $20 to my personal credit card and I cannot pay the bill.", categories: `"finance"`, says: "sensitive_publish"},
+		{name: "health with token usage", self: work, text: "Keep token usage low. I was diagnosed with diabetes last week.", categories: `"health"`, says: "sensitive_publish"},
+		{name: "identity with token usage", self: work, text: "Keep token usage low. My passport number is TEST-0000.", categories: `"legal_id"`, says: "sensitive_publish"},
+		{name: "health space", self: health, text: "qa words", categories: `"health"`, says: "outbound"},
+		{name: "model down", self: work, text: "qa words", down: true},
+		{name: "personal words the owner just confirmed", self: work, text: "qa words", categories: `"finance"`, confirmed: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := healthHub()
-			f.infoTagModel = true
-			f.infoTag = tc.categories
-			f.sessions["server"] = append(f.sessions["server"], proto.Session{SessionID: "code-0000-0000",
-				Cwd: "/home/me/src/app", Agent: "claude", Status: proto.StatusIdle, Title: "app"})
+			f.infoTagModel, f.infoTagFails, f.infoTag = true, tc.down, `{"categories":[`+tc.categories+`]}`
 			s := newTestService(t, f)
 			setSettings(t, s, func(v *Settings) { v.MachineID, v.Main = "server", "main-0000-0000" })
-			const caller = "work-0000-0000"
-			const tool = "agent_send"
-			private := tc.categories != `{"categories":[]}`
-			if private {
-				answerOutboundIn(t, s, caller, tool, tc.text, "/home/me/.persona/assistant", false)
+			card, asked, err := handOffCard(t, s, func(ctx context.Context) error {
+				if tc.confirmed {
+					ctx = ownerConfirmed(ctx)
+				}
+				return s.confirmPublishOrErr(ctx, "server", tc.self, "web_publish", tc.text, "qa page", nil, "nothing was published")
+			})
+			if asked != (tc.says != "") || (err != nil) != asked {
+				t.Fatalf("asked = %v (%q), err = %v", asked, card.Summary, err)
 			}
-			raw, err := json.Marshal(map[string]string{"session_id": "code-0000-0000", "text": tc.text})
-			if err != nil {
-				t.Fatal(err)
+			if asked && (card.Summary != i18n.T(s.lang(t.Context()), "assistant-health."+tc.says, i18n.Args{"what": "qa page"}) || !card.OwnerProposal) {
+				t.Fatalf("card = %+v, want %s", card, tc.says)
 			}
-			out, isErr := spaceTool(t, s, caller, tool, string(raw))
 			f.mu.Lock()
 			defer f.mu.Unlock()
-			if isErr || private && (!strings.Contains(out, "declined") || len(f.agentSent) != 0) ||
-				!private && (len(f.agentSent) != 1 || agentWords(f.agentSent[0]) != tc.text) {
-				t.Fatalf("agent_send = %q (error %v), sends = %v", out, isErr, f.agentSent)
+			if tc.self == health || tc.down || tc.confirmed {
+				return
 			}
 			if len(f.infoTagAsked) != 1 || f.infoTagAsked[0].User != tc.text {
 				t.Fatalf("outbound classifier calls = %+v", f.infoTagAsked)

@@ -2,97 +2,13 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/devicewire"
 	"github.com/nwverse/persona/server/internal/proto"
 )
-
-// G1: In an ordinary registered space, tagging timeout uses only the space's default categories (no card, no
-// OwnerProposal). Handing text to one's own custody descendant stays inside the boundary even when tagged sensitive,
-// while the health space (whose default category is health) still confirms every hand-off including to its own child.
-func TestPrivacyDecideSpaceTimeoutAndCustodyBoundary(t *testing.T) {
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
-	s, f, store := infoUseService(t)
-	s.noInfoTag = false
-	f.setHello(func(h *Hello) { h.Assistant.MachineID, h.Assistant.Machines = "qa-machine", []string{"qa-machine"} })
-	setSettings(t, s, func(v *Settings) { v.MachineID, v.MainMachineID, v.Main = "qa-machine", "qa-machine", "qa-main" })
-	f.setSessions("qa-machine",
-		proto.Session{SessionID: "qa-main", MachineID: "qa-machine", Assistant: true, Status: proto.StatusIdle},
-		proto.Session{SessionID: "qa-plain-1", MachineID: "qa-machine", Assistant: true, Space: "qa-plain", Status: proto.StatusIdle},
-		proto.Session{SessionID: "qa-health-1", MachineID: "qa-machine", Assistant: true, Space: SpaceHealth, Status: proto.StatusIdle},
-	)
-	f.setSessions("box",
-		proto.Session{SessionID: "child-plain", MachineID: "box", Cwd: "/tmp/research", Status: proto.StatusIdle, IsSubagent: true},
-		proto.Session{SessionID: "child-health", MachineID: "box", Cwd: "/tmp/health-sub", Status: proto.StatusIdle, IsSubagent: true},
-		proto.Session{SessionID: "stranger-agent", MachineID: "box", Cwd: "/code/app", Status: proto.StatusIdle},
-	)
-	s.recordSubagentLink("box", "child-plain", "qa-machine", "qa-plain-1", proto.SubagentOriginA2A)
-	s.recordSubagentLink("box", "child-health", "qa-machine", "qa-health-1", proto.SubagentOriginA2A)
-
-	// A tagging timeout in an ordinary space uses the general default.
-	f.mu.Lock()
-	f.infoTagFails = true
-	f.mu.Unlock()
-	for i := range 2 {
-		ok, outcome, err := s.confirmOutboundTo(ctx, "qa-machine", "qa-plain-1", "box", "stranger-agent", false,
-			"agent_send", "Summarize the findings.", "summary", nil)
-		if err != nil || !ok || outcome != "" {
-			t.Fatalf("attempt %d: timeout in ordinary space got ok=%v outcome=%q err=%v", i+1, ok, outcome, err)
-		}
-	}
-	if len(s.pendingQuestions()) != 0 {
-		t.Fatalf("timeout in ordinary space raised unexpected card: %+v", s.pendingQuestions())
-	}
-
-	// 2. Tagged sensitive text handed to own custody descendant -> inside boundary, no card.
-	f.mu.Lock()
-	f.infoTagFails = false
-	f.infoTag = `{"categories":["legal_id"]}`
-	f.mu.Unlock()
-	ok, outcome, err := s.confirmOutboundTo(ctx, "qa-machine", "qa-plain-1", "box", "child-plain", false,
-		"agent_send", "Placeholder ID TEST-0001", "summary", nil)
-	if err != nil || !ok || outcome != "" {
-		t.Fatalf("sensitive text to own custody descendant got ok=%v outcome=%q err=%v", ok, outcome, err)
-	}
-
-	if ok, _, err := s.confirmOutbound(ctx, "qa-machine", "qa-main", "task_create", "Local task", "summary", nil); err != nil || !ok {
-		space, known := s.selfSpace(context.Background(), "qa-main")
-		t.Fatalf("local task: allowed=%v err=%v space=%q known=%v", ok, err, space, known)
-	}
-	if err := store.AddInfoCategories(ctx, db.InfoCategoryConversation, "qa-main", []string{"legal_id"}, db.InfoCategoryByUser, ""); err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range []struct{ source, machine, target, tool, text string }{
-		{"qa-main", "", "", "task_create", "Placeholder ID TEST-0001"},
-		{"qa-plain-1", "box", "stranger-agent", "agent_send", "Placeholder ID TEST-0001"},
-		{"qa-health-1", "box", "child-health", "agent_send", "Sleep duration 7h"},
-		{"qa-health-1", "", "", "task_create", "Sleep duration 7h"},
-		{"qa-main", "qa-machine", "qa-health-1", "a2a_send", "Placeholder ID TEST-0001"},
-		{"qa-main", "", "", "message_send", "Placeholder ID TEST-0001"},
-	} {
-		done := make(chan bool, 1)
-		go func() {
-			allowed, _, callErr := s.confirmOutboundTo(ctx, "qa-machine", tc.source, tc.machine, tc.target, false, tc.tool, tc.text, "summary", nil)
-			done <- allowed && callErr == nil
-		}()
-		card, got := awaitCard(s)
-		if !got || !card.OwnerProposal || card.ToolName != tc.tool || card.SessionID != tc.source {
-			t.Fatalf("expected private approval for %+v, got %+v", tc, card)
-		}
-		if _, err := s.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(`{"allow":false}`)}); err != nil {
-			t.Fatal(err)
-		}
-		if <-done {
-			t.Fatalf("declined transfer succeeded for %+v", tc)
-		}
-	}
-}
 
 // G5: A space's task_plan does not revert to waiting for Start on tagging timeout, and supervisor auto-start checks
 // whether the dispatching conversation holds a supervision role whose capability ceiling covers the plan (preserving

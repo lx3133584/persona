@@ -66,12 +66,12 @@ func TestAgentInterruptPrivacyConfirmation(t *testing.T) {
 		{name: "main supervisor", caller: "conv1"},
 		{name: "direction lead", caller: "lead1", leaders: true},
 		{name: "side chat custody parent", caller: "side-chat", supervisor: "side-chat"},
-		{name: "unowned side chat", caller: "side-chat", supervisor: "conv1", card: true},
-		{name: "another supervisor", caller: "lead1", supervisor: "conv1", leaders: true, card: true},
-		{name: "closed todo", caller: "conv1", closed: true, card: true},
-		{name: "unlinked Agent", caller: "conv1", unlinked: true, card: true},
+		{name: "unowned side chat", caller: "side-chat", supervisor: "conv1"},
+		{name: "another supervisor", caller: "lead1", supervisor: "conv1", leaders: true},
+		{name: "closed todo", caller: "conv1", closed: true},
+		{name: "unlinked Agent", caller: "conv1", unlinked: true},
 		{name: "health follow-up", caller: "conv1", sourceSpace: SpaceHealth, targetSpace: SpaceHealth, card: true},
-		{name: "cross-space target", caller: "conv1", targetSpace: SpaceHealth, card: true},
+		{name: "cross-space target", caller: "conv1", targetSpace: SpaceHealth},
 		{name: "health stop only", caller: "conv1", sourceSpace: SpaceHealth, targetSpace: SpaceHealth, stopOnly: true, card: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -127,11 +127,11 @@ func TestAgentInterruptPrivacyConfirmation(t *testing.T) {
 			if !tc.card {
 				result, err := e.s.runTool(ctx, "server", tc.caller, "agent_interrupt", raw)
 				if err != nil || !slices.Equal(e.f.interrupted(), []string{"mac/" + agent.SessionID}) || !slices.Equal(sentToAgent(e.f), []string{then}) {
-					t.Fatalf("owned follow-up should stop and redirect: result=%q err=%v interrupts=%v sends=%q",
+					t.Fatalf("the follow-up should stop and redirect: result=%q err=%v interrupts=%v sends=%q",
 						result, err, e.f.interrupted(), sentToAgent(e.f))
 				}
 				if len(e.d.callsTo("mac", proto.MethodModelHTTP)) != 0 || len(e.s.pendingQuestions()) != 0 {
-					t.Fatal("owned follow-up called the privacy model or created a phone card")
+					t.Fatal("the follow-up called the privacy model or created a phone card")
 				}
 				return
 			}
@@ -278,150 +278,31 @@ func TestOutboundPrivacyUsesIndependentTimeoutBudget(t *testing.T) {
 	}
 }
 
-func TestSameOwnerInternalAgentSendExemptsManagedWorkspaceDelegation(t *testing.T) {
+func TestInternalAgentSendSafeKeepsIsolatedAndExternalBoundaries(t *testing.T) {
+	health := func(rows []proto.Session) { rows[1].Cwd, rows[1].Space = "/home/u/.persona/health", SpaceHealth }
+	side := func(rows []proto.Session) { rows[1].SessionID = "side-chat" }
+	inHealth := proto.Session{SessionID: "health-worker", Cwd: "/home/u/.persona/health/work", Space: SpaceHealth, StartedByPersona: true}
 	for _, tc := range []struct {
-		name, caller string
-		leaders      bool
-		worker       proto.Session
-		args         map[string]any
+		name, self string
+		rows       func([]proto.Session)
+		worker     proto.Session
 	}{
-		{
-			name:   "main delegates to unlinked managed worker",
-			caller: "conv1",
-			worker: proto.Session{SessionID: "worker-unlinked", Cwd: "/code/app", Status: proto.StatusIdle, StartedByPersona: true},
-			args:   map[string]any{"machine": "mac", "session_id": "worker-unlinked", "text": "Audit API quota, secrets rotation, and release ownership."},
-		},
-		{
-			name:    "direction leader delegates new task to managed worker",
-			caller:  "lead1",
-			leaders: true,
-			worker:  proto.Session{SessionID: "worker-newtask", Cwd: "/code/app", Status: proto.StatusIdle, StartedByPersona: true},
-			args: map[string]any{
-				"machine": "mac", "session_id": "worker-newtask",
-				"text": "Investigate billing alerts and auth token rotation.",
-				"task": map[string]any{"title": "Quota audit", "done_when": []string{"report verified"}},
-			},
-		},
-		{
-			name:    "direction leader delegates to Persona-started agy runtime worker",
-			caller:  "lead1",
-			leaders: true,
-			worker:  proto.Session{SessionID: "agy-worker-1", Agent: "agy", SourceKind: proto.SourceRuntime, StartedByPersona: true, Capabilities: &proto.SessionCapabilities{Send: true}, Cwd: "/code/app", Status: proto.StatusIdle},
-			args:    map[string]any{"machine": "mac", "session_id": "agy-worker-1", "text": "Review key rotation and budget caps for test suite."},
-		},
+		{"isolated health track", "lead1", health, inHealth},
+		{"cross-space redact target", "lead1", nil, inHealth},
+		{"external non-Persona runtime", "lead1", nil, proto.Session{SessionID: "ext-runtime-1", SourceKind: proto.SourceRuntime, Cwd: "/code/app"}},
+		{"different manager", "lead1", nil, proto.Session{SessionID: "other-mgr-worker", Manager: "other-manager", Cwd: "/code/app", StartedByPersona: true}},
+		{"non-supervisor side chat", "side-chat", side, proto.Session{SessionID: "worker-side", Cwd: "/code/app", StartedByPersona: true}},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			e := newRouteEnv(t, nil, tc.leaders)
+		t.Run(tc.name+" stays gated", func(t *testing.T) {
+			e := newRouteEnvWith(t, nil, true, tc.rows)
+			tc.worker.Status = proto.StatusIdle
 			e.sessions("mac", tc.worker)
 			e.f.setSessions("mac", tc.worker)
-			e.s.noInfoTag = false
-			e.f.fakeModel(t)
-			e.f.mu.Lock()
-			e.f.infoTag = `{"categories":["finance","legal_id"]}`
-			e.f.mu.Unlock()
-			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
-			defer cancel()
-			if ok, _, err := e.s.confirmOutboundTo(ctx, "server", tc.caller, "mac", tc.worker.SessionID, false, "a2a_send", "Delegate work", "summary", nil); !ok || err != nil {
-				t.Fatalf("local handoff: %v %v", ok, err)
-			}
-			res, err := e.s.runTool(ctx, "server", tc.caller, "agent_send", standingJSON(t, tc.args))
-			e.f.mu.Lock()
-			modelCalls, sends := len(e.f.infoTagAsked), len(e.f.agentSent)
-			e.f.mu.Unlock()
-			if err != nil || sends != 1 || modelCalls != 0 {
-				t.Fatalf("same-owner internal agent_send should bypass privacy card: result=%q err=%v sends=%d modelCalls=%d", res, err, sends, modelCalls)
-			}
-			for _, ix := range e.s.pendingQuestions() {
-				if ix.ToolName == "agent_send" {
-					t.Fatalf("same-owner internal agent_send raised unexpected card: %+v", ix)
-				}
+			if _, ok := e.s.internalAgentSendSafe(t.Context(), "server", tc.self, Device{ID: "mac"}, tc.worker); ok {
+				t.Fatal("must never be exempted")
 			}
 		})
 	}
-}
-
-func TestSameOwnerInternalAgentSendStillGatesIsolatedAndExternalBoundaries(t *testing.T) {
-	t.Run("isolated health track stays gated", func(t *testing.T) {
-		e := newRouteEnvWith(t, nil, true, func(rows []proto.Session) {
-			rows[1].Cwd, rows[1].Space = "/home/u/.persona/health", SpaceHealth
-		})
-		healthWorker := proto.Session{
-			SessionID: "health-worker", Cwd: "/home/u/.persona/health/work", Space: SpaceHealth,
-			Status: proto.StatusIdle, StartedByPersona: true,
-		}
-		e.sessions("mac", healthWorker)
-		e.f.setSessions("mac", healthWorker)
-		if e.s.sameOwnerInternalAgentSend(t.Context(), "server", "lead1", Device{ID: "mac"}, healthWorker) {
-			t.Fatal("same-space Redact/Health track must never be exempted")
-		}
-	})
-
-	t.Run("cross-space redact target stays gated", func(t *testing.T) {
-		e := newRouteEnv(t, nil, true)
-		healthWorker := proto.Session{
-			SessionID: "health-worker", Cwd: "/home/u/.persona/health/work", Space: SpaceHealth,
-			Status: proto.StatusIdle, StartedByPersona: true,
-		}
-		e.sessions("mac", healthWorker)
-		e.f.setSessions("mac", healthWorker)
-		if e.s.sameOwnerInternalAgentSend(t.Context(), "server", "lead1", Device{ID: "mac"}, healthWorker) {
-			t.Fatal("cross-space Redact target must never be exempted")
-		}
-	})
-
-	t.Run("external non-Persona runtime stays gated", func(t *testing.T) {
-		e := newRouteEnv(t, nil, true)
-		extWorker := proto.Session{
-			SessionID: "ext-runtime-1", SourceKind: proto.SourceRuntime, StartedByPersona: false,
-			Cwd: "/code/app", Status: proto.StatusIdle,
-		}
-		e.sessions("mac", extWorker)
-		e.f.setSessions("mac", extWorker)
-		if e.s.sameOwnerInternalAgentSend(t.Context(), "server", "lead1", Device{ID: "mac"}, extWorker) {
-			t.Fatal("external non-Persona runtime target must never be exempted")
-		}
-	})
-
-	t.Run("private just-me turn stays gated", func(t *testing.T) {
-		needsRecordingModule(t) // Just me is the recording module's
-		e := newRouteEnv(t, nil, true)
-		worker := proto.Session{SessionID: "worker-jm", Cwd: "/code/app", Status: proto.StatusIdle, StartedByPersona: true}
-		e.sessions("mac", worker)
-		e.f.setSessions("mac", worker)
-		e.s.justMeSent("server", "lead1")
-		e.s.justMeStarted("server", "lead1", true, false)
-		if !e.s.justMeNow("server", "lead1") {
-			t.Fatal("fixture did not activate Just me turn")
-		}
-		if e.s.sameOwnerInternalAgentSend(t.Context(), "server", "lead1", Device{ID: "mac"}, worker) {
-			t.Fatal("private Just me turn must never be exempted")
-		}
-	})
-
-	t.Run("different manager stays gated", func(t *testing.T) {
-		e := newRouteEnv(t, nil, true)
-		otherWorker := proto.Session{
-			SessionID: "other-mgr-worker", Manager: "other-manager", Cwd: "/code/app",
-			Status: proto.StatusIdle, StartedByPersona: true,
-		}
-		e.sessions("mac", otherWorker)
-		e.f.setSessions("mac", otherWorker)
-		if e.s.sameOwnerInternalAgentSend(t.Context(), "server", "lead1", Device{ID: "mac"}, otherWorker) {
-			t.Fatal("worker owned by another manager must never be exempted")
-		}
-	})
-
-	t.Run("non-supervisor side chat stays gated", func(t *testing.T) {
-		e := newRouteEnvWith(t, nil, true, func(rows []proto.Session) {
-			rows[1].SessionID = "side-chat"
-		})
-		worker := proto.Session{SessionID: "worker-side", Cwd: "/code/app", Status: proto.StatusIdle, StartedByPersona: true}
-		e.sessions("mac", worker)
-		e.f.setSessions("mac", worker)
-		if e.s.sameOwnerInternalAgentSend(t.Context(), "server", "side-chat", Device{ID: "mac"}, worker) {
-			t.Fatal("non-supervisor side chat must not bypass confirmOutbound")
-		}
-	})
 
 	t.Run("ownedAgentFollowUp during Just me turn stays gated", func(t *testing.T) {
 		needsRecordingModule(t) // Just me is the recording module's
@@ -433,10 +314,10 @@ func TestSameOwnerInternalAgentSendStillGatesIsolatedAndExternalBoundaries(t *te
 			t.Fatal("fixture did not activate Just me turn")
 		}
 		if e.s.ownedAgentFollowUp(t.Context(), "server", "lead1", Device{ID: "mac"}, worker) {
-			t.Fatal("ownedAgentFollowUp must never bypass confirmOutbound during Just me turn")
+			t.Fatal("a Just me turn must never pass ownedAgentFollowUp")
 		}
-		if e.s.sameOwnerInternalAgentSend(t.Context(), "server", "lead1", Device{ID: "mac"}, worker) {
-			t.Fatal("sameOwnerInternalAgentSend must never bypass confirmOutbound during Just me turn")
+		if _, ok := e.s.internalAgentSendSafe(t.Context(), "server", "lead1", Device{ID: "mac"}, worker); ok {
+			t.Fatal("a Just me turn must never pass internalAgentSendSafe")
 		}
 		e.s.noInfoTag = false
 		e.f.fakeModel(t)
@@ -445,28 +326,11 @@ func TestSameOwnerInternalAgentSendStillGatesIsolatedAndExternalBoundaries(t *te
 		e.f.mu.Unlock()
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
-		done := make(chan error, 1)
-		go func() {
-			_, err := e.s.runTool(ctx, "server", "lead1", "agent_send", standingJSON(t, map[string]string{
-				"machine": "mac", "session_id": worker.SessionID, "text": "Check the private payment details.",
-			}))
-			done <- err
-		}()
-		card, ok := awaitCard(e.s)
-		if !ok || card.ToolName != "agent_send" {
-			t.Fatalf("expected confirmOutbound privacy card during Just me turn, got ok=%v card=%+v", ok, card)
-		}
-		if _, err := e.s.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(`{"allow":false}`)}); err != nil {
-			t.Fatal(err)
-		}
-		if err := <-done; err != nil {
-			t.Fatalf("declined Just me send failed: %v", err)
-		}
-		e.f.mu.Lock()
-		sends := len(e.f.agentSent)
-		e.f.mu.Unlock()
-		if sends != 0 {
-			t.Fatalf("declined Just me send reached agent: sends=%d", sends)
+		_, err := e.s.runTool(ctx, "server", "lead1", "agent_send", standingJSON(t, map[string]string{
+			"machine": "mac", "session_id": worker.SessionID, "text": "Check the private payment details.",
+		}))
+		if sent := sentToAgent(e.f); err != nil || len(sent) != 1 || e.f.infoTagCalls() != 0 {
+			t.Fatalf("a Just me send asks nothing about its words: err=%v sends=%q", err, sent)
 		}
 	})
 
@@ -499,34 +363,25 @@ func TestSameOwnerInternalAgentSendStillGatesIsolatedAndExternalBoundaries(t *te
 		e.s.todos.activeBySession[[2]string{"mac", worker.SessionID}] = "todo_from_health"
 		e.s.todos.mu.Unlock()
 
-		if e.s.sameOwnerInternalAgentSend(t.Context(), "server", "lead1", Device{ID: "mac"}, worker) {
-			t.Fatal("worker linked to Health-originated task must not bypass confirmOutbound via sameOwnerInternalAgentSend")
-		}
-		if e.s.ownedAgentFollowUp(t.Context(), "server", "lead1", Device{ID: "mac"}, worker) {
-			t.Fatal("worker linked to Health-originated task must not bypass confirmOutbound via ownedAgentFollowUp")
+		if _, ok := e.s.internalAgentSendSafe(t.Context(), "server", "lead1", Device{ID: "mac"}, worker); ok {
+			t.Fatal("worker linked to Health-originated task must not pass internalAgentSendSafe")
 		}
 	})
 
 	t.Run("outward reader, noted Health space, and spoofed home machine stay gated", func(t *testing.T) {
 		e := newRouteEnv(t, nil, true)
 		worker := e.agents[0]
-		if e.s.sameOwnerInternalAgentSend(withOutwardReader(t.Context()), "server", "lead1", Device{ID: "mac"}, worker) {
+		if _, ok := e.s.internalAgentSendSafe(withOutwardReader(t.Context()), "server", "lead1", Device{ID: "mac"}, worker); ok {
 			t.Fatal("outwardReader context must never bypass confirmOutbound")
 		}
-		if e.s.ownedAgentFollowUp(withOutwardReader(t.Context()), "server", "lead1", Device{ID: "mac"}, worker) {
-			t.Fatal("ownedAgentFollowUp with outwardReader context must never bypass confirmOutbound")
-		}
-		if e.s.sameOwnerInternalAgentSend(t.Context(), "rogue-box", "lead1", Device{ID: "mac"}, worker) {
+		if _, ok := e.s.internalAgentSendSafe(t.Context(), "rogue-box", "lead1", Device{ID: "mac"}, worker); ok {
 			t.Fatal("spoofed home machine must never bypass confirmOutbound")
 		}
 		e.s.noteConversationSpaces(t.Context(), []db.ConversationSpace{
 			{MachineID: "mac", SessionID: worker.SessionID, Space: SpaceHealth},
 		})
-		if e.s.sameOwnerInternalAgentSend(t.Context(), "server", "lead1", Device{ID: "mac"}, worker) {
+		if _, ok := e.s.internalAgentSendSafe(t.Context(), "server", "lead1", Device{ID: "mac"}, worker); ok {
 			t.Fatal("noted Health space target must never bypass confirmOutbound")
-		}
-		if e.s.ownedAgentFollowUp(t.Context(), "server", "lead1", Device{ID: "mac"}, worker) {
-			t.Fatal("ownedAgentFollowUp to noted Health space target must never bypass confirmOutbound")
 		}
 	})
 }
@@ -603,5 +458,229 @@ func TestOutboundPrivacyAllowsAuthorizedBotEngineeringIDsEvenWhenModelDown(t *te
 				t.Fatalf("sends = %d, want %d", len(transport.got), wantSends)
 			}
 		})
+	}
+}
+
+const personalWords = "qa: my passport number is TEST-0000 and my diagnosis is attached"
+
+// Who hands something out decides whether the owner is asked, never what the words are about: only a space that keeps
+// to itself what it holds, one the registry does not have, and a caller nobody can tell. An Agent on another computer is
+// told by its own computer or by who dispatched it.
+func TestHandOffIsAskedByCallerNotByWords(t *testing.T) {
+	s, f, _ := infoUseService(t)
+	s.noInfoTag = false
+	f.infoTag = `{"categories":["legal_id","health"]}`
+	setSettings(t, s, func(v *Settings) { v.MachineID, v.MainMachineID, v.Main = "qa-machine", "qa-machine", "qa-main" })
+	(&todoEventEnv{todoEnv: &todoEnv{t: t, s: s}}).leaders("qa-lead", "qa-lead-away")
+	f.setSessions("qa-machine",
+		proto.Session{SessionID: "qa-main", MachineID: "qa-machine", Assistant: true, Status: proto.StatusIdle},
+		proto.Session{SessionID: "qa-lead", MachineID: "qa-machine", Assistant: true, Status: proto.StatusIdle},
+		proto.Session{SessionID: "qa-side", MachineID: "qa-machine", Assistant: true, Status: proto.StatusIdle},
+		proto.Session{SessionID: "qa-routine", MachineID: "qa-machine", Assistant: true, Status: proto.StatusWorking},
+		proto.Session{SessionID: "qa-plain-1", MachineID: "qa-machine", Assistant: true, Space: "qa-plain", Status: proto.StatusIdle},
+		proto.Session{SessionID: "qa-finance-1", MachineID: "qa-machine", Assistant: true, Space: "qa-finance", Status: proto.StatusIdle},
+		proto.Session{SessionID: "qa-health-1", MachineID: "qa-machine", Assistant: true, Space: SpaceHealth, Status: proto.StatusIdle},
+		proto.Session{SessionID: "qa-gone-1", MachineID: "qa-machine", Assistant: true, Space: "qa-gone", Status: proto.StatusIdle},
+		proto.Session{SessionID: "agent-here", MachineID: "qa-machine", Cwd: "/code/app", Status: proto.StatusWorking},
+	)
+	f.setSessions("box",
+		proto.Session{SessionID: "agent-far", MachineID: "box", Cwd: "/code/app", Status: proto.StatusWorking},
+		proto.Session{SessionID: "agent-sub", MachineID: "box", Cwd: "/code/app", Status: proto.StatusWorking, IsSubagent: true},
+	)
+	s.recordSubagentLink("box", "agent-sub", "qa-machine", "qa-main", proto.SubagentOriginA2A)
+	s.recordSubagentLink("box", "agent-unlisted", "qa-machine", "qa-main", proto.SubagentOriginA2A)
+	s.recordSubagentLink("box", "agent-health", "qa-machine", "qa-health-1", proto.SubagentOriginA2A)
+	s.noteConversationSpaces(t.Context(), []db.ConversationSpace{{MachineID: "qa-machine", SessionID: "qa-new-routine", Space: ""}})
+	s.originSet(t.Context(), "qa-machine", "qa-routine", OriginTask, "qa-task", "")
+
+	const health, unplaced = "把健康空间里的内容交出去", "分不清这个对话来自哪个空间"
+	for _, tc := range []struct {
+		name, machine, self, says string // says is what its card says; "" when nothing is asked
+	}{
+		{"main conversation", "qa-machine", "qa-main", ""},
+		{"direction lead", "qa-machine", "qa-lead", ""},
+		{"direction lead no computer lists", "qa-machine", "qa-lead-away", ""},
+		{"ordinary conversation", "qa-machine", "qa-side", ""},
+		{"ordinary space", "qa-machine", "qa-plain-1", ""},
+		{"scheduled task's conversation", "qa-machine", "qa-routine", ""},
+		{"scheduled task's conversation not listed yet", "qa-machine", "qa-new-routine", ""},
+		{"Agent on the assistant's computer", "qa-machine", "agent-here", ""},
+		{"Agent on another computer", "box", "agent-far", ""},
+		{"sub-agent on another computer", "box", "agent-sub", ""},
+		{"Agent another computer does not list now", "box", "agent-unlisted", ""},
+		{"Agent the health space dispatched", "box", "agent-health", health},
+		{"health space", "qa-machine", "qa-health-1", health},
+		{"space with a sensitive default category", "qa-machine", "qa-finance-1", "把「qa-finance」空间里的内容交出去"},
+		{"space the registry does not have", "qa-machine", "qa-gone-1", unplaced},
+		{"nobody known", "box", "qa-stranger", unplaced},
+	} {
+		for _, text := range []string{"", personalWords} {
+			t.Run(tc.name+map[bool]string{true: ", no words judged", false: ", personal words"}[text == ""], func(t *testing.T) {
+				card, asked, err := handOffCard(t, s, func(ctx context.Context) error {
+					_, _, err := s.confirmOutbound(ctx, tc.machine, tc.self, "agent_send", text, "qa label", nil)
+					return err
+				})
+				if err != nil || asked != (tc.says != "") {
+					t.Fatalf("asked = %v (card %q), err %v; want asked = %v", asked, card.Summary, err, tc.says != "")
+				}
+				if asked && (!strings.HasPrefix(card.Summary, tc.says) || !strings.Contains(card.Summary, "qa label") || !card.OwnerProposal) {
+					t.Fatalf("card says %q (the owner's own: %v), want %q", card.Summary, card.OwnerProposal, tc.says)
+				}
+			})
+		}
+	}
+	if n := f.infoTagCalls(); n != 0 {
+		t.Errorf("a hand-off tagged its words %d times", n)
+	}
+}
+
+// The tools themselves, with words tagged as personal: a message to another conversation or an Agent, and a task written
+// from an ordinary conversation go through with no card.
+func TestPersonalWordsGoThroughWithoutACard(t *testing.T) {
+	f := healthHub()
+	f.infoTagModel, f.infoTag = true, `{"categories":["finance","health"]}`
+	f.known["work-0000-0000"] = true
+	f.sessions["server"] = append(f.sessions["server"],
+		proto.Session{SessionID: "code-0000-0000", Cwd: "/home/me/src/app", Agent: "claude", Status: proto.StatusIdle, Title: "app"},
+		proto.Session{SessionID: "trip-0000-0000", Cwd: "/home/me/.persona/tracks/qa-plain", Assistant: true, Space: "qa-plain", Title: "trip"})
+	st := &infoCategoryMemStore{trackRegistryStore: &trackRegistryStore{memStore: &memStore{},
+		rows: []db.Track{{Slug: "qa-plain", Kind: trackKindSpace, Template: trackTemplateSpace}}}}
+	s := newServiceOn(t, f, st)
+	s.noInfoTag = false
+	setSettings(t, s, func(v *Settings) { v.MachineID, v.Main = "server", "main-0000-0000" })
+	todo, err := s.createTodo(t.Context(), "qa renew", "", "work-0000-0000", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Once a conversation was tagged, even a task of its own used to be asked about.
+	if err := st.AddInfoCategories(t.Context(), db.InfoCategoryConversation, "work-0000-0000", []string{categoryFinance}, db.InfoCategoryByUser, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, self, tool, args string }{
+		{"to another conversation", "trip-0000-0000", "conversation_send", `{"id":"work-0000-0000","text":"` + personalWords + `"}`},
+		{"to an Agent", "work-0000-0000", "agent_send", `{"session_id":"code-0000-0000","text":"` + personalWords + `"}`},
+		{"new Agent", "work-0000-0000", "agent_start", `{"machine":"server","cwd":"/home/me/src/app","prompt":"` + personalWords + `"}`},
+		{"new task", "work-0000-0000", "task_create", `{"title":"qa passport","notes":"` + personalWords + `"}`},
+		{"task changed", "work-0000-0000", "task_update", `{"id":"` + todo.ID + `","notes":"` + personalWords + `"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := ""
+			card, asked, err := handOffCard(t, s, func(ctx context.Context) (err error) {
+				out, err = s.runTool(ctx, "server", tc.self, tc.tool, json.RawMessage(tc.args))
+				return err
+			})
+			if asked || err != nil {
+				t.Fatalf("%s: card %q, result %q, err %v", tc.tool, card.Summary, out, err)
+			}
+		})
+	}
+	f.mu.Lock()
+	sent := len(f.agentSent)
+	f.mu.Unlock()
+	if sent != 1 || todoNow(s, todo.ID).Notes != personalWords {
+		t.Errorf("sent to the Agent %d times, task notes %q", sent, todoNow(s, todo.ID).Notes)
+	}
+	// The shared knowledge base never asked: it refuses personal words, as before.
+	card, asked, err := handOffCard(t, s, func(ctx context.Context) error {
+		_, err := s.runTool(ctx, "server", "work-0000-0000", "kb_update", json.RawMessage(`{"path":"notes/qa.md","content":"`+personalWords+`","title":"qa"}`))
+		return err
+	})
+	if asked {
+		t.Errorf("knowledge base write asked: %q (%v)", card.Summary, err)
+	}
+}
+
+// Moving an Agent to another launcher with personal words for it asks nothing.
+func TestAgentSwitchWithPersonalWordsAsksNothing(t *testing.T) {
+	ft, _ := switchRig(t)
+	s, f := ft.s, ft.f
+	s.noInfoTag = false
+	f.fakeModel(t)
+	f.mu.Lock()
+	f.infoTag = `{"categories":["legal_id"]}`
+	f.mu.Unlock()
+	setSettings(t, s, func(v *Settings) { v.MachineID = "server" })
+	ft.d.add("server", "Server")
+	ft.sessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
+	ft.sessions("mac", proto.Session{SessionID: "s1abcdef01", MachineID: "mac", Cwd: "/code/app", Agent: "claude", Launcher: "sub", Status: proto.StatusIdle})
+	res := ""
+	card, asked, err := handOffCard(t, s, func(context.Context) (err error) {
+		res, err = switchTool(ft, map[string]any{"machine": "mac", "session_id": "s1abcdef", "launcher": "work", "text": personalWords})
+		return err
+	})
+	if asked || err != nil || !strings.Contains(res, "Moved") {
+		t.Fatalf("agent_switch: card %q, result %q, err %v", card.Summary, res, err)
+	}
+}
+
+// A plan made in a private turn no longer waits for Start over what its words are about, and carries no sensitive
+// memory: with no Start that confirmed a category, none is noted on it.
+func TestPlanWithPersonalWordsStarts(t *testing.T) {
+	needsRecordingModule(t) // Just me is the recording module's
+	st := &planStartInfoStore{
+		profileTaskStore: &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}},
+		tracks: []db.Track{{Slug: "qa-plain", Kind: trackKindSpace, Template: trackTemplateSpace},
+			{Slug: "qa-ledger", Kind: trackKindSpace, Template: trackTemplateSpace, ConfigOverride: []byte(`{"usage":[{"scene":"hand_off","category":"finance","rule":"confirm"}]}`)}},
+		info: &infoCategoryMemStore{trackRegistryStore: &trackRegistryStore{memStore: &memStore{}}},
+	}
+	s, f := newQuietServiceOn(t, st)
+	f.infoTagModel, f.infoTag = true, `{"categories":["finance"]}`
+	s.noInfoTag = false
+	setSettings(t, s, func(v *Settings) { v.MachineID, v.Main = "server", "conv1" })
+	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle},
+		proto.Session{SessionID: "ledger1", MachineID: "server", Assistant: true, Space: "qa-ledger", Status: proto.StatusIdle},
+		proto.Session{SessionID: "health1", MachineID: "server", Assistant: true, Space: SpaceHealth, Status: proto.StatusIdle})
+	started := s.beginAssistantStartSpace("server", SpaceHealth, "health2") // its first turn, which no list or record has yet
+	s.justMeSent("server", "conv1")
+	s.justMeStarted("server", "conv1", true, false)
+	if !s.justMeNow("server", "conv1") {
+		t.Fatal("fixture did not start a Just me turn")
+	}
+	plan := func(self string) (string, PlanTask) {
+		t.Helper()
+		clear(st.plans)
+		res, err := s.taskPlanFrom(withToolCaller(t.Context(), "server", self), "server", self, planArgsWithOverrides(t, map[string]any{
+			"title": "qa read the bank statement " + self, "prompt": personalWords, "cwd": "/code/" + self, "readonly": true, "permission": "plan",
+		}), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		st.planMu.Lock()
+		defer st.planMu.Unlock()
+		for _, row := range st.plans {
+			if row.Conversation == self {
+				return res, planFromRow(row).Tasks[0]
+			}
+		}
+		t.Fatalf("no plan of %s: %s", self, res)
+		return "", PlanTask{}
+	}
+	if res, task := plan("conv1"); !strings.Contains(res, "without asking") || task.ConfirmOutbound == nil || *task.ConfirmOutbound || len(task.MemoryTopic) != 0 {
+		t.Errorf("plan with personal words: %s\nconfirm %v, topic %v", res, task.ConfirmOutbound, task.MemoryTopic)
+	}
+	for _, self := range []string{"health1", "health2"} {
+		if res, task := plan(self); !strings.Contains(res, "needs the user's Start") || task.ConfirmOutbound == nil || !*task.ConfirmOutbound || !strings.Contains(strings.Join(task.MemoryTopic, ","), categoryHealth) {
+			t.Errorf("plan of %s: %s\nconfirm %v, topic %v", self, res, task.ConfirmOutbound, task.MemoryTopic)
+		}
+	}
+	started()
+	// A space's own rule for these words holds where they leave it, not for the Agents that work for it.
+	if res, _ := plan("ledger1"); !strings.Contains(res, "without asking") {
+		t.Errorf("plan of a space with a rule: %s", res)
+	}
+	if policy, _ := s.applyPlanPrivacy(t.Context(), "server", "ledger1", []PlanTask{{Prompt: personalWords, Supervisor: "conv1"}}); !policy.ConfirmOutbound {
+		t.Error("a plan under a supervisor of another space asks nothing")
+	}
+	// A plan that waits for another reason still keeps its words off the lock screen.
+	res, err := s.taskPlanFrom(t.Context(), "server", "conv1", planArgsWithOverrides(t, map[string]any{
+		"title": "qa pay the bank statement", "prompt": personalWords, "cwd": "/code/pay", "owner_step": "outward"}), nil)
+	pushed := f.pushed()
+	if err != nil || !strings.Contains(res, "needs the user's Start") || len(pushed) == 0 {
+		t.Fatalf("plan with an outward step: %s (%v), pushes %+v", res, err, pushed)
+	}
+	for _, p := range pushed {
+		if strings.Contains(p.Title+p.Subtitle+p.Body, "bank statement") {
+			t.Errorf("a waiting plan's push shows its words: %+v", p)
+		}
 	}
 }

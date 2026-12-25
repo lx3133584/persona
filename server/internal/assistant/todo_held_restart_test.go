@@ -260,6 +260,7 @@ func TestHeldOutcomeLineSurvivesManagerRestart(t *testing.T) {
 					KB:    &knowledge.Options{Dir: kbDir},
 				}))
 				t.Cleanup(s.knowledge.End)
+				forgetCallers(s)
 				return s
 			}
 

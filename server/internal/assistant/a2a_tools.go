@@ -173,7 +173,7 @@ func (s *Service) a2aToolCall(ctx context.Context, st a2aStore, cfg assistantwir
 					}
 					where = models.LaunchWhere(s.lang(ctx), launch.CWD, launch.Tier, launch.Resolved)
 				}
-				if err := s.a2aConfirm(ctx, c.Ref, a.a2aRef, launch != nil, where, a.Text, args); err != nil {
+				if err := s.a2aConfirm(ctx, c.Ref, a.a2aRef, a.CWD, where, a.Text, args); err != nil {
 					return nil, err
 				}
 			}
@@ -189,7 +189,7 @@ func (s *Service) a2aToolCall(ctx context.Context, st a2aStore, cfg assistantwir
 			if err := s.a2aCanSendMessage(ctx, c.Ref, t.target(), a.Text); err != nil {
 				return nil, err
 			}
-			if err := s.a2aConfirm(ctx, c.Ref, t.target(), false, "", a.Text, args); err != nil {
+			if err := s.a2aConfirm(ctx, c.Ref, t.target(), "", "", a.Text, args); err != nil {
 				return nil, err
 			}
 		}
@@ -326,10 +326,10 @@ func (s *Service) convergeInterruptedA2ATask(ctx context.Context, targetMachine,
 	}
 }
 
-// a2aConfirm asks the phone before an assistant conversation hands text to another session, or to a new one in
-// folder where, through A2A (health.go confirmOutboundTo / privacy.Decide: at once when the text stays inside the
-// caller's custody boundary or needs no confirming). Other senders are not asked.
-func (s *Service) a2aConfirm(ctx context.Context, from, to a2aRef, newDescendant bool, where, text string, args json.RawMessage) error {
+// a2aConfirm asks the phone before an assistant conversation hands text to another session, or to a new one in folder
+// cwd (said as where), through A2A, when its space is one to ask for (health.go confirmHandOff). Other senders are not
+// asked.
+func (s *Service) a2aConfirm(ctx context.Context, from, to a2aRef, cwd, where, text string, args json.RawMessage) error {
 	if !s.isAssistantConversation(ctx, from.Machine, from.Session) {
 		return nil
 	}
@@ -340,7 +340,7 @@ func (s *Service) a2aConfirm(ctx context.Context, from, to a2aRef, newDescendant
 	if where != "" {
 		label += " · " + where
 	}
-	ok, outcome, err := s.confirmOutboundTo(ctx, from.Machine, from.Session, to.Machine, to.Session, newDescendant, "a2a_send", text, label+"\n\n"+text, args)
+	ok, outcome, err := s.confirmHandOff(ctx, from.Machine, from.Session, staysInSpace(s, from.Machine, from.Session, to, cwd), "a2a_send", text, label+"\n\n"+text, args)
 	if err != nil || ok {
 		return err
 	}

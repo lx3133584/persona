@@ -22,7 +22,8 @@ const (
 	// sceneElsewhere: in the main chat or another track.
 	SceneElsewhere
 	// sceneHandOff: handed to an agent or another computer (a dispatch's first message, agent_send, agent_start, a
-	// task plan).
+	// task plan). The words of a conversation are asked about for the track they come from, not for their own categories
+	// (the root's handOffConfirm); a remembered entry is judged by its own.
 	SceneHandOff
 	// sceneLockScreen: on the lock screen and in pushes (APNs, Persona Link, the phone's local notifications, briefing
 	// cards).
@@ -87,6 +88,9 @@ func (info InfoUse) Sensitive() bool { return !info.Known || len(info.Categories
 func (t Tables) Usage(info InfoUse, sc Scene, grant Grant) UsageRule {
 	return t.tightened(info, sc, BaseUsage(info, sc, grant))
 }
+
+// Ruled is what info's track rules alone say of it in scene sc, without the assistant's own rule: 0 when none covers it.
+func (t Tables) Ruled(info InfoUse, sc Scene) UsageRule { return t.tightened(info, sc, 0) }
 
 // tightened is rule, made stricter by every one of info's track rules for scene sc that covers it: a rule for "*"
 // covers all of its information, one for a category covers it when it carries that category or its categories are

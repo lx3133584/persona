@@ -1470,6 +1470,27 @@ func newServiceOnOpts(t testing.TB, f *fakeHub, st Store, opts Options) *Service
 	return withSettings(t, f, New(opts))
 }
 
+// testCallers are the conversations tests call tools as without listing them.
+var testCallers = []string{"conv", "conv1", "conv2", "conv7", "conv9", "conv10", "conv-main", "conv_main", "conv-other", "conv_side",
+	"lark1", "owner", "parent-session"}
+
+// knowCallers has s know conversations ids as it knows each one it started (start.go notes its space): the main
+// space's. A space noted for one of them later wins.
+func knowCallers(s *Service, ids ...string) {
+	s.convSpaces.mu.Lock()
+	defer s.convSpaces.mu.Unlock()
+	for _, id := range ids {
+		s.convSpaces.learnLocked(id, "")
+	}
+}
+
+// forgetCallers undoes knowCallers, for a test about a conversation nothing has noted.
+func forgetCallers(s *Service) {
+	s.convSpaces.mu.Lock()
+	defer s.convSpaces.mu.Unlock()
+	clear(s.convSpaces.known)
+}
+
 // withSettings saves f.settings as s's own (none: s keeps what it has), and gives the hub's hello the fake model.
 func withSettings(t testing.TB, f *fakeHub, s *Service) *Service {
 	t.Helper()
@@ -1483,6 +1504,7 @@ func withSettings(t testing.TB, f *fakeHub, s *Service) *Service {
 		todosFlush.Store(s, last)
 	}
 	s.handoffs = newFailingHandoffStore(nil, nil, nil)
+	knowCallers(s, testCallers...)
 	installTestTrackKinds(s)
 	if briefingCompiled() && !s.moduleRuntime.Current().SwitchedOff("briefing") {
 		s.backgroundComponents.briefing = s.newBriefing(testBriefing)

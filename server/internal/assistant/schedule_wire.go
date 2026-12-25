@@ -86,8 +86,8 @@ func (h scheduleHost) ClearConversationOriginDevice(sid string) {
 	h.s.clearConversationOriginDevice(sid)
 }
 
-func (h scheduleHost) ConfirmOutboundOrErr(ctx context.Context, machine string, self string, targetMachine string, targetSession string, tool string, text string, summary string, args json.RawMessage, nothing string) error {
-	return h.s.confirmOutboundOrErr(ctx, machine, self, targetMachine, targetSession, tool, text, summary, args, nothing)
+func (h scheduleHost) ConfirmOutboundOrErr(ctx context.Context, machine string, self string, tool string, text string, summary string, args json.RawMessage, nothing string) error {
+	return h.s.confirmOutboundOrErr(ctx, machine, self, tool, text, summary, args, nothing)
 }
 
 func (h scheduleHost) CrossSpaceDenied(ctx context.Context, callerSpace string, targetSpace string) bool {

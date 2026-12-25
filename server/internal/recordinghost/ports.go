@@ -88,7 +88,7 @@ type FleetPort interface {
 	StartSignedIn(ctx context.Context, p assistantwire.StartParams) (proto.Session, error)
 	UserSpoke(ctx context.Context, r assistantwire.SessionRef)
 	MissingAssistantMachine(ctx context.Context) error
-	BeginAssistantStart(machine string) func()
+	BeginAssistantStart(machine, session string) func()
 	TitleFixed(machine, id string, started time.Time, kind, topic string)
 	CanonicalMachine(machine string) string
 	SameMachine(a, b string) bool

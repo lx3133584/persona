@@ -37,6 +37,9 @@ func TestCustodyReleaseStopCloseAndForceClose(t *testing.T) {
 			{MachineID: "server", SessionID: "space-conv", Assistant: true, Space: "qa-notes", Status: proto.StatusIdle},
 		})
 		setSettings(t, ft.s, func(v *Settings) { v.MachineID, v.Main = "server", "main-conv" })
+		ft.s.trackReg.mu.Lock()
+		ft.s.trackReg.list, ft.s.trackReg.at = append(ft.s.builtinTracks(), trackEntry{Slug: "qa-notes", Kind: trackKindSpace, Template: trackTemplateSpace}), time.Now()
+		ft.s.trackReg.mu.Unlock()
 		ft.s.recordSubagentLink("mac", row.SessionID, "server", "space-conv", proto.SubagentOriginA2A)
 
 		var resolved proto.Resolution

@@ -5,9 +5,13 @@
 package sessionauth
 
 import (
+	"context"
+	"maps"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/nwverse/persona/server/internal/compat"
 	"github.com/nwverse/persona/server/internal/identity"
@@ -26,7 +30,8 @@ type Starts struct {
 	mu        sync.Mutex
 	machines  map[string]int
 	spaces    map[string]map[string]int
-	bySession map[[2]string]map[string]int
+	bySession map[[2]string]map[string]int // by the id each start named beforehand, "" for one its runtime is to choose
+	ended     chan struct{}                // closed as the next start ends (AwaitSpace); nil while nobody waits
 	// aside counts the manager's in-flight side-chat starts by source conversation, per machine. The side's runtime
 	// id is not known until its start answers, so the node's first tool discovery under it arrives before the origin
 	// book has that id (aside_policy.go).
@@ -50,17 +55,14 @@ func (b *Starts) Begin(machine, space, sessionID string) func() {
 		b.spaces[machine] = map[string]int{}
 	}
 	b.spaces[machine][space]++
-	var sk [2]string
-	if sessionID != "" {
-		sk = [2]string{machine, sessionID}
-		if b.bySession == nil {
-			b.bySession = map[[2]string]map[string]int{}
-		}
-		if b.bySession[sk] == nil {
-			b.bySession[sk] = map[string]int{}
-		}
-		b.bySession[sk][space]++
+	sk := [2]string{machine, sessionID}
+	if b.bySession == nil {
+		b.bySession = map[[2]string]map[string]int{}
 	}
+	if b.bySession[sk] == nil {
+		b.bySession[sk] = map[string]int{}
+	}
+	b.bySession[sk][space]++
 	b.mu.Unlock()
 	var once sync.Once
 	return func() {
@@ -79,16 +81,18 @@ func (b *Starts) Begin(machine, space, sessionID string) func() {
 					delete(b.spaces, machine)
 				}
 			}
-			if sessionID != "" {
-				if m := b.bySession[sk]; m != nil {
-					m[space]--
-					if m[space] == 0 {
-						delete(m, space)
-					}
-					if len(m) == 0 {
-						delete(b.bySession, sk)
-					}
+			if m := b.bySession[sk]; m != nil {
+				m[space]--
+				if m[space] == 0 {
+					delete(m, space)
 				}
+				if len(m) == 0 {
+					delete(b.bySession, sk)
+				}
+			}
+			if b.ended != nil {
+				close(b.ended)
+				b.ended = nil
 			}
 			b.mu.Unlock()
 		})
@@ -206,6 +210,47 @@ func (b *Starts) Space(machine, sessionID string) (space string, known, ambiguou
 		}
 	}
 	return "", false, true
+}
+
+// AwaitSpace is the space of conversation session on canonical machine, whose first turn may call a tool before its start
+// is recorded, and whether it could be told. recorded looks it up; with no start in flight that may be session's its answer
+// stands. A start that named session beforehand answers at once, and one that named another id is another conversation's:
+// unlike in Space, it says nothing here. The rest learn the id their runtime chose only as they return, so recorded is asked
+// again each time a start ends. Those in flight after wait (one may be waiting for this very call), looked up anew as others
+// may have begun meanwhile, answer for session when all of them are for one space.
+func (b *Starts) AwaitSpace(ctx context.Context, machine, session string, wait time.Duration, recorded func() (string, bool)) (string, bool) {
+	timeout := time.NewTimer(wait)
+	defer timeout.Stop()
+	for waited := false; ; {
+		b.mu.Lock()
+		starts, named := b.bySession[[2]string{machine, session}], true
+		if len(starts) == 0 {
+			starts, named = b.bySession[[2]string{machine, ""}], false
+		}
+		spaces := slices.Collect(maps.Keys(starts))
+		if b.ended == nil && len(spaces) > 0 {
+			b.ended = make(chan struct{})
+		}
+		ended := b.ended
+		b.mu.Unlock()
+		// Asked after the look above: a start is recorded before it ends.
+		if space, known := recorded(); known || len(spaces) == 0 {
+			return space, known
+		}
+		if named || waited {
+			if len(spaces) == 1 {
+				return spaces[0], true
+			}
+			return "", false
+		}
+		select {
+		case <-ended:
+		case <-timeout.C:
+			waited = true
+		case <-ctx.Done():
+			waited = true
+		}
+	}
 }
 
 // IsMeetingRoomCwd reports whether cwd is a meeting room conversation's working directory (<state dir>/guest-meeting/<id>).

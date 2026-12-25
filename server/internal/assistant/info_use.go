@@ -9,14 +9,13 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/infotag"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/ownconfig"
-	"github.com/nwverse/persona/server/internal/assistant/privacy"
 )
 
 // What usage is told of a piece of information on its way somewhere (#13246, docs/assistant/health.md "Using
 // information by scene"). Two sources, by scene:
 //
-//   - A text leaving Persona (handed to an agent, a push, sent to other people, written to the knowledge base: scenes
-//     3, 4, 5 and 7) carries its own categories, tagged on the spot within infoTagExitTimeout, and its track's default
+//   - A text leaving Persona (a push, a web page, sent to other people, written to the knowledge base: scenes 4, 5
+//     and 7; handed to an agent, scene 3, only where the track has a rule of its own: handOffConfirm) carries its own categories, tagged on the spot within infoTagExitTimeout, and its track's default
 //     categories (exitUse). Never the conversation's accumulated ones: a long conversation such as the main chat
 //     would soon carry every category and have everything confirmed. When the text cannot be tagged in time, every
 //     registered space (main and non-main alike) uses only its default categories.
@@ -131,65 +130,48 @@ func (s *Service) exitUse(ctx context.Context, text, sid, space string) infoUse 
 	return info
 }
 
-// exitUseTagged is exitUse together with whether text tagging timed out or failed (privacy.Tag).
-func (s *Service) exitUseTagged(ctx context.Context, text, sid, space string) (infoUse, privacy.Tag) {
+// exitUseTagged is exitUse together with whether the text was tagged as far as it is to be: false when tagging it timed
+// out or failed.
+func (s *Service) exitUseTagged(ctx context.Context, text, sid, space string) (infoUse, bool) {
 	floor, known := s.trackFloor(ctx, space)
 	info := infoUse{Categories: floor, Known: known, SourceTrack: space, Rules: s.trackRules(ctx, space)}
 	text = strings.TrimSpace(text)
 	if !known || len(floor) > 0 || text == "" {
-		return info, privacy.TagTagged()
+		return info, true
 	}
 	cfg, configured := s.infoTagConfig(ctx)
 	if !configured {
-		return info, privacy.TagTagged()
+		return info, true
 	}
 	if space == "" && cfg.RunLauncher != "" {
-		return info, privacy.TagTimedOut()
+		return info, false
 	}
 	budget := s.infoTagExitBudget(ctx)
 	cats, err := infoTagOf(s).Tag(ctx, infoTagClip(text), s.infoTagFocus(ctx, space), budget)
 	if err == nil || modelUnconfigured(err) {
 		info.Categories, _ = normalCategories(append(cats, floor...))
-		return info, privacy.TagTagged()
+		return info, true
 	}
 	s.logf("info tag: a text leaving %q: %v", sid, infotag.Failure(err))
-	return info, privacy.TagTimedOut()
+	return info, false
 }
 
-// privacyDecide evaluates outbound text leaving conversation sid of space across boundary through privacy.Decide,
-// unifying the static trackPolicy (source default categories) and dynamic exitPolicy (text tags). When the source
-// space is registered with non-confirming defaults and the destination stays inside the caller's custody boundary,
-// privacy.Decide always allows without calling the text-tagging model.
-func (s *Service) privacyDecide(ctx context.Context, text, sid, space string, boundary privacy.Boundary) (privacy.Verdict, infoUse) {
-	floor, known := s.trackFloor(ctx, space)
-	defaultConfirm := privacy.ConfirmNone()
+// handOffConfirm says whether the owner confirms text that conversation sid of track space hands to an Agent, another
+// conversation or a task, and the categories confirmed with it: the space keeps to itself what it holds (health, any
+// other with sensitive default categories, one whose own rule covers every hand-off, one the registry does not have),
+// or the rule it was given for one category covers what the text is tagged with. That rule is for text that leaves the
+// space: stays, unless nil, says whether this one does not. No other space has its text tagged here.
+func (s *Service) handOffConfirm(ctx context.Context, text, sid, space string, stays func(context.Context, string) bool) (bool, []string) {
 	if s.trackPolicy(ctx, space).ConfirmOutbound {
-		defaultConfirm = privacy.ConfirmRequired()
+		floor, _ := s.trackFloor(ctx, space)
+		return true, floor
 	}
-	if known && defaultConfirm == privacy.ConfirmNone() && boundary == privacy.BoundaryInside() {
-		info := infoUse{Categories: floor, Known: true, SourceTrack: space, Rules: s.trackRules(ctx, space)}
-		verdict := privacy.Decide(
-			privacy.NewText(privacy.TagTagged(), privacy.ConfirmNone()),
-			privacy.NewSource(privacy.TrackRegistered(), privacy.ConfirmNone()),
-			boundary,
-		)
-		return verdict, info
+	unknown := infoUse{SourceTrack: space, Rules: s.trackRules(ctx, space)} // any of its rules may cover the text
+	if usageTables.Ruled(unknown, sceneHandOff) < usageConfirm || stays != nil && stays(ctx, space) {
+		return false, nil
 	}
-	info, tagState := s.exitUseTagged(ctx, text, sid, space)
-	trackKnown := privacy.TrackUnknown()
-	if info.Known {
-		trackKnown = privacy.TrackRegistered()
-	}
-	tagConfirm := privacy.ConfirmNone()
-	if policyOf(info).ConfirmOutbound {
-		tagConfirm = privacy.ConfirmRequired()
-	}
-	verdict := privacy.Decide(
-		privacy.NewText(tagState, tagConfirm),
-		privacy.NewSource(trackKnown, defaultConfirm),
-		boundary,
-	)
-	return verdict, info
+	info := s.exitUse(ctx, text, sid, space)
+	return usageTables.Ruled(info, sceneHandOff) >= usageConfirm, info.Categories
 }
 
 // infoTagClip is the part of a text tagged: its first infotag.TurnText runes.

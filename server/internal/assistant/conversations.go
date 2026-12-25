@@ -2121,8 +2121,11 @@ func (s *Service) knownSpace(ctx context.Context, self string) (string, error) {
 func (s *Service) crossSpaceDenied(ctx context.Context, callerSpace, targetSpace string) bool {
 	return targetSpace != "" && targetSpace != callerSpace && s.trackPolicy(ctx, targetSpace).DenyMainRead
 }
-func (s *Service) confirmOutboundOrErr(ctx context.Context, machine, self, targetMachine, targetSession, tool, text, summary string, args json.RawMessage, nothing string) error {
-	ok, outcome, err := s.confirmOutboundTo(ctx, machine, self, targetMachine, targetSession, false, tool, text, summary, args)
+func (s *Service) confirmOutboundOrErr(ctx context.Context, machine, self, tool, text, summary string, args json.RawMessage, nothing string) error {
+	ok, outcome, err := s.confirmOutbound(ctx, machine, self, tool, text, summary, args)
+	return outboundErr(ok, outcome, err, nothing)
+}
+func outboundErr(ok bool, outcome string, err error, nothing string) error {
 	if err != nil {
 		return err
 	}
@@ -2132,10 +2135,10 @@ func (s *Service) confirmOutboundOrErr(ctx context.Context, machine, self, targe
 	return nil
 }
 func (s *Service) confirmCrossSpaceMutation(ctx context.Context, self string, target proto.Session, tool, text, summary string, args json.RawMessage, nothing string) error {
-	if callerSpace, _ := s.knownSpace(ctx, self); spaceOf(target) == callerSpace {
+	if callerSpace, known := s.outboundSpace(ctx, "", self); known && spaceOf(target) == callerSpace {
 		return nil
 	}
-	return s.confirmOutboundOrErr(ctx, "", self, target.MachineID, target.SessionID, tool, text, summary, args, nothing)
+	return s.confirmOutboundOrErr(ctx, "", self, tool, text, summary, args, nothing)
 }
 
 // borrowHost is spaceborrow's Host: a private space's one-time, read-only borrow by the owner's own main turn (#29609).

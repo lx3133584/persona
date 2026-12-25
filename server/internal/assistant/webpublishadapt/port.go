@@ -66,7 +66,7 @@ type Host interface {
 	RoutineConversation(ctx context.Context, machine, session string) (bool, error)
 	IsBackground(ctx context.Context, id string) bool
 	SupervisionHoldKey(ctx context.Context, self string) string
-	ConfirmOutboundOrErr(ctx context.Context, machine, self, targetMachine, targetSession, tool, text, summary string, args json.RawMessage, nothing string) error
+	ConfirmPublishOrErr(ctx context.Context, machine, self, tool, text, summary string, args json.RawMessage, nothing string) error
 	ReadViewHTML(ctx context.Context, machine, session, viewID string, version int64) (string, string, error)
 	DeviceList(ctx context.Context) []assistantwire.Device
 	PhysicalDevices() filetransfer.Physical
@@ -433,10 +433,10 @@ func (p *Port) executePublish(
 		return assistantwire.WebPublishResult{}, fmt.Errorf("web_publish: %w", err)
 	}
 
-	// Enforce outbound privacy confirmation for sensitive spaces before uploading any bytes to Hub.
+	// Personal words, and any from a space that keeps to itself what it holds, are confirmed before a byte reaches Hub.
 	rawArgs, _ := json.Marshal(req)
 	outboundTitle := cmp.Or(title, "Untitled page")
-	if err := p.host.ConfirmOutboundOrErr(ctx, string(caller.MachineID), resolved.SessionID, "", "", assistantwire.ArtifactToolName, bundlePreviewText(outboundTitle, summary, files), "web_publish: "+outboundTitle, rawArgs, "nothing was published"); err != nil {
+	if err := p.host.ConfirmPublishOrErr(ctx, string(caller.MachineID), resolved.SessionID, assistantwire.ArtifactToolName, bundlePreviewText(outboundTitle, summary, files), "web_publish: "+outboundTitle, rawArgs, "nothing was published"); err != nil {
 		return assistantwire.WebPublishResult{}, err
 	}
 
@@ -647,7 +647,7 @@ func (p *Port) executeStateSet(ctx context.Context, hub HubClient, caller assist
 	}
 	if req.Scope == assistantwire.ArtifactStateScopePublicRead {
 		rawArgs, _ := json.Marshal(req)
-		if err := p.host.ConfirmOutboundOrErr(ctx, string(caller.MachineID), resolved.SessionID, "", "", assistantwire.ArtifactToolName, req.Key+"\n"+string(req.Value), "web_publish state_set: "+req.Key, rawArgs, "page public data was not changed"); err != nil {
+		if err := p.host.ConfirmPublishOrErr(ctx, string(caller.MachineID), resolved.SessionID, assistantwire.ArtifactToolName, req.Key+"\n"+string(req.Value), "web_publish state_set: "+req.Key, rawArgs, "page public data was not changed"); err != nil {
 			return assistantwire.WebPublishResult{}, err
 		}
 	}

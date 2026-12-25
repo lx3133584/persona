@@ -424,7 +424,7 @@ func (h *fakeHost) IsBackground(_ context.Context, s string) bool {
 	return h.background || h.backgroundBySess[s]
 }
 func (h *fakeHost) SupervisionHoldKey(_ context.Context, s string) string { return s }
-func (h *fakeHost) ConfirmOutboundOrErr(_ context.Context, _, _, _, _, _, _, _ string, _ json.RawMessage, _ string) error {
+func (h *fakeHost) ConfirmPublishOrErr(_ context.Context, _, _, _, _, _ string, _ json.RawMessage, _ string) error {
 	h.mu.Lock()
 	h.privacyCalls++
 	h.mu.Unlock()

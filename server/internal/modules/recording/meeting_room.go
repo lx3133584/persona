@@ -294,7 +294,7 @@ func (s *Recordings) roomCreate(ctx context.Context, machine, sid string, r reco
 		return "", "", err
 	}
 	delete(params, "permission_mode")
-	finish := s.h.BeginAssistantStart(machine)
+	finish := s.h.BeginAssistantStart(machine, sid)
 	defer finish()
 	var res struct {
 		SessionID    string `json:"session_id"`

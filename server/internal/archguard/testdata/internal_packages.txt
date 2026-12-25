@@ -262,7 +262,6 @@ internal/assistant/platform legacy
 internal/assistant/ports legacy
 internal/assistant/prefscope legacy
 internal/assistant/prfacts legacy
-internal/assistant/privacy legacy
 internal/assistant/projectreview legacy
 internal/assistant/promisecheck legacy
 internal/assistant/prwait legacy

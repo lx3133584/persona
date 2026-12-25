@@ -480,7 +480,7 @@ func (h *memberBusWebPublishHost) RoutineConversation(context.Context, string, s
 }
 func (h *memberBusWebPublishHost) IsBackground(context.Context, string) bool         { return false }
 func (h *memberBusWebPublishHost) SupervisionHoldKey(context.Context, string) string { return "" }
-func (h *memberBusWebPublishHost) ConfirmOutboundOrErr(context.Context, string, string, string, string, string, string, string, json.RawMessage, string) error {
+func (h *memberBusWebPublishHost) ConfirmPublishOrErr(context.Context, string, string, string, string, string, json.RawMessage, string) error {
 	return nil
 }
 func (h *memberBusWebPublishHost) ReadViewHTML(context.Context, string, string, string, int64) (string, string, error) {

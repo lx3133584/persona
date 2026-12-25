@@ -69,6 +69,7 @@ type Service struct {
 	titles            map[string]string // TitleFixed's kinds, by session id
 	origins           map[string]Origin // by session id
 	cards             []string          // NoteCard's sources
+	starting          []string          // BeginAssistantStart's session ids
 	todos             map[string]string // ActionTodos' to-dos: id → title
 	channelsPushedCnt int
 	channelPushToCnt  int
@@ -730,7 +731,12 @@ func (s *Service) UserSpoke(context.Context, assistantwire.SessionRef) {}
 func (s *Service) MissingAssistantMachine(context.Context) error {
 	return errors.New("no computer runs the assistant")
 }
-func (s *Service) BeginAssistantStart(string) func() { return func() {} }
+func (s *Service) BeginAssistantStart(_, session string) func() {
+	s.mu.Lock()
+	s.starting = append(s.starting, session)
+	s.mu.Unlock()
+	return func() {}
+}
 func (s *Service) TitleFixed(_, id string, _ time.Time, kind, _ string) {
 	s.mu.Lock()
 	s.titles[id] = kind

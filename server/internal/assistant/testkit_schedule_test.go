@@ -449,6 +449,30 @@ func answerOutboundIn(t *testing.T, s *Service, self, tool, says, cwd string, al
 	}()
 }
 
+// handOffCard runs call, answers a card it puts on the phone with no, and returns that card (asked says there was one).
+func handOffCard(t *testing.T, s *Service, call func(context.Context) error) (card proto.Interaction, asked bool, err error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- call(ctx) }()
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case err := <-done:
+			return card, asked, err
+		case <-tick.C:
+			if qs := s.pendingQuestions(); !asked && len(qs) == 1 {
+				card, asked = qs[0], true
+				if _, err := s.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(`{"allow":false}`)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+}
+
 func askRecord(t *testing.T, database *db.DB, id string) *db.InteractionRecord {
 	t.Helper()
 	rec, err := database.InteractionRecord(context.Background(), id)

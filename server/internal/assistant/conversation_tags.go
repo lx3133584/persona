@@ -164,7 +164,7 @@ func (s *Service) setConversationTags(ctx context.Context, machine, id string, t
 }
 
 // toolConversationTagsSet is the conversation_tags_set MCP tool. It reaches accessible conversations across spaces
-// (with cross-space mutations confirmed via privacy.Decide), replaces the whole tag set after normalization, and
+// (with cross-space mutations confirmed as confirmOutbound says), replaces the whole tag set after normalization, and
 // records the change as the assistant's.
 func (s *Service) toolConversationTagsSet(ctx context.Context, self string, args json.RawMessage) (out string, err error) {
 	var a struct {

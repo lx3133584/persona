@@ -946,6 +946,7 @@ func newInboxHubWith(t *testing.T, kbo *knowledge.Options) *inboxHub {
 	f.inbox = in
 	st := newInboxMemStore()
 	s := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t), KB: kbo})
+	knowCallers(s, testCallers...)
 	if kbo != nil {
 		t.Cleanup(s.knowledge.End)
 	}

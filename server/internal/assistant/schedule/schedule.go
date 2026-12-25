@@ -1811,7 +1811,7 @@ func (c *Component) ScheduleTaskAccess(ctx context.Context, machine, self, calle
 	if t.Space == callerSpace {
 		return nil
 	}
-	return c.host.ConfirmOutboundOrErr(ctx, machine, self, "", "", tool, t.Title, tool+" "+textfmt.FirstNonEmpty(t.Title, id), args, "nothing changed")
+	return c.host.ConfirmOutboundOrErr(ctx, machine, self, tool, t.Title, tool+" "+textfmt.FirstNonEmpty(t.Title, id), args, "nothing changed")
 }
 
 // DeleteTask removes a task (the app, or the hub undoing one it just made); false when there is none.
@@ -2311,7 +2311,7 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 		if approveNotice { // the briefing notice is granted only to a routine of the caller's own space
 			return "", fmt.Errorf("no task %q (list_followups lists them)", a.ID)
 		}
-		if err := s.host.ConfirmOutboundOrErr(ctx, machine, self, "", "", "schedule_routine", strings.TrimSpace(a.Title+"\n"+a.Prompt), "update routine "+textfmt.FirstNonEmpty(title, old.Title, old.ID), args, "the routine was not changed"); err != nil {
+		if err := s.host.ConfirmOutboundOrErr(ctx, machine, self, "schedule_routine", strings.TrimSpace(a.Title+"\n"+a.Prompt), "update routine "+textfmt.FirstNonEmpty(title, old.Title, old.ID), args, "the routine was not changed"); err != nil {
 			return "", err
 		}
 	}

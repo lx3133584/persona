@@ -187,6 +187,7 @@ func newHandoffRig(t *testing.T, configure ...func(*handoffRig)) *handoffRig {
 	r.s.refs = r.secrets
 	// The main conversation the user opened, asking from the app: the hub vouched for the send (SendParams.Human).
 	r.s.originSet(context.Background(), "server", "s1", OriginUser, "", "")
+	knowCallers(r.s, "s1")
 	if _, err := r.s.SendParams(context.Background(), SendParams{MachineID: "server", SessionID: "s1", Human: true,
 		Params: map[string]any{"client_msg_id": "c1", "text": "fix CI with my token"}}); err != nil {
 		t.Fatal(err)

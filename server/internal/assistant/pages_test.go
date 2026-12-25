@@ -622,7 +622,7 @@ func TestPageToolCallers(t *testing.T) {
 			t.Fatalf("%s/%s: %v", writer.machine, writer.session, err)
 		}
 	}
-	// Health space dashboard writes confirm via privacy.Decide.
+	// A dashboard written from the health space is asked about.
 	answerOutboundIn(t, s, "health-1", views.PageToolName, "Morning run", "", false)
 	if _, err := callPage(s, "server", "health-1", map[string]any{"action": "create", "title": "Morning run", "view": runView()}); err == nil || !strings.Contains(err.Error(), "declined") {
 		t.Fatalf("declined health page create: %v", err)

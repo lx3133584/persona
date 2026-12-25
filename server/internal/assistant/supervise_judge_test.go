@@ -671,6 +671,7 @@ func TestReportingTaskOpenStopSettlesCanonicalExecution(t *testing.T) {
 	s := newQuietServiceOnHub(t, f, st, shortSuperviseTimings, Options{})
 	ctx := t.Context()
 	s.markReporter(ctx, "server", "reporter1")
+	knowCallers(s, "reporter1")
 
 	args := json.RawMessage(`{"machine":"box","cwd":"/code/app","prompt":"Audit the library tags"}`)
 	if _, err := s.runTool(ctx, "server", "reporter1", "agent_start", args); err != nil {

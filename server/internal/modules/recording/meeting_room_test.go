@@ -63,6 +63,9 @@ func TestMeetingRoomStarts(t *testing.T) {
 		start["config_dir"] != meetingProfile || !strings.Contains(text, "Title: Design review") || !strings.Contains(text, `"kind":"meeting"`) || !strings.Contains(text, "Role: participant") {
 		t.Fatalf("start %v", start)
 	}
+	if !slices.Equal(r.s.starting, []string{sid}) { // no other conversation is taken for the one this start makes
+		t.Fatalf("started as %q", r.s.starting)
+	}
 	if rec, ok, err := r.s.roomOf(context.Background(), "server", sid); err != nil || !ok || rec != meetingRec {
 		t.Fatalf("room book %s %v %v", rec, ok, err)
 	}

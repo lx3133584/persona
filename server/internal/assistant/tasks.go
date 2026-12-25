@@ -179,13 +179,13 @@ type PlanTask struct {
 	LaunchClaimID           string   `json:"launch_claim_id,omitempty"`
 	StandingHoldPlanID      string   `json:"standing_hold_plan_id,omitempty"`
 	StandingConfirmedScopes []string `json:"standing_confirmed_scopes,omitempty"`
-	// MemoryTopic: the categories the plan's words were tagged with when they made it wait for the owner's Start
-	// (task_plan's confirmation decision, #13532): a start carries a sensitive memory entry only when it is OwnerStarted
+	// MemoryTopic: the categories the owner confirms with Start on a plan of a space that asks before it hands anything
+	// out (handOffConfirm, #13532): a start carries a sensitive memory entry only when it is OwnerStarted
 	// and this carries every one of the entry's categories (memory_handoff.go). The hub's: set when the plan is made,
 	// never what a tool call or an edit says.
 	MemoryTopic []string `json:"memory_topic,omitempty"`
-	// ConfirmOutbound records the plan's own exit-policy decision, including an unknown information use that has no
-	// MemoryTopic. Nil means a legacy plan whose decision cannot be reconstructed without calling the tagging model again.
+	// ConfirmOutbound records whether the plan waits because its space asks before it hands anything out, including a
+	// space the registry does not have, which has no MemoryTopic. Nil means a legacy plan from before it was recorded.
 	// The hub sets it when the plan is made; a tool call or a card edit cannot supply it.
 	ConfirmOutbound *bool `json:"confirm_outbound,omitempty"`
 	// CloseTabOnAccept is set only by the owner's Start request.

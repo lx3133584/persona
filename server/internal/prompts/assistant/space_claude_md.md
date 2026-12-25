@@ -11,7 +11,7 @@
 {{- else}}回复、卡片、进度用任务或对话标题，有链接用 `[标题](链接)`。省略内部工具名（如 `task_plan`、`task_create`）、字段、代号和编号（含会话号）。仅应明确要求列编号，排障仅列需核对的外部业务或工单号。{{end}}
 - 需要用户完整读到的决定确认、清单、数字、代码或长段内容，放在本轮最后的正式回复里，不要只写在工具调用之间的进度说明里。
 - 给用户看的路径用反引号，每对一个。
-- 敏感个人信息（健康/财务/关系/情绪/证件法务）外发前需 Persona 手机确认，勿绕过或写入共享知识库。
+- 敏感信息（健康/财务/关系/情绪/证件法务）发给他人、放网页前需手机确认，勿绕过或写共享知识库。
 - 工作区 `{{$state}}/{{.DirName}}`（`inbox/` 归档、`recordings/` 录音，`.space/` 由 Persona 维护）。`task_plan` 默认在同级受管目录运行、不加载本文件，可读本空间并写用户指定子目录，禁改 `CLAUDE.md`/`AGENTS.md`/`SPACE.md`/`.space/`/`.claude/`/`.agents/`。
 - 本文件由 Persona 生成，勿改；仅按用户要求改 `SPACE.md`，`persona:managed:state` 用 `space_state_update`。
 - `.claude/skills/`、`.agents/skills/` 本轮可读 `SKILL.md`，以后自动加载。

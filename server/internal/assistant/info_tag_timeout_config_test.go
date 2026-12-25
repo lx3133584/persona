@@ -9,7 +9,6 @@ import (
 
 	"github.com/nwverse/persona/server/internal/ai"
 	"github.com/nwverse/persona/server/internal/assistant/ownconfig"
-	"github.com/nwverse/persona/server/internal/assistant/privacy"
 )
 
 // infoTagExitBudget resolves the manager.json override carried by the hello, falling back to the mutable package
@@ -65,10 +64,10 @@ func TestInfoTagExitBudgetConfigChangesOutcome(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		seconds *int
-		want    privacy.Tag
+		want    bool
 	}{
-		{"compressed default times out", nil, privacy.TagTimedOut()},
-		{"hello override lets it complete", ptr(1), privacy.TagTagged()},
+		{"compressed default times out", nil, false},
+		{"hello override lets it complete", ptr(1), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, f, _ := infoUseService(t)
@@ -76,9 +75,9 @@ func TestInfoTagExitBudgetConfigChangesOutcome(t *testing.T) {
 			f.infoTagModelDelay = 250 * time.Millisecond
 			f.hello.Assistant.InfoTagExitTimeoutSeconds = tc.seconds
 			f.mu.Unlock()
-			_, tag := s.exitUseTagged(t.Context(), tc.name, "qa-plain-1", "qa-plain")
-			if tag != tc.want {
-				t.Fatalf("tag = %v, want %v", tag, tc.want)
+			_, tagged := s.exitUseTagged(t.Context(), tc.name, "qa-plain-1", "qa-plain")
+			if tagged != tc.want {
+				t.Fatalf("tagged = %v, want %v", tagged, tc.want)
 			}
 		})
 	}

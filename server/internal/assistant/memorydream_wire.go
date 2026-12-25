@@ -10,7 +10,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	"github.com/nwverse/persona/server/internal/assistant/ownerstyle"
 	"github.com/nwverse/persona/server/internal/assistant/platform"
-	"github.com/nwverse/persona/server/internal/assistant/privacy"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/kb"
@@ -368,8 +367,8 @@ func (s *Service) memoryDreamStyleKBWriteAllowed(ctx context.Context, text, sess
 	}
 	// Background dreaming fails closed when info.tag fails or times out, rather than writing untagged
 	// content into the knowledge base.
-	info, tagState := s.exitUseTagged(ctx, text, "", "")
-	if tagState == privacy.TagTimedOut() {
+	info, tagged := s.exitUseTagged(ctx, text, "", "")
+	if !tagged {
 		return false
 	}
 	pol := policyOf(info)

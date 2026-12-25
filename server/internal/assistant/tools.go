@@ -855,9 +855,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 				return "", err
 			}
 		}
-		ownedFollowUp := a.Task == nil && resume == "" && s.ownedAgentFollowUp(ctx, machine, self, am, c)
-		internalDelegation := ownedFollowUp || s.sameOwnerInternalAgentSend(ctx, machine, self, am, c)
-		if ok, outcome, err := s.confirmAgentSend(ctx, internalDelegation, machine, self, am, c, words, summary, approvalInput); err != nil {
+		if ok, outcome, err := s.confirmHandOff(ctx, machine, self, staysInSpace(s, machine, self, a2aRef{Machine: am.ID, Session: c.SessionID}, ""), "agent_send", words, summary, approvalInput); err != nil {
 			rollbackResume()
 			return "", err
 		} else if !ok {
@@ -877,14 +875,6 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		if err := s.externalSessionRefusal(ctx, self, am, c); err != nil {
 			rollbackResume()
 			return "", err
-		}
-		if ownedFollowUp && !s.ownedAgentFollowUp(ctx, machine, self, am, c) {
-			rollbackResume()
-			return "", errors.New("the Agent's supervision or privacy space changed; nothing was sent")
-		}
-		if internalDelegation && !ownedFollowUp && !s.sameOwnerInternalAgentSend(ctx, machine, self, am, c) {
-			rollbackResume()
-			return "", errors.New("the Agent's workspace or privacy space changed; nothing was sent")
 		}
 		if source.InboxItem != "" {
 			if err := s.checkExistingTaskInbox(self, source, inboxTodo); err != nil {
@@ -1342,11 +1332,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		internalSpaceStart := callerSpace != "" && (ownManaged || ownWorkdir) && s.canonical(am.ID) == s.canonical(dispatch.Machine) &&
 			s.canonical(am.ID) == s.canonical(machine) && s.verifiedOwnerRequestTurn(ctx, machine, self)
 		if !internalSpaceStart {
-			target := ""
-			if dispatch.scratchWorkspace() && am.ID == machine && callerSpace == "" && identity.SpaceAt(a.Cwd) == "" {
-				target = machine
-			}
-			if ok, outcome, err := s.confirmOutboundTo(ctx, machine, self, target, "", false, name, a.Prompt, where+"\n\n"+a.Prompt, withoutSecretEnv(args)); err != nil {
+			if ok, outcome, err := s.confirmOutbound(ctx, machine, self, name, a.Prompt, where+"\n\n"+a.Prompt, withoutSecretEnv(args)); err != nil {
 				return "", err
 			} else if !ok {
 				return outboundNotDone(outcome, "The user declined on the phone: no agent was started.", "no agent was started"), nil

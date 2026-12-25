@@ -28,7 +28,7 @@ import (
 )
 
 // The page tool (Dashboards, #15017; docs/assistant/dashboards.md): how assistant conversations draft, update, read,
-// list, and remove kept dashboards. Sensitive spaces confirm outbound writes via privacy.Decide; outward readers,
+// list, and remove kept dashboards. Sensitive spaces confirm outbound writes; outward readers,
 // guests, the background supervisor, routine runs, and non-built-in managers do not write dashboards. Drafts present a
 // preview card and only enter the sidebar when the owner taps Keep (applyPageOffer).
 
@@ -279,7 +279,7 @@ func (s *Component) ToolPage(ctx context.Context, machine, self string, args jso
 	st, _ := s.PageStore()
 	if in.Action == "create" || in.Action == "update" || in.Action == "patch" {
 		text := strings.TrimSpace(strings.Join([]string{in.Title, in.Why, in.Note, in.AlertText, string(in.View), string(in.Watch), string(in.Reading), string(in.Items)}, "\n"))
-		if err := s.host.ConfirmOutboundOrErr(ctx, machine, self, "", "", PageToolName, text, "page "+in.Action+": "+textfmt.FirstNonEmpty(strings.TrimSpace(in.Title), strings.TrimSpace(in.ID), "dashboard"), args, "the dashboard was not changed"); err != nil {
+		if err := s.host.ConfirmOutboundOrErr(ctx, machine, self, PageToolName, text, "page "+in.Action+": "+textfmt.FirstNonEmpty(strings.TrimSpace(in.Title), strings.TrimSpace(in.ID), "dashboard"), args, "the dashboard was not changed"); err != nil {
 			return "", err
 		}
 	}

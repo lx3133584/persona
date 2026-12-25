@@ -210,8 +210,8 @@ func (h recordingHost) UserSpoke(ctx context.Context, r SessionRef) { h.s.UserSp
 func (h recordingHost) MissingAssistantMachine(ctx context.Context) error {
 	return h.s.missingAssistantMachine(ctx)
 }
-func (h recordingHost) BeginAssistantStart(machine string) func() {
-	return h.s.beginAssistantStart(machine)
+func (h recordingHost) BeginAssistantStart(machine, session string) func() {
+	return h.s.beginAssistantStartSpace(machine, "", session)
 }
 func (h recordingHost) TitleFixed(machine, id string, started time.Time, kind, topic string) {
 	h.s.titleFixed(machine, id, started, kind, topic)

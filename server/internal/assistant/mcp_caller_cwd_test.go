@@ -25,6 +25,18 @@ func TestSpaceFirstToolsBeforeSessionPublication(t *testing.T) {
 			const sid = "00000000-0000-4000-8000-000000000123"
 			var cwd, revision string
 			queried := false
+			handsOut := func(session, dir, says string) { // says is what the card says; "" when nothing is asked
+				t.Helper()
+				var res proto.ToolResult
+				card, asked, _ := handOffCard(t, s, func(context.Context) error {
+					res = privacyRequest(t, s, "server", "mcp.call", map[string]any{"session_id": session, "name": "task_create", "assistant": true,
+						"caller_cwd": dir, "args": map[string]any{"title": "QA rebuild", "notes": "Synthetic, directory " + dir}}).(proto.ToolResult)
+					return nil
+				})
+				if said, _ := json.Marshal(res); asked != (says != "") || !strings.HasPrefix(card.Summary, says) || strings.Contains(string(said), "todo_") == asked {
+					t.Errorf("first call of %s in %q: asked = %v (card %q), want %q: %s", session, dir, asked, card.Summary, says, said)
+				}
+			}
 			s.hub = &hubOver{Hub: hub, deviceCall: func(ctx context.Context, p DeviceCall) (json.RawMessage, error) {
 				if p.Method == DeviceAssistantPrepare {
 					var in struct {
@@ -77,9 +89,14 @@ func TestSpaceFirstToolsBeforeSessionPublication(t *testing.T) {
 				if toolListed(s.ToolsFor(attested, "server", sid), spaceStateTool) != (space == "qa-plain") {
 					t.Fatal("targeted ToolsFor disagrees with node list")
 				}
+				// The start is all that tells an old node's first call its space: the health space asks, no other does.
+				for _, dir := range []string{"", cwd} {
+					handsOut(sid, dir, map[string]string{SpaceHealth: "把健康空间里的内容交出去"}[space])
+				}
 				return json.Marshal(map[string]any{"session_id": sid})
 			}}
 			c, err := s.Start(ctx, StartParams{Text: "Synthetic request", Space: space})
+			handsOut("00000000-0000-4000-8000-000000000999", "", "分不清这个对话来自哪个空间")
 			if err != nil {
 				t.Fatal(err)
 			}

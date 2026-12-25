@@ -223,7 +223,7 @@ func (s *Service) toolAgentInterrupt(ctx context.Context, machine, self string, 
 		if then != "" {
 			summary += "\n\n" + then
 		}
-		if ok, outcome, err := s.confirmOutboundTo(ctx, machine, self, am.ID, c.SessionID, false, "agent_interrupt", then, summary, args); err != nil {
+		if ok, outcome, err := s.confirmHandOff(ctx, machine, self, staysInSpace(s, machine, self, a2aRef{Machine: am.ID, Session: c.SessionID}, ""), "agent_interrupt", then, summary, args); err != nil {
 			return "", err
 		} else if !ok {
 			return outboundNotDone(outcome, "The user declined on the phone: the agent goes on as it was.", "the agent goes on as it was"), nil

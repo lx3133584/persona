@@ -319,3 +319,20 @@ func TestUsageReadsItsTables(t *testing.T) {
 		}
 	}
 }
+
+// Ruled leaves the assistant's own rule out: a category alone rules nothing, a track's rule does.
+func TestRuledIsTheTracksOwnRule(t *testing.T) {
+	finance := InfoUse{Categories: []string{"finance"}, Known: true, SourceTrack: "qa"}
+	if got := wire.Ruled(finance, SceneHandOff); got != 0 {
+		t.Errorf("no rule of the track = %d, want none", got)
+	}
+	for _, tc := range []struct {
+		category string
+		want     UsageRule
+	}{{"*", UsageConfirm}, {"finance", UsageConfirm}, {"health", 0}} {
+		finance.Rules = []assistantwire.TrackUsageRule{rule("hand_off", tc.category, "confirm")}
+		if got := wire.Ruled(finance, SceneHandOff); got != tc.want {
+			t.Errorf("a rule for %s = %d, want %d", tc.category, got, tc.want)
+		}
+	}
+}

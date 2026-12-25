@@ -49,7 +49,7 @@ type Host interface {
 	// CanonicalMachine returns the machine ID used by the manager.
 	CanonicalMachine(machine string) string
 	// ConfirmOutboundOrErr is Service.confirmOutboundOrErr.
-	ConfirmOutboundOrErr(ctx context.Context, machine string, self string, targetMachine string, targetSession string, tool string, text string, summary string, args json.RawMessage, nothing string) error
+	ConfirmOutboundOrErr(ctx context.Context, machine string, self string, tool string, text string, summary string, args json.RawMessage, nothing string) error
 	// ConversationAvailable is Service.conversationAvailable.
 	ConversationAvailable(ctx context.Context, machine string, id string) error
 	// ConversationEvent is Service.conversationEvent.

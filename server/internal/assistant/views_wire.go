@@ -77,8 +77,8 @@ func (h viewsHost) BusyTaskRun(ctx context.Context, id string, err error) (proto
 
 func (h viewsHost) CanonicalMachine(machine string) string { return h.s.canonical(machine) }
 
-func (h viewsHost) ConfirmOutboundOrErr(ctx context.Context, machine string, self string, targetMachine string, targetSession string, tool string, text string, summary string, args json.RawMessage, nothing string) error {
-	return h.s.confirmOutboundOrErr(ctx, machine, self, targetMachine, targetSession, tool, text, summary, args, nothing)
+func (h viewsHost) ConfirmOutboundOrErr(ctx context.Context, machine string, self string, tool string, text string, summary string, args json.RawMessage, nothing string) error {
+	return h.s.confirmOutboundOrErr(ctx, machine, self, tool, text, summary, args, nothing)
 }
 
 func (h viewsHost) ConversationAvailable(ctx context.Context, machine string, id string) error {

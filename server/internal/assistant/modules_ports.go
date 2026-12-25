@@ -687,6 +687,10 @@ func (h webPublishHost) GuestOf(ctx context.Context, machine, session string) ([
 	return h.s.meetingSession().GuestTools(ctx, session)
 }
 
+func (h webPublishHost) ConfirmPublishOrErr(ctx context.Context, machine, self, tool, text, summary string, args json.RawMessage, nothing string) error {
+	return h.s.confirmPublishOrErr(ctx, machine, self, tool, text, summary, args, nothing)
+}
+
 func (h webPublishHost) ConversationOrigin(ctx context.Context, machine, session string) (string, string, string, string, bool, error) {
 	origin, ref, ext, originMachine, found, err := h.s.conversationOriginOf(ctx, machine, session)
 	return originMachine, origin, ref, ext, found, err

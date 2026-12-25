@@ -220,6 +220,7 @@ func TestOutcomeLineWaitsForItsVerdict(t *testing.T) {
 					st = todoTestDB(t)
 				}
 				s, f, todo := outcomeEnv(t, st, outcomeReply)
+				forgetCallers(s)
 				timers := fakeOutcomeTimers(s)
 				f.setSessions("server") // conv1, never noted, no longer listed
 				if v := s.todoVerdicts(context.Background(), []string{todo.ID}, nil, nil)[todo.ID]; v != todoUntold {

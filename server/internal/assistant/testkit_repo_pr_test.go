@@ -483,6 +483,7 @@ func repositoryService(t *testing.T, store Store) (*Service, *int) {
 		store = repositorystore.New(database)
 	}
 	s := New(Options{Hub: newFakeHub(), Store: func() Store { return store }})
+	knowCallers(s, "conversation", "c1")
 	calls := new(int)
 	s.repositoryCheck = func(context.Context, repository.Identity) error { *calls++; return nil }
 	return s, calls

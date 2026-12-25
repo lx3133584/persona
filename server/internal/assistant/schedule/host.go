@@ -48,7 +48,7 @@ type Host interface {
 	// ClearConversationOriginDevice is Service.clearConversationOriginDevice (2 uses).
 	ClearConversationOriginDevice(sid string)
 	// ConfirmOutboundOrErr is Service.confirmOutboundOrErr (2 uses).
-	ConfirmOutboundOrErr(ctx context.Context, machine string, self string, targetMachine string, targetSession string, tool string, text string, summary string, args json.RawMessage, nothing string) error
+	ConfirmOutboundOrErr(ctx context.Context, machine string, self string, tool string, text string, summary string, args json.RawMessage, nothing string) error
 	// CrossSpaceDenied is Service.crossSpaceDenied (6 uses).
 	CrossSpaceDenied(ctx context.Context, callerSpace string, targetSpace string) bool
 	// DefaultPermissionMode is Service.defaultPermissionMode (2 uses).

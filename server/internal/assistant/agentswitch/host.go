@@ -48,7 +48,7 @@ type Host interface {
 	PendingInteractions() []proto.Interaction
 	// SessionUnresolvedApproval says whether agent c has an unresolved approval or owner interaction.
 	SessionUnresolvedApproval(c proto.Session) bool
-	// ConfirmOutbound asks the owner on the phone to let tool's words go out, when the privacy boundary says so:
+	// ConfirmOutbound asks the owner on the phone to let tool's words go out, when the space they come from is one to ask for:
 	// whether they may go, and how the card ended when one was asked.
 	ConfirmOutbound(ctx context.Context, machine, self, tool, text, summary string, input json.RawMessage) (bool, string, error)
 	// OutboundNotDone is what the tool tells the model when ConfirmOutbound did not let it go (outcome: how the card

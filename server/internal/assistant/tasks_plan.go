@@ -23,7 +23,6 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/managedworkspace"
 	"github.com/nwverse/persona/server/internal/assistant/models"
 	placementrank "github.com/nwverse/persona/server/internal/assistant/placement"
-	"github.com/nwverse/persona/server/internal/assistant/privacy"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/sharedelegation"
 	"github.com/nwverse/persona/server/internal/assistant/stallpolicy"
@@ -825,7 +824,7 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 			machineName = m.Name
 		}
 		body := strings.Join(titles, i18n.T(l, "assistant-tasks.list_sep"))
-		if policy.Redact {
+		if s.exitPolicy(ctx, title+"\n"+body, sessionID, space).Redact {
 			title, body = s.redactedNotice(ctx, l, space)
 		}
 		s.push(withCard(ctx, planCardSource(step)), Notification{CardID: p.ID, Subtitle: machineName, DeviceID: here, SessionID: sessionID, Title: title, Body: body})
@@ -940,6 +939,11 @@ func (s *Service) taskPlanFrom(ctx context.Context, machine, sessionID string, a
 	return b.String() + quotaPreviewNotes(s.lang(ctx), started.Tasks, quotaPreviews) + links, nil
 }
 
+// applyPlanPrivacy notes on tasks whether the owner confirms what the plan hands out (handOffConfirm) and the
+// categories a Start confirms with it, and answers the policy of the conversation's space with that decision, and the
+// space. A conversation that cannot be told, by its start either in its first turn, is taken for the assistant's own, as
+// its other tools take it. The Agents a plan starts work for the conversation: its words leave the space only with a
+// supervisor of another one.
 func (s *Service) applyPlanPrivacy(ctx context.Context, machine, sessionID string, tasks []PlanTask) (TrackPolicy, string) {
 	var out strings.Builder
 	for _, t := range tasks {
@@ -948,22 +952,23 @@ func (s *Service) applyPlanPrivacy(ctx context.Context, machine, sessionID strin
 	for _, t := range tasks {
 		out.WriteString(t.Prompt + "\n" + t.Context + "\n\n")
 	}
-	space, _ := s.selfSpace(ctx, sessionID)
-	boundary := privacy.BoundaryOutside()
-	if s.custodyBoundaryInside(ctx, machine, sessionID, "", "", true) {
-		boundary = privacy.BoundaryInside()
+	space, known := s.selfSpace(ctx, sessionID)
+	if !known && s.assistantStarting(machine) {
+		space, _ = s.outboundSpace(ctx, machine, sessionID)
 	}
-	verdict, u := s.privacyDecide(ctx, out.String(), sessionID, space, boundary)
-	policy := policyOf(u)
-	policy.ConfirmOutbound = verdict.RequiresOwnerConfirmation()
-	if policy.ConfirmOutbound && u.Known {
-		for i := range tasks {
-			tasks[i].MemoryTopic = slices.Clone(u.Categories)
-		}
-	}
-	confirmOutbound := policy.ConfirmOutbound
+	policy := s.trackPolicy(ctx, space)
+	confirms, categories := s.handOffConfirm(ctx, out.String(), sessionID, space, func(ctx context.Context, space string) bool {
+		return staysInSpace(s, machine, sessionID, a2aRef{}, "")(ctx, space) && !slices.ContainsFunc(tasks, func(t PlanTask) bool {
+			lead, known := s.conversationSpace(ctx, t.Supervisor)
+			return t.Supervisor != "" && (!known || lead != space)
+		})
+	})
+	policy.ConfirmOutbound = confirms
 	for i := range tasks {
-		tasks[i].ConfirmOutbound = &confirmOutbound
+		tasks[i].ConfirmOutbound = &confirms
+		if confirms {
+			tasks[i].MemoryTopic = slices.Clone(categories)
+		}
 	}
 	return policy, space
 }

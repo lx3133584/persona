@@ -11,61 +11,18 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-func sensitiveDelegationEnv(t *testing.T) *routeEnv {
+// healthDelegationEnv is a manager with side-chat in the health space, whose every hand-off asks.
+func healthDelegationEnv(t *testing.T) *routeEnv {
 	t.Helper()
 	e := newRouteEnv(t, nil, true)
-	e.f.infoTagModel = true
-	e.f.fakeModel(t)
-	e.s.noInfoTag = false
-	e.f.mu.Lock()
-	e.f.infoTag = `{"categories":["legal_id"]}`
-	e.f.mu.Unlock()
 	rows := []proto.Session{
 		{SessionID: "conv1", Cwd: assistantHome, Assistant: true, Status: proto.StatusIdle},
 		{SessionID: "lead1", Cwd: assistantHome, Assistant: true, Status: proto.StatusIdle},
-		{SessionID: "side-chat", Cwd: assistantHome, Assistant: true, Status: proto.StatusIdle},
+		{SessionID: "side-chat", Cwd: assistantHome, Space: SpaceHealth, Assistant: true, Status: proto.StatusIdle},
 	}
 	e.sessions("server", rows...)
 	e.f.setSessions("server", rows...)
 	return e
-}
-
-func TestSensitiveOwnedAgentDelegationAsksOwnerOutsideCustody(t *testing.T) {
-	e := sensitiveDelegationEnv(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	done := make(chan bool, 1)
-	go func() {
-		ok, _, err := e.s.confirmOutbound(ctx, "server", "side-chat", "agent_send", "synthetic sensitive identity text",
-			"Delegate verification", json.RawMessage(`{"session_id":"owned-agent","text":"synthetic sensitive identity text"}`))
-		done <- ok && err == nil
-	}()
-	var ix proto.Interaction
-	waitFor(t, "sensitive outbound owner gate", func() bool {
-		for _, q := range e.s.pendingQuestions() {
-			if q.ToolName == "agent_send" {
-				ix = q
-				_, up := e.s.pendingIx(ix.ID)
-				return up
-			}
-		}
-		return false
-	})
-	if !ix.OwnerProposal {
-		t.Fatalf("sensitive text crossing outside custody boundary must require OwnerProposal: %+v", ix)
-	}
-	select {
-	case <-done:
-		t.Fatal("sensitive delegation passed without owner approval")
-	default:
-	}
-	allow := true
-	if err := e.s.resolve(ix.ID, proto.Resolution{Allow: &allow}); err != nil {
-		t.Fatal(err)
-	}
-	if !<-done {
-		t.Fatal("explicit owner approval did not release the gate")
-	}
 }
 
 func TestInternalOutboundCardReturnsToApp(t *testing.T) {
@@ -243,7 +200,7 @@ func TestInternalOutboundResolutionCannotReplaceOwnerConsent(t *testing.T) {
 func TestInternalOutboundApprovalIsScopedToCurrentBoundary(t *testing.T) {
 	for _, mode := range []string{"target", "track_after", "track_waiting", "source_lost"} {
 		t.Run(mode, func(t *testing.T) {
-			e := sensitiveDelegationEnv(t)
+			e := healthDelegationEnv(t)
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()
 			type gateResult struct {
@@ -291,7 +248,7 @@ func TestInternalOutboundApprovalIsScopedToCurrentBoundary(t *testing.T) {
 			callCtx := ctx
 			if mode == "track_waiting" || mode == "source_lost" {
 				callCtx = context.WithValue(ctx, callerSpaceSnapshotKey{}, callerSpaceSnapshot{
-					machine: "server", session: "side-chat", row: proto.Session{SessionID: "side-chat", Cwd: assistantHome}, known: true,
+					machine: "server", session: "side-chat", row: proto.Session{SessionID: "side-chat", Cwd: assistantHome, Space: SpaceHealth}, known: true,
 				})
 			}
 			done := start(callCtx, "owned-agent-one")
@@ -300,7 +257,7 @@ func TestInternalOutboundApprovalIsScopedToCurrentBoundary(t *testing.T) {
 				t.Fatalf("expected OwnerProposal card: %+v", ix)
 			}
 			if mode == "track_waiting" || mode == "source_lost" {
-				changeSource(SpaceHealth, mode != "source_lost")
+				changeSource("qa-gone", mode != "source_lost")
 			}
 			allow := true
 			if err := e.s.resolve(ix.ID, proto.Resolution{Allow: &allow}); err != nil {
@@ -312,7 +269,7 @@ func TestInternalOutboundApprovalIsScopedToCurrentBoundary(t *testing.T) {
 				t.Fatalf("first approval after boundary change=%t: %+v", changed, first)
 			}
 			if mode == "track_after" {
-				changeSource(SpaceHealth, true)
+				changeSource("qa-gone", true)
 			}
 			target := "owned-agent-one"
 			if mode == "target" {
@@ -338,8 +295,8 @@ func TestInternalOutboundApprovalIsScopedToCurrentBoundary(t *testing.T) {
 }
 
 func TestSensitiveAgentTargetBoundaryIsRecheckedAfterApproval(t *testing.T) {
-	e := sensitiveDelegationEnv(t)
-	rows := []proto.Session{{SessionID: "worker-1", Cwd: "/code/app", Status: proto.StatusBlocked}}
+	e := healthDelegationEnv(t)
+	rows := []proto.Session{{SessionID: "worker-1", Cwd: "/code/app", Space: SpaceHealth, Status: proto.StatusBlocked}}
 	e.sessions("mac", rows...)
 	e.f.setSessions("mac", rows...)
 	done := make(chan error, 1)
@@ -365,7 +322,7 @@ func TestSensitiveAgentTargetBoundaryIsRecheckedAfterApproval(t *testing.T) {
 	if !strings.Contains(string(ix.ToolInput), `"machine":"mac"`) || !strings.Contains(string(ix.ToolInput), `"session_id":"worker-1"`) {
 		t.Fatal("approval did not bind the resolved target address")
 	}
-	rows[0].Space = SpaceHealth
+	rows[0].Space = ""
 	e.sessions("mac", rows...)
 	e.f.setSessions("mac", rows...)
 	allow := true

@@ -233,6 +233,53 @@ func TestTrackUsageRulesReachPolicy(t *testing.T) {
 	}
 }
 
+// A space whose own rule asks before some category is handed out still asks about words of that category, and only then.
+func TestTrackHandOffRuleStillAsks(t *testing.T) {
+	f := newFakeHub()
+	s := newServiceOn(t, f, &trackKindMemStore{trackRegistryStore: &trackRegistryStore{memStore: &memStore{}}})
+	cfg := validKind()
+	cfg.Usage = []assistantwire.TrackUsageRule{{Scene: "hand_off", Category: categoryFinance, Rule: "confirm"}}
+	body, _ := json.Marshal(assistantwire.TrackKindCreate{Slug: "qa-ledger", Title: "QA ledger", Config: cfg})
+	if w := serve(s, http.MethodPost, "/api/v1/assistant/track-kinds", string(body)); w.Code != http.StatusCreated {
+		t.Fatalf("create qa-ledger: %d %s", w.Code, w.Body)
+	}
+	if w := serve(s, http.MethodPost, "/api/v1/assistant/tracks", `{"slug":"qa-l","kind":"qa-ledger","title":"QA l"}`); w.Code != http.StatusCreated {
+		t.Fatalf("create qa-l: %d %s", w.Code, w.Body)
+	}
+	f.setSessions("server", proto.Session{SessionID: "qa-l-1", MachineID: "server", Assistant: true, Space: "qa-l", Status: proto.StatusIdle})
+	s.noInfoTag, f.infoTagModel = false, true
+	for category, want := range map[string]bool{categoryFinance: true, categoryHealth: false} {
+		f.mu.Lock()
+		f.infoTag = `{"categories":["` + category + `"]}`
+		f.mu.Unlock()
+		if card, asked, err := handOffCard(t, s, func(ctx context.Context) error {
+			_, _, err := s.confirmOutbound(ctx, "server", "qa-l-1", "agent_send", "qa words of "+category, "qa label", nil)
+			return err
+		}); err != nil || asked != want {
+			t.Errorf("%s: asked = %v (%q), err %v; want asked = %v", category, asked, card.Summary, err, want)
+		}
+	}
+	// The rule is for what leaves the space: an Agent that works for it, in no other space, is not outside.
+	const elsewhere = "/home/me/.persona/health"
+	f.infoTag = `{"categories":["finance"]}`
+	f.setSessions("mac", proto.Session{SessionID: "own", MachineID: "mac", Cwd: "/code/app"}, proto.Session{SessionID: "other", MachineID: "mac", Cwd: "/code/app"},
+		proto.Session{SessionID: "own-elsewhere", MachineID: "mac", Cwd: elsewhere})
+	s.recordSubagentLink("mac", "own", "server", "qa-l-1", proto.SubagentOriginA2A)
+	s.recordSubagentLink("mac", "own-elsewhere", "server", "qa-l-1", proto.SubagentOriginA2A)
+	for _, tc := range []struct {
+		session, cwd string // "" for an Agent the call starts in cwd
+		want         bool
+	}{{"own", "", false}, {"other", "", true}, {"own-elsewhere", "", true}, {"", "/code/app", false}, {"", elsewhere, true}} {
+		if card, asked, err := handOffCard(t, s, func(ctx context.Context) error {
+			to := a2aRef{Machine: "mac", Session: tc.session}
+			_, _, err := s.confirmHandOff(ctx, "server", "qa-l-1", staysInSpace(s, "server", "qa-l-1", to, tc.cwd), "agent_send", "qa words", "qa label "+tc.session+tc.cwd, nil)
+			return err
+		}); err != nil || asked != tc.want {
+			t.Errorf("to %q in %q: asked = %v (%q), err %v; want asked = %v", tc.session, tc.cwd, asked, card.Summary, err, tc.want)
+		}
+	}
+}
+
 // Kind configs (#13472): the built-in ones are valid; every field takes only its options; a newer schema is not
 // enabled; a field this manager does not know is refused.
 func TestKindConfigValidation(t *testing.T) {

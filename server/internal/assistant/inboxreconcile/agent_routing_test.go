@@ -732,3 +732,38 @@ func TestCheckSuggestCoreValidationAndHelpers(t *testing.T) {
 		t.Fatalf("unexpected merged failed: %v", merged)
 	}
 }
+
+func TestUpsertHandoffKeepsWhatIsStillNeeded(t *testing.T) {
+	at := time.Date(2026, 12, 25, 9, 0, 0, 0, time.UTC)
+	hand := func(op string, pending bool) assistantwire.InboxHandoff {
+		return assistantwire.InboxHandoff{MachineID: "srv", SessionID: "to-" + op, Op: op, At: at, PendingSuggestion: pending}
+	}
+	ops := func(hs []assistantwire.InboxHandoff) (out string) {
+		for _, h := range hs {
+			out += h.Op
+		}
+		return out
+	}
+	for name, tc := range map[string]struct {
+		had  []assistantwire.InboxHandoff
+		want string
+	}{
+		"room":                       {[]assistantwire.InboxHandoff{hand("a", false)}, "an"},
+		"the oldest goes":            {[]assistantwire.InboxHandoff{hand("a", false), hand("b", false), hand("c", false)}, "bcn"},
+		"a pending suggestion stays": {[]assistantwire.InboxHandoff{hand("a", true), hand("b", false), hand("c", false)}, "acn"},
+		"all are pending":            {[]assistantwire.InboxHandoff{hand("a", true), hand("b", true), hand("c", true)}, "bcn"},
+	} {
+		if got := ops(inboxreconcile.UpsertHandoff(tc.had, hand("n", false), 3)); got != tc.want {
+			t.Errorf("%s: %s, want %s", name, got, tc.want)
+		}
+	}
+	moved := hand("a", false)
+	moved.SessionID, moved.At = "elsewhere", at.Add(time.Hour)
+	if got := inboxreconcile.UpsertHandoff([]assistantwire.InboxHandoff{hand("a", true), hand("b", false)}, moved, 3); ops(got) != "ab" || got[0].SessionID != "elsewhere" || !got[0].PendingSuggestion || !got[0].At.Equal(moved.At) {
+		t.Errorf("the same op again: %+v", got)
+	}
+	nowhere := assistantwire.InboxHandoff{Op: "n"}
+	if got := inboxreconcile.UpsertHandoff([]assistantwire.InboxHandoff{hand("a", false)}, nowhere, 3); ops(got) != "a" {
+		t.Errorf("no conversation: %s", ops(got))
+	}
+}

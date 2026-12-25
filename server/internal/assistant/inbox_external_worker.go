@@ -185,7 +185,7 @@ func (s *Service) routeReadyExternalInbox(ctx context.Context, store externalInb
 			// For any un-tried owner delivery (hard-rule or classic), symmetrically verify
 			// that live selection still matches the persisted execution decision; already-tried
 			// plans are reconciled above before gating.
-			staleUntriedOwner := ev.Plan.Owner != nil && !ev.Plan.Owner.Tried && !ev.Plan.Owner.Delivered &&
+			staleUntriedOwner := ev.Plan.Owner != nil && !ev.Plan.Owner.Tried && !ev.Plan.Owner.Delivered && ev.Plan.Owner.Ended == "" &&
 				!selection.MatchesUntriedOwnerPlan(*ev.Plan.Owner)
 			// Rebuild a feed-only plan if it predates a hard rule or no longer has the right role.
 			// Do not reopen an owner attempt whose receipt must be reconciled in place.

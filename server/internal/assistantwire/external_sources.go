@@ -471,7 +471,11 @@ type ExternalInboxDelivery struct {
 	Machine             string              `json:"machine,omitempty"`
 	Session             string              `json:"session,omitempty"`
 	Tried               bool                `json:"tried,omitempty"`
-	Delivered           bool                `json:"delivered,omitempty"`
+	Refused             int                 `json:"refused,omitempty"` // how often TargetSession did not take it
+	// Ended is what the item says once TargetSession is not tried again. It is saved before the item is written, and until
+	// the item says it, only that is tried.
+	Ended     string `json:"ended,omitempty"`
+	Delivered bool   `json:"delivered,omitempty"`
 }
 
 // InboxExternalRoute records Layer-1 deterministic routing metadata on an
@@ -504,6 +508,15 @@ type ExternalInboxWork struct {
 	ExternalInboxEvent
 	ReceivedAt time.Time
 	Plan       *ExternalInboxPlan
+}
+
+// ExternalInboxOrigin is the event of an Inbox item that a queued message tells a conversation of. Ended is what the item
+// says once the message is not sent any more; it leaves the queue when the item says it.
+type ExternalInboxOrigin struct {
+	Item   ExternalInboxItemID `json:"item,omitempty"`
+	Event  ExternalEventID     `json:"event,omitempty"`
+	Cursor string              `json:"cursor,omitempty"`
+	Ended  string              `json:"ended,omitempty"`
 }
 
 // ExternalRoutingConfiguration reads lookup matches and policy inputs from one snapshot.

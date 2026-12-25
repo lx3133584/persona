@@ -8,6 +8,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/externalsourcestore"
 	"github.com/nwverse/persona/server/internal/assistant/externalwatch"
+	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/inboxview"
 	"github.com/nwverse/persona/server/internal/assistant/notifylog"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
@@ -253,7 +254,7 @@ func (s *Service) deliverExternalWatchWake(ctx context.Context, watch w.External
 	if machine == "" {
 		machine = s.settings(ctx).MachineID
 	}
-	enriched := externalInboxEnrichedPayload(work.ExternalInboxEvent)
+	enriched := inboxreconcile.EnrichedPayload(work.ExternalInboxEvent)
 	baseSummary := firstNonEmpty(work.Payload, work.Summary)
 	applyBudget := func(delivery prompts.ExternalWatchWake, budgeted string) prompts.ExternalWatchWake {
 		if budgeted == enriched {

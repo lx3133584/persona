@@ -58,7 +58,9 @@ func (s *Service) admitInteractiveTurn(w http.ResponseWriter, r *http.Request, i
 	if !ok {
 		return false
 	}
-	st = s.handoffTurns(r.Context(), st, input.Handoff)
+	if st = s.handoffTurns(r.Context(), st, input.Handoff); st == nil {
+		return false
+	}
 	// Replay compares only intent. Language and route version are admission metadata, and a hand-off's preset says what
 	// its text does: a manager from before the field admits, and replays, the same turn without it.
 	intent := input
@@ -98,6 +100,9 @@ func (s *Service) readInteractiveTurn(w http.ResponseWriter, r *http.Request) {
 func writeInteractiveTurn(w http.ResponseWriter, row *db.AssistantTurn, status int) {
 	reply := interactiveTurnReply{ID: row.ID, State: row.State, Target: startops.TurnReceiptTarget(row)}
 	_ = json.Unmarshal(row.Result, &reply.interactiveTurnResult)
+	if reply.Error != nil && row.State == "recording" {
+		reply.State = "failed" // whether or not the owner could be told yet (handoffNotSent)
+	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
@@ -141,7 +146,11 @@ func (s *Service) runInteractiveTurn(ctx context.Context, st startops.Interactiv
 func (s *Service) executeInteractiveTurn(ctx context.Context, row db.AssistantTurn, in interactiveTurnInput) (string, interactiveTurnResult, time.Duration) {
 	if len(row.Result) != 0 {
 		var result interactiveTurnResult
-		if err := json.Unmarshal(row.Result, &result); err != nil || result.Session == nil || !validSessionID(result.Session.SessionID) || result.Session.MachineID == "" {
+		err := json.Unmarshal(row.Result, &result)
+		if err == nil && result.Error != nil && in.Handoff != nil {
+			return s.handoffNotSent(ctx, *in.Handoff, row, result)
+		}
+		if err != nil || result.Session == nil || !validSessionID(result.Session.SessionID) || result.Session.MachineID == "" {
 			return "unknown", interactiveTurnResult{}, 0
 		}
 		if in.Start != nil {
@@ -151,7 +160,7 @@ func (s *Service) executeInteractiveTurn(ctx context.Context, row db.AssistantTu
 			return "unknown", interactiveTurnResult{}, 0
 		}
 		started := time.Now()
-		err := s.completeQueuedInboxHandoff(ctx, *in.Handoff, row.ID, result.Session)
+		err = s.completeQueuedInboxHandoff(ctx, *in.Handoff, row.ID, result.Session)
 		s.interactiveTurnTiming("record_handoff", result.Session.Launcher, started, err)
 		if err != nil {
 			return "recording", result, 5 * time.Second // delivery is already confirmed, only retry the record
@@ -192,6 +201,9 @@ func (s *Service) executeInteractiveTurn(ctx context.Context, row db.AssistantTu
 	if err != nil {
 		if sendInDoubt(err) {
 			return "unknown", interactiveTurnError(err), 0
+		}
+		if in.Handoff != nil && writeDelivered(err) == "none" {
+			return s.handoffNotSent(ctx, *in.Handoff, row, interactiveTurnError(err))
 		}
 		return "failed", interactiveTurnError(err), 0
 	}

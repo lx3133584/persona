@@ -69,6 +69,8 @@
   "failed_agent_continue": "未能向原 Agent 发送后续指令",
   "failed_agent_continue_reason": "未能向原 Agent 发送后续指令：{reason}",
   "failed_handoff": "没有交给那个对话",
+  "in_doubt": "不确定「{conversation}」有没有收到，已停止重试。请先打开那个对话看一眼。（{reason}）",
+  "not_delivered": "没有送到「{conversation}」，已停止重试。可以再交一次，也可以换个对话。（{reason}）",
   "handed_main": "交给了 Persona 主对话",
   "handed_agent": "交给了 Agent「{title}」",
   "handed_agent_generic": "交给了 Agent",

@@ -261,6 +261,9 @@ func (b *relayBook) pickLocked(to string, lead bool, now time.Time, urgentRelay 
 		if m.Withdrawn || m.Ended != "" {
 			lookAfter, backoff = 0, 0
 		}
+		if m.InboxOf.Ended != "" { // others go while its item cannot say so
+			backoff = supervisequeue.MsgBackoff(0, relayRetryGap, 0, false, now, b.msgFailedAt[to][relayMsgID(to, m)], now)
+		}
 		items[j] = supervisequeue.NewRelayCandidate(max(b.holdLocked(to, m, now, urgentRelay), lookAfter, backoff), hasStuck && m == last, m.Owner, urgentRelay && m.Tool == "conversation_send" && relaypriority.IsUrgent(m.Priority, false), m.rankInWith(lead, urgentRelay), m.queuedSince())
 	}
 	return supervisequeue.PickRelayIndex(items, now, relayRankMaxWait, urgentRelay)
@@ -441,7 +444,7 @@ func sameRelayHeadContent(a, b relayMsg) bool {
 	for _, m := range []*relayMsg{&a, &b} {
 		m.TriedAt, m.DoubtedAt, m.LookAfter, m.Looks, m.ConfirmFails = time.Time{}, time.Time{}, time.Time{}, 0, 0
 		m.Stall, m.Ended, m.DeliveryQueued, m.MidTurn, m.TakenBack = supervisequeue.Stall{}, "", false, false, false
-		m.QueueAlerted, m.EndTold = false, false
+		m.QueueAlerted, m.EndTold, m.InboxOf.Ended = false, false, ""
 	}
 	return sameRelayValue(a, b)
 }
@@ -658,7 +661,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 			held[id] = wait
 			continue
 		}
-		if msg := b.st.Queue[id][i]; unlisted && msg.TriedAt.IsZero() && msg.DoubtedAt.IsZero() || supervisequeue.HoldForSessionInto(held, id, &c, msg.Tool == superviseTool, msg.Continuation, now) {
+		if msg := b.st.Queue[id][i]; unlisted && msg.InboxOf.Ended == "" && msg.TriedAt.IsZero() && msg.DoubtedAt.IsZero() || supervisequeue.HoldForSessionInto(held, id, &c, msg.Tool == superviseTool, msg.Continuation, now) {
 			continue
 		}
 		last, stuck := b.stuck[id]
@@ -842,12 +845,16 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 			landed = landed || msg.Withdrawn && s.relayLanded(machine, id, msg)
 			// What the failure says (relayFailureOf): refused for good, it leaves the queue once unless its kind keeps it
 			var failure relayFailure
-			refused, stays, code := false, false, ""
+			refused, stays, doubt, code := false, false, false, ""
 			var notice returnedRelay // tells its sender: queued in the same save that takes it off this queue
 			var then func(context.Context)
 			refuse := func(why error) {
 				refused = true
 				code, _ = relayErrCode(why)
+				doubt = code != supervisequeue.CodeTakenBack && (!msg.TriedAt.IsZero() || !msg.DoubtedAt.IsZero())
+				if msg.InboxOf.Item != "" && msg.InboxOf.Ended == "" {
+					msg.InboxOf.Ended = s.undeliveredLine(context.Background(), machine, id, why, doubt)
+				}
 				if stays, notice, then = s.relayRefused(machine, id, msg, why); stays {
 					_ = msg.Stall.Fail(relayRetryGap, b.clock(), relayFailedRefused, why, true)
 					if msg.EndTold {
@@ -911,7 +918,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 				// Dropped: a hand-over it carried will not be tried again, marked before the queue without it is saved.
 				s.handoverEnded(msg.Handover, handoverGone)
 				switch {
-				case slices.Contains([]string{"conversation_send", "conversation_new", superviseTool, askAnswerTool, relayRefusedTool}, msg.Tool):
+				case msg.InboxOf.Item != "" || slices.Contains([]string{"conversation_send", "conversation_new", superviseTool, askAnswerTool, relayRefusedTool}, msg.Tool):
 					refuse(&rpc.Error{Code: handoverGone, Message: err.Error()})
 					leaves = !stays
 				case msg.Card != "":
@@ -932,6 +939,9 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 			if leaves && refused && then != nil {
 				if !s.endRelay(id, &original, &msg, code) {
 					leaves, retry = false, relayWriteBackoff
+				} else if err := s.routeNotDelivered(context.Background(), msg.InboxOf, msg.At, doubt); err != nil {
+					s.logf("inbox: %s did not reach %s, and does not say so yet: %v", msg.InboxOf.Item, short(id), err)
+					leaves, retry, failure, msg.Stall = false, relayWriteBackoff, relayFailedRefused, supervisequeue.Stall{} // only that is tried again
 				} else if _, told := b.endTold.LoadOrStore(relayMsgID(id, msg), true); !told {
 					then(context.Background()) // before it leaves: a manager that stops here tells it again, never nobody
 				}

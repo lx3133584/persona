@@ -137,6 +137,28 @@ func TestStallCountsOnlyWhatTheConversationCannotTake(t *testing.T) {
 	}
 }
 
+// Where no queue keeps the message, what a queue would drop at once, or hold for a launcher that gets ready, counts too.
+func TestCountsWhatOnlyOneConversationCanTake(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		failure int
+		err     error
+		counts  bool
+	}{
+		{"launcher missing", FailureSetup, &rpc.Error{Code: proto.CodeLauncherMissing}, true},
+		{"launcher not ready", FailureBusy, &rpc.Error{Code: devicewire.CodeDeadline}, true},
+		{"refused", FailureRefused, &rpc.Error{Code: "forbidden"}, true},
+		{"gone", FailureGone, &rpc.Error{Code: "not_found"}, true},
+		{"busy", FailureBusy, &rpc.Error{Code: assistantwire.CodeConversationBusy}, false},
+		{"computer offline", FailureNotNow, &rpc.Error{Code: assistantwire.CodeMachineOffline}, false},
+		{"in doubt", FailureInDoubt, errors.New("connection reset"), false},
+	} {
+		if got := Counts(tc.failure, tc.err); got != tc.counts {
+			t.Errorf("%s: counted: %v, want %v", tc.name, got, tc.counts)
+		}
+	}
+}
+
 // Waiting for a launcher that is not ready ends after two hours of it, however long the computer was off between, and a
 // restart of the manager does not start it again. What is kept for ever is not ended.
 func TestWaitingForALauncherEndsAfterTwoHoursOfIt(t *testing.T) {

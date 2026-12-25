@@ -239,6 +239,8 @@ type relayMsg struct {
 	OnceID string `json:"once_id,omitempty"`
 	// InboxKey is the record of who has the Inbox item's message this tells its direction of (inbox_holder.go).
 	InboxKey string `json:"inbox_key,omitempty"`
+	// InboxOf is the Inbox item it tells its conversation of, which says so when it does not arrive (routeNotDelivered).
+	InboxOf assistantwire.ExternalInboxOrigin `json:"inbox_of,omitzero"`
 	// LogicalReceipt names the immutable input hash for a deferred digest whose body was narrowed.
 	LogicalReceipt *logicalRelayReceipt `json:"logical_receipt,omitempty"`
 	// The admission identity stays with the delivery even if an untried relay moves to another conversation.

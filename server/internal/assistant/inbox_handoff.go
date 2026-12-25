@@ -264,7 +264,7 @@ func (s *Service) recordHandoff(ctx context.Context, id string, in handoffReq) (
 		return InboxItem{}, SessionRef{}, errNoInboxItem
 	}
 	b.catchUp(it)
-	it.Handoffs = inboxreconcile.AppendHandoff(it.Handoffs, InboxHandoff{MachineID: to.MachineID, SessionID: to.SessionID, At: now, Op: op}, handoffsMax)
+	b.addHandoff(it, to.MachineID, to.SessionID, op, now)
 	isAgent, text := taskapp.HandoffRecordChainCopy(b.userLang(), in.Kind, in.Title)
 	chainKind := ChainHandling
 	if isAgent {
@@ -357,7 +357,7 @@ func (b *inboxBook) noteHandoff(it *InboxItem, to SessionRef, op string, now tim
 // noteHandoffTarget records that conversation target got the item (op: the request's client id), keeping the latest
 // handoffsMax, and puts it on the chain once per conversation. Under b.mu.
 func (b *inboxBook) noteHandoffTarget(it *InboxItem, target inboxHandoffTarget, op string, now time.Time) {
-	it.Handoffs = inboxreconcile.AppendHandoff(it.Handoffs, InboxHandoff{MachineID: target.MachineID, SessionID: target.SessionID, At: now.UTC(), Op: op}, handoffsMax)
+	b.addHandoff(it, target.MachineID, target.SessionID, op, now)
 	for _, e := range it.Chain {
 		if e.Kind == ChainHandling && e.Link != nil && e.Link.SessionID == target.SessionID {
 			return
@@ -366,6 +366,11 @@ func (b *inboxBook) noteHandoffTarget(it *InboxItem, target inboxHandoffTarget, 
 	b.chainAdd(it, InboxChainEntry{Kind: ChainHandling, At: now.UTC(),
 		Text: taskapp.HandoffTargetChainText(b.userLang(), target.Main, target.Title),
 		Link: &InboxChainLink{Type: LinkSession, MachineID: target.MachineID, SessionID: target.SessionID}})
+}
+
+func (b *inboxBook) addHandoff(it *InboxItem, machine, session, op string, now time.Time) {
+	it.Handoffs = inboxreconcile.AppendHandoff(it.Handoffs, InboxHandoff{MachineID: machine, SessionID: session, At: now.UTC(), Op: op}, handoffsMax)
+	b.clearFailed(it, now)
 }
 
 func handoffOp(it *InboxItem, op string) *InboxHandoff {

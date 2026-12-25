@@ -70,6 +70,37 @@ func (b *inboxBook) failHandling(it *InboxItem, reason string, now time.Time) {
 	b.chainAdd(it, InboxChainEntry{Kind: ChainFailed, At: now.UTC(), Text: i18n.T(b.userLang(), "assistant-inbox_chain.failed"), Detail: reason})
 }
 
+// notDelivered has the item say that end's conversation did not get it, or may not have. Under b.mu.
+func (b *inboxBook) notDelivered(it *InboxItem, end inboxUndelivered) {
+	if unsaid(it, end) {
+		b.failHandling(it, end.says, time.Now())
+	}
+}
+
+// unsaid: an open item has yet to say that end's conversation did not get it. It has not when the owner handed the item over
+// since. A suggestion that waits for the owner stays what it shows. Without a time, end is that of a queued hand-off, whose
+// place among the others was looked up (startops.AnyQueuedAfter): only an item that shows it now has said it. Under b.mu.
+func unsaid(it *InboxItem, end inboxUndelivered) bool {
+	if end.says == "" || !it.open() || currentSuggestion(it) != nil {
+		return false
+	}
+	if end.at.IsZero() {
+		h := it.Handling
+		return h == nil || h.State != HandlingFailed || h.Error != end.says
+	}
+	return !slices.ContainsFunc(it.Handoffs, func(h InboxHandoff) bool { return h.At.After(end.at) && !isLayer1HandoffOp(it, h.Op) }) &&
+		!slices.ContainsFunc(it.Chain, func(e InboxChainEntry) bool {
+			return e.Kind == ChainFailed && e.Detail == end.says && !e.At.Before(end.at)
+		})
+}
+
+// clearFailed: a conversation has the item now, so that an earlier one did not get it is no news any more. Under b.mu.
+func (b *inboxBook) clearFailed(it *InboxItem, now time.Time) {
+	if h := it.Handling; h != nil && h.State == HandlingFailed && currentSuggestion(it) == nil {
+		b.setHandling(it, HandlingDone, "", now)
+	}
+}
+
 // closeHandling: the event is over (the user filed it, replied elsewhere…): its suggestion goes, and a conversation the
 // retired AI twin left working on it is stopped once the row is saved. Under b.mu.
 func (b *inboxBook) closeHandling(it *InboxItem, now time.Time) {

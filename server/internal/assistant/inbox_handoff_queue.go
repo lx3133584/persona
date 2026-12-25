@@ -5,11 +5,14 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
+	"github.com/nwverse/persona/server/internal/assistant/startops"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -84,8 +87,7 @@ func (s *Service) validateQueuedHandoff(ctx context.Context, in queuedInboxHando
 	return nil
 }
 
-// runQueuedInboxHandoff hands the item over when its turn has come. The app that asked may wait no more by then, so when
-// certainly nothing arrived, the main chat says so.
+// runQueuedInboxHandoff hands the item over when its turn has come.
 func (s *Service) runQueuedInboxHandoff(ctx context.Context, in queuedInboxHandoff, id string, device wireids.DeviceID) (result interactiveTurnResult, err error) {
 	err = s.handingOver(ctx, in.handover(id), func(ctx context.Context, _ assistantwire.InboxOwnerTake) (to SessionRef, err error) { // handOff asks again what to send under
 		if result, err = s.deliverQueuedInboxHandoff(ctx, in, id, device); err == nil && result.Session != nil {
@@ -93,24 +95,60 @@ func (s *Service) runQueuedInboxHandoff(ctx context.Context, in queuedInboxHando
 		}
 		return to, err
 	})
-	if err != nil && !sendInDoubt(err) && writeDelivered(err) == "none" {
-		s.sayHandoffNotSent(ctx, in.Item, id)
-	}
 	return result, err
 }
 
-func (s *Service) sayHandoffNotSent(ctx context.Context, item, op string) {
+// handoffNotSent ends the turn of a hand-off of which certainly nothing arrived. The app that asked may wait no more by
+// now, so the turn is over once the owner can read of it elsewhere, and until then only that is tried again.
+func (s *Service) handoffNotSent(ctx context.Context, in queuedInboxHandoff, turn db.AssistantTurn, result interactiveTurnResult) (string, interactiveTurnResult, time.Duration) {
+	if err := s.sayHandoffNotSent(ctx, in, turn); err != nil {
+		s.logf("inbox: %s was not handed over, and nothing says so yet: %v", in.Item, err)
+		return "recording", result, 5 * time.Second
+	}
+	return "failed", result, 0
+}
+
+// sayHandoffNotSent says it in the main chat, or on the item while there is none.
+func (s *Service) sayHandoffNotSent(ctx context.Context, in queuedInboxHandoff, turn db.AssistantTurn) error {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
-	title, there := s.inboxTitle(item)
-	main := s.settings(ctx).Main
-	if !there || main == "" {
-		return
+	here, ok := s.savedSettings(ctx)
+	if !ok {
+		return errAssistantSettingsUnread
 	}
-	text := i18n.T(s.lang(ctx), "assistant-inbox_handoff.not_sent", i18n.Args{"title": title})
-	if _, err := s.appendFeedOnce(ctx, "inbox-handoff-not-sent-"+op, main, feedNotice, "", noticeBody{Text: text}); err != nil {
-		s.logf("inbox: %s was not handed over, and the main chat does not say so: %v", item, err)
+	if err := s.inboxReady(ctx); err != nil {
+		return err
 	}
+	title, there := s.inboxTitle(in.Item)
+	if !there {
+		return nil
+	}
+	if here.Main == "" {
+		v, _ := s.inbox.handingOff.LoadOrStore(in.Item, &sync.Mutex{})
+		mu := v.(*sync.Mutex)
+		if !mu.TryLock() {
+			return errors.New("another hand-off of it is under way") // which may settle it
+		}
+		defer mu.Unlock()
+		s.inbox.mu.Lock()
+		it := s.inbox.items[in.Item]
+		got := make([]string, 0, handoffsMax)
+		for i := 0; it != nil && i < len(it.Handoffs); i++ {
+			got = append(got, it.Handoffs[i].Op)
+		}
+		s.inbox.mu.Unlock()
+		queue, _ := s.store().(startops.InteractiveStore)
+		var end inboxUndelivered
+		if later, err := startops.AnyQueuedAfter(ctx, queue, turn, got); err != nil {
+			return err
+		} else if !later {
+			end.says = i18n.T(s.lang(ctx), "assistant-inbox_chain.failed_handoff")
+		}
+		return s.revokeUnattemptedHardRulePreArchiveMode(ctx, in.Item, inboxMessage(in.Item, in.Version, nil).EventID, "", true, false, true, end)
+	}
+	_, err := s.appendFeedOnce(ctx, "inbox-handoff-not-sent-"+turn.ID, here.Main, feedNotice, "",
+		noticeBody{Text: i18n.T(s.lang(ctx), "assistant-inbox_handoff.not_sent", i18n.Args{"title": title})})
+	return err
 }
 
 func (in *queuedInboxHandoff) handover(op string) inboxHandover {

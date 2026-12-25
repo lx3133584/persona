@@ -69,6 +69,8 @@
   "failed_agent_continue": "既存の Agent に続行指示を送れませんでした",
   "failed_agent_continue_reason": "既存の Agent に続行指示を送れませんでした：{reason}",
   "failed_handoff": "その会話へ引き継げませんでした",
+  "in_doubt": "「{conversation}」に届いたかどうか確認できないまま、再試行を終了しました。まずその会話を開いて確かめてください。（{reason}）",
+  "not_delivered": "「{conversation}」に届かず、再試行を終了しました。もう一度渡すか、別の会話に渡してください。（{reason}）",
   "handed_main": "Persona のメインチャットに渡しました",
   "handed_agent": "Agent「{title}」に渡しました",
   "handed_agent_generic": "Agent に渡しました",

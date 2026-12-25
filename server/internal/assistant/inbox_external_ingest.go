@@ -4,10 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inboxcontext"
+	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/connector"
@@ -246,30 +246,6 @@ const inboxLastTextMax = inboxcontext.ExternalBodyLimit
 
 var cleanExternalText = inboxcontext.CleanExternalText
 
-func externalPathKey(path []assistantwire.ExternalRef) string {
-	if len(path) == 0 {
-		return ""
-	}
-	var sb strings.Builder
-	for i, r := range path {
-		if i > 0 {
-			sb.WriteByte('\x00')
-		}
-		sb.WriteString(string(r.Provider))
-		sb.WriteByte('\x1f')
-		sb.WriteString(string(r.Channel))
-		sb.WriteByte('\x1f')
-		sb.WriteString(string(r.Container.Kind))
-		sb.WriteByte('\x1f')
-		sb.WriteString(string(r.Container.ID))
-		sb.WriteByte('\x1f')
-		sb.WriteString(string(r.Item.Kind))
-		sb.WriteByte('\x1f')
-		sb.WriteString(string(r.Item.ID))
-	}
-	return sb.String()
-}
-
 func (b *inboxBook) hardRulePathEpoch() uint64 {
 	b.hardRulePathMu.Lock()
 	gen := b.hardRulePathGen
@@ -278,7 +254,7 @@ func (b *inboxBook) hardRulePathEpoch() uint64 {
 }
 
 func (b *inboxBook) recordHardRulePathState(gen uint64, path []assistantwire.ExternalRef, hasHardRule bool) {
-	key := externalPathKey(path)
+	key := inboxreconcile.ExternalPathKey(path)
 	if key == "" {
 		return
 	}
@@ -293,7 +269,7 @@ func (b *inboxBook) recordHardRulePathState(gen uint64, path []assistantwire.Ext
 }
 
 func (b *inboxBook) pathConfirmedNoHardRules(path []assistantwire.ExternalRef) bool {
-	key := externalPathKey(path)
+	key := inboxreconcile.ExternalPathKey(path)
 	if key == "" {
 		return false
 	}
@@ -504,7 +480,7 @@ func (s *Service) prepareExternalInbox(ctx context.Context, changed []*InboxItem
 				if len(ev.Path) == 0 {
 					continue
 				}
-				pathKey := externalPathKey(ev.Path)
+				pathKey := inboxreconcile.ExternalPathKey(ev.Path)
 				cfg, ok := cfgCache[pathKey]
 				if !ok {
 					pathGen := b.hardRulePathEpoch()
@@ -660,7 +636,7 @@ func (s *Service) prepareExternalInbox(ctx context.Context, changed []*InboxItem
 						it.ExternalEvalPending = it.Last
 					}
 				} else {
-					applyHardRulePreRegistrationLocked(it, latestDec.match.Delivery, latestDec.eventID, latestDec.cursor, latestDec.op, allowOwner, now)
+					b.applyHardRulePreRegistrationLocked(it, latestDec.match.Delivery, latestDec.eventID, latestDec.cursor, latestDec.op, allowOwner, now)
 					if latestDec.match.Delivery.SilentRoute && allowOwner && currentSuggestion(it) == nil {
 						b.file(it, now, DoneByRouted)
 						continue
@@ -695,50 +671,7 @@ func hardRuleOpDelivered(r *assistantwire.InboxExternalRoute, op string) bool {
 	return r.DeliveredOp == op || slices.Contains(r.DeliveredOps, op)
 }
 
-func upsertHardRuleHandoffLocked(it *InboxItem, machine, session, op string, now time.Time) {
-	if machine == "" || session == "" {
-		return
-	}
-	for i := range it.Handoffs {
-		if it.Handoffs[i].Op == op && op != "" {
-			it.Handoffs[i].MachineID = machine
-			it.Handoffs[i].SessionID = session
-			it.Handoffs[i].At = now
-			return
-		}
-	}
-	it.Handoffs = append(it.Handoffs, InboxHandoff{
-		MachineID: machine,
-		SessionID: session,
-		At:        now,
-		Op:        op,
-	})
-	// Strictly cap handoffs at handoffsMax, preferring to drop historical entries without
-	// pending suggestions first and never dropping the active op at the tail.
-	for len(it.Handoffs) > handoffsMax {
-		drop := -1
-		for i := 0; i < len(it.Handoffs)-1; i++ {
-			if !it.Handoffs[i].PendingSuggestion && (it.ExternalRoute == nil || it.Handoffs[i].Op != it.ExternalRoute.HandoffOp) {
-				drop = i
-				break
-			}
-		}
-		if drop < 0 {
-			for i := 0; i < len(it.Handoffs)-1; i++ {
-				if it.ExternalRoute == nil || it.Handoffs[i].Op != it.ExternalRoute.HandoffOp {
-					drop = i
-					break
-				}
-			}
-		}
-		if drop < 0 {
-			break
-		}
-		it.Handoffs = slices.Delete(it.Handoffs, drop, drop+1)
-	}
-}
-
-func applyHardRulePreRegistrationLocked(it *InboxItem, dest assistantwire.ExternalInboxDelivery, eventID assistantwire.ExternalEventID, cursor, op string, allowHandoff bool, now time.Time) {
+func (b *inboxBook) applyHardRulePreRegistrationLocked(it *InboxItem, dest assistantwire.ExternalInboxDelivery, eventID assistantwire.ExternalEventID, cursor, op string, allowHandoff bool, now time.Time) {
 	var deliveredOp string
 	var deliveredOps []string
 	var handoffOps []string
@@ -784,7 +717,8 @@ func applyHardRulePreRegistrationLocked(it *InboxItem, dest assistantwire.Extern
 		if it.Agent != nil {
 			it.retireTurn(true)
 		}
-		upsertHardRuleHandoffLocked(it, dest.Machine, dest.Session, op, now)
+		it.Handoffs = inboxreconcile.UpsertHandoff(it.Handoffs, InboxHandoff{MachineID: dest.Machine, SessionID: dest.Session, At: now, Op: op}, handoffsMax)
+		b.clearFailed(it, now)
 	}
 }
 

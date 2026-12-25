@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/externalsourcestore"
+	"github.com/nwverse/persona/server/internal/assistant/inboxreconcile"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	w "github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -107,33 +109,7 @@ var errExternalOwnerReschedule = errors.New("external owner policy or recipient 
 
 var errExternalCollectionPending = errors.New("external inbox projection is waiting for collection to journal new events")
 
-// isolateLayer1ExternalWork strips cross-event batch text and unattributed batch
-// sender/mention/context fields when delivering or projecting a Layer-1 hard-rule event
-// OR a non-hard-rule v2/v3 predicate route composed from a Meta-less multi-event batch.
-// Classic v1-only watches and bindings continue using the original work snapshot unchanged.
-func isolateLayer1ExternalWork(work w.ExternalInboxWork, isolate bool) w.ExternalInboxWork {
-	if !isolate || !work.UnattributedMetadata {
-		return work
-	}
-	work.Senders = nil
-	work.Mentions = nil
-	work.AtMe = false
-	work.ReplyPreview = ""
-	work.ThreadRootPreview = ""
-	work.RecentContext = nil
-	work.URL = ""
-	work.URLs = nil
-	if work.UnattributedBody {
-		work.Body = ""
-		work.Summary = ""
-		work.Payload = ""
-	} else {
-		work.Body = work.AttributedBody
-		work.Summary = work.AttributedBody
-		work.Payload = work.AttributedBody
-	}
-	return work
-}
+var isolateLayer1ExternalWork = inboxreconcile.IsolateLayer1ExternalWork
 
 func deliveryRequiresUnattributedIsolation(d externalDelivery) bool {
 	return d.RuleID != "" || d.IsolateUnattributed
@@ -271,15 +247,27 @@ func (s *Service) deliverExternalPlan(ctx context.Context, store externalInboxSt
 	retry := func(at time.Time, err error) error { // each delivery done ends the deliveries' run of failures (Route)
 		return errors.Join(err, store.SaveExternalInboxProgress(ctx, ev.work.Key, at, plan, false))
 	}
+	failed := func(stage string, err error) error { return retry(s.inbox.pace.Route(ev.work.Key, stage, err, now)) }
+	delivered := func(err error) error { // or given up: the owner's part is over
+		if at, err := s.inbox.pace.Route(ev.work.Key, "deliver", err, now); err != nil {
+			return retry(at, err)
+		}
+		plan.Owner.Delivered = true
+		return save()
+	}
 	if owner := plan.Owner; owner != nil && !owner.Delivered {
-		if owner.Tried {
+		if owner.Ended != "" {
+			of := externalOrigin(ev.work)
+			of.Ended = owner.Ended
+			if err := s.routeNotDelivered(ctx, of, ev.work.ReceivedAt, false); err != nil {
+				return failed("undelivered", err)
+			} else if err = delivered(nil); err != nil {
+				return err
+			}
+		} else if owner.Tried {
 			// Already-attempted deliveries reconcile strictly against their persisted original recipient
 			// (read-only transcript/receipt check) regardless of live policy or target changes.
-			if at, err := s.inbox.pace.Route(ev.work.Key, "deliver", s.deliverExternalOwner(ctx, store, ev.work, owner, ev.selection.DeliveryRoute(*owner), take, save, now), now); err != nil {
-				return retry(at, err)
-			}
-			owner.Delivered = true
-			if err := save(); err != nil {
+			if err := delivered(s.deliverExternalOwner(ctx, store, ev.work, owner, ev.selection.DeliveryRoute(*owner), take, save, now)); err != nil {
 				return err
 			}
 		} else {
@@ -288,20 +276,14 @@ func (s *Service) deliverExternalPlan(ctx context.Context, store externalInboxSt
 			case !allowed:
 				if externalWorkResolvesCursorEval(ev.work) {
 					if err := s.revokeUnattemptedHardRulePreArchive(ctx, string(ev.work.InboxID), ev.work.EventID, ev.work.Cursor); err != nil {
-						if retryAt, routeErr := s.inbox.pace.Route(ev.work.Key, "revoke", err, now); routeErr != nil {
-							return retry(retryAt, routeErr)
-						}
-						return retry(now, err)
+						return failed("revoke", err)
 					}
 				}
 				plan.Owner = nil
 			case at.After(now):
 				if owner.RuleID != "" && !owner.SilentRoute {
 					if err := s.reopenNonSilentHardRulePreArchive(ctx, string(ev.work.InboxID), ev.work.EventID, ev.work.Cursor); err != nil {
-						if retryAt, routeErr := s.inbox.pace.Route(ev.work.Key, "reopen", err, now); routeErr != nil {
-							return retry(retryAt, routeErr)
-						}
-						return retry(now, err)
+						return failed("reopen", err)
 					}
 				}
 				waitFor(at)
@@ -317,19 +299,16 @@ func (s *Service) deliverExternalPlan(ctx context.Context, store externalInboxSt
 					// stays closed until the rescheduled sweep completes authoritative re-evaluation.
 					if externalWorkResolvesCursorEval(ev.work) {
 						if revErr := s.revokeUnattemptedHardRulePreArchiveForReschedule(ctx, string(ev.work.InboxID), ev.work.EventID, ev.work.Cursor); revErr != nil {
-							if retryAt, routeErr := s.inbox.pace.Route(ev.work.Key, "revoke", revErr, now); routeErr != nil {
-								return retry(retryAt, routeErr)
-							}
-							return retry(now, revErr)
+							return failed("revoke", revErr)
 						}
 					}
 					return store.SaveExternalInboxProgress(ctx, ev.work.Key, now, nil, false)
 				}
-				if at, err := s.inbox.pace.Route(ev.work.Key, "deliver", deliverErr, now); err != nil {
-					return retry(at, err)
+				if owner.Refused >= supervisequeue.StallGiveUpTries {
+					owner.Ended = s.undeliveredLine(ctx, owner.Machine, owner.Session, deliverErr, false)
+					return retry(now, nil) // saved first: the next round has the item say it
 				}
-				owner.Delivered = true
-				if err := save(); err != nil {
+				if err := delivered(deliverErr); err != nil {
 					return err
 				}
 			}
@@ -349,8 +328,7 @@ func (s *Service) deliverExternalPlan(ctx context.Context, store externalInboxSt
 	if tier == TierNoise || tier == tierTerminalWatchOnly {
 		if externalWorkResolvesCursorEval(ev.work) {
 			if err := s.revokeUnattemptedHardRulePreArchive(ctx, string(ev.work.InboxID), ev.work.EventID, ev.work.Cursor); err != nil {
-				at, routeErr := s.inbox.pace.Route(ev.work.Key, "revoke", err, now)
-				return retry(at, cmp.Or(routeErr, err))
+				return failed("revoke", err)
 			}
 		}
 		// The next sweep still owes terminal watches their usual pass.
@@ -513,7 +491,7 @@ func (s *Service) deliverExternalOwner(ctx context.Context, store externalInboxS
 		return s.recordExternalDelivery(ctx, isolated, *dest, true, false)
 	}
 	deliveryEvent := isolated.ExternalInboxEvent
-	enriched := externalInboxEnrichedPayload(deliveryEvent)
+	enriched := inboxreconcile.EnrichedPayload(deliveryEvent)
 	body, err := s.budgetExternalInboxEvent(ctx, dest.Machine, dest.Session, work.Key, "forwarded", deliveryEvent)
 	if err != nil {
 		return err
@@ -525,7 +503,7 @@ func (s *Service) deliverExternalOwner(ctx context.Context, store externalInboxS
 	} else {
 		// Spilled into expand_event (which retains all enriched context); strip extra template fields
 		// so the rendered prompt stays strictly within the 3 KiB eventExternalBytes budget.
-		deliveryEvent = clearExternalEnrichedContext(deliveryEvent)
+		deliveryEvent = inboxreconcile.WithoutContext(deliveryEvent)
 	}
 	text := s.renderExternalUpdateBody(ctx, deliveryEvent, body, dest.RuleID != "")
 	// H8: Final pre-send recheck after all blocking I/O (recipient resolution, handoff save,
@@ -570,9 +548,13 @@ func (s *Service) deliverExternalOwner(ctx context.Context, store externalInboxS
 		}
 		if err != nil && writeDelivered(err) == "none" {
 			// A definite refusal permits a fallback within the same owning task;
-			// explicit conversation targets retry cleanly instead of diverting.
+			// explicit conversation targets retry cleanly instead of diverting,
+			// until they were refused often enough (deliverExternalPlan).
 			dest.Tried = false
 			if dest.TargetSession != "" {
+				if supervisequeue.Counts(relayFailureOf(err), err) {
+					dest.Refused++
+				}
 				return err
 			}
 			return s.deliverExternalOwner(ctx, store, work, dest, w.ExternalDeliverySupervisorFirst, take, save, now)
@@ -598,7 +580,7 @@ func (s *Service) deliverExternalOwner(ctx context.Context, store externalInboxS
 	if _, err := s.queueRelayDurable(dest.Session, relayMsg{
 		From: string(dest.Target.ID), FromTitle: from,
 		Tool: noticeTool, Text: text,
-		At: work.ReceivedAt, OnceID: inboxRelayOnce + cmp.Or(routed, deliveryKey), InboxKey: routed,
+		At: work.ReceivedAt, OnceID: inboxRelayOnce + cmp.Or(routed, deliveryKey), InboxKey: routed, InboxOf: externalOrigin(work),
 	}); err != nil {
 		// The queue write may have committed before its answer was lost.
 		return err
@@ -681,7 +663,7 @@ func (s *Service) ensureHardRuleHandoffRegistered(ctx context.Context, itemID st
 		// A hard rule has the message before the direction the triage model chose was told (routedSelection).
 		it.Handoffs = slices.DeleteFunc(slices.Clone(it.Handoffs), func(h InboxHandoff) bool { return h.Op == r.HandoffOp && !h.PendingSuggestion })
 	}
-	applyHardRulePreRegistrationLocked(it, dest, eventID, routeCursor, op, true, now)
+	b.applyHardRulePreRegistrationLocked(it, dest, eventID, routeCursor, op, true, now)
 	if needsSilentArchive {
 		// M1 recovery: if ingest-time pre-registration failed or was skipped, heal silent
 		// pre-archival atomically alongside ExternalRouteOf and handoff registration.
@@ -860,20 +842,58 @@ func externalWorkResolvesCursorEval(work w.ExternalInboxWork) bool {
 }
 
 func (s *Service) revokeUnattemptedHardRulePreArchive(ctx context.Context, itemID string, eventID w.ExternalEventID, cursor string) error {
-	return s.revokeUnattemptedHardRulePreArchiveMode(ctx, itemID, eventID, cursor, true, false, false)
+	return s.revokeUnattemptedHardRulePreArchiveMode(ctx, itemID, eventID, cursor, true, false, false, inboxUndelivered{})
 }
 
 func (s *Service) revokeUnattemptedHardRulePreArchiveForReschedule(ctx context.Context, itemID string, eventID w.ExternalEventID, cursor string) error {
-	return s.revokeUnattemptedHardRulePreArchiveMode(ctx, itemID, eventID, cursor, false, true, false)
+	return s.revokeUnattemptedHardRulePreArchiveMode(ctx, itemID, eventID, cursor, false, true, false, inboxUndelivered{})
 }
 
 // takeBackFromRoute undoes the route of eventID, and of no other event, also when its recipient was told: the owner's
 // hand-off has the message (endRoute).
 func (s *Service) takeBackFromRoute(ctx context.Context, itemID string, eventID w.ExternalEventID, cursor string) error {
-	return s.revokeUnattemptedHardRulePreArchiveMode(ctx, itemID, eventID, cursor, true, false, true)
+	return s.revokeUnattemptedHardRulePreArchiveMode(ctx, itemID, eventID, cursor, true, false, true, inboxUndelivered{})
 }
 
-func (s *Service) revokeUnattemptedHardRulePreArchiveMode(ctx context.Context, itemID string, eventID w.ExternalEventID, cursor string, clearEval, rearmEval, told bool) error {
+// externalOrigin: a forward the owner made by hand has no route to end (routeNotDelivered), only an item to say it on.
+func externalOrigin(work w.ExternalInboxWork) w.ExternalInboxOrigin {
+	if !externalWorkResolvesCursorEval(work) {
+		return w.ExternalInboxOrigin{Item: work.InboxID}
+	}
+	return w.ExternalInboxOrigin{Item: work.InboxID, Event: work.EventID, Cursor: work.Cursor}
+}
+
+// undeliveredLine is what an item says once its conversation to on machine is not tried again: why is its last answer, and
+// doubt that the message may be there all the same.
+func (s *Service) undeliveredLine(ctx context.Context, machine, to string, why error, doubt bool) string {
+	key := "assistant-inbox_chain.not_delivered"
+	if doubt {
+		key = "assistant-inbox_chain.in_doubt"
+	}
+	c, _ := s.session(ctx, machine, to)
+	return i18n.T(s.lang(ctx), key, i18n.Args{"conversation": cmp.Or(strings.TrimSpace(c.Title), short(to)), "reason": clip(oneLine(why.Error()), 160)})
+}
+
+// inboxUndelivered is a delivery that began at at and is not tried again: what the item says of it, "" for nothing.
+type inboxUndelivered struct {
+	says  string
+	at    time.Time // zero for a queued hand-off (unsaid)
+	doubt bool      // the conversation may have it: it keeps the item, and can answer
+}
+
+// routeNotDelivered has the item of an ended delivery say so, and gives it back to the owner. It can be asked again until
+// it answers nil, and tells nobody anything twice.
+func (s *Service) routeNotDelivered(ctx context.Context, of w.ExternalInboxOrigin, at time.Time, doubt bool) error {
+	if of.Item == "" {
+		return nil
+	}
+	if err := s.inboxReady(ctx); err != nil { // a relay queue goes on before the Inbox is read
+		return err
+	}
+	return s.revokeUnattemptedHardRulePreArchiveMode(ctx, string(of.Item), of.Event, of.Cursor, true, false, true, inboxUndelivered{of.Ended, at, doubt})
+}
+
+func (s *Service) revokeUnattemptedHardRulePreArchiveMode(ctx context.Context, itemID string, eventID w.ExternalEventID, cursor string, clearEval, rearmEval, told bool, end inboxUndelivered) error {
 	if itemID == "" {
 		return nil
 	}
@@ -895,13 +915,15 @@ func (s *Service) revokeUnattemptedHardRulePreArchiveMode(ctx context.Context, i
 		(it.ExternalRoute.Active || (it.DoneBy == DoneByRouted && !it.open() && currentSuggestion(it) == nil))
 	needsEvalClear := clearEval && cursor != "" && it.ExternalEvalPending == cursor
 	needsEvalRearm := rearmEval && cursor != "" && it.Last == cursor && it.ExternalEvalPending != cursor
-	if !hasPendingRoute && !needsEvalClear && !needsEvalRearm {
+	if !hasPendingRoute && !needsEvalClear && !needsEvalRearm && end.says == "" {
 		b.mu.Unlock()
 		return nil
 	}
 	wr := beginWrite(it)
 	reopened := false
-	if hasPendingRoute {
+	if hasPendingRoute && end.doubt {
+		it.Tier = TierAction
+	} else if hasPendingRoute {
 		routeCopy := *it.ExternalRoute
 		op := routeCopy.HandoffOp
 		routeCopy.Active = false
@@ -915,6 +937,8 @@ func (s *Service) revokeUnattemptedHardRulePreArchiveMode(ctx context.Context, i
 		if cursor == "" || it.ExternalRouteOf == cursor {
 			it.ExternalRouteOf = ""
 		}
+	}
+	if hasPendingRoute {
 		if it.DoneBy == DoneByRouted && currentSuggestion(it) == nil {
 			it.DoneAt, it.DoneBy = nil, ""
 			reopened = true
@@ -925,6 +949,7 @@ func (s *Service) revokeUnattemptedHardRulePreArchiveMode(ctx context.Context, i
 	} else if needsEvalRearm {
 		it.ExternalEvalPending = cursor
 	}
+	b.notDelivered(it, end)
 	b.settle(wr)
 	b.mu.Unlock()
 	if err := s.saveOver(ctx, wr, "revoking unattempted Layer-1 pre-archival"); err != nil {
@@ -937,19 +962,6 @@ func (s *Service) revokeUnattemptedHardRulePreArchiveMode(ctx context.Context, i
 }
 
 const maxHardRuleDeliveredOps = 64
-
-func applyHardRuleDeliveredOp(route *w.InboxExternalRoute, op string) *w.InboxExternalRoute {
-	copy := *route
-	ops := append(slices.Clone(copy.DeliveredOps), op)
-	if len(ops) > maxHardRuleDeliveredOps {
-		ops = ops[len(ops)-maxHardRuleDeliveredOps:]
-	}
-	copy.DeliveredOps = ops
-	if externalRuleDeliveryOp(copy.RuleID, copy.EventID) == op {
-		copy.DeliveredOp = op
-	}
-	return &copy
-}
 
 func (s *Service) markHardRuleDelivered(ctx context.Context, itemID, op string) error {
 	if itemID == "" || op == "" {
@@ -966,7 +978,7 @@ func (s *Service) markHardRuleDelivered(ctx context.Context, itemID, op string) 
 		return nil
 	}
 	wr := beginWrite(it)
-	it.ExternalRoute = applyHardRuleDeliveredOp(it.ExternalRoute, op)
+	it.ExternalRoute = inboxreconcile.RouteDelivered(it.ExternalRoute, op, externalRuleDeliveryOp(it.ExternalRoute.RuleID, it.ExternalRoute.EventID) == op, maxHardRuleDeliveredOps)
 	b.settle(wr)
 	b.mu.Unlock()
 	return s.saveOver(ctx, wr, "the Layer-1 hard-rule delivery receipt")
@@ -1230,52 +1242,9 @@ func (s *Service) budgetExternalInboxEvent(ctx context.Context, machine, session
 	return s.budgetSystemEvent(ctx, machine, session, externalInboxSystemEvent(key, status, work))
 }
 
-// externalInboxEnrichedPayload combines the event body with any attached reply/thread previews,
-// recent DM context, and extracted URLs so the entire external text is accounted for under the
-// 3 KiB eventExternalBytes budget and retained verbatim in expand_event if spilled.
-// When none of the extra context fields are set, it returns firstNonEmpty(Payload, Summary) unchanged.
-func externalInboxEnrichedPayload(work w.ExternalInboxEvent) string {
-	base := firstNonEmpty(work.Payload, work.Summary)
-	if work.ReplyPreview == "" && work.ThreadRootPreview == "" && len(work.RecentContext) == 0 && len(work.URLs) == 0 {
-		return base
-	}
-	var b strings.Builder
-	if base != "" {
-		b.WriteString(base)
-	}
-	appendLine := func(prefix, value string) {
-		value = strings.TrimSpace(value)
-		if value == "" {
-			return
-		}
-		if b.Len() > 0 {
-			b.WriteByte('\n')
-		}
-		b.WriteString(prefix)
-		b.WriteString(value)
-	}
-	appendLine("Quoted reply: ", work.ReplyPreview)
-	appendLine("Thread root: ", work.ThreadRootPreview)
-	for _, line := range work.RecentContext {
-		appendLine("Recent message: ", line)
-	}
-	for _, u := range work.URLs {
-		appendLine("URL: ", u)
-	}
-	return b.String()
-}
-
-func clearExternalEnrichedContext(work w.ExternalInboxEvent) w.ExternalInboxEvent {
-	work.ReplyPreview = ""
-	work.ThreadRootPreview = ""
-	work.RecentContext = nil
-	work.URLs = nil
-	return work
-}
-
 func externalInboxSystemEvent(key, status string, work w.ExternalInboxEvent) systemEvent {
 	return systemEvent{
 		budget: eventExternalBytes, key: key, title: work.Title, source: string(work.Ref.Provider), status: status,
-		link: work.URL, payload: externalInboxEnrichedPayload(work),
+		link: work.URL, payload: inboxreconcile.EnrichedPayload(work),
 	}
 }

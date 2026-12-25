@@ -346,11 +346,15 @@ func (s *Service) saveOver(ctx context.Context, wr *inboxWrite, what string) err
 }
 
 // handoffTurns admits a turn that hands an item over with the item's message taken for it in the same transaction, so
-// that no direction is told while the turn waits. Any other store, and any other turn, is st as it is.
+// that no direction is told while the turn waits. Any other store, and any other turn, is st as it is. nil: the Inbox could
+// not be read, so nobody can say whose the message is.
 func (s *Service) handoffTurns(ctx context.Context, st startops.InteractiveStore, in *queuedInboxHandoff) startops.InteractiveStore {
 	queue, ok := st.(inboxHandoffQueue)
 	if !ok || in == nil {
 		return st
+	}
+	if s.inboxReady(ctx) != nil {
+		return nil
 	}
 	b := &s.inbox
 	b.mu.Lock()

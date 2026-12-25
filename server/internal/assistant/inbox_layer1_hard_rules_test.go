@@ -2898,7 +2898,7 @@ func TestSilentRouteReopenSuggestConfirmAndReject(t *testing.T) {
 		h3.Service.todos.mu.Unlock()
 		// Force DeviceSessionSend to refuse s_agent_dead with definite non-delivery so deliverExternalOwner falls back to supervisor.
 		h3.f.mu.Lock()
-		h3.f.failSend = apierr.ErrOffline
+		h3.f.failSend, h3.f.known["dir_fallback"] = apierr.ErrOffline, true
 		h3.f.mu.Unlock()
 
 		// Code refs route directly to the live bound Todo agent first and fall back to its supervisor on refusal.
@@ -3762,7 +3762,7 @@ func TestSilentRouteReopenSuggestConfirmAndReject(t *testing.T) {
 			Agent:           &InboxAgent{MachineID: "server", SessionID: "s_shared"},
 		}
 		hM5.Service.inbox.mu.Lock()
-		applyHardRulePreRegistrationLocked(itM5, externalDelivery{
+		new(inboxBook).applyHardRulePreRegistrationLocked(itM5, externalDelivery{
 			RuleID: "rule_same_sess", SilentRoute: true, Machine: "server", Session: "s_shared",
 		}, "om_m5_1", "om_m5_1", opSame, true, nowM5)
 		hM5.Service.inbox.file(itM5, nowM5, DoneByRouted)

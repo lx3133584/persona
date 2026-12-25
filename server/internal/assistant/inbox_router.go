@@ -280,7 +280,7 @@ func (s *Service) commitRoute(ctx context.Context, it *InboxItem, r inboxRoute, 
 		event = routedInboxEvent(it, r)
 		source, owner = legacyInboxClaim(it, string(taskapp.RouterRuleID))
 		it.ExternalRouteOf = it.Last
-		applyHardRulePreRegistrationLocked(it, dest, event.EventID, it.Last, externalRuleDeliveryOp(dest.RuleID, event.EventID), true, now)
+		b.applyHardRulePreRegistrationLocked(it, dest, event.EventID, it.Last, externalRuleDeliveryOp(dest.RuleID, event.EventID), true, now)
 		b.file(it, now, DoneByRouted)
 		b.settle(wr)
 		return []*InboxItem{it}, []*inboxWrite{wr}

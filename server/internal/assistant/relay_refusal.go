@@ -98,7 +98,7 @@ func (s *Service) receiverOffline(ctx context.Context, machine, id string) bool 
 // endRelay saves that msg, the head of conversation to's queue, is not sent any more and why, before anybody is told: a
 // manager that stops in between tells them once it runs again. False when that could not be saved: the message stays.
 func (s *Service) endRelay(to string, head, msg *relayMsg, code string) bool {
-	return msg.Ended != "" || s.markRelayHead(to, head, msg, func(m *relayMsg) { m.Ended = code })
+	return msg.Ended != "" || s.markRelayHead(to, head, msg, func(m *relayMsg) { m.Ended, m.InboxOf = code, msg.InboxOf })
 }
 
 // markRelayHead saves mark on msg, the head of conversation to's queue. False when that could not be saved.
@@ -196,6 +196,16 @@ func (s *Service) relayRefused(machine, to string, msg relayMsg, err error) (sta
 		what = "its sender is told"
 		s.handoverEnded(msg.Handover, code) // a hand-over of the owner's words it carried (relay_handover.go)
 		return false, s.refusedNotice(ctx, machine, to, msg, code), nil
+	case msg.InboxOf.Item != "":
+		what = "its Inbox item says so; the owner is told"
+		return false, notice, func(ctx context.Context) {
+			if code != handoverGone {
+				ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				defer cancel()
+				s.push(withCard(ctx, cardRelayRefusal), Notification{DeviceID: machine, SessionID: to,
+					Title: i18n.T(s.lang(ctx), "assistant-conversations.inbox_notice_source"), Body: msg.InboxOf.Ended})
+			}
+		}
 	case msg.Tool == noticeTool && (msg.State == "needs" || msg.State == "failed"):
 		what = "the push it stood for goes out"
 		return false, notice, func(ctx context.Context) { s.quietNoticeRefused(ctx, msg) }

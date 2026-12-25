@@ -73,6 +73,8 @@
   "failed_agent_continue": "Couldn’t send follow-up to the existing Agent",
   "failed_agent_continue_reason": "Couldn’t send follow-up to the existing Agent: {reason}",
   "failed_handoff": "Couldn’t hand off to that conversation",
+  "in_doubt": "It is not certain that “{conversation}” got it, and it is not tried again. Open that conversation and look first. ({reason})",
+  "not_delivered": "“{conversation}” did not get it, and it is not tried again. Hand it over again, or to another conversation. ({reason})",
   "handed_main": "Handed to Persona’s main chat",
   "handed_agent": "Handed to Agent “{title}”",
   "handed_agent_generic": "Handed to an Agent",

@@ -251,9 +251,9 @@ func TestInteractiveInboxRestingConversation(t *testing.T) {
 			row := proto.Session{MachineID: to.MachineID, SessionID: to.SessionID, Assistant: true, Agent: "codex",
 				Cwd: "/example/.persona/assistant", State: proto.StateOffline, Status: proto.StatusOffline}
 			h.f.setSessions("server", row)
-			body := rawJSON(map[string]any{"text": "Check the dates", "client_id": handoffClient,
-				"version": inboxVersion(it), "session": to})
-			status, _ := inboxCall(t, h.Service, "POST", "/api/v1/inbox/"+it.ID+"/handoff/queue", string(body))
+			setSettings(t, h.Service, func(v *Settings) { v.Main = "" }) // the item says what did not arrive: this store has no feed
+			status, _ := inboxCall(t, h.Service, "POST", "/api/v1/inbox/"+it.ID+"/handoff/queue", string(rawJSON(map[string]any{
+				"text": "Check the dates", "client_id": handoffClient, "version": inboxVersion(it), "session": to})))
 			if status != http.StatusAccepted || len(sendOnces(h.f)) != 0 {
 				t.Fatalf("admission status %d, sends %d", status, len(sendOnces(h.f)))
 			}

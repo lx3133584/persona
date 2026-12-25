@@ -1,6 +1,7 @@
 package startops
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -112,6 +113,24 @@ func AdmitTurn(w http.ResponseWriter, r *http.Request, st InteractiveStore, turn
 
 func validTurnID(id string) bool {
 	return uuidPattern.MatchString(id) && '1' <= id[14] && id[14] <= '8' && strings.ContainsRune("89ab", rune(id[19]))
+}
+
+// AnyQueuedAfter reports whether a turn among ids was queued after turn. Only the queue tells which of two came first: when
+// they went out, or by which clock, says nothing of it, and one that the queue does not know counts for none.
+func AnyQueuedAfter(ctx context.Context, st InteractiveStore, turn db.AssistantTurn, ids []string) (bool, error) {
+	for _, id := range ids {
+		if st == nil || !validTurnID(id) {
+			continue
+		}
+		other, err := st.AssistantTurn(ctx, id)
+		if err != nil {
+			return false, err
+		}
+		if other != nil && cmp.Or(other.CreatedAt.Compare(turn.CreatedAt), strings.Compare(other.ID, turn.ID)) > 0 {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func ReadTurn(w http.ResponseWriter, r *http.Request, st InteractiveStore, reply func(http.ResponseWriter, *db.AssistantTurn, int)) {

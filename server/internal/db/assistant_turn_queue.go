@@ -15,14 +15,14 @@ import (
 type AssistantTurn struct {
 	ID, DeviceID, Digest, State, TargetKey string
 	Input, Result                          json.RawMessage
-	UpdatedAt                              time.Time
+	CreatedAt, UpdatedAt                   time.Time
 }
 
-const assistantTurnColumns = `id::text, device_id, digest, state, target_key, input, result, updated_at`
+const assistantTurnColumns = `id::text, device_id, digest, state, target_key, input, result, created_at, updated_at`
 
 func scanAssistantTurn(row pgx.Row) (*AssistantTurn, error) {
 	var turn AssistantTurn
-	err := row.Scan(&turn.ID, &turn.DeviceID, &turn.Digest, &turn.State, &turn.TargetKey, &turn.Input, &turn.Result, &turn.UpdatedAt)
+	err := row.Scan(&turn.ID, &turn.DeviceID, &turn.Digest, &turn.State, &turn.TargetKey, &turn.Input, &turn.Result, &turn.CreatedAt, &turn.UpdatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, nil
 	}

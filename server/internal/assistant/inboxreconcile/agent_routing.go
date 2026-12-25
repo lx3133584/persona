@@ -596,6 +596,33 @@ func AppendHandoff(hs []assistantwire.InboxHandoff, h assistantwire.InboxHandoff
 	return hs
 }
 
+// UpsertHandoff has h take the place of the hand-off with its op, or appends it. It retains at most maxLen, preferring to drop
+// historical entries without pending suggestions first and never dropping h.
+func UpsertHandoff(hs []assistantwire.InboxHandoff, h assistantwire.InboxHandoff, maxLen int) []assistantwire.InboxHandoff {
+	if h.MachineID == "" || h.SessionID == "" {
+		return hs
+	}
+	for i := range hs {
+		if hs[i].Op == h.Op && h.Op != "" {
+			hs[i].MachineID, hs[i].SessionID, hs[i].At = h.MachineID, h.SessionID, h.At
+			return hs
+		}
+	}
+	hs = append(hs, h)
+	for len(hs) > maxLen {
+		older := hs[:len(hs)-1]
+		drop := slices.IndexFunc(older, func(o assistantwire.InboxHandoff) bool { return !o.PendingSuggestion && o.Op != h.Op })
+		if drop < 0 {
+			drop = slices.IndexFunc(older, func(o assistantwire.InboxHandoff) bool { return o.Op != h.Op })
+		}
+		if drop < 0 {
+			break
+		}
+		hs = slices.Delete(hs, drop, drop+1)
+	}
+	return hs
+}
+
 // ResolveHandedItem checks whether a conversation can write back to inbox item id via a recorded hand-off, returning the
 // hand-off SessionRef or a refusal message.
 func ResolveHandedItem(id string, exists, open bool, handoff *assistantwire.InboxHandoff) (*assistantwire.SessionRef, string) {

@@ -201,6 +201,19 @@ func stallCounts(failure int, err error, code string) bool {
 	return false
 }
 
+// Counts reports whether a failed try counts against a message that only one conversation can take and that no queue keeps.
+// As in one, a conversation that is busy, a computer that is away and a try in doubt say nothing about later tries.
+func Counts(failure int, err error) bool {
+	code, _ := ErrorCode(err)
+	switch failure {
+	case FailureRefused, FailureGone:
+		return true
+	case FailureBusy: // but for a launcher that was not ready in time
+		return code == devicewire.CodeDeadline
+	}
+	return stallCounts(failure, err, code)
+}
+
 // StalledQueues are the conversations with a queued message that waits before its next try, sorted. of is where M keeps them.
 // named is among them with any message at all once it was set right (ResumeStalled).
 func StalledQueues[M any](queue map[string][]M, of func(*M) *Stall, named string, setRight bool) []string {

@@ -23,14 +23,13 @@ const routerDirection = "dir_infra"
 
 // routerHub is an Inbox whose sorting model answers reply, with one live direction whose leader runs on the
 // assistant's machine, and the retired AI twin's switch still on in the stored settings.
-func routerHub(t *testing.T, mode, reply string, things ...connector.InboxThing) (*inboxHub, *layer1TestStore, *triageModelStub, *layer1ReplyConnector) {
+func routerHub(t *testing.T, mode, reply string, things ...connector.InboxThing) (h *inboxHub, st *layer1TestStore, m *triageModelStub, conn *layer1ReplyConnector) {
 	t.Helper()
-	h, st := newLayer1Hub(t)
+	h, st = newLayer1Hub(t)
 	h.setConfig(func(c *w.InboxConfig) { c.Agent.Enabled = true })
 	routerLeader(t, h)
-	m, client := newTriageModel(t, mode, reply)
-	h.in.model = client
-	conn := &layer1ReplyConnector{id: "example", name: "Example", things: things}
+	m, h.in.model = newTriageModel(t, mode, reply)
+	conn = &layer1ReplyConnector{id: "example", name: "Example", things: things}
 	h.addConnector(conn, true)
 	return h, st, m, conn
 }
@@ -46,6 +45,7 @@ func routerLeader(t *testing.T, h *inboxHub) {
 	registerDirection(t, h.Service, routerDirection, "Infra")
 	setSettings(t, h.Service, func(v *Settings) { v.Main = "main-conv" })
 	routerLeads(t, h, routerDirection)
+	h.f.known[routerDirection] = true
 	h.f.setSessions("server", proto.Session{MachineID: "server", SessionID: routerDirection, Assistant: true, Status: proto.StatusIdle})
 }
 

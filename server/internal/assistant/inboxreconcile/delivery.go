@@ -304,3 +304,47 @@ func MapKeySet[K comparable, V any](m map[K]V, keyOf func(V) string) map[string]
 	}
 	return out
 }
+
+// EnrichedPayload combines the event body with any attached reply/thread previews,
+// recent DM context, and extracted URLs so the entire external text is accounted for under the
+// 3 KiB eventExternalBytes budget and retained verbatim in expand_event if spilled.
+// When none of the extra context fields are set, it returns the first that is set of Payload and Summary unchanged.
+func EnrichedPayload(work assistantwire.ExternalInboxEvent) string {
+	base := textfmt.FirstNonEmpty(work.Payload, work.Summary)
+	if work.ReplyPreview == "" && work.ThreadRootPreview == "" && len(work.RecentContext) == 0 && len(work.URLs) == 0 {
+		return base
+	}
+	var b strings.Builder
+	if base != "" {
+		b.WriteString(base)
+	}
+	appendLine := func(prefix, value string) {
+		value = strings.TrimSpace(value)
+		if value == "" {
+			return
+		}
+		if b.Len() > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(prefix)
+		b.WriteString(value)
+	}
+	appendLine("Quoted reply: ", work.ReplyPreview)
+	appendLine("Thread root: ", work.ThreadRootPreview)
+	for _, line := range work.RecentContext {
+		appendLine("Recent message: ", line)
+	}
+	for _, u := range work.URLs {
+		appendLine("URL: ", u)
+	}
+	return b.String()
+}
+
+// WithoutContext is work without what EnrichedPayload adds to its body.
+func WithoutContext(work assistantwire.ExternalInboxEvent) assistantwire.ExternalInboxEvent {
+	work.ReplyPreview = ""
+	work.ThreadRootPreview = ""
+	work.RecentContext = nil
+	work.URLs = nil
+	return work
+}

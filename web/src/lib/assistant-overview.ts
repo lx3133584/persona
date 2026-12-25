@@ -1,4 +1,5 @@
 import { t } from "../i18n";
+import { todoTaskStatus, type TaskStatus } from "../features/tasks/status";
 import { isInternalPrerequisiteHandoff, isNotStartedTask, taskAwaitsDecision, unmetPrerequisiteIds, type RunningItem, type RunningTask } from "./assistant-entries";
 import { backgroundWorkLine } from "./background-work";
 import { startInFlight, type TaskPlan } from "./feed";
@@ -50,6 +51,8 @@ export interface OverviewStep {
   manager?: string;
   title: string;
   state: "done" | "working" | "queued" | "waiting" | "needs_you" | "not_started" | "shelved" | "open";
+  /** The subtask's status as the hub sends it, which its row says; undefined from an older hub, and `state` names it. */
+  hub?: TaskStatus;
   statusText?: string;
   waitingOnTitles: string[];
 }
@@ -503,6 +506,7 @@ function subtaskStep(child: Todo, { byId, runningByTodoId, lookup, plans, shelve
     manager: child.manager,
     title: child.title,
     state,
+    hub: todoTaskStatus(child),
     statusText: deriveStepStatusText(child, state, waitingOnTitles, childRunning, lookup),
     waitingOnTitles,
   };

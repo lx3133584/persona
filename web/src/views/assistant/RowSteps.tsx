@@ -3,6 +3,7 @@
 // ProgressTaskRow (TaskRows.tsx) draws it under an opened row, in the trays' lazy chunk.
 import { useId, useState } from "react";
 import { t } from "../../i18n";
+import { taskStatusLabel } from "../../features/tasks/status";
 import type { OverviewStep, RowSteps } from "../../lib/assistant-overview";
 import { openTask } from "../../lib/handoff";
 import { stateName } from "../../lib/state-labels";
@@ -17,7 +18,7 @@ function StepRow({ step }: { step: OverviewStep }) {
   const done = step.state === "done";
   const statusId = useId();
   const detailId = `${statusId}-detail`;
-  const status = step.state === "shelved" ? t("todos.section_shelved")
+  const status = step.hub ? taskStatusLabel(step.hub) : step.state === "shelved" ? t("todos.section_shelved")
     : step.state === "open" ? t("todos.section_other") : stateName(step.state);
   return (
     <div data-overview-step={step.todoId} data-overview-step-state={step.state}>
@@ -44,7 +45,7 @@ function StepRow({ step }: { step: OverviewStep }) {
           )}
         </span>
         <span id={statusId} className="max-w-[40%] shrink-0 truncate text-right text-xs text-ink-2" title={status}>
-          {step.state === "queued" ? <Pill data-overview-step-queued="">{status}</Pill> : status}
+          {(step.hub ? step.hub.idle?.reason : step.state) === "queued" ? <Pill data-overview-step-queued="">{status}</Pill> : status}
         </span>
       </button>
     </div>

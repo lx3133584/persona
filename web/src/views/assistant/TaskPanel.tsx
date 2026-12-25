@@ -30,7 +30,7 @@ import { place, TaskMark, useTaskLookup, useTaskNow, useTodo } from "./Tasks";
 import { NeedsYouBody, removeTaskNow, retryTaskNow, taskMeterLabel, useRetrying, useTaskState } from "./TaskRows";
 import { retryOnLauncherNow, useFailedStart } from "./FailedTaskRow";
 import { sessionTitle, stateOf } from "../../lib/format";
-import { agentRowKey, agentRowLabel, agentRowMark, agentRowTone } from "../../lib/task-row-status";
+import { agentRowCue, agentRowKey, agentRowLabel, agentRowMark, agentRowTone } from "../../lib/task-row-status";
 import { taskSubtaskMeter } from "../../lib/task-cards";
 import { usageLimitLabel } from "../../lib/usage-limit";
 import { href, navigate, type Route } from "../../lib/router";
@@ -39,6 +39,7 @@ import { resolveTodoOriginConversation, sessionRelationRoute } from "../../lib/s
 import { t } from "../../i18n";
 import { startInFlight, useFeed } from "../../lib/feed";
 import { TaskWorkspaceLine } from "./TaskWorkspace";
+import { taskStatusLabel, taskStatusTone, todoTaskStatus } from "../../features/tasks/status";
 import { todoWithDetail, useTodoDetail } from "../../features/tasks/todo-reads";
 import { usePublicUIPlacements } from "../../lib/ui-placements-client";
 import { ONE_PANE, useMedia } from "../../lib/viewport";
@@ -474,14 +475,17 @@ function ParentSubtasksBody({ todo, subtasks, showOpenDetail }: { todo: Todo; su
   );
 }
 
-/** A subtask with its Agent's state; it opens the subtask (in the side panel unless `onOpen` says otherwise: the Tasks
- *  page selects it in its tree, #30043). */
+/** A subtask with its status, the hub's as the In progress tray says it, and its Agent's mark; it opens the subtask (in
+ *  the side panel unless `onOpen` says otherwise: the Tasks page selects it in its tree, #30043). */
 export function SubtaskPanelRow({ child, onOpen }: { child: Todo; onOpen?: (child: Todo) => void }) {
   const task = useTaskNow(child);
   const status = task?.status ?? "not_started";
   const finished = isClosedForHistory(child) || status === "done";
   const rowKey = agentRowKey({ live: false, status, lead: task?.lead, todo: true, starting: false });
-  const subline = progressLine(child.supervision) || task?.lead?.plan?.current || place(child, task?.lead) || child.done_reason?.trim();
+  const hub = todoTaskStatus(child);
+  const label = hub ? taskStatusLabel(hub) : finished ? TODO_STATUS_INFO.done.label : task?.supervisorLabel ?? agentRowLabel(rowKey, task?.wait);
+  const cue = hub && !finished ? task?.supervisorLabel ?? agentRowCue(rowKey, hub.phase, task?.wait) : undefined;
+  const subline = [cue !== label && cue, progressLine(child.supervision) || task?.lead?.plan?.current || place(child, task?.lead) || child.done_reason?.trim()].filter(Boolean).join(" · ");
   return (
     // opens a subtask inside the task side panel
     <button
@@ -497,8 +501,8 @@ export function SubtaskPanelRow({ child, onOpen }: { child: Todo; onOpen?: (chil
         <span className="block truncate text-meta font-medium text-ink">{child.title}</span>
         {subline && <span className="block truncate text-xs text-ink-2">{subline}</span>}
       </span>
-      <span className={cx("shrink-0 text-xs", finished ? "text-ink-3" : agentRowTone(rowKey, task?.wait))}>
-        {finished ? TODO_STATUS_INFO.done.label : task?.supervisorLabel ?? agentRowLabel(rowKey, task?.wait)}
+      <span className={cx("shrink-0 text-xs", finished ? "text-ink-3" : hub ? taskStatusTone(hub) : agentRowTone(rowKey, task?.wait))}>
+        {label}
       </span>
       <Icon name="chevronRight" size={14} className="shrink-0 text-ink-3" />
     </button>

@@ -297,6 +297,10 @@ export interface Todo {
   /** The hub's view of the row (#10226, docs/assistant/todo-status-sop.md "The hub's view"): read only behind
    *  Developing Persona's switches for now (features/tasks/todo-view-gates.ts). Unset from managers without `todo_view`. */
   view?: TodoSummary;
+  /** The task's own status, its subtasks aside, as the Tasks page has it, and why an idle one is idle
+   *  (features/tasks/status.ts todoTaskStatus). Unset from hubs before them, and on a write's reply. */
+  task_phase?: import("./task-core-wire").CoreTaskPhase;
+  task_idle?: import("./task-core-wire").CoreTaskIdleReason;
   /** Server-computed weakest-link Target Repo delivery gate summary, populated only when todos_v2 === true (#15699). */
   repo_gate?: TodoRepoGate;
   /** Active persistent blocker edges blocking this to-do, populated only when todos_v2 === true (#16135, #16138). */

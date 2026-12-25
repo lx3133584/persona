@@ -10,7 +10,7 @@ import { lazy, memo, Suspense, useEffect, useId, useRef, useState, useSyncExtern
 import { t } from "../../i18n";
 import { sanitizeOneLine, type QueuedRunningTask, type RowSteps } from "../../lib/assistant-overview";
 import { taskMeter, taskSubtaskMeter, type TaskCardMetadata, type TaskMeter } from "../../lib/task-cards";
-import { agentRowKey, agentRowLabel, agentRowMark, agentRowTone, todoChipLabel, todoChipState } from "../../lib/task-row-status";
+import { agentRowCue, type AgentRowKey, agentRowKey, agentRowLabel, agentRowMark, agentRowTone, todoChipLabel, todoChipState } from "../../lib/task-row-status";
 import type { NeedsYouItem, RunningTask } from "../../lib/assistant-entries";
 import { field, startFailure, startInFlight, useFeed, type FeedItem, type TaskPlan } from "../../lib/feed";
 import { removeTask, retryKey, retryTask } from "../../lib/feed-actions";
@@ -42,6 +42,7 @@ import { useStoreRows } from "../../lib/store-rows";
 import { SOURCE_INLINE, SOURCE_NARROW, taskSourceId } from "../../lib/task-source";
 import { stateName, waitSummary, type WaitReason } from "../../lib/state-labels";
 import { statusWord, todoLook, waitOf } from "../../lib/todo-wait-reason";
+import { taskStatusLabel, taskStatusTone, todoTaskStatus } from "../../features/tasks/status";
 import { TaskResultStatus } from "./TaskResultStatus";
 import { DOCK_CAPSULE, MessageCard, NeedsYouPart, PlanCard, progressOf, statusOf, TaskMark, taskAsk, taskInteraction, useTaskNow, useTodo, type TaskNow } from "./Tasks";
 import { taskPlacementWait } from "../../lib/start-retry";
@@ -183,7 +184,8 @@ export function ProgressTaskRow({ card, manager, conversation, activity, countsO
   let state = task?.status ?? (card.state === "followup" ? "follow_up" : card.state);
   const reporting = todo?.result_report && todo.result_report.state !== "delivered";
   if (todo && accepted) state = "accepted";
-  else if (todo?.done_at && todo.supervision?.state === "cancelled") state = "cancelled";
+  // the hub's word where it sends one: a cancellation from before the hub kept when, with no supervision, reads so too
+  else if (todo?.done_at && (todo.task_phase ? todo.task_phase === "cancelled" : todo.supervision?.state === "cancelled")) state = "cancelled";
   else if (reporting) state = "waiting";
   else if (!todo && card.plan_id && plans[card.plan_id]?.state === "dismissed") state = "cancelled";
   if (queued) state = "queued";
@@ -217,8 +219,12 @@ export function ProgressTaskRow({ card, manager, conversation, activity, countsO
   const active = liveWork || agentActive || ["working", "waiting", "unread"].includes(state);
   // parked by its supervisor (#3804): the row says so, until when and why, ahead of what its agent last did
   const parked = todo?.wait != null || active || finished || state === "cancelled" ? undefined : parkedLine(todo);
-  // the status column is the Agent's own state, drawn with the Agents' marks; the to-do's own state is its chip (#6492)
+  // the mark is the Agent's own state, drawn with the Agents' marks; the supervision's word is the row's chip (#6492)
   const agentKey = reporting ? "waiting" : agentRowKey({ live: !!liveWork, status: state, lead: task?.lead, todo: !!todo, starting });
+  // the status column is the task's, as the Tasks page has it, in the In progress tray; the Finished and Persona
+  // reviewing trays name their rows themselves
+  const hub = inFinished || supervisorReview ? undefined : todoTaskStatus(todo);
+  const hubWord = hub && taskStatusLabel(hub);
   const rowIsFinished = !!inFinished || finished;
   // a Finished row nobody has opened since it finished (#10922): Just finished's mark and word in the unread green, as the
   // To-dos page and the Agents list name it, whatever it ended as (its chip says that); once seen, the finished row's own
@@ -279,20 +285,26 @@ export function ProgressTaskRow({ card, manager, conversation, activity, countsO
   const countsChecklist = checklistMeter && shownMeter === ownMeter;
   const meterLabel = shownMeter ? taskMeterLabel(countsChecklist ? "checklist" : shownMeter.source, shownMeter.value, shownMeter.total) : undefined;
   const lineHasCount = shownMeter?.source === "steps" && detail === progressText && !!progress?.step && !!progress?.steps;
+  // what the hub's word leaves out of the Agent's state leads the line, unless the column or the line says it already
+  const cue = hub && !settled && !reporting ? agentCue(todo!, agentKey, hub.phase, task, !!placementWait) : undefined;
+  const lead = cue && cue !== hubWord && !detail?.startsWith(cue) ? cue : undefined;
   // after a checklist's count, the item under way (the hub's line for it, `plan.current`) says which step the work is
   // at, before what the line says; it is the line's part that is cut when the row is narrow
   const current = countsChecklist && !lineHasCount ? task?.lead?.plan?.current?.trim() || undefined : undefined;
   const rest = current && detail === current ? undefined : detail;
-  const line = meterLabel && !lineHasCount ? [meterLabel, current, rest].filter(Boolean).join(" · ") : detail;
-  const stepLine = meterLabel && current ? { count: meterLabel, title: current, rest } : undefined;
+  const line = [lead, ...(meterLabel && !lineHasCount ? [meterLabel, current, rest] : [detail])].filter(Boolean).join(" · ") || undefined;
+  const stepLine = meterLabel && current ? { count: lead ? `${lead} · ${meterLabel}` : meterLabel, title: current, rest } : undefined;
   const lineNamesPR = inFinished && pr && prNumber && line && lineNamesPullRequest(line, pr, prNumber);
-  const prLabel = prNumber && !lineNamesPR ? t("assistant-tasks.progress_pr", { number: prNumber }) : undefined;
+  const ownPR = prNumber && !lineNamesPR ? t("assistant-tasks.progress_pr", { number: prNumber }) : undefined;
+  // a running workflow's line has its phase and counts instead of the row's line: the lead goes with the pull request
+  const prLabel = lead && liveWork?.workflow ? [lead, ownPR].filter(Boolean).join(" · ") : ownPR;
   const sourceTodo = todo && taskSourceId(todo, conversation) ? todo : undefined;
-  const subtitle = !reporting && (todo?.wait == null || liveWork || activeSubtask) && <Suspense fallback={null}><TaskActivityDetail activity={liveWork} detail={line} step={stepLine} pr={prLabel} todo={todo?.wait == null && active && todo?.supervision?.parked?.waiting_on === "date" ? todo : undefined} /></Suspense>;
-  const stateLabel = isNew ? stateName("just_finished") : rowIsFinished
+  const saysLine = !reporting && (todo?.wait == null || liveWork || activeSubtask);
+  const subtitle = !saysLine ? lead && <div className="truncate text-xs text-ink-2" title={lead}>{lead}</div> : <Suspense fallback={null}><TaskActivityDetail activity={liveWork} detail={line} step={stepLine} pr={prLabel} todo={todo?.wait == null && active && todo?.supervision?.parked?.waiting_on === "date" ? todo : undefined} /></Suspense>;
+  const stateLabel = isNew ? stateName("just_finished") : hubWord ?? (rowIsFinished
     ? accepted ? t("assistant-tasks.review_accepted") : state === "cancelled" ? t("assistant-tasks.review_cancelled") : stateName("done")
     : reporting ? stateName("waiting") : reviewing ? t("assistant-tasks.review_supervisor") : task?.supervisorLabel ??
-      (placementWait && agentKey === "waiting" ? stateName("waiting") : agentKey === "not_started" && todo ? todoLook(todo, "not_started", task?.wait).label : agentRowLabel(agentKey, task?.wait));
+      (placementWait && agentKey === "waiting" ? stateName("waiting") : agentKey === "not_started" && todo ? todoLook(todo, "not_started", task?.wait).label : agentRowLabel(agentKey, task?.wait)));
   const usageLimitMark = !rowIsFinished && state === "usage_limit";
   // the In progress tray's row opens in place where it has steps or keeps the Agent's words for its opened part
   // (#24551). A usage limit keeps its info link unless the row also owns folded subtasks.
@@ -330,7 +342,7 @@ export function ProgressTaskRow({ card, manager, conversation, activity, countsO
       titleAfter={<>
         {sourceTodo && <Suspense fallback={null}><TaskSourceLabel todo={sourceTodo} conversation={conversation} className={SOURCE_INLINE} /></Suspense>}
         {agentCount !== undefined && agentCount > 1 && <span data-task-agent-count className="shrink-0 whitespace-nowrap text-submeta text-ink-3">{t("sidebar.agent_count", { count: agentCount })}</span>}
-        {chip && (!rowIsFinished || chip !== stateLabel) && <Pill data-task-todo-state="" className="max-w-1/2 truncate">{todoChipLabel(chip)}</Pill>}
+        {chip && (!(rowIsFinished || hub) || chip !== stateLabel) && <Pill data-task-todo-state="" className="max-w-1/2 truncate">{todoChipLabel(chip)}</Pill>}
       </>}
       /* too narrow for it beside the title, the source label leads the subtitle line instead (#18618) */
       line={sourceTodo ? <div className="flex min-w-0 items-start gap-1.5">
@@ -338,11 +350,11 @@ export function ProgressTaskRow({ card, manager, conversation, activity, countsO
         <div className="min-w-0 flex-1">{subtitle}</div>
       </div> : subtitle}
       below={<>
-        {shownMeter && meterLabel && <TaskProgressMeter meter={shownMeter} label={meterLabel} blocked={blocked} title={title} labelled={!subtitle} />}
+        {shownMeter && meterLabel && <TaskProgressMeter meter={shownMeter} label={meterLabel} blocked={blocked} title={title} labelled={!saysLine} />}
         {rolesOn && todo?.role_pipeline && <Suspense fallback={null}><RolePipelineMiniRail todo={todo} manager={rowManager} /></Suspense>}
       </>}
-      stateAttrs={{ "data-task-status": isNew ? "just_finished" : rowIsFinished ? "done" : reviewing ? "review" : agentKey, "data-task-wait": !isNew && agentKey === "waiting" ? task?.wait ?? "unknown" : undefined }}
-      stateClass={isNew ? "text-green" : rowIsFinished || reviewing ? "text-ink-2" : agentRowTone(agentKey, task?.wait)}
+      stateAttrs={{ "data-task-status": isNew ? "just_finished" : hub ? hub.idle?.reason ?? hub.phase : rowIsFinished ? "done" : reviewing ? "review" : agentKey, "data-task-wait": !isNew && agentKey === "waiting" ? task?.wait ?? "unknown" : undefined }}
+      stateClass={isNew ? "text-green" : hub ? taskStatusTone(hub) : rowIsFinished || reviewing ? "text-ink-2" : agentRowTone(agentKey, task?.wait)}
       state={stateLabel}
       /* the row's end: › where it opens something (turning down once a row that opens in place is open), ⓘ for a
          usage limit (#5569), and nothing of its own where the list draws its × over the slot (#24596) */
@@ -370,6 +382,15 @@ export function ProgressTaskRow({ card, manager, conversation, activity, countsO
       )}
     </div>
   );
+}
+
+/** What the hub's status for the task leaves out of what its Agent is at (agentRowCue): its supervisor answers the
+ *  Agent's cards, or the Agent's own state. The hub's wait (`todo.wait`) has a line of its own under the row, which names
+ *  the kind of wait but for one that has only its reason; a wait for a place to run in (`placed`) is the row's line. */
+function agentCue(todo: Todo, key: AgentRowKey, phase: string, task: TaskNow | undefined, placed: boolean): string | undefined {
+  if (task?.supervisorLabel) return task.supervisorLabel;
+  if (key === "waiting" && (placed || (todo.wait != null && (todo.wait.waiting_on?.trim() || !todo.wait.reason?.trim())))) return undefined;
+  return agentRowCue(key, phase, task?.wait);
 }
 
 /** A row's count in words: its subtasks done ("Subtasks 1/3"), the step its Agent's report says it is on ("Step 2/4"),
@@ -406,7 +427,7 @@ export function waitsLabel(todo: Todo, status: TodoStatus, wait?: WaitReason): s
 
 /** A task's state for the lists that hold to-dos rather than live Agents — the task board and the side panel's tasks
  *  (#24888): its supervisor's word first, then a parked review, else what it waits on or its own status, in the tone
- *  the trays' rows use. The trays' own rows say what their Agent is doing instead, which they read from its session. */
+ *  the trays' rows use. The In progress tray's own rows say the hub's status for the task (todoTaskStatus). */
 export function taskStateLook(todo: Todo, status: TodoStatus, lookup: SessionLookup): { label: string; tone: string } {
   const supervisor = todoSupervisorLabel(todo, status, lookup);
   const parked = todo.wait == null && reviewState(todo) === "parked";

@@ -1,10 +1,27 @@
-// A task's status in words for the Tasks pages (#24266): the hub's Core phase, and for an idle task why it is idle, so
-// work an Agent already did does not read "not started". An older hub sends no `idle`: the phase alone, as before.
+// A task's status in words for the Tasks pages and the trays (#24266): the hub's Core phase, and for an idle task why it
+// is idle, so work an Agent already did does not read "not started". An older hub sends no `idle`: the phase alone, as
+// before.
 import { t } from "../../i18n";
 import { stateName } from "../../lib/state-labels";
 import { parseCoreTaskIdleReason, parseCoreTaskPhase, type CoreTaskIdleReason } from "../../lib/task-core-wire";
 import { parseTaskWaitKind, type CoreTaskWait } from "../../lib/task-wait-wire";
+import type { Todo } from "../../lib/todos";
 import type { TaskSummary } from "./types";
+
+/** What the status words read of a task. */
+export type TaskStatus = Pick<TaskSummary, "phase" | "idle">;
+
+/** The status the hub sends with a to-do: the task's own, the one the Tasks page has for it, never a subtask's that leads
+ *  its row. Undefined from a hub before `task_phase`: the caller then says what it can of the task's Agents. */
+export function todoTaskStatus(todo: Pick<Todo, "task_phase" | "task_idle"> | undefined): TaskStatus | undefined {
+  if (!todo?.task_phase) return undefined;
+  return { phase: todo.task_phase, idle: todo.task_phase === "idle" && todo.task_idle ? { reason: todo.task_idle } : undefined };
+}
+
+/** The colour of the status's words in the trays' rows: Needs-you blue, red for a start that failed. */
+export function taskStatusTone({ phase, idle }: TaskStatus): string {
+  return phase === "needs_you" ? "text-status-needs-ink" : phase === "idle" && idle?.reason === "start_failed" ? "text-red" : "text-ink-2";
+}
 
 /** The words for each reason: the shared state names where one exists (lib/state-labels.ts), the plain idle phase for
  *  a task nobody has started, and the Tasks page's own words for the rest. */
@@ -27,14 +44,14 @@ function idleWords(reason: CoreTaskIdleReason): string {
 
 /** Why an idle task is idle, in words; undefined for any other phase, a hub that does not say, or a reason this build
  *  does not know. */
-export function taskIdleText(task: Pick<TaskSummary, "phase" | "idle">): string | undefined {
+export function taskIdleText(task: TaskStatus): string | undefined {
   if (task.phase !== "idle" || !task.idle) return undefined;
   const reason = parseCoreTaskIdleReason(task.idle.reason);
   return typeof reason === "string" ? idleWords(reason) : undefined;
 }
 
 /** The task's status label: why it is idle when the hub says, else its phase. */
-export function taskStatusLabel(task: Pick<TaskSummary, "phase" | "idle">): string {
+export function taskStatusLabel(task: TaskStatus): string {
   const idle = taskIdleText(task);
   if (idle) return idle;
   const phase = parseCoreTaskPhase(task.phase);
@@ -43,7 +60,7 @@ export function taskStatusLabel(task: Pick<TaskSummary, "phase" | "idle">): stri
 
 /** A second line for a row whose status the row does not spell out (the workspace rail): why it is idle, except
  *  "not started", which is what a plain idle row already means. */
-export function taskIdleCue(task: Pick<TaskSummary, "phase" | "idle"> | undefined): string | undefined {
+export function taskIdleCue(task: TaskStatus | undefined): string | undefined {
   if (!task || task.idle?.reason === "not_started") return undefined;
   return taskIdleText(task);
 }

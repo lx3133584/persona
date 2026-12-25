@@ -1,7 +1,7 @@
 import type { Todo } from "./todos";
 
 const TODO_OPTIONAL_STRINGS =
-  "part_of origin manager notes notes_preview priority project covered_by covered_by_title parent_title direction_id conversation_id effective_direction_id effective_direction_name plan_id inbox_item kind audience done_by done_reason cancelled_reason start_error stage stage_kind pr_url delivery_gate category_id lifecycle_state".split(" ");
+  "part_of origin manager notes notes_preview priority project covered_by covered_by_title parent_title direction_id conversation_id effective_direction_id effective_direction_name plan_id inbox_item kind audience done_by done_reason cancelled_reason start_error stage stage_kind pr_url delivery_gate category_id lifecycle_state task_phase task_idle".split(" ");
 const TODO_NULLABLE_STRINGS =
   "due_at due_date remind_at reminded_at cancelled_at reopened_at seen_at review_at expires_at last_reviewed_at restored_at someday_until".split(" ");
 const TODO_OPTIONAL_RECORDS =

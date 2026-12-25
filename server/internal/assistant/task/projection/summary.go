@@ -150,7 +150,8 @@ func startFailed(f *todoview.Facts) bool {
 
 func phaseOf(facts *todoview.Facts, view assistantwire.TodoSummary) assistantwire.CoreTaskPhase {
 	if (facts.DoneAt != nil && facts.StartError == "") || view.Phase == assistantwire.TodoPhaseDone {
-		if facts.CancelledAt != nil || view.Reason == assistantwire.TodoReasonCanceled {
+		// The view's reason says unseen, not cancelled, for a cancellation's first 24 hours: the facts say it then too.
+		if facts.EndedCancelled() || view.Reason == assistantwire.TodoReasonCanceled {
 			return assistantwire.CoreTaskPhaseCancelled
 		}
 		return assistantwire.CoreTaskPhaseDone

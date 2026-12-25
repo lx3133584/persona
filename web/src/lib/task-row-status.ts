@@ -1,14 +1,16 @@
-// A task row among the tasks in progress (#6492): its status column says only what its Agent itself is doing, drawn
-// with the one mark set for Agent states (StatusMark); what the to-do itself is at (parked, waiting to merge, accepted…)
-// is a separate chip. Before, one column mixed both, so a parked to-do whose Agent had stopped read "Parked" and an
-// Agent's own state and a to-do's state were drawn with different icon sets.
+// A task row among the tasks in progress says three things, each in its own place (#6492; one column that mixed them read
+// "Parked" for a parked to-do whose Agent had stopped). The status column has the task's status as the hub sends it, in
+// the Tasks page's words (features/tasks/status.ts); the leading mark, from the one set for Agent states (StatusMark), is
+// what its Agent is doing; its supervision's word (parked, waiting to merge, accepted…) is a chip. What the status leaves
+// out of the Agent's state starts the second line (agentRowCue). A hub from before `task_phase` sends no status: the
+// column then says the Agent's state too (agentRowLabel).
 import { t } from "../i18n";
 import { foldedState } from "./child-sessions";
 import { stateName, waitName, type WaitReason } from "./state-labels";
 import { reviewState, type Supervision } from "./supervision";
 import type { AgentState, Session } from "./types";
 
-/** What the Agent of a task row is doing, as its status column names it. */
+/** What the Agent of a task row is doing, as its mark draws it. */
 export type AgentRowKey = "working" | "waiting" | "needs_you" | "unread" | "idle" | "stopped" | "interrupted"
   | "usage_limit" | "failed" | "starting" | "not_started" | "queued";
 
@@ -44,8 +46,8 @@ export function agentRowMark(key: AgentRowKey): AgentState {
   return MARK[key];
 }
 
-/** The status column's words for an Agent row key; a waiting one's say what it waits on (`wait`, lib/todo-wait-reason.ts
- *  waitReason, #11090; none reads as Paused, nothing needed from you). */
+/** The words for an Agent row key, the status column's where the hub sends no status; a waiting one's say what it waits
+ *  on (`wait`, lib/todo-wait-reason.ts waitReason, #11090; none reads as Paused, nothing needed from you). */
 export function agentRowLabel(key: AgentRowKey, wait?: WaitReason): string {
   switch (key) {
     case "working": case "needs_you": case "unread": case "interrupted": case "failed": case "queued":
@@ -59,7 +61,24 @@ export function agentRowLabel(key: AgentRowKey, wait?: WaitReason): string {
   }
 }
 
-/** The colour of the status column's words: Needs you and a wait on the owner (Waiting on you, #11090) use Needs-you blue,
+/** What the hub's word for the task leaves out of its Agent's state, for the start of the row's second line: a usage
+ *  limit, a turn cut off, a start that failed or is under way (the hub calls the task Open until it sees the Agent), and
+ *  what a wait is for. Undefined where the mark alone says it (at work, quiet, gone, finished and not seen), and where it
+ *  would dispute the hub's word: a start while the task waits, whether it waits on the owner, a pause with no known
+ *  reason on a task that is not waiting. */
+export function agentRowCue(key: AgentRowKey, phase: string, wait?: WaitReason): string | undefined {
+  switch (key) {
+    case "usage_limit": case "interrupted": case "failed":
+      return agentRowLabel(key);
+    case "starting":
+      return phase === "working" || phase === "idle" ? agentRowLabel(key) : undefined;
+    case "waiting":
+      if (wait === "owner" || ((wait ?? "unknown") === "unknown" && phase !== "waiting")) return undefined;
+      return agentRowLabel(key, wait);
+  }
+}
+
+/** The colour of agentRowLabel's words: Needs you and a wait on the owner (Waiting on you, #11090) use Needs-you blue,
  *  a usage limit orange, a cut or failed one red. */
 export function agentRowTone(key: AgentRowKey, wait?: WaitReason): string {
   if (key === "needs_you" || (key === "waiting" && wait === "owner")) return "text-status-needs-ink";
@@ -76,7 +95,7 @@ export function todoChipState(o: { toStart: boolean; status: string; done: boole
   const review = o.todo ? reviewState(o.todo) : "";
   if (review === "user_check") return t("assistant-tasks.review_user_check");
   if (review === "accepted" || o.status === "accepted") return t("assistant-tasks.review_accepted");
-  if (review === "cancelled" || o.status === "cancelled") return t("assistant-tasks.review_cancelled");
+  if (o.status === "cancelled") return t("assistant-tasks.review_cancelled");
   if (o.done || o.status === "done") return stateName("done");
   const agentBusy = o.status === "working" || o.status === "waiting" || o.status === "needs_you" || o.status === "unread";
   if (review === "parked") return agentBusy ? undefined : t("assistant-tasks.review_parked");

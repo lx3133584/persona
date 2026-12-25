@@ -247,15 +247,20 @@ func (r *reading) closedWork() (placement, bool) {
 	return p, true
 }
 
-// outcome is how a closed to-do ended (row 7's reasons) and its line. A cancellation is read off the ledger, as the
-// web reads it: the list sends a cancelled to-do's done_by as review, and its ledger says cancelled. done_by review
-// with any other ledger state is an accepting review; an owner's close of a once cancelled task is the owner's.
+// EndedCancelled says whether a closed to-do ended as a cancellation, also one from before the hub stored when. It is
+// read off the ledger, as the web reads it: the list sends a cancelled to-do's done_by as review, and its ledger says
+// cancelled. done_by review with any other ledger state is an accepting review; an owner's close of a once cancelled
+// task is the owner's.
+func (f *Facts) EndedCancelled() bool {
+	return f.CancelledAt != nil || f.DoneBy == doneByCancelled ||
+		f.DoneBy == doneByReview && f.Supervision != nil && f.Supervision.State == reviewCancelled || f.cancelledStart()
+}
+
+// outcome is how a closed to-do ended (row 7's reasons) and its line.
 func (r *reading) outcome() (assistantwire.TodoReason, *assistantwire.TodoLine) {
 	f := r.f
-	cancelled := f.CancelledAt != nil || f.DoneBy == doneByCancelled ||
-		f.DoneBy == doneByReview && f.Supervision != nil && f.Supervision.State == reviewCancelled || f.cancelledStart()
 	switch {
-	case cancelled: // a cancellation wins over everything else, a superseded failed start's too (SOP rule 0)
+	case f.EndedCancelled(): // a cancellation wins over everything else, a superseded failed start's too (SOP rule 0)
 		return assistantwire.TodoReasonCanceled, line(assistantwire.TodoLineKeyCanceled, "reason", cancelNote(f))
 	case f.StartError != "": // the other failed start closed with its error is a superseded one
 		return assistantwire.TodoReasonSuperseded, line(assistantwire.TodoLineKeySuperseded, "todo_id", f.SupersededBy, "todo_title", f.SupersededByTitle)

@@ -2680,7 +2680,9 @@ export function putTodo(todo: Todo, insert = false) {
   if (!before && !insert) return;
   todosAsked.forget();
   if (todo.manager) noteItemManager(`/todos/${encodeURIComponent(todo.id)}`, todo.manager);
-  publishTodoCache(replaceTodo(cache, before, { ...before, ...todo, primary_wait: todo.primary_wait, wait: todo.wait }));
+  // A write's reply has no `task_phase`: the hub's word stays until the next read, but not across a close or a reopening.
+  const moved = !before?.done_at !== !todo.done_at && { task_phase: undefined };
+  publishTodoCache(replaceTodo(cache, before, { ...before, ...moved, ...todo, primary_wait: todo.primary_wait, wait: todo.wait }));
 }
 
 export function setClosedHistoryLoading(closedLoading: boolean) {

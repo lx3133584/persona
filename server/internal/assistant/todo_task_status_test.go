@@ -67,6 +67,9 @@ func TestTodoRowsCarryTheTasksStatus(t *testing.T) {
 		if ok, err := e.s.reviewDoneTodoWithSupervision(t.Context(), cancelled, "Not needed", false, nil, true); err != nil || !ok {
 			t.Fatalf("cancel: %t, %v", ok, err)
 		}
+		// One cancelled before the hub kept when, which nobody has looked at: its view says unseen, its status how it ended.
+		at := clock.Now()
+		putTodo(e.s, Todo{ID: "todo_cancelled_before", Title: "Order the gravel", CreatedAt: at, UpdatedAt: at, DoneAt: &at, DoneBy: db.DoneByCancelled})
 		rows := taskStatusRows(t, e)
 		if r := rows[parent]; r.View.Phase != assistantwire.TodoPhaseWorking || r.Phase != assistantwire.CoreTaskPhaseIdle || r.Idle != assistantwire.CoreTaskIdleReasonFinished {
 			t.Errorf("the parent under its step: %+v", r)
@@ -79,6 +82,9 @@ func TestTodoRowsCarryTheTasksStatus(t *testing.T) {
 		}
 		if got := rows[cancelled].Phase; got != assistantwire.CoreTaskPhaseCancelled {
 			t.Errorf("a cancelled task: %q", got)
+		}
+		if r := rows["todo_cancelled_before"]; r.View.Reason != assistantwire.TodoReasonClosedUnseen || r.Phase != assistantwire.CoreTaskPhaseCancelled {
+			t.Errorf("a task cancelled before the hub kept when: %+v", r)
 		}
 		var tasks assistantwire.TaskList
 		if err := json.Unmarshal(e.must(http.MethodGet, "/api/v1/tasks", "").Body.Bytes(), &tasks); err != nil {

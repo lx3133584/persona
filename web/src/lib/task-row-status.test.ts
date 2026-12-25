@@ -1,13 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { t } from "../i18n";
-import { agentRowKey, agentRowLabel, agentRowMark, todoChipState } from "./task-row-status";
+import { agentRowCue, agentRowKey, agentRowLabel, agentRowMark, todoChipState } from "./task-row-status";
 import type { Supervision } from "./supervision";
 import type { Session } from "./types";
 
 const session = (state: Session["state"]): Session => ({ machine_id: "m", session_id: "s", title: "", cwd: "/", state, status: state === "offline" ? "offline" : "idle", updated_at: "2026-11-13T00:00:00Z" });
 const parked: Supervision = { state: "parked", supervisor: "c", reviews: [], parked: { reason: "Waiting on review", until: "2026-11-20T00:00:00Z", waiting_on: "someone_else", count: 1 } };
 
-describe("a task row's status column says only what its Agent is doing (#6492)", () => {
+describe("a task row's mark, and its status column from an older hub, say only what its Agent is doing (#6492)", () => {
   it("reads the Agent's own state, not the to-do's", () => {
     // a parked or follow-up to-do: the column says what its lead session is, stopped or idle
     expect(agentRowKey({ live: false, status: "follow_up", lead: session("offline"), todo: true, starting: false })).toBe("stopped");
@@ -37,6 +37,22 @@ describe("a task row's status column says only what its Agent is doing (#6492)",
     expect(agentRowLabel("stopped")).toBe(t("assistant-tasks.agent_stopped"));
     expect(agentRowLabel("idle")).toBe(t("assistant-tasks.agent_idle"));
     expect(agentRowLabel("stopped")).not.toBe(t("assistant-tasks.review_parked"));
+  });
+});
+
+describe("what the hub's word for a task leaves out of its Agent's state", () => {
+  it("names a usage limit, a turn cut off, a failed start and what a wait is for", () => {
+    for (const key of ["usage_limit", "interrupted", "failed"] as const) expect(agentRowCue(key, "waiting")).toBe(agentRowLabel(key));
+    expect(agentRowCue("waiting", "working", "delivery")).toBe(t("lib-state-labels.waits_delivery"));
+    expect(agentRowCue("waiting", "waiting")).toBe(t("lib-state-labels.waits_unknown"));
+  });
+
+  it("leaves the rest to the mark, and never disputes the hub's word", () => {
+    for (const key of ["working", "needs_you", "unread", "idle", "stopped", "not_started", "queued"] as const) expect(agentRowCue(key, "idle")).toBeUndefined();
+    for (const phase of ["idle", "working"]) expect(agentRowCue("starting", phase)).toBe(t("assistant-tasks.status_starting"));
+    expect(agentRowCue("starting", "waiting")).toBeUndefined();
+    expect(agentRowCue("waiting", "waiting", "owner")).toBeUndefined();
+    expect(agentRowCue("waiting", "idle")).toBeUndefined();
   });
 });
 

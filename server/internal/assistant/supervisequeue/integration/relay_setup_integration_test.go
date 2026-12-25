@@ -1,6 +1,7 @@
 package integration_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -172,6 +173,7 @@ type setupTestHub struct {
 	itemChecks map[string]int
 	pushes     []assistant.NotifyRequest
 	connected  map[string]time.Time // when each computer connected; a test that sets none has none seen to
+	locale     string               // the owner's language, English when a test sets none
 }
 
 func newSetupTestHub(clock *fakeClock) *setupTestHub {
@@ -185,7 +187,7 @@ func newSetupTestHub(clock *fakeClock) *setupTestHub {
 
 func (h *setupTestHub) Hello(context.Context) (assistant.Hello, error) {
 	return assistant.Hello{
-		Locale:    "en",
+		Locale:    cmp.Or(h.locale, "en"),
 		Assistant: assistant.Placement{MachineID: "server"},
 	}, nil
 }

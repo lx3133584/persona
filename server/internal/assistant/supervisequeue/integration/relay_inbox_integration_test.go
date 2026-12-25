@@ -64,6 +64,16 @@ func TestAnInboxItemSaysThatItsConversationDidNotGetIt(t *testing.T) {
 		return []map[string]any{{"from": "releases", "from_title": "Inbox", "tool": "task_notice", "text": "Which build has the fix?",
 			"once_id": "external-inbox-k1", "inbox_of": map[string]any{"item": "push:1", "event": "e1", "cursor": "m1"}}}
 	}
+	// The push may show on a locked screen: it says where to look, and leaves the conversation's title and its computer's
+	// answer to the item.
+	pushed := map[string]struct{ title, body, item string }{
+		"en": {"Inbox update", "An Inbox item did not reach the chat it was handed to, or nobody could tell whether it did. It will not be sent again by itself. Open the Inbox to see why.",
+			"“Old plan” did not get it, and it is not tried again. Hand it over again, or to another conversation. ("},
+		"zh-Hans": {"收件箱更新", "收件箱里有一条没送到负责的对话，或没能确认送到，不会再自动重发。请打开收件箱查看原因。",
+			"没有送到「Old plan」，已停止重试。可以再交一次，也可以换个对话。（"},
+		"ja": {"受信トレイの更新", "受信トレイの項目が担当のチャットに届かなかったか、届いたかどうかを確認できませんでした。自動では再送しません。受信トレイを開いて理由を確認してください。",
+			"「Old plan」に届かず、再試行を終了しました。もう一度渡すか、別の会話に渡してください。（"},
+	}
 	var st *oneItemStore
 	file := func(t *testing.T, w *stallWorld) (item func() assistant.InboxItem) {
 		done := w.start
@@ -100,6 +110,28 @@ func TestAnInboxItemSaysThatItsConversationDidNotGetIt(t *testing.T) {
 			t.Fatalf("tried %d times more", again-tries)
 		}
 	})
+	for locale, want := range pushed {
+		stallBubble(t, "the push says where to look, the item says why, in "+locale, probeFailed, message(), func(t *testing.T, w *stallWorld) {
+			w.svc.Close()
+			w.hub.locale = locale
+			item := file(t, w)
+			w.run(5*time.Hour, false)
+			it, told := item(), w.hub.pushSnapshot()
+			if it.Handling == nil || !strings.HasPrefix(it.Handling.Error, want.item) || !strings.Contains(it.Handling.Error, probeFailed.Message) {
+				t.Fatalf("the item says %+v", it.Handling)
+			}
+			if len(told) != 1 {
+				t.Fatalf("the owner was told %d times: %+v", len(told), told)
+			}
+			n := told[0].Notification
+			if n.Title != want.title || n.Body != want.body || n.Subtitle != "" {
+				t.Fatalf("the push says %q, %q, %q", n.Title, n.Subtitle, n.Body)
+			}
+			if n.Kind != assistant.NotifyPush || n.Level != "" || n.DeviceID != "server" || n.SessionID != "stuck" || n.Link != "" {
+				t.Fatalf("the push is another one or opens something else: %+v", n)
+			}
+		})
+	}
 	stallBubble(t, "its conversation is gone", &rpc.Error{Code: "not_found", Message: "conversation stuck is gone"}, message(), func(t *testing.T, w *stallWorld) {
 		item := file(t, w)
 		w.run(time.Hour, false)
@@ -160,7 +192,7 @@ func TestAnInboxItemSaysThatItsConversationDidNotGetIt(t *testing.T) {
 		if it.DoneAt != nil || it.Handling == nil || !strings.Contains(it.Handling.Error, "not certain that “Old plan” got it") || strings.Contains(it.Handling.Error, "Hand it over") {
 			t.Fatalf("done by %q, handling %+v", it.DoneBy, it.Handling)
 		}
-		if told := w.hub.pushSnapshot(); len(told) != 1 || told[0].Notification.Body != it.Handling.Error {
+		if told := w.hub.pushSnapshot(); len(told) != 1 || told[0].Notification.Body != pushed["en"].body {
 			t.Fatalf("the owner was told %+v", told)
 		}
 		if it.ExternalRoute == nil || !it.ExternalRoute.Active {

@@ -9,6 +9,7 @@
   "supervision_source": "監督",
   "task_notice_source": "タスク「{title}」",
   "inbox_notice_source": "受信トレイの更新",
+  "inbox_delivery_failed": "受信トレイの項目が担当のチャットに届かなかったか、届いたかどうかを確認できませんでした。自動では再送しません。受信トレイを開いて理由を確認してください。",
   "background_supervisor": "バックグラウンド監督",
   "notice_delivery_refused": "このチャットが、タスクまたはチャットに関する Persona からの更新を受け取りませんでした。届いておらず、自動では再送しません。",
   "relay_delivery_failed": "メッセージを届けられませんでした",

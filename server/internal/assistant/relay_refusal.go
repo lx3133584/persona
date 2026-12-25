@@ -202,8 +202,8 @@ func (s *Service) relayRefused(machine, to string, msg relayMsg, err error) (sta
 			if code != handoverGone {
 				ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 				defer cancel()
-				s.push(withCard(ctx, cardRelayRefusal), Notification{DeviceID: machine, SessionID: to,
-					Title: i18n.T(s.lang(ctx), "assistant-conversations.inbox_notice_source"), Body: msg.InboxOf.Ended})
+				s.push(withCard(ctx, cardRelayRefusal), Notification{DeviceID: machine, SessionID: to, // a locked screen may show it: only the item names the conversation and says why
+					Title: i18n.T(s.lang(ctx), "assistant-conversations.inbox_notice_source"), Body: i18n.T(s.lang(ctx), "assistant-conversations.inbox_delivery_failed")})
 			}
 		}
 	case msg.Tool == noticeTool && (msg.State == "needs" || msg.State == "failed"):

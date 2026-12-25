@@ -9,6 +9,7 @@
   "supervision_source": "Supervisor",
   "task_notice_source": "Task {title}",
   "inbox_notice_source": "Inbox update",
+  "inbox_delivery_failed": "An Inbox item did not reach the chat it was handed to, or nobody could tell whether it did. It will not be sent again by itself. Open the Inbox to see why.",
   "background_supervisor": "Background supervisor",
   "notice_delivery_refused": "This conversation refused an update from Persona about a task or a chat. It was not delivered and will not be sent again.",
   "relay_delivery_failed": "Message could not be delivered",

@@ -23,7 +23,8 @@ same input the same way. Rows and wording are each platform's own; the split and
 
 - Structure: `{"version": 1, "cases": [...]}`. `input` has `conversation`, `main` (the main conversation's id), `now`
   (RFC 3339, for the 48-hour shelving line), and the hub's wire objects: `todos`, `sessions` (with `state` worked out),
-  `interactions` (pending cards), `plans` (by id) and `feed` (the conversation's items).
+  `interactions` (pending cards), `plans` (by id) and `feed` (the conversation's items). A `tray/` case may have `starts`:
+  the to-dos whose Agent the manager is starting, each by when that began, which only the hub knows and no client reads.
 - `expected` lists row keys in order: `task:<todo id>`, `agent:<machine id>/<session id>`, `plan:<plan id>`,
   `message:<feed item id>`. `needs_you`: asking tasks and Agents first (oldest card first), then plans, then the tasks
   waiting for a decision (the To-dos page's rank, newest first), then message cards. `running`: tasks (the To-dos page's
@@ -54,6 +55,11 @@ same input the same way. Rows and wording are each platform's own; the split and
 - `expected.needs_you` is the rule each client keeps for a hub that does not sort Needs you; `expected.tray.needs_you` is
   what the hub says and every client draws. They differ on purpose where the hub settled the clients' differences: a
   review overdue by an hour is its supervisor's, and an optional check is in To verify.
+- `expected.running` and `expected.shelved` are the clients' rule too, and `expected.tray.running` the hub's. They differ
+  on purpose: the hub counts only what goes on (an Agent at work or being started, a background command, finished work
+  that waits to be checked) and folds the rest into `backlog`, so a task that waits for an event or was put off is a
+  `running` row of a client's own sort and a `backlog` row of the tray (`stale_task_folded_not_counted`,
+  `external_wait_without_background_keeps_clock`, `only_what_goes_on_is_in_progress`).
 - Not covered here: message cards the user put off (`later`), Android's inbox drafts, and subtasks: Android leaves an Agent
   another one started out of the Agent rows while the Agent above it is shown (#4769, `TaskDockTest`); iOS and the web
   do not yet.
@@ -77,11 +83,13 @@ numbers and open onto its rows, through the main conversation's own components a
 that does not sort Needs you, is held to the other entries too (`web/src/lib/assistant-tray-fixture.test.ts`).
 
 - One object per entry: `needs_you` (Needs you), `running` (In progress), `verify` (To verify), `parked` (Parked),
-  `review` (Persona reviewing) and `finished` (Finished), each `{n, rows?, shelved?}`. `rows` and `shelved` are absent when
-  empty.
+  `review` (Persona reviewing) and `finished` (Finished), each `{n, rows?, shelved?}`; `running` also has `backlog` and
+  `backlog_n`, its fold and the fold's number. The lists are absent when empty.
 - `n` is the number on the entry's capsule and tray header:
   - `needs_you`: its rows; a task and its waiting steps are one;
-  - `running`: one per group of related tasks with a counted row, plus one per running Agent opened by hand (#25173);
+  - `running`: one per group of related tasks in which something goes on, plus one per running Agent opened by hand
+    (#25173). A plan does not make its tasks go on: one that waits for another to-do, a date or its turn is in `backlog`,
+    and one whose Agent is being started (`starts`, then `linked_at`, a few minutes at most) is counted;
   - `parked`: one per group;
   - `review`: its rows the To-dos page counts open;
   - `verify`: its rows;

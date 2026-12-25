@@ -292,9 +292,13 @@ func TestTodoContextHandoffRerunsOriginalTaskWithSelectedRole(t *testing.T) {
 		t.Fatalf("preview started %d and stopped %d sessions", previewStarts, previewStops)
 	}
 
+	during := -1
+	e.f.mu.Lock()
+	e.f.onStart = func(*fakeHub, map[string]any) { during = inProgress(t, e.s, todo.ID, "agent01") }
+	e.f.mu.Unlock()
 	saved := execute(request)
-	if saved.DeliveryStatus != handoffDeliveryAccepted || execute(request).ID != saved.ID {
-		t.Fatalf("operation did not keep its accepted result: %+v", saved)
+	if saved.DeliveryStatus != handoffDeliveryAccepted || execute(request).ID != saved.ID || during != 1 {
+		t.Fatalf("operation did not keep its accepted result, or the task was not in progress (%d) while it started: %+v", during, saved)
 	}
 	conflict := todoHandoffHTTPReq(t, e.s, http.MethodPost, path, `{"operation_id":"rerun-1","tier":"verify"}`, "")
 	if conflict.Code != http.StatusConflict || !strings.Contains(conflict.Body.String(), "handoff_operation_conflict") {

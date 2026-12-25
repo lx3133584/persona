@@ -739,6 +739,7 @@ func (s *Service) handoffRoleStage(ctx context.Context, t Todo, p *assistantwire
 		if !active {
 			previous = ""
 		}
+		defer s.fleet.live.trays.Starting(t.ID)() // the last stage's Agent stopped, and this one's is linked last
 		claimed, err := rolepipeline.ClaimDelivery(ctx, h, p, target, previous, time.Now())
 		if err != nil {
 			return
@@ -883,6 +884,7 @@ func (s *Service) dispatchParallelVerify(ctx context.Context, todoID string, sta
 			MachineID: assistantwire.RolePipelineMachineID(active.MachineID), SessionID: assistantwire.RolePipelineSessionID(active.SessionID),
 			Agent: active.Agent, Cwd: active.Cwd, PermissionMode: perm, ReadOnly: prevStage.ReadOnly, Worktree: prevStage.Worktree}, now)
 	}
+	defer s.fleet.live.trays.Starting(todoID)()
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	var finalP *assistantwire.RolePipeline

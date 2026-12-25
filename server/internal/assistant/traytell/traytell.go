@@ -52,6 +52,7 @@ type Teller struct {
 	planRows map[string]planKept // PlanJSON's plans of the last read, by id
 
 	waiting waitingKept // what waits on the owner that no to-do names (waiting.go)
+	starts  starts      // the starts of Agents on their way (starts.go)
 }
 
 // Round sorts this round's trays and answers those whose entries changed, each a rev up, as the messages that tell
@@ -84,7 +85,7 @@ func (t *Teller) Round(gen uint64, rows func() []byte, plans func([]string) []by
 		t.plans = t.loadPlans(t.todos, plans)
 	}
 	t.known = true
-	in.SideFold, in.Todos, in.Plans = true, t.todos, t.plans
+	in.SideFold, in.Todos, in.Plans, in.Starts = true, t.todos, t.plans, t.starts.now(t.todos, in.Now)
 	if waiting != nil && len(waiting.plans) > 0 {
 		in.Plans = maps.Clone(t.plans)
 		maps.Copy(in.Plans, waiting.plans)

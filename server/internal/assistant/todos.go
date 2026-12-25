@@ -2534,6 +2534,7 @@ func (s *Service) linkTodoAgentMembership(ctx context.Context, todoID, mid, sid,
 	s.todosChanged(ctx)
 	// A plan-created pipeline waits for its Agent: this is where its current stage's prompt goes out.
 	if startError == "" {
+		s.fleet.live.trays.Linked(todoID, sid)
 		s.dispatchRolePipelineForTodo(ctx, todoID)
 	}
 	s.noteTodoCustody(ctx, todoID, mid, sid, source)

@@ -4139,18 +4139,16 @@
             ]
           },
           "running": {
-            "n": 1,
-            "rows": [
+            "n": 0,
+            "backlog": [
+              {
+                "key": "task:t-later"
+              },
               {
                 "key": "task:t-check-later"
               }
             ],
-            "backlog": [
-              {
-                "key": "task:t-later"
-              }
-            ],
-            "backlog_n": 1
+            "backlog_n": 2
           },
           "verify": {
             "n": 0
@@ -4689,6 +4687,599 @@
           },
           "review": {
             "n": 0
+          },
+          "finished": {
+            "n": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "only_what_goes_on_is_in_progress",
+      "description": "A leader conversation's day: an Agent at work, one whose command still runs in the background, and a task being started are In progress. Finished work to check is under Persona reviewing. The rest is folded and not counted: a planned task that waits for another one or for a free slot, a task only noted, an Agent that stopped with nothing to check, and one that waits for the review of its work, which is a task of its own. A hold until a date is Parked.",
+      "source": [
+        "docs/assistant/unified-entry.md \"Needs you and In progress\"",
+        "server/internal/assistant/tray/entries.go isActiveExecutionRow"
+      ],
+      "derived": true,
+      "input": {
+        "conversation": "lead-chat",
+        "main": "main-chat",
+        "now": "2026-12-03T09:00:00Z",
+        "todos": [
+          {
+            "id": "t-works",
+            "title": "Fix the export",
+            "origin": "lead-chat",
+            "created_at": "2026-12-03T06:00:00Z",
+            "updated_at": "2026-12-03T06:00:00Z",
+            "plan_id": "p-1",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-works",
+                "linked_at": "2026-12-03T06:00:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "lead-chat",
+              "updated_at": "2026-12-03T06:00:00Z"
+            },
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "agent_running",
+              "line": {
+                "key": "working",
+                "args": {
+                  "run": "w-works"
+                }
+              },
+              "since": "2026-12-03T06:00:00Z",
+              "rank": 4
+            }
+          },
+          {
+            "id": "t-background",
+            "title": "Run the long check",
+            "origin": "lead-chat",
+            "created_at": "2026-12-03T06:00:00Z",
+            "updated_at": "2026-12-03T06:00:00Z",
+            "plan_id": "p-1",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-background",
+                "linked_at": "2026-12-03T06:00:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "lead-chat",
+              "updated_at": "2026-12-03T06:00:00Z"
+            },
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "agent_running",
+              "line": {
+                "key": "working",
+                "args": {
+                  "run": "w-background"
+                }
+              },
+              "since": "2026-12-03T06:00:00Z",
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-check",
+            "title": "Review the import",
+            "origin": "lead-chat",
+            "created_at": "2026-12-03T06:00:00Z",
+            "updated_at": "2026-12-03T06:00:00Z",
+            "plan_id": "p-1",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-check",
+                "linked_at": "2026-12-03T06:00:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "lead-chat",
+              "updated_at": "2026-12-03T06:00:00Z",
+              "state": "pending_review",
+              "pending_since": "2026-12-03T06:00:00Z"
+            },
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "persona_working",
+              "line": {
+                "key": "persona_working"
+              },
+              "since": "2026-12-03T06:00:00Z",
+              "rank": 1
+            }
+          },
+          {
+            "id": "t-starts",
+            "title": "Fix the search",
+            "origin": "lead-chat",
+            "created_at": "2026-12-03T06:00:00Z",
+            "updated_at": "2026-12-03T08:59:00Z",
+            "plan_id": "p-2",
+            "agents": [],
+            "supervision": {
+              "supervisor": "lead-chat",
+              "updated_at": "2026-12-03T06:00:00Z"
+            },
+            "view": {
+              "phase": "todo",
+              "section": "todo",
+              "reason": "queued",
+              "since": "2026-12-03T08:59:00Z",
+              "rank": 2
+            }
+          },
+          {
+            "id": "t-after",
+            "title": "Review the export",
+            "origin": "lead-chat",
+            "created_at": "2026-12-03T06:00:00Z",
+            "updated_at": "2026-12-03T06:00:00Z",
+            "plan_id": "p-1",
+            "agents": [],
+            "supervision": {
+              "supervisor": "lead-chat",
+              "updated_at": "2026-12-03T06:00:00Z"
+            },
+            "after": [
+              "t-works"
+            ],
+            "prerequisite_blockers": [
+              "t-works"
+            ],
+            "active_blockers": [
+              {
+                "id": "b-t-works",
+                "kind": "todo_done",
+                "target_ref": "t-works",
+                "state": "active",
+                "target_title": "Fix the export",
+                "target_status": "open"
+              }
+            ],
+            "wait": {
+              "kind": "todo_handoff",
+              "waiting_on": "Fix the export",
+              "handoff_todo_id": "t-works"
+            },
+            "view": {
+              "phase": "waiting",
+              "section": "waiting",
+              "reason": "parked",
+              "line": {
+                "key": "parked",
+                "args": {
+                  "reason": "Fix the export"
+                }
+              },
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-after-by-hand",
+            "title": "Write the notes",
+            "origin": "lead-chat",
+            "created_at": "2026-12-03T06:00:00Z",
+            "updated_at": "2026-12-03T06:00:00Z",
+            "agents": [],
+            "supervision": {
+              "supervisor": "lead-chat",
+              "updated_at": "2026-12-03T06:00:00Z"
+            },
+            "after": [
+              "t-works"
+            ],
+            "prerequisite_blockers": [
+              "t-works"
+            ],
+            "active_blockers": [
+              {
+                "id": "b-t-works",
+                "kind": "todo_done",
+                "target_ref": "t-works",
+                "state": "active",
+                "target_title": "Fix the export",
+                "target_status": "open"
+              }
+            ],
+            "wait": {
+              "kind": "todo_handoff",
+              "waiting_on": "Fix the export",
+              "handoff_todo_id": "t-works"
+            },
+            "view": {
+              "phase": "waiting",
+              "section": "waiting",
+              "reason": "parked",
+              "line": {
+                "key": "parked",
+                "args": {
+                  "reason": "Fix the export"
+                }
+              },
+              "rank": 1
+            }
+          },
+          {
+            "id": "t-slot",
+            "title": "Fix the login",
+            "origin": "lead-chat",
+            "created_at": "2026-12-03T06:00:00Z",
+            "updated_at": "2026-12-03T06:00:00Z",
+            "plan_id": "p-3",
+            "agents": [],
+            "supervision": {
+              "supervisor": "lead-chat",
+              "updated_at": "2026-12-03T06:00:00Z"
+            },
+            "view": {
+              "phase": "todo",
+              "section": "todo",
+              "reason": "queued",
+              "since": "2026-12-03T06:00:00Z",
+              "rank": 1
+            }
+          },
+          {
+            "id": "t-noted",
+            "title": "Look at the colors",
+            "origin": "lead-chat",
+            "created_at": "2026-12-03T06:00:00Z",
+            "updated_at": "2026-12-03T06:00:00Z",
+            "agents": [],
+            "supervision": {
+              "supervisor": "lead-chat",
+              "updated_at": "2026-12-03T06:00:00Z"
+            },
+            "view": {
+              "phase": "todo",
+              "section": "todo",
+              "reason": "rest",
+              "next_change_at": "2026-12-05T06:00:00Z",
+              "rank": 0
+            }
+          },
+          {
+            "id": "t-date",
+            "title": "Check the release",
+            "origin": "lead-chat",
+            "created_at": "2026-12-03T06:00:00Z",
+            "updated_at": "2026-12-03T06:00:00Z",
+            "plan_id": "p-1",
+            "agents": [],
+            "supervision": {
+              "supervisor": "lead-chat",
+              "updated_at": "2026-12-03T06:00:00Z",
+              "state": "parked",
+              "parked": {
+                "reason": "The release",
+                "until": "2026-12-10T06:00:00Z",
+                "count": 1
+              }
+            },
+            "wait": {
+              "kind": "date",
+              "reason": "The release",
+              "until": "2026-12-10T06:00:00Z"
+            },
+            "view": {
+              "phase": "waiting",
+              "section": "waiting",
+              "reason": "parked",
+              "line": {
+                "key": "parked",
+                "args": {
+                  "reason": "The release",
+                  "until": "2026-12-10T06:00:00Z"
+                }
+              },
+              "rank": 2
+            }
+          },
+          {
+            "id": "t-stopped",
+            "title": "Fix the menu",
+            "origin": "lead-chat",
+            "created_at": "2026-12-03T06:00:00Z",
+            "updated_at": "2026-12-03T06:00:00Z",
+            "plan_id": "p-1",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-stopped",
+                "linked_at": "2026-12-03T06:00:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "lead-chat",
+              "updated_at": "2026-12-03T06:00:00Z",
+              "state": "rework"
+            },
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "agent_running",
+              "line": {
+                "key": "working",
+                "args": {
+                  "run": "w-stopped"
+                }
+              },
+              "since": "2026-12-03T06:00:00Z",
+              "rank": 3
+            }
+          },
+          {
+            "id": "t-reviewed-elsewhere",
+            "title": "Fix the cards",
+            "origin": "lead-chat",
+            "created_at": "2026-12-03T06:00:00Z",
+            "updated_at": "2026-12-03T06:00:00Z",
+            "plan_id": "p-1",
+            "agents": [
+              {
+                "machine_id": "mac",
+                "session_id": "w-elsewhere",
+                "linked_at": "2026-12-03T06:00:00Z"
+              }
+            ],
+            "supervision": {
+              "supervisor": "lead-chat",
+              "updated_at": "2026-12-03T06:00:00Z"
+            },
+            "view": {
+              "phase": "working",
+              "section": "working",
+              "reason": "agent_running",
+              "line": {
+                "key": "working",
+                "args": {
+                  "run": "w-elsewhere"
+                }
+              },
+              "since": "2026-12-03T06:00:00Z",
+              "rank": 2
+            }
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "mac",
+            "session_id": "w-works",
+            "title": "w-works",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "status": "working",
+            "updated_at": "2026-12-03T06:00:00Z",
+            "state_since": "2026-12-03T06:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-background",
+            "title": "w-background",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-12-03T06:00:00Z",
+            "state_since": "2026-12-03T06:00:00Z",
+            "background_working": true
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-check",
+            "title": "w-check",
+            "cwd": "/home/user/project",
+            "state": "unread",
+            "status": "done",
+            "updated_at": "2026-12-03T06:00:00Z",
+            "state_since": "2026-12-03T06:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-stopped",
+            "title": "w-stopped",
+            "cwd": "/home/user/project",
+            "state": "unread",
+            "status": "done",
+            "updated_at": "2026-12-03T06:00:00Z",
+            "state_since": "2026-12-03T06:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "w-elsewhere",
+            "title": "w-elsewhere",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "status": "idle",
+            "updated_at": "2026-12-03T06:00:00Z",
+            "state_since": "2026-12-03T06:00:00Z",
+            "work": {
+              "phase": "blocked",
+              "on": "agent",
+              "wait": "The review of the cards"
+            }
+          }
+        ],
+        "interactions": [],
+        "plans": {
+          "p-1": {
+            "id": "p-1",
+            "conversation": "lead-chat",
+            "state": "started",
+            "created_at": "2026-12-03T06:00:00Z",
+            "tasks": [
+              {
+                "title": "Fix the export",
+                "prompt": "Fix it",
+                "cwd": "/home/user/project",
+                "machine": "mac",
+                "todo_id": "t-works"
+              },
+              {
+                "title": "Run the long check",
+                "prompt": "Run it",
+                "cwd": "/home/user/project",
+                "machine": "mac",
+                "todo_id": "t-background"
+              },
+              {
+                "title": "Review the import",
+                "prompt": "Review it",
+                "cwd": "/home/user/project",
+                "machine": "mac",
+                "todo_id": "t-check"
+              },
+              {
+                "title": "Review the export",
+                "prompt": "Review it",
+                "cwd": "/home/user/project",
+                "machine": "mac",
+                "todo_id": "t-after",
+                "queue": {
+                  "reason": "Waits for Fix the export",
+                  "attempt": 1,
+                  "queued_at": "2026-12-03T06:00:00Z",
+                  "next_at": "2026-12-03T06:00:00Z",
+                  "key": "blocker_wait"
+                }
+              },
+              {
+                "title": "Check the release",
+                "prompt": "Do it",
+                "cwd": "/home/user/project",
+                "machine": "mac",
+                "todo_id": "t-date"
+              },
+              {
+                "title": "Fix the menu",
+                "prompt": "Do it",
+                "cwd": "/home/user/project",
+                "machine": "mac",
+                "todo_id": "t-stopped"
+              },
+              {
+                "title": "Fix the cards",
+                "prompt": "Do it",
+                "cwd": "/home/user/project",
+                "machine": "mac",
+                "todo_id": "t-reviewed-elsewhere"
+              }
+            ]
+          },
+          "p-2": {
+            "id": "p-2",
+            "conversation": "lead-chat",
+            "state": "started",
+            "created_at": "2026-12-03T06:00:00Z",
+            "tasks": [
+              {
+                "title": "Fix the search",
+                "prompt": "Fix it",
+                "cwd": "/home/user/project",
+                "machine": "mac",
+                "todo_id": "t-starts"
+              }
+            ]
+          },
+          "p-3": {
+            "id": "p-3",
+            "conversation": "lead-chat",
+            "state": "started",
+            "created_at": "2026-12-03T06:00:00Z",
+            "tasks": [
+              {
+                "title": "Fix the login",
+                "prompt": "Fix it",
+                "cwd": "/home/user/project",
+                "machine": "mac",
+                "todo_id": "t-slot",
+                "queue": {
+                  "reason": "The computer is busy",
+                  "attempt": 1,
+                  "queued_at": "2026-12-03T06:00:00Z",
+                  "next_at": "2026-12-03T06:00:00Z",
+                  "key": "admission_load"
+                }
+              }
+            ]
+          }
+        },
+        "starts": {
+          "t-starts": "2026-12-03T08:59:00Z"
+        },
+        "feed": []
+      },
+      "expected": {
+        "tray": {
+          "needs_you": {
+            "n": 0
+          },
+          "running": {
+            "n": 3,
+            "rows": [
+              {
+                "key": "task:t-works"
+              },
+              {
+                "key": "task:t-starts"
+              },
+              {
+                "key": "task:t-background"
+              }
+            ],
+            "backlog": [
+              {
+                "key": "task:t-reviewed-elsewhere"
+              },
+              {
+                "key": "task:t-slot"
+              },
+              {
+                "key": "task:t-after"
+              },
+              {
+                "key": "task:t-after-by-hand"
+              },
+              {
+                "key": "task:t-noted"
+              },
+              {
+                "key": "task:t-stopped"
+              }
+            ],
+            "backlog_n": 6
+          },
+          "verify": {
+            "n": 0
+          },
+          "parked": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-date"
+              }
+            ]
+          },
+          "review": {
+            "n": 1,
+            "rows": [
+              {
+                "key": "task:t-check"
+              }
+            ]
           },
           "finished": {
             "n": 0

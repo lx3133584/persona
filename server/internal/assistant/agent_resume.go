@@ -314,16 +314,16 @@ func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c p
 	}
 	full := contextFull(c) // resumeAllowed let only a compactable one through
 	goalBeforeText := c.Agent == "codex" && c.Goal != nil
-	if c.Agent == "codex" {
-		if t, ok := s.openTodoOfAgent(am.ID, c.SessionID); ok {
-			waiting, _ := taskGoalWait(t)
-			goalPaused := c.Goal != nil && c.Goal.Status == proto.GoalPaused
-			knownPark, knownErr := s.goalSync.wake.Known(sctx, s.wakeStore(), codexwake.Key{Machine: wireids.MachineID(am.ID), Session: wireids.SessionID(c.SessionID)})
-			if knownErr != nil {
-				return "", task.sendFailed(sctx, s, knownErr)
-			}
-			goalBeforeText = goalBeforeText || dispatchguard.WakeRequired(waiting, knownPark, goalPaused)
+	on, tracked := s.openTodoOfAgent(am.ID, c.SessionID)
+	defer s.fleet.live.trays.Starting(on.ID)()
+	if c.Agent == "codex" && tracked {
+		waiting, _ := taskGoalWait(on)
+		goalPaused := c.Goal != nil && c.Goal.Status == proto.GoalPaused
+		knownPark, knownErr := s.goalSync.wake.Known(sctx, s.wakeStore(), codexwake.Key{Machine: wireids.MachineID(am.ID), Session: wireids.SessionID(c.SessionID)})
+		if knownErr != nil {
+			return "", task.sendFailed(sctx, s, knownErr)
 		}
+		goalBeforeText = goalBeforeText || dispatchguard.WakeRequired(waiting, knownPark, goalPaused)
 	}
 	startParams := taskapp.ResumeParams(c.SessionID, text)
 	if full || goalBeforeText {
@@ -338,6 +338,7 @@ func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c p
 	}
 	if task != nil {
 		sctx = context.WithValue(sctx, placementTaskKey{}, task.todo.ID)
+		defer s.fleet.live.trays.Starting(task.todo.ID)()
 	}
 	err = s.call(sctx, am.ID, DeviceSessionStart, startParams, &res)
 	if err != nil {

@@ -4304,3 +4304,57 @@ func useAdmissionSettings[T AdmissionSettings | string](t *testing.T, s *Service
 	}
 	s.admission.cached, s.admission.at = &cfg, time.Now()
 }
+
+// inProgress is how many tasks conv1's tray counts, of to-do id alone: supervised there, those of its Agents stopped.
+func inProgress(t *testing.T, s *Service, id string, stopped ...string) int {
+	t.Helper()
+	return inProgressAt(t, s, time.Now(), todoNow(s, id), stopped...)
+}
+
+// inProgressAt is inProgress at now, with the to-do as the list last read it.
+func inProgressAt(t *testing.T, s *Service, now time.Time, listed Todo, stopped ...string) int {
+	t.Helper()
+	row, _ := json.Marshal(listed)
+	var td assistantwire.TrayTodo
+	if err := json.Unmarshal(row, &td); err != nil {
+		t.Fatal(err)
+	}
+	td.Origin, td.Supervision = "conv1", &assistantwire.TraySupervision{Supervisor: "conv1"}
+	rows, _ := json.Marshal([]assistantwire.TrayTodo{td})
+	plans := func(ids []string) []byte {
+		plans, _ := s.taskPlanMap(t.Context(), ids)
+		b, _ := json.Marshal(plans)
+		return b
+	}
+	var sessions []*proto.Session
+	for _, a := range td.Agents {
+		if slices.Contains(stopped, string(a.SessionID)) {
+			sessions = append(sessions, &proto.Session{MachineID: string(a.MachineID), SessionID: string(a.SessionID), State: proto.StateUnread})
+		}
+	}
+	trays := &s.fleet.live.trays
+	trays.Round(uint64(time.Now().UnixNano()), func() []byte { return rows }, plans, nil, assistantwire.TrayInput{Main: "main", Now: now}, sessions, time.UTC)
+	return trays.RunningOf("conv1").N
+}
+
+// inProgressWhenRetried is how many tasks with no Agent yet conv1's tray counts as the node is asked for a start again,
+// once the first one's five minutes are up.
+func inProgressWhenRetried(t *testing.T, s *Service, f *fakeHub) *int {
+	t.Helper()
+	var first time.Time
+	n := new(int)
+	f.beforeNodeCall(DeviceSessionStart, func(context.Context, DeviceCall) error {
+		if first.IsZero() {
+			first = time.Now()
+			return nil
+		}
+		*n = 0
+		for _, todo := range s.todosOf(t.Context(), "conv1") {
+			if len(todo.Agents) == 0 {
+				*n += inProgressAt(t, s, first.Add(5*time.Minute), todo)
+			}
+		}
+		return nil
+	})
+	return n
+}

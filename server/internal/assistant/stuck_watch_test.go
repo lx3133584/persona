@@ -120,7 +120,11 @@ func TestAutoRetryableStartSortsPassingFromDefinite(t *testing.T) {
 // second try starts it, the task never reads failed, nobody is woken, and its history keeps the retry and its reason.
 func TestPassingStartFailureRetriesUntilItStarts(t *testing.T) {
 	s, f, _ := failedStartReviewService(t, false)
+	retried := inProgressWhenRetried(t, s, f)
 	todo := autoRetryTask(t, s, f, errors.New("upstream answered status 503: service unavailable"), 1)
+	if *retried != 1 {
+		t.Fatalf("in progress while started again: %d", *retried)
+	}
 	if len(todo.Agents) != 1 || todo.StartError != "" || todo.DoneAt != nil {
 		t.Fatalf("todo = %+v, want started on the automatic retry", todo)
 	}

@@ -285,6 +285,7 @@ func (s *Service) continueTimedOut(ctx context.Context, task Todo) (json.RawMess
 		return s.todoView(ctx, task.ID)
 	}
 	defer func() { s.endTaskStart(task.ID, st, proto.Session{}) }()
+	defer s.fleet.live.trays.Starting(task.ID)()
 	for _, a := range current.Agents {
 		if !a.active() {
 			continue

@@ -1559,8 +1559,12 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			params["client_msg_id"] = inputID
 		}
 		sctx = context.WithValue(sctx, placementBindKey{}, decision)
-		start := func() error {
-			return s.startWithCodexRouteNotice(sctx, task.ID, fit.Agent, params, func() error { return s.call(sctx, am.ID, DeviceSessionStart, params, &res) })
+		ended := func() {}
+		start := func() (err error) {
+			ended, err = s.fleet.live.trays.Start(task.ID, func() error {
+				return s.startWithCodexRouteNotice(sctx, task.ID, fit.Agent, params, func() error { return s.call(sctx, am.ID, DeviceSessionStart, params, &res) })
+			})
+			return err
 		}
 		err = start()
 		if reason, refused := s.ultracodeRefusal(ctx, err, params); refused {
@@ -1619,6 +1623,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		}
 		s.inboxAgentStarted(ctx, self, am.ID, res.Session.SessionID, a.Prompt, task.ID) // an inbox event's conversation: its chain
 		closedDuringStart, linkErr := s.linkStartedAgentTask(ctx, task, am, a.Cwd, res.Session.SessionID, cmp.Or(res.Session.Agent, fit.Snapshot), startRun)
+		ended() // not once its first reply came (finish)
 		warning := agentStartTaskWarning(closedDuringStart, linkErr)
 		note += dispatchcap.EchoLaunchPermission(params, resolved.Capability, resolved.LegacyMode)
 		if rolePipeline != nil && linkErr == nil {

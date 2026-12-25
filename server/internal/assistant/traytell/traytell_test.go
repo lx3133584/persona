@@ -3,6 +3,7 @@ package traytell
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"maps"
 	"os"
 	"slices"
@@ -232,6 +233,92 @@ func TestPlansAreLoadedOncePerList(t *testing.T) {
 	if loads != 2 || tl.plans["p-trip"].Conversation != "main-chat" || tl.plans["p-trip"].Tasks[0].TodoID != wireids.TodoID("t-trip") {
 		t.Fatalf("loads %d, plans %+v", loads, tl.plans)
 	}
+}
+
+// queuedRound lists one to-do of a leader's, edited just now and with a queued view, first planned by p-first.
+func queuedRound(t *testing.T, plans string) round {
+	now := time.Now()
+	return round{gen: 1, waiting: &Waiting{}, in: assistantwire.TrayInput{Main: "main-chat", Now: now},
+		rows: trayRowsJSON(t, []assistantwire.TrayTodo{{ID: "t", Origin: "lead-chat", PlanID: "p-first", CreatedAt: now, UpdatedAt: now,
+			View: &assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseTodo, Section: assistantwire.TodoListSectionTodo, Reason: assistantwire.TodoReasonQueued}}}),
+		plans: func(ids []string) []byte { // as the store answers: the plans asked for, no word of another that holds the to-do
+			if !slices.Equal(ids, []string{"p-first"}) {
+				t.Fatalf("asked for the plans %q", ids)
+			}
+			return []byte(`{"p-first":{"id":"p-first","conversation":"lead-chat","state":"started","tasks":[` + plans + `]}}`)
+		}}
+}
+
+func wantRunning(t *testing.T, tl *Teller, r round, when string, running, folded int) {
+	t.Helper()
+	tl.run(r)
+	if got := tl.RunningOf("lead-chat"); got.N != running || got.BacklogN != folded {
+		t.Fatalf("%s: in progress %d, folded %d, want %d and %d", when, got.N, got.BacklogN, running, folded)
+	}
+}
+
+func TestAQueuedTaskWithNoStartOnItsWayIsFolded(t *testing.T) {
+	for name, task := range map[string]string{
+		"waits for its turn":                          `{"todo_id":"t","queue":{"key":"admission_load"}}`,
+		"its turn came and the start got no answer":   `{"todo_id":"t","queue":{"key":"gateway_quota","claimed":true}}`,
+		"another plan took it over, and waits for it": `{}`,
+	} {
+		t.Run(name, func(t *testing.T) { wantRunning(t, new(Teller), queuedRound(t, task), name, 0, 1) })
+	}
+}
+
+func TestATaskIsInProgressWhileItsAgentIsBeingStarted(t *testing.T) {
+	var tl Teller
+	r := queuedRound(t, `{"todo_id":"t"}`)
+	first := tl.Starting("t")
+	wantRunning(t, &tl, r, "being started", 1, 0)
+	again := tl.Starting("t")
+	first()
+	wantRunning(t, &tl, r, "one of two starts over", 1, 0)
+	again()
+	wantRunning(t, &tl, r, "none on its way any more", 0, 1)
+	defer tl.Starting("t")()
+	r.in.Now = r.in.Now.Add(time.Hour)
+	wantRunning(t, &tl, r, "on its way for an hour", 0, 1)
+}
+
+// The list is read again a moment after a started Agent was linked: until it shows that Agent, the start still counts.
+func TestAStartCountsUntilTheListShowsItsAgent(t *testing.T) {
+	var tl Teller
+	r := queuedRound(t, `{"todo_id":"t"}`)
+	tl.Linked("t", "s1")
+	wantRunning(t, &tl, r, "linked with no start on its way", 0, 1)
+	ended, err := tl.Start("t", func() error { return nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantRunning(t, &tl, r, "started, not linked yet", 1, 0)
+	tl.Linked("other", "s2")
+	tl.Linked("t", "s1")
+	ended()
+	wantRunning(t, &tl, r, "linked, not listed yet", 1, 0)
+	later := r
+	later.in.Now = r.in.Now.Add(time.Hour)
+	listed := r
+	listed.gen, listed.sessions = 2, []*proto.Session{{MachineID: "m", SessionID: "s1", State: proto.StateIdle}}
+	listed.rows = trayRowsJSON(t, []assistantwire.TrayTodo{{ID: "t", Origin: "lead-chat", PlanID: "p-first", CreatedAt: r.in.Now, UpdatedAt: r.in.Now,
+		Agents: []assistantwire.TrayAgent{{MachineID: "m", SessionID: "s1"}},
+		View:   &assistantwire.TodoSummary{Phase: assistantwire.TodoPhaseTodo, Section: assistantwire.TodoListSectionTodo, Reason: assistantwire.TodoReasonQueued}}})
+	wantRunning(t, &tl, listed, "listed, and its Agent idle", 0, 1)
+	if len(tl.starts.on) != 0 {
+		t.Fatal("a start over is kept once the list shows its Agent")
+	}
+	ended, _ = tl.Start("t", func() error { return nil })
+	tl.Linked("t", "s3")
+	ended()
+	wantRunning(t, &tl, later, "never listed", 0, 1)
+	if len(tl.starts.on) != 0 {
+		t.Fatal("a start whose Agent was never listed is kept for good")
+	}
+	if _, err = tl.Start("t", func() error { return errors.New("no answer") }); err == nil {
+		t.Fatal("the start's error is lost")
+	}
+	wantRunning(t, &tl, r, "no answer", 0, 1)
 }
 
 func TestListRowsAreEncodedOnlyForANewGeneration(t *testing.T) {

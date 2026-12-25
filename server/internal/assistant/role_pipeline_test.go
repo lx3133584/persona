@@ -495,6 +495,37 @@ func TestRoleStageHandoffStartsNewRuntimeAndReleasesPrevious(t *testing.T) {
 	prompt, _ := starts[0]["prompt"].(string)
 	require(t, strings.Contains(prompt, "Shape the design on codex."), "missing stage prompt: %q", prompt)
 }
+
+// The stage's Agent stopped and the next one's gets a checkout first: the task goes on all along (delivery.go).
+func TestAStageBeingHandedOnIsInProgress(t *testing.T) {
+	f := newFakeHub().withMachine()
+	s := newServiceOn(t, f, newPipelineTestStore())
+	enablePipeline(t, s, nil)
+	todo := roleTestTodo(t, s, "Fix the retry", "server", "s0", "claude", "/code/app")
+	_, err := s.createRolePipelineDocument(t.Context(), todo, assistantwire.RolePipelineStartRequest{Stages: []assistantwire.RolePipelineStage{
+		{Role: "@codeinsight", Prompt: "find"}, {Role: "@dev", Prompt: "fix"},
+	}}, time.Now())
+	require(t, err == nil, "create pipeline: %v", err)
+	s.bindTestRoleStage(t.Context(), todo.ID, 0, "server", "s0", "claude", "", "/code/app", true, false, time.Now())
+	_, _, err = s.applyRolePipelineReceipt(t.Context(), todo.ID, assistantwire.RolePipelineReceipt{StageIndex: 0, Kind: assistantwire.RoleReceiptDone, ArtifactRef: "findings.md"}, 0, time.Now())
+	require(t, err == nil && inProgress(t, s, todo.ID, "s0") == 0, "a stopped stage with nothing after it is in progress (%v)", err)
+	asked, ready := make(chan struct{}), make(chan struct{})
+	f.answerNode(DeviceWorktreeCreate, func(string, json.RawMessage) (any, error) {
+		close(asked)
+		<-ready
+		return proto.WorktreeCreateResult{Path: "/wt/app/role"}, nil
+	})
+	s.dispatchRoleStage(t.Context(), todoNow(s, todo.ID), mustRolePipeline(t, s, todo.ID))
+	<-asked
+	during := inProgress(t, s, todo.ID, "s0")
+	close(ready)
+	require(t, during == 1, "in progress while the next stage's checkout is made: %d", during)
+	waitFor(t, "the next stage's Agent", func() bool {
+		agent, linked := rolePipelineAgent(todoNow(s, todo.ID))
+		return linked && agent.SessionID != "s0" && mustRolePipeline(t, s, todo.ID).Delivery == nil
+	})
+	require(t, inProgress(t, s, todo.ID, "s0") == 1, "the next stage's Agent is linked, and the task not in progress")
+}
 func mustRolePipeline(t *testing.T, s *Service, todoID string) *assistantwire.RolePipeline {
 	t.Helper()
 	p, err := s.loadRolePipeline(t.Context(), todoID)

@@ -41,14 +41,19 @@ func TestOwnerAnswerResumesStoppedTaskAgent(t *testing.T) {
 				delete(s.todos.activeBySession, [2]string{"box", c.SessionID})
 				s.todos.mu.Unlock()
 			}
+			during, resume := -1, f.nodes[DeviceSessionStart]
+			f.answerNode(DeviceSessionStart, func(machine string, params json.RawMessage) (any, error) {
+				during = inProgress(t, s, todo.ID, c.SessionID)
+				return resume(machine, params)
+			})
 			ctx := ownerAnswerRoute(t.Context(), time.Now())
 			item, err := s.relayToTask(ctx, todo.Origin, todo.ID,
 				"The owner chose: continue with the existing implementation.", "Use the original context", nil)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if item.ID == "" {
-				t.Fatal("the resumed answer returned no feed item")
+			if after := inProgress(t, s, todo.ID, c.SessionID); item.ID == "" || !released && (during != 1 || after != 0) {
+				t.Fatalf("feed item %q; in progress %d while the Agent is resumed and %d after, still stopped, want 1 and 0", item.ID, during, after)
 			}
 			starts := startCalls(f)
 			if len(starts) != 1 || starts[0]["resume_session_id"] != c.SessionID ||

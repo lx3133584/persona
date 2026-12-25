@@ -73,7 +73,9 @@ func storedState(t *testing.T, f *Facts, waits bool) *assistantwire.TodoDisplayS
 			r.ExecutionState, r.AskID, r.CanWait = "waiting_owner", DecisionAskID(asked), &canWait
 		case supervision == reviewPending, supervision == reviewUserCheck:
 			r.ExecutionState = "needs_review"
-		case waits, supervision == reviewParked:
+		case f.PlanID != "" && len(f.Agents) == 0 && supervision == "": // a started plan queues each task, one that waits too
+			r.ExecutionState = "queued"
+		case waits && len(f.ActiveBlockers) == 0, supervision == reviewParked:
 			r.ExecutionState, r.WaitSource, r.WaitReference, r.Wake = "waiting_external", "legacy_supervision", f.ID, "manual"
 		case len(activeRuns(f, f.UpdatedAt)) > 0:
 			r.ExecutionState = "running"
@@ -126,10 +128,13 @@ func entriesViews(t *testing.T, c entriesCase) ([]assistantwire.TodoSummary, []*
 			} `json:"delivery"`
 			DecisionLater *assistantwire.TodoDecisionLater `json:"decision_later"`
 			Wait          *assistantwire.TodoWait          `json:"wait"`
+
+			ActiveBlockers []assistantwire.TodoActiveBlocker `json:"active_blockers"`
 		}
 		if err := json.Unmarshal(raw, &row); err != nil {
 			t.Fatal(err)
 		}
+		f.ActiveBlockers = row.ActiveBlockers
 		if d := row.Delivery; d != nil {
 			f.Delivery.Owner = d.Unblock == "user" && (d.State == "pr" || d.State == "merged" || d.State == "off")
 		}

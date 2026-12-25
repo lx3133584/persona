@@ -291,6 +291,7 @@ func (s *Service) autoRetryStart(ctx context.Context, t *PlanTask, retry bool, m
 			}
 		}
 		ctx = rctx
+		*cancels = append(*cancels, s.fleet.live.trays.Starting(t.TodoID)) // its five minutes count from here
 		t.autoRetrying = true
 		mid, sid, err = s.startTaskAgent(ctx, t, retry)
 		t.autoRetrying = false

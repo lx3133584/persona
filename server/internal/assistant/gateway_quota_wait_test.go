@@ -232,11 +232,17 @@ func TestGatewayQuotaWaitDoesNotReplayAnUnconfirmedStart(t *testing.T) {
 	}
 	full.Store(false)
 	f.failStart = context.DeadlineExceeded
+	during := -1
+	f.onStart = func(*fakeHub, map[string]any) { during = inProgress(t, s, todo.ID) }
 	dueQuota(t, s, p.ID, false)
+	before := inProgress(t, s, todo.ID)
 	s.sweepAdmissionQueue(context.Background())
 	waitFor(t, "the unanswered start to finish handling", func() bool {
 		return len(taskStartMachines(f)) == 1 && s.taskStarting.Load() == 0
 	})
+	if after := inProgress(t, s, todo.ID); before != 0 || during != 1 || after != 0 {
+		t.Fatalf("in progress %d before the start, %d during it and %d once no answer came, want 0, 1, 0", before, during, after)
+	}
 	s.sweepAdmissionQueue(context.Background())
 	queue := quotaPlan(t, s, p.ID).Tasks[0].Queue
 	if queue == nil || !queue.Claimed || len(taskStartMachines(f)) != 1 || todoNow(s, todo.ID).DoneAt != nil {

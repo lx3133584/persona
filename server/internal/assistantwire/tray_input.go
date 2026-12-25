@@ -28,6 +28,8 @@ type TrayInput struct {
 	Interactions []proto.Interaction `json:"interactions"`
 	// Plans are the task plans by id.
 	Plans map[string]TrayPlan `json:"plans"`
+	// Starts are the to-dos whose Agent the manager is starting now, each by when that began; no client tells them.
+	Starts map[wireids.TodoID]time.Time `json:"starts,omitempty"`
 	// Feed is the conversation's feed; Cards its task card slots (the feed route's task_cards).
 	Feed  []FeedItem `json:"feed"`
 	Cards []TaskCard `json:"cards,omitempty"`
@@ -98,6 +100,7 @@ type TrayPlanID string
 type TrayAgent struct {
 	MachineID   wireids.MachineID `json:"machine_id"`
 	SessionID   wireids.SessionID `json:"session_id"`
+	LinkedAt    time.Time         `json:"linked_at,omitzero"`
 	ReleasedAt  time.Time         `json:"released_at,omitzero"`
 	DismissedAt time.Time         `json:"dismissed_at,omitzero"`
 	StartError  TrayStartError    `json:"start_error,omitempty"`

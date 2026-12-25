@@ -1635,6 +1635,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 			}
 		}
 	}
+	defer s.fleet.live.trays.Starting(t.TodoID)() // before the to-do is told queued
 	if err := s.queuePlanTodo(ctx, &t); err != nil {
 		if errors.Is(err, db.ErrTodoStateConflict) || errors.Is(err, db.ErrTodoRunChanged) {
 			if duplicateErr := s.checkQueuedStartDuplicate(ctx, &t); duplicateErr != nil {
@@ -1736,6 +1737,7 @@ func (s *Service) runPlanTaskStart(planID, conversation string, i int, t PlanTas
 		s.logf("task %s: start: %v; the link to %s dropped and came back without the agent; starting once more", t.TodoID, err, t.Machine)
 		rctx, rcancel := context.WithTimeout(context.WithoutCancel(ctx), t.planStartTimeout())
 		defer rcancel()
+		defer s.fleet.live.trays.Starting(t.TodoID)()
 		ctx = rctx
 		mid, sid, err = s.startTaskAgent(ctx, &t, retry)
 	} else if !t.reconnectReplay && t.startAttempt == nil && !t.startWithoutReplay() && err != nil && ctx.Err() == nil && !models.StartStalled(err) &&

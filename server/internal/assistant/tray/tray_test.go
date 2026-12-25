@@ -24,9 +24,7 @@ type fixtureCase struct {
 	Input    assistantwire.TrayInput `json:"input"`
 	Expected struct {
 		NeedsYou []string                               `json:"needs_you"`
-		Running  []string                               `json:"running"`
 		Shelved  []string                               `json:"shelved"`
-		Backlog  []string                               `json:"backlog"`
 		Review   []string                               `json:"web_review"`
 		Parked   []string                               `json:"web_parked"`
 		Verify   []string                               `json:"web_verify"`
@@ -86,8 +84,8 @@ func TestTheTrayIsTheWebsTray(t *testing.T) {
 }
 
 // TestTheSplitIsTheWebsSplit replays the cases' entries as the web reads them from an older hub, whose to-dos carry no
-// view: Needs you, In progress and its shelved rows without what the web lists under Persona reviewing, Parked and To
-// verify, and Finished.
+// view: Needs you and In progress's shelved rows without what the web lists under Persona reviewing, Parked and To verify,
+// and Finished. In progress and its fold are the hub's (expected.tray).
 func TestTheSplitIsTheWebsSplit(t *testing.T) {
 	for _, c := range readCases(t, entriesCases) {
 		t.Run(c.Name, func(t *testing.T) {
@@ -113,9 +111,9 @@ func TestTheSplitIsTheWebsSplit(t *testing.T) {
 				got, want []string
 			}{
 				{"needs you", keys(e.needsYou), shared(c.Expected.NeedsYou)},
-				{"running", keys(e.running), shared(c.Expected.Running)},
+				{"running", keys(e.running), wireKeys(c.Expected.Tray.Running.Rows)},
 				{"shelved", keys(e.shelved), shared(c.Expected.Shelved)},
-				{"backlog", keys(e.backlog), orEmpty(c.Expected.Backlog)},
+				{"backlog", keys(e.backlog), wireKeys(c.Expected.Tray.Running.Backlog)},
 				{"review", keys(e.review), orEmpty(c.Expected.Review)},
 				{"parked", keys(e.parked), orEmpty(c.Expected.Parked)},
 				{"verify", keys(e.verify), orEmpty(c.Expected.Verify)},
@@ -127,6 +125,14 @@ func TestTheSplitIsTheWebsSplit(t *testing.T) {
 			}
 		})
 	}
+}
+
+func wireKeys(rows []assistantwire.ConversationTrayRow) []string {
+	out := []string{}
+	for _, r := range rows {
+		out = append(out, string(r.Key))
+	}
+	return out
 }
 
 func orEmpty(list []string) []string {

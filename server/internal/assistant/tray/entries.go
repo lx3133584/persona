@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
 )
@@ -830,7 +831,7 @@ func (b *book) splitAnalysis(in *assistantwire.TrayInput, loc *time.Location, an
 		if it.task == nil {
 			continue
 		}
-		if b.isActiveExecutionRow(it, byID, in.Plans) {
+		if b.isActiveExecutionRow(it, in.Starts) {
 			root := candidateRoots[it.task.ID]
 			if root == "" {
 				root = it.task.ID
@@ -924,9 +925,15 @@ func (b *book) splitAnalysis(in *assistantwire.TrayInput, loc *time.Location, an
 	}
 }
 
-// isActiveExecutionRow reports whether an open tray row represents live execution rather than
-// inactive backlog (not_started, queued without an active Agent, or silent with only released/dismissed Agents).
-func (b *book) isActiveExecutionRow(r *row, byID map[wireids.TodoID]*todo, plans map[string]assistantwire.TrayPlan) bool {
+// startFor is how long the start of an Agent may take, until its computer lists it.
+const startFor = nodeproto.SessionStartSeconds * time.Second
+
+// isActiveExecutionRow says something of the task goes on: an Agent works on it, is being started or has background work,
+// or its finished work waits to be checked. The rest is backlog, folded and not counted: a task nobody started, one that
+// waits for another to-do, a date, its turn or an event (planned or not), one whose start nothing came of, and one whose
+// Agent stopped with nothing to check. Only the manager knows a start is on its way (starts): the plan, its queue and the
+// to-do read the same after one that got no answer, and beside the stopped Agent of the stage before.
+func (b *book) isActiveExecutionRow(r *row, starts map[wireids.TodoID]time.Time) bool {
 	if r.task == nil {
 		return true
 	}
@@ -937,29 +944,42 @@ func (b *book) isActiveExecutionRow(r *row, byID map[wireids.TodoID]*todo, plans
 	if reviewState(t) == reviewPending || r.activity {
 		return true
 	}
-	switch r.status {
-	case statusWorking, statusWaiting, statusUnread, statusUsageLimit:
+	if at, ok := starts[t.ID]; ok && b.now.Sub(at) < startFor {
 		return true
-	case statusFollowUp, statusNeedsYou, statusInterrupted:
+	}
+	switch r.status {
+	case statusWorking, statusUsageLimit:
+		return true
+	case statusUnread: // its owner's to check; a supervised one's review is pending while it is to be checked (above)
+		return t.Supervision == nil || t.Supervision.Supervisor == "" || slices.ContainsFunc(active(t), b.agentGoesOn)
+	case statusWaiting, statusFollowUp: // for another task, Agent or event, or stopped
+		return slices.ContainsFunc(active(t), b.agentGoesOn)
+	case statusNeedsYou, statusInterrupted:
 		return len(active(t)) > 0
-	case statusFailed:
-		return r.countsOpen && t.Supervision != nil && t.Supervision.Supervisor != ""
-	case statusNotStarted:
-		return !notStartedTask(r, byID, plans) && startInFlight(t, plans)
 	case statusQueued:
 		if len(active(t)) == 0 {
 			return false
 		}
 		// A queued view may coexist with a live foreground Agent; only fold unstaffed/idle queued rows.
-		withoutView := *t
+		live, withoutView := *r, *t
 		withoutView.View = nil
-		switch b.status(&withoutView) {
-		case statusWorking, statusWaiting, statusUnread, statusUsageLimit, statusNeedsYou:
-			return true
-		}
-		return false
+		live.task, live.status = &withoutView, b.status(&withoutView)
+		return live.status != statusInterrupted && b.isActiveExecutionRow(&live, starts)
 	}
 	return false
+}
+
+// agentGoesOn says the Agent works or will in a moment: it is being started, was linked just now and its computer has not
+// listed it yet, or its failed model call is retried by itself.
+func (b *book) agentGoesOn(a assistantwire.TrayAgent) bool {
+	if a.StartError != "" {
+		return false
+	}
+	s := b.session(string(a.MachineID), string(a.SessionID))
+	if s == nil {
+		return b.now.Sub(a.LinkedAt) < startFor
+	}
+	return s.Starting || b.foldedState(s) == stateWorking || s.Work != nil && s.Work.On == proto.WaitTransient && agentWaits(s)
 }
 
 // foreignToConversation reports whether a task belongs to another conversation rather than

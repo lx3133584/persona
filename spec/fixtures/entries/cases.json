@@ -3063,18 +3063,16 @@
             "n": 0
           },
           "running": {
-            "n": 1,
-            "rows": [
+            "n": 0,
+            "backlog": [
               {
                 "key": "task:t-stopped"
-              }
-            ],
-            "backlog": [
+              },
               {
                 "key": "task:t-stale"
               }
             ],
-            "backlog_n": 1
+            "backlog_n": 2
           },
           "verify": {
             "n": 0
@@ -4067,12 +4065,13 @@
             "n": 0
           },
           "running": {
-            "n": 1,
-            "rows": [
+            "n": 0,
+            "backlog": [
               {
                 "key": "task:activity-task"
               }
-            ]
+            ],
+            "backlog_n": 1
           },
           "verify": {
             "n": 0

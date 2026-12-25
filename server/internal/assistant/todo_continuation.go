@@ -273,6 +273,7 @@ type handoffLaunchResult struct {
 
 func (s *Service) launchOwnerContinuation(ctx context.Context, task *PlanTask, todo Todo, stopped []TodoAgent, targetAgent string) handoffLaunchResult {
 	defer s.releaseTaskWorkspace(task.TodoID)
+	defer s.fleet.live.trays.Starting(todo.ID)()
 	start, cancel := context.WithTimeout(ctx, task.planStartTimeout())
 	mid, sid, err := s.startTaskAgent(start, task, false)
 	cancel()

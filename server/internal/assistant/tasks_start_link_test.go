@@ -91,12 +91,13 @@ func TestTaskStartRetriesOnceTheLinkIsBack(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, f := linkHub(t, 5*time.Second)
 		dropFirstStart(f, 200*time.Millisecond, nil)
+		retried := inProgressWhenRetried(t, s, f)
 		begun := time.Now()
 		todo := startReconcileTask(t, s, "box", machineFixed)
 		waitFor(t, "the retried start to link", func() bool { return len(todoNow(s, todo.ID).Agents) == 1 })
 		got := todoNow(s, todo.ID)
-		if got.DoneAt != nil || got.StartError != "" {
-			t.Fatalf("todo = %+v", got)
+		if got.DoneAt != nil || got.StartError != "" || *retried != 1 {
+			t.Fatalf("todo = %+v, in progress while started again: %d", got, *retried)
 		}
 		if starts := taskStartMachines(f); len(starts) != 2 {
 			t.Fatalf("starts %v, want the first and one retry", starts)

@@ -56,6 +56,10 @@ final class AssistantEntriesFixtureTests: XCTestCase {
         var progress: String?
     }
 
+    /// Where the hub alone tells what goes on from what waits: the app's own sort, for a hub that does not sort Needs You,
+    /// keeps its rule (`expected.running`; the web's `HUB_RUNNING`).
+    private static let hubSorted: Set<String> = ["stale_task_folded_not_counted", "external_wait_without_background_keeps_clock"]
+
     func testEveryCaseSplitsAsTheWebAndAndroid() throws {
         let data = try Data(contentsOf: Self.repo.appending(path: "spec/fixtures/entries/cases.json"))
         let fixture = try JSON.decoder.decode(Fixture.self, from: data)
@@ -70,8 +74,9 @@ final class AssistantEntriesFixtureTests: XCTestCase {
             let expectedNeeds = c.expected.needs_you.filter { !expectedVerify.contains($0) }
             XCTAssertEqual(got.needsYou.map(\.id), expectedNeeds, "\(c.name): needs you")
             XCTAssertEqual(got.verify.map(\.id), expectedVerify, "\(c.name): verify")
-            let expectedRunning = c.expected.tray?.running.map { ($0.rows ?? []).map(\.key.rawValue) } ?? c.expected.running
-            let expectedBacklog = c.expected.tray?.running.map { ($0.backlog ?? $0.shelved ?? []).map(\.key.rawValue) } ?? c.expected.backlog ?? c.expected.shelved
+            let sorted = Self.hubSorted.contains(c.name) ? nil : c.expected.tray?.running
+            let expectedRunning = sorted.map { ($0.rows ?? []).map(\.key.rawValue) } ?? c.expected.running
+            let expectedBacklog = sorted.map { ($0.backlog ?? $0.shelved ?? []).map(\.key.rawValue) } ?? c.expected.backlog ?? c.expected.shelved
             let expectedParked = c.expected.tray?.parked?.rows?.map(\.key.rawValue) ?? []
             let expectedReview = c.expected.supervisor_review ?? []
             XCTAssertEqual(got.running.map(\.id), expectedRunning, "\(c.name): running")

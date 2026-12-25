@@ -12,6 +12,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/assistant/agentnaming"
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -299,5 +300,61 @@ func TestSetPlanThen(t *testing.T) {
 		if _, set := p["plan_then"]; set {
 			t.Fatalf("mode %q got a plan_then", mode)
 		}
+	}
+}
+
+// answeredStore runs answered once the node answered a directly started Agent's start, before its to-do is linked.
+type answeredStore struct {
+	*memStore
+	answered func()
+}
+
+func (s *answeredStore) PutCustody(_ context.Context, row db.CustodyRow) error {
+	if row.Origin == "assistant_start" {
+		s.answered()
+	}
+	return nil
+}
+
+func (*answeredStore) Custody(context.Context, string, string) (*db.CustodyRow, error) {
+	return nil, nil
+}
+
+// A directly started Agent's task is in progress until it is linked and listed, and no longer: not until its first
+// reply came, nor after a start that got no answer.
+func TestADirectStartIsInProgressUntilItsAgentIsListed(t *testing.T) {
+	st := &answeredStore{memStore: &memStore{}}
+	s, f := newQuietServiceOn(t, st)
+	var before Todo // as the list shows it until it is read again
+	answered, linked, listed := -1, -1, -1
+	st.answered = func() {
+		if todo := onlyTodo(s); len(todo.Agents) == 0 {
+			before, answered = todo, inProgress(t, s, todo.ID)
+		}
+	}
+	f.answerNode(DeviceSessionItems, func(string, json.RawMessage) (any, error) { // its first reply is waited for
+		if now := onlyTodo(s); listed < 0 && len(now.Agents) == 1 {
+			linked = inProgressAt(t, s, time.Now(), before)
+			listed = inProgress(t, s, now.ID, string(now.Agents[0].SessionID))
+		}
+		return map[string]any{"items": []proto.Item{}}, nil
+	})
+	args := json.RawMessage(`{"machine":"box","cwd":"/code/app","prompt":"Update the sample report","wait_seconds":1}`)
+	if _, err := s.runTool(t.Context(), "server", "conv1", "agent_start", args); err != nil {
+		t.Fatal(err)
+	}
+	if answered != 1 || linked != 1 || listed != 0 {
+		t.Fatalf("in progress: %d once answered, %d once linked, %d once listed with its Agent stopped; want 1, 1, 0", answered, linked, listed)
+	}
+
+	s, f = newQuietServiceOn(t, &memStore{})
+	f.mu.Lock()
+	f.failStart = context.DeadlineExceeded
+	f.mu.Unlock()
+	if _, err := s.runTool(t.Context(), "server", "conv1", "agent_start", args); err != nil {
+		t.Fatal(err)
+	}
+	if todo := onlyTodo(s); todo.DoneAt != nil || len(todo.Agents) != 0 || inProgress(t, s, todo.ID) != 0 {
+		t.Fatalf("in progress after a start with no answer: %+v", todo)
 	}
 }

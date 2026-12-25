@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/ai"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -66,12 +67,12 @@ func TestAgentInterruptPrivacyConfirmation(t *testing.T) {
 		{name: "main supervisor", caller: "conv1"},
 		{name: "direction lead", caller: "lead1", leaders: true},
 		{name: "side chat custody parent", caller: "side-chat", supervisor: "side-chat"},
-		{name: "unowned side chat", caller: "side-chat", supervisor: "conv1", card: true},
-		{name: "another supervisor", caller: "lead1", supervisor: "conv1", leaders: true, card: true},
-		{name: "closed todo", caller: "conv1", closed: true, card: true},
-		{name: "unlinked Agent", caller: "conv1", unlinked: true, card: true},
+		{name: "unowned side chat", caller: "side-chat", supervisor: "conv1"},
+		{name: "another supervisor", caller: "lead1", supervisor: "conv1", leaders: true},
+		{name: "closed todo", caller: "conv1", closed: true},
+		{name: "unlinked Agent", caller: "conv1", unlinked: true},
 		{name: "health follow-up", caller: "conv1", sourceSpace: SpaceHealth, targetSpace: SpaceHealth, card: true},
-		{name: "cross-space target", caller: "conv1", targetSpace: SpaceHealth, card: true},
+		{name: "cross-space target", caller: "conv1", targetSpace: SpaceHealth},
 		{name: "health stop only", caller: "conv1", sourceSpace: SpaceHealth, targetSpace: SpaceHealth, stopOnly: true, card: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -445,28 +446,11 @@ func TestSameOwnerInternalAgentSendStillGatesIsolatedAndExternalBoundaries(t *te
 		e.f.mu.Unlock()
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		defer cancel()
-		done := make(chan error, 1)
-		go func() {
-			_, err := e.s.runTool(ctx, "server", "lead1", "agent_send", standingJSON(t, map[string]string{
-				"machine": "mac", "session_id": worker.SessionID, "text": "Check the private payment details.",
-			}))
-			done <- err
-		}()
-		card, ok := awaitCard(e.s)
-		if !ok || card.ToolName != "agent_send" {
-			t.Fatalf("expected confirmOutbound privacy card during Just me turn, got ok=%v card=%+v", ok, card)
-		}
-		if _, err := e.s.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(`{"allow":false}`)}); err != nil {
-			t.Fatal(err)
-		}
-		if err := <-done; err != nil {
-			t.Fatalf("declined Just me send failed: %v", err)
-		}
-		e.f.mu.Lock()
-		sends := len(e.f.agentSent)
-		e.f.mu.Unlock()
-		if sends != 0 {
-			t.Fatalf("declined Just me send reached agent: sends=%d", sends)
+		_, err := e.s.runTool(ctx, "server", "lead1", "agent_send", standingJSON(t, map[string]string{
+			"machine": "mac", "session_id": worker.SessionID, "text": "Check the private payment details.",
+		}))
+		if sent := sentToAgent(e.f); err != nil || len(sent) != 1 || e.f.infoTagCalls() != 0 {
+			t.Fatalf("a Just me send asks nothing about its words: err=%v sends=%q", err, sent)
 		}
 	})
 
@@ -603,5 +587,213 @@ func TestOutboundPrivacyAllowsAuthorizedBotEngineeringIDsEvenWhenModelDown(t *te
 				t.Fatalf("sends = %d, want %d", len(transport.got), wantSends)
 			}
 		})
+	}
+}
+
+const personalWords = "qa: my passport number is TEST-0000 and my diagnosis is attached"
+
+// handOffCard runs call and declines the card it raises, if any: the card, and whether there was one.
+func handOffCard(t *testing.T, s *Service, call func(context.Context) error) (card proto.Interaction, asked bool, err error) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- call(ctx) }()
+	tick := time.NewTicker(5 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		select {
+		case err := <-done:
+			return card, asked, err
+		case <-tick.C:
+			if qs := s.pendingQuestions(); !asked && len(qs) == 1 {
+				card, asked = qs[0], true
+				if _, err := s.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(`{"allow":false}`)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+	}
+}
+
+// Who hands something out decides whether the owner is asked. A conversation of a space that asks for no confirmation
+// hands on personal words with no card, and has none of them judged; a space kept apart, a caller nobody can place, a
+// space with a rule of its own and whatever people outside Persona read are asked about as before.
+func TestHandOffCardIsForSpacesKeptApart(t *testing.T) {
+	s, f, st := infoUseService(t)
+	s.noInfoTag = false
+	f.infoTag = `{"categories":["legal_id","health"]}`
+	st.trackRegistryStore.rows = append(st.trackRegistryStore.rows, db.Track{Slug: "qa-ledger", Kind: trackKindSpace, Template: trackTemplateSpace,
+		ConfigOverride: []byte(`{"usage":[{"scene":"hand_off","category":"legal_id","rule":"confirm"}]}`)})
+	setSettings(t, s, func(v *Settings) { v.MachineID, v.MainMachineID, v.Main = "qa-machine", "qa-machine", "qa-main" })
+	(&todoEventEnv{todoEnv: &todoEnv{t: t, s: s}}).leaders("qa-lead")
+	row := func(id, space, cwd string) proto.Session {
+		return proto.Session{SessionID: id, MachineID: "qa-machine", Assistant: true, Space: space, Cwd: cwd, Status: proto.StatusIdle}
+	}
+	f.setSessions("qa-machine", row("qa-main", "", ""), row("qa-lead", "", ""), row("qa-side", "", ""), row("qa-plain-1", "qa-plain", ""),
+		row("qa-ledger-1", "qa-ledger", ""), row("qa-finance-1", "qa-finance", ""), row("qa-health-1", SpaceHealth, ""),
+		row("qa-health-sub", "", "/home/u/.persona/health/notes"), row("qa-gone-1", "qa-gone", ""))
+	f.setSessions("box", proto.Session{SessionID: "stopped-agent", MachineID: "box", Cwd: "/code/app", Status: proto.StatusIdle})
+
+	for _, tc := range []struct {
+		name, self, tool string
+		asked            bool
+	}{
+		{"main conversation", "qa-main", "agent_send", false},
+		{"direction lead", "qa-lead", "agent_send", false},
+		{"ordinary conversation", "qa-side", "agent_send", false},
+		{"ordinary space", "qa-plain-1", "agent_send", false},
+		{"to another conversation", "qa-main", "conversation_send", false},
+		{"to another session", "qa-main", "a2a_send", false},
+		{"a new Agent", "qa-main", "agent_start", false},
+		{"a new to-do", "qa-main", "todo_create", false},
+		{"a to-do changed", "qa-main", "todo_update", false},
+		{"a task", "qa-lead", "task_create", false},
+
+		{"health space", "qa-health-1", "agent_send", true},
+		{"health space, a to-do", "qa-health-1", "todo_create", true},
+		{"a folder of the health space", "qa-health-sub", "agent_send", true},
+		{"space with a sensitive default category", "qa-finance-1", "agent_send", true},
+		{"space with a rule for these words", "qa-ledger-1", "agent_send", true},
+		{"space the registry does not have", "qa-gone-1", "agent_send", true},
+		{"conversation nobody lists", "qa-stranger", "agent_send", true},
+		{"a call that names no conversation", "", "agent_send", true},
+		{"a web page", "qa-main", assistantwire.ArtifactToolName, true},
+		{"a message to people", "qa-main", "message_send", true},
+		{"a mail", "qa-main", "mail_send", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before, allowed := f.infoTagCalls(), false
+			card, asked, err := handOffCard(t, s, func(ctx context.Context) (err error) {
+				allowed, _, err = s.confirmOutboundTo(ctx, "qa-machine", tc.self, "box", "stopped-agent", false, tc.tool, personalWords, "qa label", nil)
+				return err
+			})
+			if err != nil || asked != tc.asked || allowed == tc.asked {
+				t.Fatalf("asked = %v (card %q), allowed = %v, err %v; want asked = %v", asked, card.Summary, allowed, err, tc.asked)
+			}
+			if asked && !card.OwnerProposal {
+				t.Error("the card can be answered by someone other than the owner")
+			}
+			if n := f.infoTagCalls() - before; !asked && n != 0 {
+				t.Errorf("words that need no card were judged %d times", n)
+			}
+		})
+	}
+}
+
+// The tools themselves, with words tagged as personal: from an ordinary conversation, a message to an Agent whose task
+// is over or to another conversation, and a to-do or a task written, go through with no card.
+func TestToolsHandOnPersonalWordsWithNoCard(t *testing.T) {
+	f := healthHub()
+	f.infoTagModel, f.infoTag = true, `{"categories":["finance","health"]}`
+	f.known["work-0000-0000"] = true
+	f.sessions["server"] = append(f.sessions["server"],
+		proto.Session{SessionID: "code-0000-0000", Cwd: "/home/me/src/app", Agent: "claude", Status: proto.StatusIdle, Title: "app"},
+		proto.Session{SessionID: "trip-0000-0000", Cwd: "/home/me/.persona/tracks/qa-plain", Assistant: true, Space: "qa-plain", Title: "trip"})
+	st := &infoCategoryMemStore{trackRegistryStore: &trackRegistryStore{memStore: &memStore{},
+		rows: []db.Track{{Slug: "qa-plain", Kind: trackKindSpace, Template: trackTemplateSpace}}}}
+	s := newServiceOn(t, f, st)
+	s.noInfoTag = false
+	setSettings(t, s, func(v *Settings) { v.MachineID, v.Main = "server", "main-0000-0000" })
+	todo, err := s.createTodo(t.Context(), "qa renew", "", "work-0000-0000", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Once a conversation was tagged, even a to-do of its own used to be asked about.
+	if err := st.AddInfoCategories(t.Context(), db.InfoCategoryConversation, "work-0000-0000", []string{categoryFinance}, db.InfoCategoryByUser, ""); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, self, tool, args string }{
+		{"to another conversation", "trip-0000-0000", "conversation_send", `{"id":"work-0000-0000","text":"` + personalWords + `"}`},
+		{"to an Agent with no task", "work-0000-0000", "agent_send", `{"session_id":"code-0000-0000","text":"` + personalWords + `"}`},
+		{"new Agent", "work-0000-0000", "agent_start", `{"machine":"server","cwd":"/home/me/src/app","prompt":"` + personalWords + `"}`},
+		{"new task", "work-0000-0000", "task_create", `{"title":"qa passport","notes":"` + personalWords + `"}`},
+		{"task changed", "work-0000-0000", "task_update", `{"id":"` + todo.ID + `","notes":"` + personalWords + `"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := ""
+			card, asked, err := handOffCard(t, s, func(ctx context.Context) (err error) {
+				out, err = s.runTool(ctx, "server", tc.self, tc.tool, json.RawMessage(tc.args))
+				return err
+			})
+			if asked || err != nil {
+				t.Fatalf("%s: card %q, result %q, err %v", tc.tool, card.Summary, out, err)
+			}
+		})
+	}
+	if sent := sentToAgent(f); len(sent) != 1 || todoNow(s, todo.ID).Notes != personalWords {
+		t.Errorf("sent to the Agent %q, task notes %q", sent, todoNow(s, todo.ID).Notes)
+	}
+}
+
+// A direction lead goes on with an Agent that has stopped and is on no open task of its own, with words tagged as
+// personal: it is resumed with no card, on whichever computer the lead itself runs.
+func TestLeadResumesAStoppedAgentWithNoCard(t *testing.T) {
+	for _, home := range []string{"server", "box"} {
+		t.Run("lead on "+home, func(t *testing.T) {
+			s, f := newQuietService(t)
+			f.infoTagModel, f.infoTag = true, `{"categories":["finance"]}`
+			s.noInfoTag = false
+			f.known["lead1"] = true
+			setSettings(t, s, func(v *Settings) { v.MachineID, v.Main, v.Leaders = "server", "conv1", []string{"lead1"} })
+			rows := map[string][]proto.Session{"box": {stoppedBoxAgent("stop0001")}}
+			rows[home] = append(rows[home], proto.Session{SessionID: "lead1", MachineID: home, Assistant: true, Status: proto.StatusIdle})
+			for machine, list := range rows {
+				f.setSessions(machine, list...)
+			}
+			resumingNode(f)
+			res := ""
+			card, asked, err := handOffCard(t, s, func(ctx context.Context) (err error) {
+				res, err = s.runTool(ctx, home, "lead1", "agent_send", standingJSON(t, map[string]any{"machine": "box", "session_id": "stop0001",
+					"text": personalWords, "resume": true, "resume_why": "it found the cause", "task": map[string]any{"title": "qa fix", "done_when": []string{"merged"}}}))
+				return err
+			})
+			if asked || err != nil || len(startCalls(f)) != 1 {
+				t.Fatalf("card %q, result %q, err %v, started %v", card.Summary, res, err, startCalls(f))
+			}
+		})
+	}
+}
+
+// A plan made in a "Just me" turn no longer waits for Start over what its words are about; the health space's does, as
+// does one with a step the owner takes, whose push still keeps the words off the lock screen.
+func TestPlanDoesNotWaitOverPersonalWords(t *testing.T) {
+	needsRecordingModule(t) // Just me is the recording module's
+	st := &planStartInfoStore{
+		profileTaskStore: &profileTaskStore{memStore: &memStore{}, plans: map[string]db.TaskPlanRow{}},
+		info:             &infoCategoryMemStore{trackRegistryStore: &trackRegistryStore{memStore: &memStore{}}},
+	}
+	s, f := newQuietServiceOn(t, st)
+	f.infoTagModel, f.infoTag = true, `{"categories":["finance"]}`
+	s.noInfoTag = false
+	setSettings(t, s, func(v *Settings) { v.MachineID, v.Main = "server", "conv1" })
+	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle},
+		proto.Session{SessionID: "health1", MachineID: "server", Assistant: true, Space: SpaceHealth, Status: proto.StatusIdle})
+	s.justMeSent("server", "conv1")
+	s.justMeStarted("server", "conv1", true, false)
+	if !s.justMeNow("server", "conv1") {
+		t.Fatal("fixture did not start a Just me turn")
+	}
+	for _, tc := range []struct {
+		self, step string
+		waits      bool
+	}{{"conv1", "", false}, {"health1", "", true}, {"conv1", "money", true}, {"conv1", "irreversible", true}} {
+		args := map[string]any{"title": "qa read the bank statement", "prompt": personalWords, "cwd": "/code/" + tc.self + tc.step, "readonly": true, "permission": "plan"}
+		if tc.step != "" {
+			args = map[string]any{"title": "qa pay the bank statement", "prompt": personalWords, "cwd": "/code/" + tc.self + tc.step, "owner_step": tc.step}
+		}
+		res, err := s.taskPlanFrom(t.Context(), "server", tc.self, planArgsWithOverrides(t, args), nil)
+		if err != nil || strings.Contains(res, "needs the user's Start") != tc.waits || strings.Contains(res, "without asking") == tc.waits {
+			t.Errorf("plan of %s, step %q: %s (%v), want waiting = %v", tc.self, tc.step, res, err, tc.waits)
+		}
+	}
+	pushed := f.pushed()
+	if len(pushed) == 0 {
+		t.Fatal("no push for the plans that wait")
+	}
+	for _, p := range pushed {
+		if strings.Contains(p.Title+p.Subtitle+p.Body, "bank statement") {
+			t.Errorf("a waiting plan's push shows its words: %+v", p)
+		}
 	}
 }

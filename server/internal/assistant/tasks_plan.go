@@ -948,14 +948,14 @@ func (s *Service) applyPlanPrivacy(ctx context.Context, machine, sessionID strin
 	for _, t := range tasks {
 		out.WriteString(t.Prompt + "\n" + t.Context + "\n\n")
 	}
-	space, _ := s.selfSpace(ctx, sessionID)
+	space, known := s.selfSpace(ctx, sessionID)
 	boundary := privacy.BoundaryOutside()
 	if s.custodyBoundaryInside(ctx, machine, sessionID, "", "", true) {
 		boundary = privacy.BoundaryInside()
 	}
 	verdict, u := s.privacyDecide(ctx, out.String(), sessionID, space, boundary)
 	policy := policyOf(u)
-	policy.ConfirmOutbound = verdict.RequiresOwnerConfirmation()
+	policy.ConfirmOutbound = verdict.RequiresOwnerConfirmation() && !s.handsOffFreely(ctx, machine, sessionID, space, known)
 	if policy.ConfirmOutbound && u.Known {
 		for i := range tasks {
 			tasks[i].MemoryTopic = slices.Clone(u.Categories)

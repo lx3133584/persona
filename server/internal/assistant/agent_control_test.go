@@ -168,7 +168,9 @@ func TestAgentInterruptOwnedFollowUpRechecksBoundary(t *testing.T) {
 	}
 }
 
-func TestAgentInterruptBoundaryChangeDuringInitialCheckRequiresOwnerCard(t *testing.T) {
+// The Agent moves to another supervisor or space just before the main conversation's own follow-up is recognised: it is
+// then a hand-off like any other from an ordinary space, which goes through with no card.
+func TestAgentInterruptBoundaryChangeDuringInitialCheckAsksNothing(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
 		transfer bool
@@ -206,8 +208,7 @@ func TestAgentInterruptBoundaryChangeDuringInitialCheckRequiresOwnerCard(t *test
 				if machine != agent.MachineID || sessionID != agent.SessionID || !mutated.CompareAndSwap(false, true) {
 					return
 				}
-				// Change the boundary before the initial ownedAgentFollowUp target read: it must fall back to
-				// owner confirmation instead of bypassing confirmOutbound.
+				// Change the boundary before the initial ownedAgentFollowUp target read: it falls back to confirmOutbound.
 				if tc.transfer {
 					if err := s.superviseTodo(ctx, todo.ID, "another-supervisor", nil, 0); err != nil {
 						t.Error(err)
@@ -218,28 +219,14 @@ func TestAgentInterruptBoundaryChangeDuringInitialCheckRequiresOwnerCard(t *test
 			}
 			f.mu.Unlock()
 
-			done := make(chan error, 1)
-			go func() {
-				_, err := s.runTool(ctx, "server", "conv1", "agent_interrupt", standingJSON(t, map[string]string{
-					"machine": agent.MachineID, "session_id": agent.SessionID, "then": "Review the $500 budget.",
-				}))
-				done <- err
-			}()
-			card, ok := awaitCard(s)
-			if !ok || card.ToolName != "agent_interrupt" || card.SessionID != "conv1" || !card.OwnerProposal {
-				t.Fatalf("expected an owner confirmation card when boundary changes during initial check, got %+v", card)
-			}
+			res, err := s.runTool(ctx, "server", "conv1", "agent_interrupt", standingJSON(t, map[string]string{
+				"machine": agent.MachineID, "session_id": agent.SessionID, "then": "Review the $500 budget.",
+			}))
 			if !mutated.Load() {
 				t.Fatal("test hook did not trigger the boundary change")
 			}
-			if len(f.interrupted()) != 0 || len(sentToAgent(f)) != 0 {
-				t.Fatalf("interrupt or follow-up reached the node before confirmation: interrupts=%v sends=%q", f.interrupted(), sentToAgent(f))
-			}
-			if _, err := s.Action(ctx, Action{Op: "answer", InteractionID: card.ID, Answer: json.RawMessage(`{"allow":false}`)}); err != nil {
-				t.Fatal(err)
-			}
-			if err := <-done; err != nil || len(f.interrupted()) != 0 || len(sentToAgent(f)) != 0 {
-				t.Fatalf("declined interrupt: err=%v interrupts=%v sends=%q", err, f.interrupted(), sentToAgent(f))
+			if err != nil || len(s.pendingQuestions()) != 0 || len(f.interrupted()) != 1 || len(sentToAgent(f)) != 1 {
+				t.Fatalf("interrupt: %q, err=%v, cards=%d, interrupts=%v, sends=%q", res, err, len(s.pendingQuestions()), f.interrupted(), sentToAgent(f))
 			}
 		})
 	}

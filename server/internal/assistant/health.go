@@ -13,10 +13,12 @@ import (
 	"github.com/nwverse/persona/server/internal/compat"
 
 	"github.com/nwverse/persona/server/internal/assistant/privacy"
+	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/visiblewrite"
 )
 
 // The health space (docs/assistant/health.md, #2691): conversations about health run in a directory of their own so
@@ -418,7 +420,7 @@ func (s *Service) custodyBoundaryInside(ctx context.Context, callerMachine, self
 }
 
 // confirmOutbound asks the phone before conversation self hands text (said as summary) to somewhere outside its
-// privacy boundary (privacy.Decide): true when allowed, at once when privacy.Decide allows it. outcome is how the card
+// privacy boundary: true when allowed, at once when handsOffFreely or privacy.Decide allows it. outcome is how the card
 // ended (proto.Resolution.Outcome; "" when none was asked): a refusal is the user's decline only when it is
 // proto.OutcomeDeclined, and nobody answering otherwise (expired, withdrawn, cleared, answered for the user), which
 // the tool must not report as a decline (outboundNotDone).
@@ -433,6 +435,9 @@ func (s *Service) confirmOutboundTo(ctx context.Context, machine, self, targetMa
 	space, known := s.selfSpace(ctx, self)
 	if _, ok := ctx.Value(ownerConfirmedKey{}).(bool); ok && known && !s.trackPolicy(ctx, space).ConfirmOutbound {
 		return true, "", nil // fresh confirmation covers these words, never an isolated track boundary
+	}
+	if !readByPeople(tool) && s.handsOffFreely(ctx, machine, self, space, known) {
+		return true, "", nil // inside Persona, what the words are about is no reason to ask
 	}
 	boundary := privacy.BoundaryOutside()
 	// Empty targets are outside by default. Only local task storage and a verified
@@ -495,6 +500,22 @@ func (s *Service) confirmOutboundTo(ctx context.Context, machine, self, targetMa
 		return true, r.Outcome(), nil
 	})
 	return allowed, outcome, err
+}
+
+// handsOffFreely says whether conversation self of space (known: selfSpace could tell it) hands its words to an Agent,
+// another conversation or a task without asking the owner, whatever they are about: no computer lists it in a space kept
+// apart, and its space has no rule of its own for what it hands out. A call that names no conversation does not.
+func (s *Service) handsOffFreely(ctx context.Context, machine, self, space string, known bool) bool {
+	return known && self != "" && !s.sessionSpacePolicyBlocked(ctx, machine, self) &&
+		!slices.ContainsFunc(s.trackRules(ctx, space), func(r assistantwire.TrackUsageRule) bool {
+			return trackUsageScenes[r.Scene] == sceneHandOff
+		})
+}
+
+// readByPeople says whether people outside Persona read what tool hands out: a web page, a message, a mail.
+func readByPeople(tool string) bool {
+	p, ok := visiblewrite.LookupBuiltin(tool)
+	return tool == assistantwire.ArtifactToolName || ok && p.Audience() == visiblewrite.AudienceHumanExternal
 }
 
 // outboundNotDone is what a tool tells the model when confirmOutbound did not let it go (outcome: how its card ended):

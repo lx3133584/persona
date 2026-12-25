@@ -69,11 +69,10 @@ func TestPrivacyDecideSpaceTimeoutAndCustodyBoundary(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ source, machine, target, tool, text string }{
-		{"qa-main", "", "", "task_create", "Placeholder ID TEST-0001"},
-		{"qa-plain-1", "box", "stranger-agent", "agent_send", "Placeholder ID TEST-0001"},
+		{"qa-main", "", "", "web_publish", "Placeholder ID TEST-0001"},
+		{"qa-plain-1", "", "", "web_publish", "Placeholder ID TEST-0001"},
 		{"qa-health-1", "box", "child-health", "agent_send", "Sleep duration 7h"},
 		{"qa-health-1", "", "", "task_create", "Sleep duration 7h"},
-		{"qa-main", "qa-machine", "qa-health-1", "a2a_send", "Placeholder ID TEST-0001"},
 		{"qa-main", "", "", "message_send", "Placeholder ID TEST-0001"},
 	} {
 		done := make(chan bool, 1)

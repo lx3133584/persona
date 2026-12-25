@@ -168,7 +168,7 @@ What a piece of information may do is decided where it is used, by one function,
 | --- | --- | --- | --- |
 | 1 | Inside its own track | Used | Used |
 | 2 | The main chat or another track | By relevance | Only when on topic, never in a standing context; the main chat's Read and Edit are denied the track's directory |
-| 3 | Handed to an agent or a computer | By relevance | Confirmed on the phone each time; a task plan does not start on its own |
+| 3 | Handed to an agent or a computer | By relevance | From a space kept apart, confirmed on the phone each time and a task plan does not start on its own; elsewhere not asked ("Outbound" below) |
 | 4 | Lock screen and pushes | As usual | Only that there is news |
 | 5 | Sent to other people | As usual | Confirmed on the phone each time |
 | 6 | Read by an extension | As usual | Hidden unless the extension is the user's own or was granted every category |
@@ -367,6 +367,9 @@ Explicit reminders created with `phone_reminders_create` keep the user-requested
 
 The main conversation and direction leads can follow up with an Agent already on an active task they own in their
 current, unrestricted space. These follow-ups use the task's existing authority and do not run the content model.
+Any other hand-off inside Persona (an Agent, another conversation, a task or a task plan) from a conversation of such a
+space asks nothing either, whatever its words are about (`handsOffFreely`). It still asks when the caller's space cannot
+be told, when the space has a `hand_off` usage rule of its own, and before `web_publish` puts personal words online.
 
 For `message_send`, automatic Lark Inbox replies and external connector tools such as `mail_send` and `github_comment`,
 existing send authorization is subject to content screening. An operation already awaiting a one-time owner approval

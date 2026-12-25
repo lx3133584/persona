@@ -11,6 +11,7 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+// sensitiveDelegationEnv is a manager with side-chat in the health space, whose every hand-off asks.
 func sensitiveDelegationEnv(t *testing.T) *routeEnv {
 	t.Helper()
 	e := newRouteEnv(t, nil, true)
@@ -23,7 +24,7 @@ func sensitiveDelegationEnv(t *testing.T) *routeEnv {
 	rows := []proto.Session{
 		{SessionID: "conv1", Cwd: assistantHome, Assistant: true, Status: proto.StatusIdle},
 		{SessionID: "lead1", Cwd: assistantHome, Assistant: true, Status: proto.StatusIdle},
-		{SessionID: "side-chat", Cwd: assistantHome, Assistant: true, Status: proto.StatusIdle},
+		{SessionID: "side-chat", Cwd: assistantHome, Space: SpaceHealth, Assistant: true, Status: proto.StatusIdle},
 	}
 	e.sessions("server", rows...)
 	e.f.setSessions("server", rows...)
@@ -291,7 +292,7 @@ func TestInternalOutboundApprovalIsScopedToCurrentBoundary(t *testing.T) {
 			callCtx := ctx
 			if mode == "track_waiting" || mode == "source_lost" {
 				callCtx = context.WithValue(ctx, callerSpaceSnapshotKey{}, callerSpaceSnapshot{
-					machine: "server", session: "side-chat", row: proto.Session{SessionID: "side-chat", Cwd: assistantHome}, known: true,
+					machine: "server", session: "side-chat", row: proto.Session{SessionID: "side-chat", Cwd: assistantHome, Space: SpaceHealth}, known: true,
 				})
 			}
 			done := start(callCtx, "owned-agent-one")
@@ -300,7 +301,7 @@ func TestInternalOutboundApprovalIsScopedToCurrentBoundary(t *testing.T) {
 				t.Fatalf("expected OwnerProposal card: %+v", ix)
 			}
 			if mode == "track_waiting" || mode == "source_lost" {
-				changeSource(SpaceHealth, mode != "source_lost")
+				changeSource("qa-gone", mode != "source_lost")
 			}
 			allow := true
 			if err := e.s.resolve(ix.ID, proto.Resolution{Allow: &allow}); err != nil {
@@ -312,7 +313,7 @@ func TestInternalOutboundApprovalIsScopedToCurrentBoundary(t *testing.T) {
 				t.Fatalf("first approval after boundary change=%t: %+v", changed, first)
 			}
 			if mode == "track_after" {
-				changeSource(SpaceHealth, true)
+				changeSource("qa-gone", true)
 			}
 			target := "owned-agent-one"
 			if mode == "target" {
@@ -339,7 +340,7 @@ func TestInternalOutboundApprovalIsScopedToCurrentBoundary(t *testing.T) {
 
 func TestSensitiveAgentTargetBoundaryIsRecheckedAfterApproval(t *testing.T) {
 	e := sensitiveDelegationEnv(t)
-	rows := []proto.Session{{SessionID: "worker-1", Cwd: "/code/app", Status: proto.StatusBlocked}}
+	rows := []proto.Session{{SessionID: "worker-1", Cwd: "/code/app", Space: SpaceHealth, Status: proto.StatusBlocked}}
 	e.sessions("mac", rows...)
 	e.f.setSessions("mac", rows...)
 	done := make(chan error, 1)
@@ -365,7 +366,7 @@ func TestSensitiveAgentTargetBoundaryIsRecheckedAfterApproval(t *testing.T) {
 	if !strings.Contains(string(ix.ToolInput), `"machine":"mac"`) || !strings.Contains(string(ix.ToolInput), `"session_id":"worker-1"`) {
 		t.Fatal("approval did not bind the resolved target address")
 	}
-	rows[0].Space = SpaceHealth
+	rows[0].Space = ""
 	e.sessions("mac", rows...)
 	e.f.setSessions("mac", rows...)
 	allow := true

@@ -4,7 +4,6 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"slices"
 	"strings"
@@ -245,7 +244,7 @@ func TestConversationUse(t *testing.T) {
 	}
 }
 
-// Outside health, sensitive outbound text is redacted or phone-confirmed without naming a space; general text remains unchanged.
+// Outside health, a push with sensitive words is redacted without naming a space, and an Agent is handed them as they are.
 func TestSensitiveTextOutsideHealth(t *testing.T) {
 	f := healthHub()
 	f.infoTagModel = true
@@ -276,15 +275,15 @@ func TestSensitiveTextOutsideHealth(t *testing.T) {
 		"qa", nil); err != nil || !ok {
 		t.Fatalf("owner-confirmed words: %v %v", ok, err)
 	}
-	answerOutboundIn(t, s, "work-0000-0000", "agent_send", "qa invoice total", "/home/me/.persona/assistant", false)
+	// Handed to an Agent, they are not asked about at all.
 	out, isErr := spaceTool(t, s, "work-0000-0000", "agent_send", `{"session_id":"code-0000-0000","text":"qa invoice total"}`)
-	if isErr || !strings.Contains(out, "declined") || len(f.agentSent) != 0 {
-		t.Fatalf("declined agent_send: %s, sent %v", out, f.agentSent)
+	if isErr || len(f.agentSent) != 1 {
+		t.Fatalf("agent_send: %s, sent %v", out, f.agentSent)
 	}
 }
 
-// Exercise the outbound classifier prompt and approval together through fake agent_send responses.
-func TestAgentSendPrivacyClassification(t *testing.T) {
+// Exercise the outbound classifier prompt and approval together through a web page, which people outside Persona read.
+func TestWebPublishPrivacyClassification(t *testing.T) {
 	for _, tc := range []struct {
 		name       string
 		text       string
@@ -300,26 +299,19 @@ func TestAgentSendPrivacyClassification(t *testing.T) {
 			f := healthHub()
 			f.infoTagModel = true
 			f.infoTag = tc.categories
-			f.sessions["server"] = append(f.sessions["server"], proto.Session{SessionID: "code-0000-0000",
-				Cwd: "/home/me/src/app", Agent: "claude", Status: proto.StatusIdle, Title: "app"})
 			s := newTestService(t, f)
 			setSettings(t, s, func(v *Settings) { v.MachineID, v.Main = "server", "main-0000-0000" })
 			const caller = "work-0000-0000"
-			const tool = "agent_send"
+			const tool = "web_publish"
 			private := tc.categories != `{"categories":[]}`
 			if private {
 				answerOutboundIn(t, s, caller, tool, tc.text, "/home/me/.persona/assistant", false)
 			}
-			raw, err := json.Marshal(map[string]string{"session_id": "code-0000-0000", "text": tc.text})
-			if err != nil {
-				t.Fatal(err)
-			}
-			out, isErr := spaceTool(t, s, caller, tool, string(raw))
+			ok, _, err := s.confirmOutbound(t.Context(), "server", caller, tool, tc.text, tc.text, nil)
 			f.mu.Lock()
 			defer f.mu.Unlock()
-			if isErr || private && (!strings.Contains(out, "declined") || len(f.agentSent) != 0) ||
-				!private && (len(f.agentSent) != 1 || agentWords(f.agentSent[0]) != tc.text) {
-				t.Fatalf("agent_send = %q (error %v), sends = %v", out, isErr, f.agentSent)
+			if err != nil || ok == private {
+				t.Fatalf("web_publish allowed = %v, err %v", ok, err)
 			}
 			if len(f.infoTagAsked) != 1 || f.infoTagAsked[0].User != tc.text {
 				t.Fatalf("outbound classifier calls = %+v", f.infoTagAsked)

@@ -3,15 +3,14 @@ package schedule
 import (
 	"context"
 	"slices"
-	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
 	"github.com/nwverse/persona/server/internal/assistant/schedulewatch"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
-	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 // Run history is newest first. Never feed an old reader a receipt as a green
@@ -50,7 +49,8 @@ func (c *Component) keepRunWatch(t Task, run ScheduleRun, m assistantwire.Device
 }
 
 // Only the exact injected input can settle an attempt. A later message or
-// another scheduled turn in this same conversation is not that input.
+// another scheduled turn in this same conversation is not that input. A
+// message that someone else wrote into its turn (JoinsTurn) leaves it the input.
 func runInput(items []proto.Item) string {
 	if len(items) == 0 {
 		return ""
@@ -63,10 +63,13 @@ func runInput(items []proto.Item) string {
 	if src == nil || (src.Kind != proto.SourcePatrol && src.Kind != proto.SourceFollowup) {
 		return ""
 	}
+	ended := false // the turn; background work that wakes the agent goes on with it
 	for _, next := range items[1:] {
-		if next.Role == "user" && (next.Kind == proto.KindText || next.Kind == proto.KindImage && !schedulewatch.IsToolResultMedia(next)) {
+		if next.Role == "user" && (next.Kind == proto.KindText || next.Kind == proto.KindImage && !schedulewatch.IsToolResultMedia(next)) &&
+			(ended || !scheduledrun.JoinsTurn(next)) {
 			return ""
 		}
+		ended = next.Kind == TurnDurationKind || ended && !next.Wake
 	}
 	return src.ScheduleRunID
 }
@@ -84,12 +87,29 @@ func matchesRun(items []proto.Item, r ScheduleRun, key string) bool {
 	return src != nil && src.ScheduleRunID == "" && runKeyIn(items[0]) == key && currentTaskStateRun(items, key)
 }
 
+// runTurn is the turn that items are, from run's prompt on; nil while they do not show it: what scheduledrun.AsRound asks for.
+func runTurn(items []proto.Item, run ScheduleRun, key string) []proto.Item {
+	i, current := latestRunPrompt(items)
+	if matchesRun(items, run, key) {
+		i = 0
+	} else if key == "" || current != key {
+		return nil
+	}
+	return items[i:]
+}
+
+// onlyLooked reports whether run's failed turn is all there in its record and did nothing but think and read.
+func (c *Component) onlyLooked(ctx context.Context, machine string, run ScheduleRun, key, turnError string) bool {
+	turn, ok := c.host.LastTurnItems(ctx, machine, run.SessionID)
+	return ok && matchesRun(turn, run, key) && scheduledrun.OnlyLooked(turn, turnError)
+}
+
 func (c *Component) runSucceeded(ctx context.Context, run ScheduleRun, s proto.Session, key string) bool {
 	items, ok := c.host.LastTurnItems(ctx, run.MachineID, run.SessionID)
-	if !ok || s.TurnError != "" || turnAPIError(items) != "" || !closedRun(s, items) {
+	if !ok || s.TurnError != "" || turnAPIError(items) != "" || !scheduledrun.Closed(s, items) {
 		return false
 	}
-	native := matchesRun(items, run, key) && runOutput(items)
+	native := matchesRun(items, run, key) && scheduledrun.HasOutput(items)
 	mergedCurrent := key != "" && currentRunSuccessOutput(items, key)
 	return (native || mergedCurrent) && c.stillEnded(ctx, run.MachineID, run.SessionID, items)
 }
@@ -137,38 +157,6 @@ func (c *Component) saveRunStateLocked(sc *Schedule) error {
 		}
 	}
 	return err
-}
-
-// A watch may return for an input request, a stop or a short idle period.
-// Require a closed turn and actual output, and never count a report file,
-// narration, or the mere absence of an API error as success.
-func closedRun(s proto.Session, items []proto.Item) bool {
-	if s.Status == proto.StatusOffline || s.Status == proto.StatusInterrupted || s.State == proto.StateNeedsYou ||
-		s.BackgroundWorking || schedulewatch.RunBackground(items, 0) > 0 || schedulewatch.ConcreteUserWait(s) || schedulewatch.SessionInProgress(s) {
-		return false
-	}
-	if key, _ := transcript.LastTurnEndForSession(s, items); key == "" {
-		return false
-	}
-	for _, it := range items {
-		if it.Kind == proto.KindNotice && it.Text == transcript.InterruptedNotice {
-			return false
-		}
-	}
-	return true
-}
-
-func runOutput(items []proto.Item) bool {
-	return slices.ContainsFunc(items, func(it proto.Item) bool {
-		if it.Role != "assistant" || it.Narration {
-			return false
-		}
-		if it.Kind == proto.KindToolUse || it.Kind == proto.KindImage {
-			return true
-		}
-		return it.Kind == proto.KindText && !it.IsError && it.ModelRefusal == nil &&
-			strings.TrimSpace(it.Text) != "" && !(it.FullSize == 0 && transcript.ReplyPlaceholder(it.Text))
-	})
 }
 
 // recoveredRunSuccess applies the same postconditions as the live watcher before a receipt-only recovery can mark
@@ -242,7 +230,7 @@ func (c *Component) ReconcileRun(ctx context.Context, machine, sid string) {
 		return
 	}
 	items, read := c.host.LastTurnItems(ctx, machine, sid)
-	if !read || !closedRun(s, items) {
+	if !read || !scheduledrun.Closed(scheduledrun.AsRound(s, items), items) {
 		return
 	}
 	id = runInput(items)
@@ -262,7 +250,7 @@ func (c *Component) ReconcileRun(ctx context.Context, machine, sid string) {
 		case text != "":
 			r.Phase = assistantwire.ScheduleFailed
 			c.UpdateRun(r, RunFailed, textfmt.Clip(textfmt.OneLine(text), 300), true)
-		case runOutput(items):
+		case scheduledrun.HasOutput(items):
 			if !c.recoveredRunSuccess(ctx, r, items) {
 				return
 			}

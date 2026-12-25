@@ -131,13 +131,16 @@ func TestClassifyDispatchErrorKinds(t *testing.T) {
 	}
 }
 
-// TestBusyRetryDelayLadder verifies the bounded 10s->15s->30s->30s backoff.
+// TestBusyRetryDelayLadder verifies the bounded 10s->15s->30s->30s backoff, slower once the longest budget is over.
 func TestBusyRetryDelayLadder(t *testing.T) {
 	want := []time.Duration{10 * time.Second, 15 * time.Second, 30 * time.Second, 30 * time.Second, 30 * time.Second}
 	for attempt, wantDelay := range want {
 		if got := BusyRetryDelay(attempt); got != wantDelay {
 			t.Fatalf("BusyRetryDelay(%d) = %v, want %v", attempt, got, wantDelay)
 		}
+	}
+	if spent := 58*30*time.Second + 25*time.Second; spent < BusyWaitBudget("once", 0)-time.Minute || BusyRetryDelay(59) != 30*time.Second || BusyRetryDelay(60) != 5*time.Minute {
+		t.Fatalf("past the budget: BusyRetryDelay(59) = %v, BusyRetryDelay(60) = %v", BusyRetryDelay(59), BusyRetryDelay(60))
 	}
 	if got := BusyRetryDelay(-1); got != 10*time.Second {
 		t.Fatalf("BusyRetryDelay(-1) = %v, want 10s", got)

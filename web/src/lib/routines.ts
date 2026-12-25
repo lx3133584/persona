@@ -490,7 +490,9 @@ export function validateTask(d: Task, now: Date, saved?: Task | null): string | 
     case "once": {
       const at = parseTime(d.at);
       if (!at) return t("lib-routines.error_at");
-      if (d.enabled && at.getTime() < now.getTime() - 60_000) return t("lib-routines.error_past");
+      // A one-off that is on past its time waits to be sent: its words can change, and the hub knows if it is too late.
+      const waits = saved?.id && saved.repeat === "once" && saved.enabled && sameInstant(d.at, saved.at);
+      if (d.enabled && !waits && at.getTime() < now.getTime() - 60_000) return t("lib-routines.error_past");
       return null;
     }
     default:

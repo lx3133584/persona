@@ -19,7 +19,6 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/textfmt"
-	"github.com/nwverse/persona/server/internal/transcript"
 )
 
 // What the schedule uses of the root package's small helpers, here so it does not reach back for them. Each is a copy
@@ -148,45 +147,6 @@ func turnReplyText(text string, clipped bool) string {
 		}
 	}
 	return text
-}
-
-// userStoppedNotice is the notice the transcript reader puts where the user stopped a turn (Claude Code's "[Request
-// interrupted by user]", Codex's turn_aborted; transcript/user_text.go, codex.go). The root's done.go.
-const userStoppedNotice = transcript.InterruptedNotice
-
-// silentTurn: a turn the node could read (it has items, at least the prompt) in which the agent neither replied nor
-// called a tool. Claude Code ends a turn so, without an error, when the model service answers 200 with nothing in it
-// (it retries once with a hidden "no visible output" prompt, then stops); Codex's rollout maps to the same items.
-// Thinking alone is no output: the user sees nothing. The root's done.go.
-func silentTurn(items []proto.Item) bool {
-	none, stopped := turnWithoutOutput(items)
-	return none && !stopped // stopped: the user stopped it (Esc), no failure to report
-}
-
-// turnWithoutOutput: a turn the node could read (none: it has items, at least the prompt) in which the agent neither
-// replied nor called a tool, and whether the transcript says it was stopped (the interrupted notice). Thinking alone
-// is no output. The root's done.go.
-func turnWithoutOutput(items []proto.Item) (none, stopped bool) {
-	if len(items) == 0 {
-		return false, false // nothing to go by (an older node, a runtime that does not page items): not judged silent
-	}
-	for _, it := range items {
-		if it.Kind == proto.KindNotice && it.Text == userStoppedNotice {
-			stopped = true
-		}
-		if it.Role != "assistant" {
-			continue
-		}
-		switch it.Kind {
-		case proto.KindToolUse, proto.KindImage:
-			return false, stopped
-		case proto.KindText:
-			if strings.TrimSpace(it.Text) != "" {
-				return false, stopped
-			}
-		}
-	}
-	return true, stopped
 }
 
 // sameOptionalTime: a and b are both unset, or the same time. The root's receipt_rechecks.go.

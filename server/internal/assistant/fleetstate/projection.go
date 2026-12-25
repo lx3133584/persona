@@ -43,8 +43,9 @@ func SeenFinishedTurn(updated, seen time.Time) bool {
 // BackgroundState is a session's state once its background work counts (#2228): a Claude whose turn ended while its
 // non-daemon commands, subagents, Monitors or workflows still run is working (with BackgroundWorking set), not plainly
 // "Unread" or "Idle" — they wake it with their results and can block process recycling until they end. Needs-you stays
-// first; a stopped one (offline) has nothing running. Callers that gate on foreground turns (scheduled runs, turn
-// watchers, finished pushes) check Status or !BackgroundWorking so background tasks do not suppress them.
+// first; a stopped one (offline) has nothing running. Callers that gate on foreground turns (follow-ups, turn watchers,
+// finished pushes) check Status or !BackgroundWorking so background tasks do not suppress them. A routine that goes on in
+// its own conversation waits for them (SessionBusy).
 // Background commands the node found stalled, with nothing else running, do not make it working (#16418): they keep
 // their rows and background_stalled_since for a look, and the finished turn settles.
 func BackgroundState(state string, sess proto.Session) string {

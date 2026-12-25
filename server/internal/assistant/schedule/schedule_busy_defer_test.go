@@ -38,6 +38,8 @@ type busyScheduleHost struct {
 	models *models.Component
 	store  platform.Store
 
+	preparing func() // runs while a send is prepared
+
 	mu     sync.Mutex
 	calls  []busyCallRecord
 	sendFn func(rec busyCallRecord) error
@@ -142,6 +144,9 @@ func (h *busyScheduleHost) DirectionTaskPrompt(context.Context, Task, time.Time,
 	return "scheduled test prompt"
 }
 func (h *busyScheduleHost) SendModel(context.Context, string, string, map[string]any, i18n.Lang) error {
+	if h.preparing != nil {
+		h.preparing()
+	}
 	return nil
 }
 func (h *busyScheduleHost) ValidateTaskSelections(context.Context, string, string, map[string]any, bool) error {
@@ -185,7 +190,7 @@ func (h *busyScheduleHost) LastTurnItems(context.Context, string, string) ([]pro
 // RunDue -> runTaskTracked -> source-send path reaches the scripted Call without a nil embedded Host dispatch.
 func (h *busyScheduleHost) GateRun(context.Context, Task) error                         { return nil }
 func (h *busyScheduleHost) RetargetFormerMainTask(context.Context, *Task, *ScheduleRun) {}
-func (h *busyScheduleHost) SettingsMachineID(context.Context) string { return "mac" }
+func (h *busyScheduleHost) SettingsMachineID(context.Context) string                    { return "mac" }
 
 // Watcher-tail seams: safe empty defaults so a delivered run's watcher goroutine settles without a real Service.
 func (h *busyScheduleHost) DecoratedSession(machine, id string) (proto.Session, bool) {
@@ -379,7 +384,7 @@ func TestOneOffSourceFollowupHoldsWhileWorkingAndWakesOnIdle(t *testing.T) {
 // BusyAttempts=1, and the bounded retry (or a rebuilt component after restart) redelivers with the same once_id and
 // never opens a replacement conversation.
 func TestOneOffSourceFollowupTOCTOUBusyDefersDurablyAcrossRestart(t *testing.T) {
-	base := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	base := time.Now().UTC().Truncate(time.Second) // a follow-up started long ago is given up on
 	newTask := func(id string) Task {
 		return Task{
 			ID: id, Title: "TOCTOU follow-up", Prompt: "follow up", Repeat: RepeatOnce, Enabled: true,
@@ -555,19 +560,18 @@ func TestOneOffSourceFollowupRuntimeRefusalWaitsForIdleEdge(t *testing.T) {
 
 	c.RunDue(t.Context(), now)
 	key := [2]string{task.MachineID, task.SessionID}
-	var wake *busyWake
+	var wake *scheduledrun.BusyWake
 	waitForBusyCondition(t, 5*time.Second, "released dispatch and registered waiter", func() bool {
 		w, ok := busyDispatchDoc(t, c, task.ID)
 		if !ok || w.Claim != "" || w.Dispatch.BusyAttempts != 1 {
 			return false
 		}
-		c.busyMu.Lock()
-		defer c.busyMu.Unlock()
-		for waiter := range c.busyWaiters[key] {
-			wake = waiter
-			return true
+		_, wakes := c.busy.Waiting(key)
+		if len(wakes) == 0 {
+			return false
 		}
-		return false
+		wake = wakes[0]
+		return true
 	})
 	for range 3 {
 		c.SessionsUpdated("mac", []proto.Session{idle})
@@ -579,7 +583,7 @@ func TestOneOffSourceFollowupRuntimeRefusalWaitsForIdleEdge(t *testing.T) {
 	b.SetSessions("mac", working)
 	c.SessionsUpdated("mac", []proto.Session{working})
 	select {
-	case <-wake.ch:
+	case <-wake.Done():
 		t.Fatal("retry woke before the target went from working to idle")
 	default:
 	}
@@ -597,7 +601,7 @@ func TestOneOffSourceFollowupRuntimeRefusalWaitsForIdleEdge(t *testing.T) {
 	}
 }
 
-// A busy refusal that persists past the 30m budget settles explicitly: one RunFailed with
+// A busy refusal that is not the conversation's own turn and persists past the 30m budget settles explicitly: one RunFailed with
 // DeliveryUnknown=false and a failure alert, and the delayed dispatch is removed instead of retrying forever.
 func TestOneOffBusyBudgetExhaustedAlertsExplicitly(t *testing.T) {
 	task := Task{
@@ -608,7 +612,7 @@ func TestOneOffBusyBudgetExhaustedAlertsExplicitly(t *testing.T) {
 	// still-working case is checked by TestClaimedFollowupStillBusyAfterRestart.
 	c, h, _ := newBusyScheduleHarness(t, task.ID, proto.Session{MachineID: "mac", SessionID: "chat-1", Status: proto.StatusIdle})
 	c.sched.Tasks = []Task{task}
-	h.sendFn = func(busyCallRecord) error { return busyRPCError("runner_still_running") }
+	h.sendFn = func(busyCallRecord) error { return refusal("adapter_busy", map[string]any{}) }
 
 	started := task.LastRun
 	w := DelayedWait{
@@ -912,7 +916,7 @@ func TestBusyBudgetExhaustedRecurringThreadsRunID(t *testing.T) {
 // Every scheduled source send carries the deterministic once_id derived from (task, due, startedAt), and a
 // redelivery of the same persisted occurrence carries the identical key (node-side idempotency).
 func TestScheduledDispatchCarriesDeterministicOnceID(t *testing.T) {
-	base := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	base := time.Now().UTC().Truncate(time.Second)
 	task := Task{
 		ID: "fu-onceid", Title: "Once id follow-up", Prompt: "follow up", Repeat: RepeatOnce, Enabled: true,
 		At: base.Add(-time.Minute), MachineID: "mac", SessionID: "chat-1", CreatedBy: "assistant",
@@ -949,7 +953,6 @@ func TestFutureOneOffSourceTaskNotBusyHeldBeforeDue(t *testing.T) {
 	}
 	working := proto.Session{MachineID: "mac", SessionID: "chat-1", Status: proto.StatusWorking, State: proto.StateWorking}
 	c, h, _ := newBusyScheduleHarness(t, task.ID, working)
-	c.busyBudget = func(string, int) time.Duration { return 10 * time.Minute }
 	c.sched.Tasks = []Task{task}
 
 	// 20 minutes before the task is due: must not be busy-held or start its hold budget early.
@@ -960,15 +963,12 @@ func TestFutureOneOffSourceTaskNotBusyHeldBeforeDue(t *testing.T) {
 	if heldEarly {
 		t.Fatal("future one-off task was added to sc.held 20 minutes before due")
 	}
-	c.busyMu.Lock()
-	earlySince, hasEarlySince := c.busyHoldSince[task.ID]
-	heldCount := len(c.busyHeld[[2]string{"mac", "chat-1"}])
-	c.busyMu.Unlock()
-	if hasEarlySince || heldCount != 0 {
-		t.Fatalf("future task recorded busy hold early: since=%v heldCount=%d", earlySince, heldCount)
+	heldCount, _ := c.busy.Waiting([2]string{"mac", "chat-1"})
+	if heldCount != 0 {
+		t.Fatalf("future task recorded busy hold early: heldCount=%d", heldCount)
 	}
 
-	// At due time while still working: must hold with a fresh budget starting at dueAt, not exhaust immediately.
+	// At due time while still working: must hold.
 	c.RunDue(t.Context(), dueAt)
 	if h.sendCount() != 0 {
 		t.Fatalf("future task dispatched immediately at due time while source working: %d sends", h.sendCount())
@@ -977,13 +977,7 @@ func TestFutureOneOffSourceTaskNotBusyHeldBeforeDue(t *testing.T) {
 	stillEnabled := c.sched.Tasks[0].Enabled
 	c.sched.Mu.Unlock()
 	if !stillEnabled {
-		t.Fatal("future one-off task exhausted busy budget before due time and was consumed while working")
-	}
-	c.busyMu.Lock()
-	gotSince := c.busyHoldSince[task.ID]
-	c.busyMu.Unlock()
-	if !gotSince.Equal(dueAt) {
-		t.Fatalf("busyHoldSince = %v, want %v", gotSince, dueAt)
+		t.Fatal("future one-off task was consumed while working")
 	}
 }
 
@@ -1025,9 +1019,9 @@ func TestSessionsUpdatedWakesOnExitedSession(t *testing.T) {
 			working := proto.Session{MachineID: "mac", SessionID: "chat-1", Status: proto.StatusWorking, State: proto.StateWorking}
 			c, _, _ := newBusyScheduleHarness(t, "fu-exit", working)
 			key := [2]string{"mac", "chat-1"}
-			wake := c.registerBusyWaiter(key, true)
-			t.Cleanup(func() { c.unregisterBusyWaiter(key, wake) })
-			c.addBusyHold(key, "fu-exit")
+			wake := c.busy.Register(key, true, false)
+			t.Cleanup(func() { c.busy.Unregister(key, wake) })
+			c.busy.Hold(key, "fu-exit")
 			// Drain any initial wakeup before triggering SessionsUpdated.
 			wakeupCh := c.sched.wakeup()
 			select {
@@ -1038,7 +1032,7 @@ func TestSessionsUpdatedWakesOnExitedSession(t *testing.T) {
 			// An unrelated machine's empty list must not wake mac's waiter.
 			c.SessionsUpdated("other-mac", nil)
 			select {
-			case <-wake.ch:
+			case <-wake.Done():
 				t.Fatal("unrelated machine update woke mac busyWaiter")
 			default:
 			}
@@ -1046,7 +1040,7 @@ func TestSessionsUpdatedWakesOnExitedSession(t *testing.T) {
 			c.SessionsUpdated("mac", tc.list)
 
 			select {
-			case <-wake.ch:
+			case <-wake.Done():
 			default:
 				t.Fatal("busyWaiter was not signaled when working session exited from session list")
 			}
@@ -1070,12 +1064,9 @@ func TestRunDuePrunesStaleBusyHoldsWhenDisabled(t *testing.T) {
 	c.sched.Tasks = []Task{task}
 
 	c.RunDue(t.Context(), base)
-	c.busyMu.Lock()
-	beforeHeld := len(c.busyHeld[[2]string{"mac", "chat-1"}])
-	_, beforeSince := c.busyHoldSince[task.ID]
-	c.busyMu.Unlock()
-	if beforeHeld != 1 || !beforeSince {
-		t.Fatalf("expected active busy hold before disable: held=%d since=%v", beforeHeld, beforeSince)
+	beforeHeld, _ := c.busy.Waiting([2]string{"mac", "chat-1"})
+	if beforeHeld != 1 {
+		t.Fatalf("expected active busy hold before disable: held=%d", beforeHeld)
 	}
 
 	c.sched.Mu.Lock()
@@ -1083,12 +1074,9 @@ func TestRunDuePrunesStaleBusyHoldsWhenDisabled(t *testing.T) {
 	c.sched.Mu.Unlock()
 	c.RunDue(t.Context(), base.Add(time.Second))
 
-	c.busyMu.Lock()
-	afterHeld := len(c.busyHeld[[2]string{"mac", "chat-1"}])
-	_, afterSince := c.busyHoldSince[task.ID]
-	c.busyMu.Unlock()
-	if afterHeld != 0 || afterSince {
-		t.Fatalf("stale busy hold not pruned after disable: held=%d since=%v", afterHeld, afterSince)
+	afterHeld, _ := c.busy.Waiting([2]string{"mac", "chat-1"})
+	if afterHeld != 0 {
+		t.Fatalf("stale busy hold not pruned after disable: held=%d", afterHeld)
 	}
 }
 

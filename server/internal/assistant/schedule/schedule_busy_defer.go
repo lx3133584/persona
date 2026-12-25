@@ -1,15 +1,15 @@
 package schedule
 
 import (
-	"cmp"
 	"context"
 	"errors"
-	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
+	"github.com/nwverse/persona/server/internal/assistant/undeliveredbg"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/textfmt"
 )
@@ -38,24 +38,6 @@ func (c *Component) skipOwnSessionBusy(ctx context.Context, t Task, run Schedule
 // the loop earlier. The SessionsUpdated idle edge makes the wake immediate.
 const busyHoldPoll = 10 * time.Second
 
-// busyWake is a one-shot signal for one busy-deferred dispatch. After the target has been seen busy, its next
-// not-working list can wake the retry early.
-type busyWake struct {
-	ch    chan struct{}
-	once  sync.Once
-	armed bool // guarded by c.busyMu
-}
-
-func newBusyWake(armed bool) *busyWake { return &busyWake{ch: make(chan struct{}), armed: armed} }
-
-func (w *busyWake) signal() { w.once.Do(func() { close(w.ch) }) }
-
-// sessionWorking reports whether a session row currently has a turn starting or running. StateWorking covers the
-// manager-derived state (including background work); StatusWorking/Starting are the node's live signals.
-func sessionWorking(s proto.Session) bool {
-	return s.Status == proto.StatusWorking || s.State == proto.StateWorking || s.Starting
-}
-
 func (c *Component) busyRetryDelayFor(attempt int) time.Duration {
 	if c.busyRetryDelay != nil {
 		return c.busyRetryDelay(attempt)
@@ -74,160 +56,139 @@ func (c *Component) busyBudgetFor(repeat string, everyMinutes int) time.Duration
 // held on a working conversation. It wakes a busy-deferred retry early once its target stops working, after a
 // target-busy refusal or a working list has shown the target was busy. Other retries wait for the backoff timer.
 func (c *Component) SessionsUpdated(machine string, list []proto.Session) {
-	c.busyMu.Lock()
-	if len(c.busyWaiters) == 0 && len(c.busyHeld) == 0 {
-		c.busyMu.Unlock()
-		return
-	}
-	var working map[string]bool
-	for i := range list {
-		s := &list[i]
-		if sessionWorking(*s) && s.SessionID != "" {
-			if working == nil {
-				working = make(map[string]bool, len(list))
-			}
-			working[s.SessionID] = true
-		}
-	}
-	woke := false
-	for key, waiters := range c.busyWaiters {
-		if key[0] != machine {
-			continue
-		}
-		isWorking := working[key[1]]
-		for w := range waiters {
-			if isWorking {
-				w.armed = true
-			} else if w.armed {
-				w.signal()
-				woke = true
-			}
-		}
-	}
-	for key, held := range c.busyHeld {
-		if key[0] != machine || working[key[1]] {
-			continue
-		}
-		if len(held) > 0 {
-			woke = true
-		}
-	}
-	c.busyMu.Unlock()
-	if woke {
+	if c.busy.Listed(machine, list) {
 		c.WakeSchedule()
 	}
 }
 
-// runDueBusyHold keeps a due source-conversation task unconsumed while its target session is starting or running a
-// turn. It returns true when RunDue must skip the task this turn: Enabled is not consumed, At is not advanced and no
-// ScheduleRun or dispatch wait is written, so each task has at most one pending occurrence. One-off holds are bounded
-// by BusyWaitBudget so a stuck conversation reaches the durable defer/terminal-alert path; recurring source tasks
-// hold until idle and settle through the existing cadence / dailyCatchUp semantics.
+// runDueBusyHold keeps a due one-off or interval follow-up unconsumed while its source conversation is starting or
+// running a turn. It returns true when RunDue must leave the task alone this time: Enabled is not consumed, At is not
+// advanced and nothing is recorded, so one occurrence is pending however long the turn runs, the app still lists it to
+// edit or remove, and a restarted manager finds it due. A daily or cron one waits as a durable dispatch (waitOutTurn):
+// past its catch-up window RunDue could not tell a turn from a hub that was down.
 func (c *Component) runDueBusyHold(ctx context.Context, t *Task, now time.Time, held map[string]time.Time) bool {
-	if !t.ContinuesSource() || t.SessionID == "" {
+	if t.Calendar() || !c.sourceOnTurn(ctx, *t, c.loopStarted, now) {
 		return false
-	}
-	sess, ok := c.host.Session(ctx, t.MachineID, t.SessionID)
-	if !ok || !sessionWorking(sess) {
-		c.clearBusyHold(t.ID)
-		return false
-	}
-	key := [2]string{t.MachineID, t.SessionID}
-	if t.Repeat == RepeatOnce {
-		c.busyMu.Lock()
-		since, known := c.busyHoldSince[t.ID]
-		if !known {
-			since = now
-			if c.busyHoldSince == nil {
-				c.busyHoldSince = map[string]time.Time{}
-			}
-			c.busyHoldSince[t.ID] = now
-		}
-		over := now.Sub(since) >= c.busyBudgetFor(t.Repeat, t.EveryMinutes)
-		c.busyMu.Unlock()
-		if over {
-			c.clearBusyHold(t.ID)
-			return false
-		}
 	}
 	held[t.ID] = now.Add(busyHoldPoll)
-	c.addBusyHold(key, t.ID)
+	c.busy.Hold([2]string{t.MachineID, t.SessionID}, t.ID)
 	return true
 }
 
-func (c *Component) addBusyHold(key [2]string, taskID string) {
-	c.busyMu.Lock()
-	defer c.busyMu.Unlock()
-	if c.busyHeld == nil {
-		c.busyHeld = map[[2]string]map[string]struct{}{}
+// sourceReconnectGrace is how long after a restart a computer may take to connect again.
+const sourceReconnectGrace = 2 * time.Minute
+
+// sourceOnTurn reports whether t continues a conversation that is on a turn. One that cannot be read counts as on one
+// while its computer may still be coming back since unread (zero: it is not), or a follow-up that waits would open
+// another conversation beside the turn after a restart.
+func (c *Component) sourceOnTurn(ctx context.Context, t Task, unread, now time.Time) bool {
+	if !t.ContinuesSource() {
+		return false
 	}
-	set := c.busyHeld[key]
-	if set == nil {
-		set = map[string]struct{}{}
-		c.busyHeld[key] = set
+	if row, ok := c.host.Session(ctx, t.MachineID, t.SessionID); ok || unread.IsZero() || now.Sub(unread) >= sourceReconnectGrace {
+		return ok && scheduledrun.OnTurn(row)
 	}
-	set[taskID] = struct{}{}
+	m, ok := c.host.Device(ctx, t.MachineID)
+	return ok && !m.Online
 }
 
-// clearBusyHold forgets a task's RunDue hold start and its registration on every target key.
-func (c *Component) clearBusyHold(taskID string) {
-	c.busyMu.Lock()
-	defer c.busyMu.Unlock()
-	delete(c.busyHoldSince, taskID)
-	for key, set := range c.busyHeld {
-		delete(set, taskID)
-		if len(set) == 0 {
-			delete(c.busyHeld, key)
-		}
+// waitOutTurn holds a pending dispatch while its source conversation is on a turn. It stays unclaimed and nothing is
+// prepared or sent, so a manager that restarts meanwhile finds it as it was. It returns once claiming it has something
+// to do: the turn is over, or the task no longer owes the occurrence. pending: it was pending before, maybe before a
+// restart; waited: some time went by; ok: not stopping.
+func (c *Component) waitOutTurn(ctx context.Context, w DelayedWait, pending bool) (waited, ok bool) {
+	var unread time.Time
+	if pending {
+		unread = c.scheduleNow()
 	}
-}
-
-// pruneBusyHolds drops busy-hold registrations and start times for tasks that were not busy-held during RunDue.
-func (c *Component) pruneBusyHolds(active map[string]struct{}) {
-	c.busyMu.Lock()
-	defer c.busyMu.Unlock()
-	for id := range c.busyHoldSince {
-		if _, ok := active[id]; !ok {
-			delete(c.busyHoldSince, id)
+	for ; ; waited = true {
+		now := c.scheduleNow()
+		plan, err := c.scheduledDispatchDecision(ctx, w, now)
+		if err != nil || !plan.run || w.Dispatch.RunManual || now.Sub(w.Dispatch.StartedAt) >= scheduledrun.TurnWaitLimit ||
+			!c.sourceOnTurn(ctx, plan.task, unread, now) {
+			return waited, true
 		}
-	}
-	for key, set := range c.busyHeld {
-		for id := range set {
-			if _, ok := active[id]; !ok {
-				delete(set, id)
+		if w.Dispatch.BusySince.IsZero() || w.Dispatch.BusyAttempts > 0 {
+			if noted, ok, err := c.releaseBusyDispatchForRetry(ctx, w.ID, "", w.At, now, 0); err != nil {
+				c.host.Logf("note the wait of scheduled dispatch %s: %v", w.ID, err)
+			} else if ok {
+				w = noted
 			}
 		}
-		if len(set) == 0 {
-			delete(c.busyHeld, key)
+		key := [2]string{plan.task.MachineID, plan.task.SessionID}
+		wake := c.busy.Register(key, true, false)
+		err = c.sched.waitRetry(ctx, w.Dispatch.TaskID, scheduleIdle, wake.Done())
+		c.busy.Unregister(key, wake)
+		if err != nil && !errors.Is(err, errOccurrenceCancelled) {
+			return true, false
 		}
 	}
 }
 
-func (c *Component) registerBusyWaiter(key [2]string, armed bool) *busyWake {
-	w := newBusyWake(armed)
-	c.busyMu.Lock()
-	defer c.busyMu.Unlock()
-	if c.busyWaiters == nil {
-		c.busyWaiters = map[[2]string]map[*busyWake]struct{}{}
+// waitingOnce are the one-offs that were taken up and wait for their conversation, with when they were: off in the
+// stored list since, though nothing was sent yet. One whose dispatch is claimed is on its way and waits no more.
+func (c *Component) waitingOnce(ctx context.Context) map[string]time.Time {
+	waiting := map[string]time.Time{}
+	doc, err := c.ReadDelayedWaits(ctx)
+	if err != nil && c.store() != nil {
+		c.host.Logf("read the one-offs that wait to be sent: %v", err)
 	}
-	set := c.busyWaiters[key]
-	if set == nil {
-		set = map[*busyWake]struct{}{}
-		c.busyWaiters[key] = set
-	}
-	set[w] = struct{}{}
-	return w
-}
-
-func (c *Component) unregisterBusyWaiter(key [2]string, w *busyWake) {
-	c.busyMu.Lock()
-	defer c.busyMu.Unlock()
-	if set := c.busyWaiters[key]; set != nil {
-		delete(set, w)
-		if len(set) == 0 {
-			delete(c.busyWaiters, key)
+	for _, w := range doc.Waits {
+		if d := w.Dispatch; d != nil && !w.Unknown && d.Repeat == RepeatOnce && d.RunID == "" && w.Claim == "" {
+			waiting[d.TaskID] = d.StartedAt
 		}
 	}
+	return waiting
+}
+
+var errTaskSending = i18n.Err("assistant-schedule.sending")
+
+// sendingLocked refuses a change to t, as stored, that would be saved and not be what goes in: t is a one-off on its way.
+// A dispatch is claimed before it reads the task that it sends (scheduledDispatchDecision), with sc's lock like here: what
+// is saved while there is no claim is what goes in. A result of the occurrence says that its send is over, whatever is left
+// of the dispatch. waited: t still waited as the change began.
+func (c *Component) sendingLocked(ctx context.Context, sc *Schedule, t Task, waited bool) error {
+	if !t.Done() {
+		return nil
+	}
+	doc, err := c.ReadDelayedWaits(ctx)
+	if err != nil && c.store() != nil {
+		return err
+	}
+	for _, w := range doc.Waits {
+		d := w.Dispatch
+		if d == nil || d.TaskID != t.ID || !d.StartedAt.Equal(t.LastRun) || !t.StatusRun.Before(t.LastRun) {
+			continue
+		}
+		if d.RunID == "" && !w.Unknown {
+			waited = w.Claim != ""
+		}
+	}
+	if waited || sc.Sending[t.ID] {
+		return errTaskSending
+	}
+	return nil
+}
+
+// shown is t as the lists have it: a one-off that waits is on and did not run, like one that was not taken up yet, and is
+// edited, switched off and removed like it. The stored one stays off, or it would be taken up again.
+func (t Task) shown(waiting map[string]time.Time) Task {
+	if started, ok := waiting[t.ID]; ok && t.Done() && t.LastRun.Equal(started) {
+		t.Enabled, t.LastRun = true, t.StatusRun
+	}
+	return t
+}
+
+// keepsDue reports whether edited leaves t, a one-off that is due and waits, as it is but for its content. The app sends
+// back that it is on and the time it shows, cut to the precision it keeps: neither is a new time. edited has the exact
+// time again, and is off for CheckTask, which takes no time that is past.
+func (t Task) keepsDue(edited *Task, now time.Time) bool {
+	if t.Repeat != RepeatOnce || edited.Repeat != RepeatOnce || !t.Enabled || !edited.Enabled ||
+		edited.At.After(now) || edited.At.Sub(t.At).Abs() >= time.Minute {
+		return false
+	}
+	edited.At, edited.Enabled = t.At, false
+	return true
 }
 
 // markBusy records a busy target and its confirmed unsent occurrence.
@@ -253,16 +214,24 @@ func scheduledDispatchOnceID(dispatch *scheduledDispatchTracker, t Task, due, no
 // Inside the budget it releases the CAS claim back to pending with the bounded backoff and
 // the updated BusySince/BusyAttempts, then starts a retry that can wake early after the target goes idle. At budget
 // exhaustion it records a terminal outcome (one-off RunFailed with DeliveryUnknown=false plus the failure alert;
-// recurring RunSkipped(ErrTaskBusy) plus TellWaitingSkip) and removes the wait.
+// recurring RunSkipped(ErrTaskBusy) plus TellWaitingSkip) and removes the wait. A conversation at work ends its turn by
+// itself: what waits for one goes in after it, up to TurnWaitLimit. The budget is for refusals that may never clear.
 func (c *Component) deferBusyScheduledDispatch(ctx context.Context, cur Task, w DelayedWait, token string, cause error, machine, session string) {
 	d := w.Dispatch
 	if d == nil {
 		return
 	}
 	now := c.scheduleNow().UTC()
-	busySince := cmp.Or(d.BusySince, now)
-	attempts := d.BusyAttempts + 1
-	if now.Sub(busySince) >= c.busyBudgetFor(cur.Repeat, cur.EveryMinutes) {
+	busySince, attempts := d.BusySince, d.BusyAttempts+1
+	atWork := errors.Is(cause, ErrTaskBusy) || scheduledrun.TargetConversationBusy(cause)
+	if atWork || attempts == 1 {
+		busySince = now
+	}
+	expired := now.Sub(busySince) >= c.busyBudgetFor(cur.Repeat, cur.EveryMinutes)
+	if atWork {
+		expired = now.Sub(d.StartedAt) >= scheduledrun.TurnWaitLimit
+	}
+	if expired {
 		c.settleBusyBudgetExhausted(ctx, cur, w, token, cause, now)
 		return
 	}
@@ -290,8 +259,10 @@ func (c *Component) deferBusyScheduledDispatch(ctx context.Context, cur Task, w 
 		return // the claim was fenced or recovered by another incarnation
 	}
 	key := [2]string{machine, session}
-	// A locally observed busy turn also arms the next idle edge.
-	wake := c.registerBusyWaiter(key, errors.Is(cause, ErrTaskBusy) || scheduledrun.TargetConversationBusy(cause))
+	// A locally observed busy turn also arms the next idle edge. So does the first refusal, as the row may lag behind
+	// the node; one repeated for an idle row (another program holds the writer) waits for its backoff.
+	background, _, _ := undeliveredbg.ErrBackgroundTasks(cause)
+	wake := c.busy.Register(key, errors.Is(cause, ErrTaskBusy) || atWork && attempts == 1, background != "")
 	c.sched.startInflight()
 	go func() {
 		defer c.sched.endInflight()
@@ -300,7 +271,7 @@ func (c *Component) deferBusyScheduledDispatch(ctx context.Context, cur Task, w 
 }
 
 // releaseBusyDispatchForRetry returns the claimed dispatch to the unclaimed pending state with its next probe time
-// and the accumulated busy bookkeeping in one CAS document update.
+// and the accumulated busy bookkeeping in one CAS document update. An empty token updates one that is unclaimed.
 func (c *Component) releaseBusyDispatchForRetry(ctx context.Context, id, token string, nextAt, busySince time.Time, attempts int) (DelayedWait, bool, error) {
 	var updated DelayedWait
 	released := false
@@ -329,12 +300,14 @@ func (c *Component) releaseBusyDispatchForRetry(ctx context.Context, id, token s
 // runBusyDeferredRetry waits for the backoff deadline or the target's idle edge, claims the released wait,
 // revalidates live schedule state via scheduledDispatchDecision, and runs, skips, or drops the occurrence.
 // A manager restart instead recovers the persisted unclaimed wait through RestoreDelayedWaits.
-func (c *Component) runBusyDeferredRetry(ctx context.Context, w DelayedWait, key [2]string, wake *busyWake) {
-	defer c.unregisterBusyWaiter(key, wake)
-	if !c.waitForRetry(ctx, w.Dispatch.TaskID, w, true, wake.ch) {
+func (c *Component) runBusyDeferredRetry(ctx context.Context, w DelayedWait, key [2]string, wake *scheduledrun.BusyWake) {
+	defer c.busy.Unregister(key, wake)
+	if !c.waitForRetry(ctx, w.Dispatch.TaskID, w, true, wake.Done()) {
 		return
 	}
-	c.claimScheduledDispatch(ctx, w, true, true)
+	if _, ok := c.waitOutTurn(ctx, w, true); ok {
+		c.claimScheduledDispatch(ctx, w, true, true)
+	}
 }
 
 // settleBusyBudgetExhausted writes the terminal outcome for an occurrence that stayed busy beyond its budget and

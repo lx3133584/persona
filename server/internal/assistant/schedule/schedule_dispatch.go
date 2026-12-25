@@ -52,9 +52,9 @@ type ScheduledRunDispatch struct {
 	// preserves captured-empty versus an older dispatch without evidence; the error text itself is never persisted.
 	BaselineTurnErrorHash *string `json:"baseline_turn_error_hash,omitempty"`
 
-	// BusySince is when the current busy-defer window started (the first confirmed busy refusal of this occurrence);
-	// BusyAttempts counts the busy re-probes. Both are additive optional JSON fields: older managers ignore them and
-	// there is no DB migration (the dispatch document lives in the settings CAS store).
+	// BusySince is when the current busy-defer window started; BusyAttempts counts the refusals in it, 0 while it waits
+	// for a turn of its conversation (waitOutTurn). Both are additive optional JSON fields: older managers ignore them
+	// and there is no DB migration (the dispatch document lives in the settings CAS store).
 	BusySince    time.Time `json:"busy_since,omitzero"`
 	BusyAttempts int       `json:"busy_attempts,omitempty"`
 }
@@ -212,6 +212,9 @@ func (s *Component) scheduledDispatchDecision(ctx context.Context, w DelayedWait
 	if !cur.Until.IsZero() && !now.Before(cur.Until) {
 		return scheduledDispatchPlan{skip: true, skipReason: i18n.T(s.lang(ctx), "assistant-schedule.until"), skipEnded: true, task: cur}, nil
 	}
+	if !d.BusySince.IsZero() { // it waited for its conversation with the hub up: late, not missed
+		return scheduledDispatchPlan{run: cur.stillOwes(d, now, loc), task: cur}, nil
+	}
 	switch cur.Repeat {
 	case RepeatDaily, RepeatCron:
 		if !cur.withinCatchUp(d.Due, now) {
@@ -301,7 +304,9 @@ func (s *Component) runScheduledDispatch(ctx context.Context, w DelayedWait, res
 	if w.Dispatch == nil || restored && !s.waitForRetry(ctx, w.Dispatch.TaskID, w, true, nil) {
 		return
 	}
-	s.claimScheduledDispatch(ctx, w, restored, !restored)
+	if waited, ok := s.waitOutTurn(ctx, w, restored); ok {
+		s.claimScheduledDispatch(ctx, w, restored || waited, !restored)
+	}
 }
 
 func (s *Component) claimScheduledDispatch(ctx context.Context, w DelayedWait, restored, wakeEarly bool) (proto.Session, error) {

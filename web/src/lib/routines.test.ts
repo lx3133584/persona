@@ -139,6 +139,16 @@ describe("the editor", () => {
     expect(validateTask(task({ repeat: "once", at: undefined }), now)).toBe("请选择运行时间");
     expect(validateTask(task({ repeat: "once", at: iso(at(2, 9)) }), now)).toBe("所选时间已过，请选择更晚的时间");
     expect(validateTask(task({ repeat: "once", at: iso(at(2, 9)), enabled: false }), now)).toBeNull();
+    // One that is on past its time waits to be sent, and the hub knows if its words still can change. Nothing else can.
+    const waits = task({ id: "fu", repeat: "once", at: iso(at(2, 9)) });
+    const passedAt = "所选时间已过，请选择更晚的时间";
+    expect(validateTask({ ...waits, title: "新标题" }, now, waits)).toBeNull();
+    expect(validateTask({ ...waits, prompt: "新内容" }, now, waits)).toBeNull();
+    expect(validateTask({ ...waits, enabled: false }, now, waits)).toBeNull();
+    expect(validateTask({ ...waits, at: iso(at(2, 8)) }, now, waits)).toBe(passedAt);
+    expect(validateTask(waits, now, { ...waits, enabled: false })).toBe(passedAt);
+    expect(validateTask(waits, now, { ...waits, repeat: "daily" })).toBe(passedAt);
+    expect(validateTask({ ...waits, id: "" }, now, { ...waits, id: "" })).toBe(passedAt);
     const passed = "截止时间已过，请选择更晚的时间，或将其清空。";
     expect(validateTask(task({ repeat: "daily", until: iso(at(2, 9)) }), now)).toBe(passed);
     expect(validateTask(task({ repeat: "interval", every_minutes: 30, until: iso(new Date(now.getTime() - 61_000)) }), now)).toBe(passed);

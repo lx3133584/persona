@@ -8,47 +8,33 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// The host accepts any send, including one that would steer the current owner turn.
-// The end of the in-memory hold may admit a durable wait, never a send into that turn.
-func TestOneOffBusyHoldLimitKeepsTheOriginalOccurrence(t *testing.T) {
+// The host accepts any send, including one that would steer the current owner turn. However long that turn runs, the
+// hold neither sends into it nor uses the task up: it stays listed, to edit or remove, until the conversation is idle.
+func TestOneOffBusyHoldKeepsTheTaskUntilIdle(t *testing.T) {
 	now := time.Now().UTC()
-	at := now.Add(-30 * time.Minute)
+	at := now.Add(-3 * time.Hour)
 	task := Task{ID: "fu-hold-limit", Title: "Follow up", Prompt: "Check the result", Repeat: RepeatOnce, Enabled: true, At: at, MachineID: "mac", SessionID: "chat-1", CreatedBy: "assistant"}
 	working := proto.Session{MachineID: "mac", SessionID: "chat-1", Status: proto.StatusWorking, State: proto.StateWorking}
 	c, h, b := newBusyScheduleHarness(t, task.ID, working)
-	c.busyRetryDelay = func(int) time.Duration { return 10 * time.Minute }
 	c.sched.Tasks = []Task{task}
-	c.RunDue(t.Context(), at)
-	if h.sendCount() != 0 {
-		t.Fatal("sent during the initial hold")
+	for _, pass := range []time.Time{at, at.Add(30 * time.Minute), at.Add(time.Hour), now} {
+		c.RunDue(t.Context(), pass)
+		c.WaitInflight()
+		c.sched.Mu.Lock()
+		kept := c.sched.Tasks[0]
+		c.sched.Mu.Unlock()
+		if _, pending := busyDispatchDoc(t, c, task.ID); pending || !kept.Enabled || !kept.LastRun.IsZero() || !kept.At.Equal(at) {
+			t.Fatalf("the task was used up %s into the turn: %+v", pass.Sub(at), kept)
+		}
 	}
-	c.RunDue(t.Context(), now)
-	key := [2]string{task.MachineID, task.SessionID}
-	waitForBusyCondition(t, 5*time.Second, "pending dispatch and idle watcher", func() bool {
-		if h.sendCount() > 0 {
-			t.Fatal("the hold limit sent a scheduled input into the owner's active turn")
-		}
-		w, ok := busyDispatchDoc(t, c, task.ID)
-		if !ok || w.Claim != "" || w.Dispatch.BusyAttempts != 1 || w.Dispatch.BusySince.IsZero() {
-			return false
-		}
-		if !w.Dispatch.Due.Equal(at) || !w.Dispatch.StartedAt.Equal(now) {
-			t.Fatal("occurrence identity changed")
-		}
-		c.busyMu.Lock()
-		defer c.busyMu.Unlock()
-		for w := range c.busyWaiters[key] {
-			return w.armed
-		}
-		return false
-	})
-	if len(busyTaskRuns(c, task.ID)) != 0 || h.pushCount() != 0 || h.startConvCalls.Load() != 0 {
-		t.Fatal("a pending wait was treated as a run")
+	if len(busyTaskRuns(c, task.ID)) != 0 || h.pushCount() != 0 || h.sendCount() != 0 || h.startConvCalls.Load() != 0 {
+		t.Fatal("a held follow-up was treated as a run")
 	}
 	idle := proto.Session{MachineID: "mac", SessionID: "chat-1", Status: proto.StatusIdle, State: proto.StateIdle}
 	b.SetSessions("mac", idle)
 	for range 3 {
 		c.SessionsUpdated("mac", []proto.Session{idle})
+		c.RunDue(t.Context(), now)
 	}
 	waitForBusyCondition(t, 5*time.Second, "send after idle", func() bool { return h.sendCount() == 1 })
 	calls := h.sendCalls()
@@ -68,30 +54,40 @@ func TestOneOffBusyHoldLimitKeepsTheOriginalOccurrence(t *testing.T) {
 // Recovery must check the live target even after a prior busy refusal or a restart.
 func TestClaimedFollowupStillBusyAfterRestart(t *testing.T) {
 	now := time.Now().UTC()
-	task := Task{ID: "fu-restore-busy", Title: "Follow up", Prompt: "Check", Repeat: RepeatOnce, Enabled: false, LastRun: now.Add(-35 * time.Minute), At: now.Add(-time.Hour), MachineID: "mac", SessionID: "chat-1", CreatedBy: "assistant"}
 	for _, s := range []proto.Session{{Status: proto.StatusWorking}, {State: proto.StateWorking}, {Status: proto.StatusIdle, Starting: true}} {
-		t.Run(s.Status+"-"+s.State, func(t *testing.T) {
-			s.MachineID, s.SessionID = task.MachineID, task.SessionID
-			c, h, _ := newBusyScheduleHarness(t, task.ID, s)
-			c.sched.Tasks = []Task{task}
-			w := DelayedWait{ID: scheduledrun.DispatchWaitID(task.ID, task.At, task.LastRun), Kind: DelayedScheduledDispatch, At: now.Add(-time.Second),
-				Dispatch: &ScheduledRunDispatch{TaskID: task.ID, Kind: task.Kind(), Repeat: RepeatOnce, Title: task.Title, Due: task.At, StartedAt: task.LastRun,
-					MachineID: task.MachineID, SessionID: task.SessionID, BusySince: now.Add(-31 * time.Minute), BusyAttempts: 3}}
-			if err := c.UpdateDelayedWaits(t.Context(), func(doc *DelayedWaitDoc) (bool, error) { doc.Waits = append(doc.Waits, w); return true, nil }); err != nil {
-				t.Fatal(err)
-			}
-			c.claimScheduledDispatch(t.Context(), w, true, false)
-			c.claimScheduledDispatch(t.Context(), w, true, false)
-			runs := busyTaskRuns(c, task.ID)
-			if h.sendCount() != 0 || h.startConvCalls.Load() != 0 {
-				t.Fatal("recovery entered a still-busy conversation")
-			}
-			if len(runs) != 1 || runs[0].Status != RunFailed || runs[0].DeliveryUnknown || h.pushCount() != 1 {
-				t.Fatalf("expected one definite failure and one alert, got %d runs and %d alerts", len(runs), h.pushCount())
-			}
-			if _, ok := busyDispatchDoc(t, c, task.ID); ok {
-				t.Fatal("exhausted wait retained")
-			}
-		})
+		for name, started := range map[string]time.Time{"waits on": now.Add(-35 * time.Minute), "given up": now.Add(-scheduledrun.TurnWaitLimit)} {
+			t.Run(s.Status+"-"+s.State+" "+name, func(t *testing.T) {
+				task := Task{ID: "fu-restore-busy", Title: "Follow up", Prompt: "Check", Repeat: RepeatOnce, Enabled: false, LastRun: started, At: started.Add(-time.Minute), MachineID: "mac", SessionID: "chat-1", CreatedBy: "assistant"}
+				s.MachineID, s.SessionID = task.MachineID, task.SessionID
+				c, h, _ := newBusyScheduleHarness(t, task.ID, s)
+				c.busyRetryDelay = func(int) time.Duration { return time.Hour }
+				c.sched.Tasks = []Task{task}
+				w := DelayedWait{ID: scheduledrun.DispatchWaitID(task.ID, task.At, task.LastRun), Kind: DelayedScheduledDispatch, At: now.Add(-time.Second),
+					Dispatch: &ScheduledRunDispatch{TaskID: task.ID, Kind: task.Kind(), Repeat: RepeatOnce, Title: task.Title, Due: task.At, StartedAt: task.LastRun,
+						MachineID: task.MachineID, SessionID: task.SessionID, BusySince: now.Add(-31 * time.Minute), BusyAttempts: 3}}
+				if err := c.UpdateDelayedWaits(t.Context(), func(doc *DelayedWaitDoc) (bool, error) { doc.Waits = append(doc.Waits, w); return true, nil }); err != nil {
+					t.Fatal(err)
+				}
+				c.claimScheduledDispatch(t.Context(), w, true, false)
+				c.claimScheduledDispatch(t.Context(), w, true, false)
+				if h.sendCount() != 0 || h.startConvCalls.Load() != 0 {
+					t.Fatal("recovery entered a still-busy conversation")
+				}
+				runs := busyTaskRuns(c, task.ID)
+				kept, pending := busyDispatchDoc(t, c, task.ID)
+				if name == "waits on" {
+					if !pending || kept.Claim != "" || len(runs) != 0 || h.pushCount() != 0 {
+						t.Fatalf("expected the wait to go on untold, got pending=%t claim=%q, %d runs and %d alerts", pending, kept.Claim, len(runs), h.pushCount())
+					}
+					return
+				}
+				if len(runs) != 1 || runs[0].Status != RunFailed || runs[0].DeliveryUnknown || h.pushCount() != 1 {
+					t.Fatalf("expected one definite failure and one alert, got %d runs and %d alerts", len(runs), h.pushCount())
+				}
+				if pending {
+					t.Fatal("exhausted wait retained")
+				}
+			})
+		}
 	}
 }

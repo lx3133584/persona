@@ -20,6 +20,7 @@
   "daily_title": "每天运行的任务要有标题",
   "interval_range": "间隔要在 {min} 分钟到 7 天之间",
   "pick_time": "要选一个运行时间",
+  "sending": "正在发送，改不了了",
   "time_passed": "这个时间已经过了，选一个以后的时间",
   "until": "到了截止时间，已自动停用",
   "until_passed": "截止时间已经过了。请改晚一点，或清掉。",

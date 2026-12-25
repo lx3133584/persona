@@ -59,6 +59,41 @@ Keep Task dispatch helpers in Task-owned modules and leave shared scheduler and 
   card stays up through later turns, and read as a wait it ended the round at its first poll). A running turn, a
   terminal dialog, the owner's input that has not gone in and the conversation's own question still count; test each
   beside the card.
+
+## Background work is not a turn, and every way to read a row has to say so
+
+- A follow-up into a chat whose turn had ended, with one command still running, waited an hour and was reported as
+  "previous run still running". Two things had to go wrong. The scheduler's busy check read `state: working` without
+  `background_working`, and the manager's own `session.get` copied `state` from the decorated row but not
+  `background_working`, so even the checks that did look at it (`SessionBusy`, the run watcher) never saw it. Unit tests
+  that hand a complete row to a fake host pass either way: test such a rule through the real manager, from the row as a
+  node reports it.
+- Waiting and giving up are different decisions. A turn ends by itself, so what waits for one has no short budget; a
+  refusal that may never clear has. When one follows the other, start the second one's budget where the first ended.
+- Past its catch-up window a held daily task looks the same as one the hub was down for. Keep the fact that it waited
+  in the durable dispatch, not in memory.
+- "Is it busy" has more than one asker, and one answer does not serve them. A follow-up into the owner's chat asks only
+  for a turn. A routine in a chat of its own also asks whether its last round's background work is done. A run that
+  waits for its result asks whether the background work is its own: one command from an earlier turn must not leave a
+  finished run unconfirmed, nor may its own command be ignored. Correcting what a shared read reports changes the answer
+  for all of them, so look at each one.
+- Something that waits has to be on the lists its owner manages it from, and once it is listed, every action there has
+  to reach what waits: off, new words, a new time, remove, Run now, and the assistant's own tools.
+- "Waiting" ends when the sender reads what it will send, not when the send is accepted. A change saved in between
+  reports success and does nothing. Let the claim and the save hold the same lock: what is saved before the claim is
+  what goes in, and what comes after it is refused and says why.
+- A time is evidence only where it was recorded. Several readers fill in a missing one with the file's time or the
+  moment they first looked, and the result looks like any other. Compare two times only when one computer wrote both
+  into its record; otherwise take the answer that can only be late, not the one that can be wrong.
+- A claim says that work began, not that it goes on. When a leftover claim starts to refuse something, ask first whether the
+  work has a result already: one lost cleanup write otherwise refuses it until the next restart.
+- "Nothing else came into the turn" stopped being a sign of a run's own turn when messages of other conversations began to go
+  into running turns. A new way in changes every rule that counts what is in a turn: look for them when adding one.
+- A check that keeps work from being done twice belongs in front of every way that sends the whole prompt again. It stood
+  before the short retry only, and the retry at an advertised recovery time and the one on another launcher went past it.
+- Ask what a flag counts before putting it in a new place. "Did work" counts thinking when a usage limit ends the turn and
+  not when a 503 does: taken as it was, it left nearly every one-off that met a limit without its retry.
+
 ## An old-node capability refusal happens before delivery (#6800)
 
 The device layer returns `node_outdated` before dispatching unsupported requests. A source-chat task may safely fall

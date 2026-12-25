@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
 	"github.com/nwverse/persona/server/internal/assistant/schedulewatch"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -105,7 +106,7 @@ func receiptTurn(items []proto.Item, r ScheduleRun) (turn []proto.Item, current 
 			return nil, false
 		}
 	}
-	if runInput(turn) != r.ID || !closedRun(proto.Session{}, turn) {
+	if runInput(turn) != r.ID || !scheduledrun.Closed(proto.Session{}, turn) {
 		return nil, false
 	}
 	return turn, current
@@ -141,7 +142,7 @@ func (c *Component) reconcileReceiptHistory(ctx context.Context, runs []Schedule
 			// A reconnect can miss the entire working-to-idle edge. Apply the
 			// same live checks as ReconcileRun for a current result.
 			s, ok := c.ownSession(ctx, r.MachineID, r.SessionID)
-			if !ok || (s.Status != proto.StatusDone && s.Status != proto.StatusIdle) || !closedRun(s, turn) || !c.stillEnded(ctx, r.MachineID, r.SessionID, turn) {
+			if !ok || (s.Status != proto.StatusDone && s.Status != proto.StatusIdle) || !scheduledrun.Closed(scheduledrun.AsRound(s, turn), turn) || !c.stillEnded(ctx, r.MachineID, r.SessionID, turn) {
 				continue
 			}
 			if s.TurnError != "" {

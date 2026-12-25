@@ -20,6 +20,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/platform"
 	"github.com/nwverse/persona/server/internal/assistant/routinecheck"
 	"github.com/nwverse/persona/server/internal/assistant/schedule/runsettings"
+	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
 	"github.com/nwverse/persona/server/internal/assistant/spaceprofile"
 	"github.com/nwverse/persona/server/internal/assistantskills"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -248,14 +249,9 @@ type Component struct {
 	watchCap   time.Duration
 	watchQuiet time.Duration
 
-	// Busy-defer edge machinery (schedule_busy_defer.go): busyWaiters holds the early-wake channels of durable
-	// busy-deferred dispatches keyed by machine NUL conversation; busyHeld tracks the RunDue pre-dispatch holds for
-	// the same keys; busyHoldSince records when each one-off hold started for its budget. All are in-memory only;
-	// the durable authority is assistant.delayed_waits.
-	busyMu        sync.Mutex
-	busyWaiters   map[[2]string]map[*busyWake]struct{}
-	busyHeld      map[[2]string]map[string]struct{}
-	busyHoldSince map[string]time.Time
+	// busy is the busy-defer edge machinery (schedule_busy_defer.go): the durable authority is assistant.delayed_waits.
+	busy        scheduledrun.BusyBoard
+	loopStarted time.Time // ScheduleLoop's
 	// busyRetryDelay and busyBudget override the pure scheduledrun policies in tests; nil uses the production ladder.
 	busyRetryDelay func(attempt int) time.Duration
 	busyBudget     func(repeat string, everyMinutes int) time.Duration

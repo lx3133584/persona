@@ -20,6 +20,7 @@
   "daily_title": "A daily task needs a title",
   "interval_range": "The interval must be between {min} minutes and 7 days",
   "pick_time": "Pick a time to run",
+  "sending": "It’s being sent right now, so it can’t be changed.",
   "time_passed": "That time has passed. Pick a later one.",
   "until": "Stopped at its end time",
   "until_passed": "That end time has passed. Pick a later one, or clear it.",

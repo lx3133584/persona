@@ -140,7 +140,6 @@ type dueBatch struct {
 	tasks               []Task
 	due                 []dueTask
 	skipped, ownerSkips []ScheduleRun
-	busy                map[string]struct{}
 	changed             bool
 }
 
@@ -152,18 +151,25 @@ func (task *Task) advanceInterval(now time.Time) {
 	}
 }
 
+// stillOwes reports whether repeating task t, as it is now, still owes occurrence d that waited for its conversation:
+// neither were its times changed since nor has its next one come, which takes the place of the one before.
+func (t Task) stillOwes(d *ScheduledRunDispatch, now time.Time, loc *time.Location) bool {
+	if t.ArmedAt.After(d.StartedAt) {
+		return false
+	}
+	if t.Repeat == RepeatInterval {
+		was := t
+		was.At = d.Due
+		was.advanceInterval(d.StartedAt)
+		return was.At.Equal(t.At) && t.At.After(now)
+	}
+	return t.Next(d.Due.Add(-time.Second), loc).Equal(d.Due) && t.Next(d.StartedAt, loc).After(now)
+}
+
 func (sc *Schedule) planDue(now time.Time, loc *time.Location, checks dueChecks) dueBatch {
 	// A run that goes into a conversation the owner is talking in waits (relay_drain.go runHold): it stays due,
 	// nothing of it is consumed or recorded, and nextDue looks again when the hold ends.
 	held := map[string]time.Time{}
-	busyHeldActive := map[string]struct{}{}
-	busyHold := func(t *Task) bool {
-		if checks.busy(t, held) {
-			busyHeldActive[t.ID] = struct{}{}
-			return true
-		}
-		return false
-	}
 	waits := func(t *Task, due time.Time) bool {
 		h := checks.ownerHold(*t, due)
 		if h > 0 {
@@ -248,9 +254,7 @@ func (sc *Schedule) planDue(now time.Time, loc *time.Location, checks dueChecks)
 			if next.IsZero() || next.After(now) {
 				continue
 			}
-			// A source conversation already running a turn (or starting one) holds the due task without consuming
-			// Enabled or advancing At; SessionsUpdated wakes this loop the moment the session goes idle.
-			if busyHold(t) || (!t.LastRun.IsZero() && waits(t, next)) {
+			if !t.LastRun.IsZero() && waits(t, next) {
 				continue
 			}
 			if t.Repeat == RepeatCron || t.CatchUpMinutes > 0 {
@@ -270,14 +274,16 @@ func (sc *Schedule) planDue(now time.Time, loc *time.Location, checks dueChecks)
 					Status: RunSkipped, Error: t.LastError, Of: now.UTC()})
 			}
 		case RepeatOnce:
-			if t.At.After(now) || busyHold(t) || waits(t, t.At) {
+			// A source conversation already running a turn (or starting one) holds the due task without consuming
+			// Enabled or advancing At; SessionsUpdated wakes this loop the moment the session goes idle.
+			if t.At.After(now) || checks.busy(t, held) || waits(t, t.At) {
 				continue
 			}
 			due = append(due, dueTask{t: *t, due: t.At})
 			t.Started(now)
 			t.Enabled, changed = false, true
 		case RepeatInterval:
-			if t.At.After(now) || busyHold(t) || waits(t, t.At) {
+			if t.At.After(now) || checks.busy(t, held) || waits(t, t.At) {
 				continue
 			}
 			due = append(due, dueTask{t: *t, due: t.At})
@@ -296,5 +302,5 @@ func (sc *Schedule) planDue(now time.Time, loc *time.Location, checks dueChecks)
 		}
 		kept = append(kept, t)
 	}
-	return dueBatch{tasks: kept, due: due, skipped: skipped, ownerSkips: ownerSkips, busy: busyHeldActive, changed: changed}
+	return dueBatch{tasks: kept, due: due, skipped: skipped, ownerSkips: ownerSkips, changed: changed}
 }

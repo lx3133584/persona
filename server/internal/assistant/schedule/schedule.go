@@ -1829,6 +1829,10 @@ func (c *Component) DeleteTaskFrom(ctx context.Context, id, sessionID string) (b
 	i := sc.IndexLocked(id)
 	deletedPageID := ""
 	if i >= 0 {
+		if err := c.sendingLocked(ctx, sc, sc.Tasks[i], false); err != nil {
+			sc.Mu.Unlock()
+			return false, err
+		}
 		deletedPageID = sc.Tasks[i].PageID
 		tasks := slices.Delete(slices.Clone(sc.Tasks), i, i+1)
 		if err := c.SaveLocked(sc, tasks); err != nil {
@@ -1877,6 +1881,7 @@ func (c *Component) DescribeSchedule(ctx context.Context, space string) string {
 func (c *Component) DescribeScheduleScope(ctx context.Context, callerSpace string, scope spaceprofile.ListScope) string {
 	loc := c.host.Location(ctx)
 	now := time.Now()
+	waiting := c.waitingOnce(ctx)
 	sc, err := c.LockedSchedule(ctx)
 	if err != nil {
 		return err.Error()
@@ -1886,7 +1891,7 @@ func (c *Component) DescribeScheduleScope(ctx context.Context, callerSpace strin
 	b.WriteString("Scheduled tasks (the user sees and edits them in Persona › 定时任务; a launcher / model / effort is the task's own when it has one, Main chat's otherwise; no permission shown = the one the user last picked in its own conversation, else the assistant's default):\n")
 	n := 0
 	for _, t := range sc.Tasks {
-		if t.Done() || !c.scheduleSpaceVisible(ctx, callerSpace, scope, t.Space) {
+		if t = t.shown(waiting); t.Done() || !c.scheduleSpaceVisible(ctx, callerSpace, scope, t.Space) {
 			continue
 		}
 		n++
@@ -1896,6 +1901,8 @@ func (c *Component) DescribeScheduleScope(ctx context.Context, callerSpace strin
 		}
 		if !t.Enabled {
 			b.WriteString(", off")
+		} else if t.Repeat == RepeatOnce && !t.At.After(now) {
+			b.WriteString(", waiting to be sent")
 		} else if next := t.Next(now, loc); !next.IsZero() && t.Repeat != RepeatOnce {
 			b.WriteString(", next " + next.In(loc).Format("01-02 15:04 Mon"))
 		}
@@ -2161,6 +2168,10 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 		if a.Cron != "" {
 			t.Repeat, t.Cron = RepeatCron, a.Cron
 		}
+		if a.Enabled != nil || t.Repeat != base.Repeat { // a one-off that waits is on until now: what waits does not go in
+			base = base.shown(s.waitingOnce(applyCtx))
+			t.Enabled, t.LastRun = base.Enabled, base.LastRun
+		}
 		if a.Enabled != nil {
 			t.Enabled = *a.Enabled
 		}
@@ -2384,6 +2395,10 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 				sc.Mu.Unlock()
 				return old.ID + ": " + s.toolRunNow(old.ID), nil
 			}
+			if err := s.sendingLocked(applyCtx, sc, prev, false); err != nil {
+				sc.Mu.Unlock()
+				return "", err
+			}
 			if a.PageID != nil && strings.TrimSpace(*a.PageID) != prev.PageID {
 				sc.Mu.Unlock()
 				return "", errors.New("page_id: a routine's page_id cannot be changed")
@@ -2495,6 +2510,8 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 			state = "held until the owner taps Keep"
 		} else if next := t.Next(time.Now(), loc); !next.IsZero() {
 			state = "next run " + next.In(loc).Format("01-02 15:04 Mon") + " (" + Until(next) + ")"
+		} else if !t.Enabled && t.shown(s.waitingOnce(applyCtx)).Enabled {
+			state = "waiting to be sent"
 		}
 		rule := RuleText(t, loc)
 		if t.Repeat == RepeatCron && (t.Enabled || t.PageID != "") {
@@ -2773,6 +2790,7 @@ func weekdayText(ds []int) string {
 // (measured: 21 s on 2026-10-30).
 func (c *Component) ScheduleLoop(ctx context.Context) {
 	wake := c.sched.wakeup()
+	c.loopStarted = time.Now()
 	cleanedOrphans := false
 	for {
 		now := time.Now()
@@ -2843,6 +2861,7 @@ func (c *Component) RunDue(ctx context.Context, now time.Time) {
 	if err != nil {
 		return // this turn is skipped: a task run now could not be marked as run
 	}
+	c.busy.ResetHeld()
 	batch := sc.planDue(now, loc, dueChecks{
 		lang: func() i18n.Lang { return c.lang(ctx) },
 		blocked: func(task Task) bool {
@@ -2853,7 +2872,6 @@ func (c *Component) RunDue(ctx context.Context, now time.Time) {
 		ownerHold: ownerHold,
 		retire:    func(task Task) bool { return task.WorkoutID == "" },
 	})
-	c.pruneBusyHolds(batch.busy)
 	if !batch.changed {
 		sc.Mu.Unlock()
 		return
@@ -3248,12 +3266,12 @@ func oneOffRetryAllowed(cause error) bool {
 	return !taskConfigurationRefusal(cause) && !permanentPreDeliveryRefusal(cause)
 }
 
-// SessionBusy: the conversation is on a foreground turn, or it stopped waiting for the user on something it raised
-// itself (a terminal dialog, its own question, permission or plan), as ownSession reads it. Background-only work
-// (BackgroundWorking) does not block scheduled runs.
+// SessionBusy: a task's own conversation is still on its last round: on a turn or with background work that it left, or
+// it stopped waiting for the user on something it raised itself (a terminal dialog, its own question, permission or
+// plan), as ownSession reads it. A follow-up into the user's conversation asks only for its turn (sourceOnTurn).
 func (s *Component) SessionBusy(ctx context.Context, machine, id string) bool {
 	c, ok := s.ownSession(ctx, machine, id)
-	return ok && (c.Status == proto.StatusWorking || (c.State == proto.StateWorking && !c.BackgroundWorking) || c.State == proto.StateNeedsYou)
+	return ok && (c.Status == proto.StatusWorking || c.State == proto.StateWorking || c.State == proto.StateNeedsYou)
 }
 
 // ownSession is session as the conversation's own: a needs_you that only questions the manager opened about it make
@@ -3526,6 +3544,7 @@ func (c *Component) recordScheduledWatchUnknown(ctx context.Context, t Task, run
 type scheduledWatchWindow struct {
 	ctx     context.Context
 	observe func(proto.Session) bool
+	asRound func(context.Context, proto.Session) proto.Session // scheduledrun.AsRound of this run
 	extend  func(settling bool) context.Context
 }
 
@@ -3597,11 +3616,22 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 		}
 		return changed
 	}
-	working := func(ctx context.Context, row proto.Session) {
+	var turn []proto.Item
+	window.asRound = func(ctx context.Context, row proto.Session) proto.Session {
+		if row.BackgroundWorking && turn == nil {
+			if items, read := c.host.LastTurnItems(ctx, m.ID, run.SessionID); read {
+				turn = runTurn(items, run, t.StateRunKey)
+			}
+		}
+		return scheduledrun.AsRound(row, turn)
+	}
+	seen := func(ctx context.Context, row proto.Session) proto.Session {
+		row = window.asRound(ctx, row)
 		// The session can start before its prompt is readable. Retry attribution on a new revision.
-		if window.observe(row) && !markedWorking && run.Phase == assistantwire.ScheduleAccepted {
+		if scheduledTurnWorking(row) && window.observe(row) && !markedWorking && run.Phase == assistantwire.ScheduleAccepted {
 			markedWorking = c.markRunWorking(ctx, run, t.StateRunKey)
 		}
+		return row
 	}
 	graceUsed := false
 	window.extend = func(settling bool) context.Context {
@@ -3616,8 +3646,11 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 			row.Status == proto.StatusOffline || row.Status == proto.StatusInterrupted {
 			return nil
 		}
+		background := row.BackgroundWorking
+		row = window.asRound(checkCtx, row)
 		window.observe(row)
-		recent := !progressAt.IsZero() && c.scheduleNow().Sub(progressAt) <= quiet
+		// Background work of the run's own says nothing while it runs: the cap alone bounds it.
+		recent := background && !row.BackgroundWorking || !progressAt.IsZero() && c.scheduleNow().Sub(progressAt) <= quiet
 		busy := schedulewatch.SessionInProgress(row) || (settling && row.BackgroundWorking)
 		active := scheduledTurnWorking(row) || (settling && busy)
 		canGrace := !busy && !graceUsed
@@ -3705,7 +3738,7 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 		}
 	}()
 	for {
-		ended, _ := c.waitRunTurn(window.ctx, m.ID, run.SessionID, nil, watch.rebuilt || replayed, watch.baseline, working, func() context.Context {
+		ended, _ := c.waitRunTurn(window.ctx, m.ID, run.SessionID, nil, watch.rebuilt || replayed, watch.baseline, seen, func() context.Context {
 			return window.extend(false)
 		})
 		replayed = true
@@ -3720,6 +3753,7 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 		ctx, cancelVerify = context.WithTimeout(baseCtx, runWatchVerifyTimeout)
 		text = c.LastTurnAPIError(ctx, m.ID, run.SessionID)
 		failedSession, hasSession = c.ownSession(ctx, m.ID, run.SessionID)
+		failedSession = window.asRound(ctx, failedSession)
 		if text == "" && hasSession {
 			text = failedSession.TurnError
 		}
@@ -3917,6 +3951,7 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 	retryPolicy := c.transientRetryPolicy()
 	legacyFinalRetry := run.Retried && run.transientAttempt == 0
 	alreadyNotified := c.turnAlreadyNotified(ctx, m.ID, run.SessionID, failedSession)
+	replay := !alreadyNotified || rec.ok && c.onlyLooked(ctx, m.ID, run, t.StateRunKey, failedSession.TurnError) // later or elsewhere
 	transientTurn := isTransientTurnFailure(failedSession, sessionCode, textCode, full)
 	if !run.Manual && !briefing && !hasPendingWake && !rec.ok && !alreadyNotified &&
 		retryPolicy.canRetryWatch(legacyFinalRetry, run.transientAttempt) &&
@@ -3971,7 +4006,7 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 		c.NotifyScheduleFailed(ctx, t, run, &m, text)
 	}
 	finishWatch()
-	reran, escalated := c.fallBackOrEscalate(ctx, t, run, m.ID, text, !hasPendingWake && rec.ok && rec.usageLimit && !rec.resumes)
+	reran, escalated := c.fallBackOrEscalate(ctx, t, run, m.ID, text, !hasPendingWake && replay && rec.ok && rec.usageLimit && !rec.resumes)
 	if !reran && !escalated {
 		c.relayConclusion(ctx, t, run, m.ID, failedSession, text)
 	}
@@ -3993,7 +4028,7 @@ func (c *Component) WatchScheduledRun(run ScheduleRun, t Task, m assistantwire.D
 		c.host.Logf("task %s run %s: deterministic code %s; skipping the fixed replay and backing off", t.ID, run.ID, run.backoffCode)
 		return
 	}
-	if rec.ok {
+	if rec.ok && (rec.resumes || briefing || replay) { // a turn that did work is left to the check below
 		// A subscription's usage limit or a terminal provider failure with an advertised recovery time: a retry before then
 		// is likely to fail again. A conversation that goes on by itself after a usage limit needs none; otherwise the retry
 		// waits durably for the recovery window: the watcher's timeout is for the turn, not for this.
@@ -4178,8 +4213,9 @@ func (c *Component) WaitTurnEnd(ctx context.Context, machine, sid string) (ended
 }
 
 type scheduledRunTurnHost struct {
-	s       *Component
-	working func(context.Context, proto.Session)
+	s *Component
+	// seen is told each row and gives it as the watched round has it; nil: all the background work is the round's.
+	seen func(context.Context, proto.Session) proto.Session
 }
 
 func (h scheduledRunTurnHost) LastItem(ctx context.Context, machine, sid string) (proto.Item, bool) {
@@ -4188,10 +4224,10 @@ func (h scheduledRunTurnHost) LastItem(ctx context.Context, machine, sid string)
 
 func (h scheduledRunTurnHost) Session(ctx context.Context, machine, sid string) (proto.Session, bool) {
 	row, ok := h.s.ownSession(ctx, machine, sid)
-	if ok && h.working != nil && scheduledTurnWorking(row) {
-		h.working(ctx, row)
+	if ok && h.seen != nil {
+		return h.seen(ctx, row), true
 	}
-	return row, ok
+	return scheduledrun.AsRound(row, nil), ok
 }
 
 func scheduledTurnWorking(row proto.Session) bool {
@@ -4224,12 +4260,12 @@ func (c *Component) WaitTurnEndTracked(ctx context.Context, machine, sid string,
 	return c.waitRunTurn(ctx, machine, sid, onReady, rebuilt, baseline, nil, nil)
 }
 
-func (c *Component) waitRunTurn(ctx context.Context, machine, sid string, onReady func(), rebuilt bool, baseline scheduledrun.Baseline, working func(context.Context, proto.Session), extend func() context.Context) (bool, bool) {
+func (c *Component) waitRunTurn(ctx context.Context, machine, sid string, onReady func(), rebuilt bool, baseline scheduledrun.Baseline, seen func(context.Context, proto.Session) proto.Session, extend func() context.Context) (bool, bool) {
 	poll := TurnPollInterval
 	if c.turnPoll > 0 {
 		poll = c.turnPoll
 	}
-	watcher := scheduledrun.NewTurnWatcher(scheduledRunTurnHost{c, working}, poll, rebuilt, baseline, TurnDurationKind)
+	watcher := scheduledrun.NewTurnWatcher(scheduledRunTurnHost{c, seen}, poll, rebuilt, baseline, TurnDurationKind)
 	return watcher.WaitExtending(ctx, machine, sid, onReady, extend)
 }
 
@@ -4503,14 +4539,14 @@ func (c *Component) TasksView(ctx context.Context, keep func(Task) bool) []Task 
 	ctx = c.host.WithTaskViewMemo(ctx)
 	loc, lang := c.host.Location(ctx), c.host.Models().RequestCtxLang(ctx)
 	machine := c.host.SettingsMachineID(ctx)
-	now := time.Now()
+	waiting, now := c.waitingOnce(ctx), time.Now()
 	_, supportsSkip := c.host.Store().(scheduleSkipStore)
 	sc.Mu.Lock()
 	tasks := slices.Clone(sc.Tasks)
 	sc.Mu.Unlock()
 	out := []Task{}
 	for _, t := range tasks {
-		if t.Done() || (keep != nil && !keep(t)) {
+		if t = t.shown(waiting); t.Done() || (keep != nil && !keep(t)) {
 			continue
 		}
 		t.Tags = append([]string{}, t.Tags...)
@@ -4822,8 +4858,15 @@ func (c *Component) ScheduleRoutes() {
 			apierr.Write(w, http.StatusNotFound, i18n.Err("assistant-schedule.gone"))
 			return
 		}
-		old := sc.Tasks[i]
+		saved := sc.Tasks[i]
+		old := saved.shown(c.waitingOnce(r.Context()))
+		waited := old.Enabled != saved.Enabled
+		err = c.sendingLocked(r.Context(), sc, saved, waited)
 		sc.Mu.Unlock()
+		if err != nil {
+			writeTaskExecutionCommitError(w, err)
+			return
+		}
 		if hasRunIf && routinecheck.RefuseWrite(w, r, runIf != nil, sameRoutineCheck(old.RunIf, runIf)) {
 			return
 		}
@@ -4846,6 +4889,11 @@ func (c *Component) ScheduleRoutes() {
 		_, hasCron := raw["cron"]
 		keepLegacyCronRule(old, &in, hasCron)
 		t := editTask(old, in, now)
+		due := old.keepsDue(&t, now)
+		if old.Done() && t.Repeat == RepeatOnce && t.Enabled && !t.At.After(now) { // it went in since the app listed it
+			writeTaskCheckError(w, i18n.Err("assistant-schedule.time_passed"))
+			return
+		}
 		if _, rich := raw["structured_prompt"]; rich {
 			t.PromptSelections = true
 		}
@@ -4905,6 +4953,9 @@ func (c *Component) ScheduleRoutes() {
 			writeTaskCheckError(w, err)
 			return
 		}
+		if due {
+			old, t.Enabled = saved, saved.Enabled
+		}
 		Rearm(old, &t, now)
 		// A metadata edit keeps the approved source even when the hub
 		// cannot currently tell whether that conversation is the main chat.
@@ -4925,7 +4976,8 @@ func (c *Component) ScheduleRoutes() {
 		if (t.EveryRunNotice || t.Facts) && (has || old.ScheduledBriefingAllowed() || raw["facts"] != nil) && c.host.OwnerFindingDropRequest(r) {
 			t.NoticeGrant = t.NoticeBasis()
 		}
-		if err := c.commitTaskExecutionEdit(r.Context(), &old, t, edit); err != nil {
+		edit.waited, edit.untaken = waited, waited && !due
+		if err := c.commitTaskExecutionEdit(r.Context(), &saved, t, edit); err != nil {
 			writeTaskExecutionCommitError(w, err)
 			return
 		}
@@ -5089,7 +5141,7 @@ func (c *Component) ScheduleRoutes() {
 func (c *Component) deleteTaskRoute(w http.ResponseWriter, r *http.Request) {
 	ok, err := c.DeleteTask(r.Context(), r.PathValue("id"))
 	if err != nil {
-		apierr.Write(w, http.StatusServiceUnavailable, err)
+		writeTaskExecutionCommitError(w, err)
 		return
 	}
 	if !ok {

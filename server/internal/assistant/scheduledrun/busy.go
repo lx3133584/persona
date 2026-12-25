@@ -138,17 +138,24 @@ func ClassifyDispatchError(err error) DispatchErrorKind {
 	}
 }
 
-// BusyRetryDelay is the bounded ladder between busy re-probes: 10s, 15s, 30s, then 30s. After the target has been
-// seen busy, an idle edge can wake the retry early and the timer covers missed edges. Otherwise the timer paces
-// retries. attempt is the number of busy refusals already observed (0 selects the first delay).
+// TurnWaitLimit is how long an occurrence waits for its conversation to end a turn. It ends before a one-off that was
+// started is dropped from the task list (a day later), so that one that never got in is still told as failed.
+const TurnWaitLimit = 23 * time.Hour
+
+// BusyRetryDelay is the bounded ladder between busy re-probes: 10s, 15s, then 30s, and 5m once they went on for the
+// longest BusyWaitBudget, which only a conversation at work outlasts. After the target has been seen busy, an idle edge
+// can wake the retry early and the timer covers missed edges. Otherwise the timer paces retries. attempt is the number
+// of busy refusals already observed (0 selects the first delay).
 func BusyRetryDelay(attempt int) time.Duration {
 	switch {
 	case attempt <= 0:
 		return 10 * time.Second
 	case attempt == 1:
 		return 15 * time.Second
-	default:
+	case attempt < 60:
 		return 30 * time.Second
+	default:
+		return 5 * time.Minute
 	}
 }
 

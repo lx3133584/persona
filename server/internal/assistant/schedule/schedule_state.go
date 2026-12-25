@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
 	"github.com/nwverse/persona/server/internal/assistant/schedulewatch"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/i18n"
@@ -593,7 +594,7 @@ func currentRunTerminalEvidence(items []proto.Item, key string) bool {
 // narration, refusal, and error text never become success merely because they ended a turn.
 func currentRunSuccessOutput(items []proto.Item, key string) bool {
 	turn, ok := currentRunEvidenceSlice(items, key)
-	return ok && schedulewatch.RunHasTerminalOutput(turn, 0, TurnDurationKind) && runOutput(turn)
+	return ok && schedulewatch.RunHasTerminalOutput(turn, 0, TurnDurationKind) && scheduledrun.HasOutput(turn)
 }
 
 // waitRunBackground waits for a settled, answered page of this run. A page that does not contain the run prompt is
@@ -630,6 +631,7 @@ func (s *Component) waitRunBackground(window *scheduledWatchWindow, machine, sid
 			continue
 		}
 		if window.observe != nil {
+			c = window.asRound(ctx, c)
 			window.observe(c)
 		}
 		if schedulewatch.SessionHardStopped(c) {

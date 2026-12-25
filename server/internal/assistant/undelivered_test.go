@@ -1268,13 +1268,13 @@ func TestUndeliveredBackgroundTasksWakeAndStopAndSend(t *testing.T) {
 	if got, _ := sent["stopped_background_tasks"].([]any); len(got) != 1 || got[0] != "sleep 4200" {
 		t.Fatalf("stopped_background_tasks = %#v", sent["stopped_background_tasks"])
 	}
-	// Assistant conversation with background tasks projects as StateWorking + BackgroundWorking without blocking scheduled runs.
+	// Assistant conversation with background tasks projects as StateWorking + BackgroundWorking; its own routine waits for them.
 	decorated := s.decorateInventory("server", []proto.Session{{MachineID: "server", SessionID: "conv1", Assistant: true, Status: proto.StatusIdle, Background: []proto.BackgroundTask{{ID: "bg1", Kind: proto.BackgroundTaskKindShell, Description: "sleep 4200", StartedAt: started}}}}, true)
 	if len(decorated) != 1 || decorated[0].State != proto.StateWorking || !decorated[0].BackgroundWorking {
 		t.Fatalf("decorated = %+v", decorated)
 	}
 	f.setSessions("server", decorated[0])
-	if s.schedule().SessionBusy(ctx, "server", "conv1") {
-		t.Fatal("background-only assistant conversation must not block scheduled runs")
+	if !s.schedule().SessionBusy(ctx, "server", "conv1") {
+		t.Fatal("a routine must not start a round in its own conversation while its last one works in the background")
 	}
 }

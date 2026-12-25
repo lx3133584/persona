@@ -43,6 +43,7 @@ type taskHub struct {
 	said     string          // what the owner says in chat in the turn the tools are called in
 	next     int
 	checking func()          // runs while a computer checks a folder
+	reading  func()          // runs while a computer reads a conversation
 	known    map[string]bool // the credentials the hub knows: whether each is one of the owner's own devices
 	asking   func()          // runs while the hub looks a credential up
 }
@@ -77,6 +78,9 @@ func (h *taskHub) DeviceCall(_ context.Context, call assistant.DeviceCall) (json
 	_ = json.Unmarshal(call.Params, &in)
 	if call.Method == assistantwire.DeviceAssistantDirectory && h.checking != nil {
 		h.checking()
+	}
+	if call.Method == assistant.DeviceSessionItems && in.SessionID == chat && h.reading != nil {
+		h.reading()
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()

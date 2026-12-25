@@ -4,12 +4,15 @@ import (
 	"context"
 	"encoding/json"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant"
+	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
@@ -343,6 +346,85 @@ func TestMessageWaitsForTheEndOfATurnThatTakesNone(t *testing.T) {
 		}, func(w *laptopWorld, h *turnHub) {
 			h.refuse = c.refuse
 			w.laptop.midTurn.Store(c.node)
+		})
+	}
+}
+
+// A follow-up opens a turn, and what another conversation sends then goes into it. Once that turn is answered the follow-up succeeded, also
+// beside a command that an earlier turn left running, and also when the manager restarts before the answer. A message that starts a turn of
+// its own instead leaves it unconfirmed. It goes in once in any case.
+func TestFollowupIsAnsweredInATurnThatTookAMessage(t *testing.T) {
+	const succeeded, unconfirmed = assistantwire.ScheduleSucceeded, assistantwire.ScheduleUnconfirmed
+	for name, c := range map[string]struct {
+		messages                   int
+		ownTurn, leftOver, restart bool
+		want                       assistantwire.ScheduleRunPhase
+	}{
+		"no message":                              {0, false, false, false, succeeded},
+		"no message, beside an earlier command":   {0, false, true, false, succeeded},
+		"a message":                               {1, false, false, false, succeeded},
+		"a message, and the manager restarts":     {1, false, false, true, succeeded},
+		"a message, beside an earlier command":    {1, false, true, false, succeeded},
+		"beside a command, the manager restarts":  {1, false, true, true, succeeded},
+		"a message that starts its own turn":      {1, true, false, false, unconfirmed},
+		"it starts its own, the manager restarts": {1, true, true, true, unconfirmed},
+	} {
+		inTurn(t, name, "claude", c.messages, func(t *testing.T, w *laptopWorld, h *turnHub) {
+			runs := func() []schedule.ScheduleRun {
+				rec := httptest.NewRecorder()
+				w.svc.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/assistant/runs?ref=release", nil))
+				var history struct {
+					Runs   []schedule.ScheduleRun `json:"runs"`
+					States []schedule.ScheduleRun `json:"run_states"`
+				}
+				if err := json.Unmarshal(rec.Body.Bytes(), &history); err != nil {
+					t.Fatalf("runs: %d %s", rec.Code, rec.Body)
+				}
+				return append(history.Runs, history.States...)
+			}
+			w.every(time.Second, 20*time.Second)
+			sent := runs()
+			if len(sent) != 1 || h.attemptCount("stuck") != 1 {
+				t.Fatalf("%d runs of %d sends, want the follow-up sent once", len(sent), h.attemptCount("stuck"))
+			}
+			h.mu.Lock()
+			ask := &h.transcript["stuck"][0]
+			ask.ID, ask.Source = "ask", &proto.MessageSource{Kind: proto.SourceFollowup, ScheduleRunID: sent[0].ID} // as the node ties it to the send
+			h.mu.Unlock()
+			h.turn(proto.StatusWorking)
+			w.until(minute)
+			h.takes(t, "while it is answered", c.messages, 1)
+			if c.restart {
+				w.restart(t)
+				w.until(3 * minute)
+			}
+			h.lets("seen")
+			h.mu.Lock()
+			for i := range h.transcript["stuck"][1:] {
+				h.transcript["stuck"][1+i].Queued = !c.ownTurn
+			}
+			h.transcript["stuck"] = append(h.transcript["stuck"], proto.Item{ID: "reply", Role: "assistant", Kind: proto.KindText, Text: "Reviewed"},
+				proto.Item{ID: "end", Role: "system", Kind: schedule.TurnDurationKind})
+			h.mu.Unlock()
+			h.turn(proto.StatusDone)
+			w.until(3 * time.Hour)
+			if over := runs(); len(over) != 1 || over[0].ID != sent[0].ID || over[0].Phase != c.want {
+				t.Errorf("runs %+v, want the one that was sent, %s", over, c.want)
+			}
+			h.takes(t, "hours later", c.messages, 1)
+		}, func(w *laptopWorld, h *turnHub) {
+			row := w.laptop.stuck()
+			row.Status = proto.StatusDone
+			if c.leftOver {
+				row.Background = []proto.BackgroundTask{{ID: "b1", Kind: proto.BackgroundTaskKindShell, Command: "make", StartedAt: w.start.Add(-time.Hour)}}
+			}
+			w.st.seedSetting(schedule.TasksKey, []schedule.Task{{ID: "release", Title: "Release", Prompt: "Review the release", Repeat: schedule.RepeatOnce,
+				Enabled: true, At: w.start.Add(4 * time.Second), MachineID: "laptop", SessionID: "stuck", CreatedBy: "assistant"}})
+			queued := long(c.messages)
+			for _, m := range queued {
+				m["at"], m["queued_at"], m["due"] = w.start, w.start, w.start.Add(35*time.Second)
+			}
+			w.st.seedSetting(relaySettingKey, map[string]any{"queue": map[string]any{"stuck": queued}})
 		})
 	}
 }

@@ -106,14 +106,17 @@ func TestCatchUpWaitsForRunningConversationWithoutPilingUp(t *testing.T) {
 	task := dailyCatchUpTask(120)
 	task.LastRun = time.Date(2026, 12, 14, 9, 0, 0, 0, time.UTC)
 
+	// It is admitted once and waits for the conversation as a pending dispatch (waitOutTurn).
 	busy := planCatchUpTask(t, task, now, true)
-	if len(busy.due) != 0 || len(busy.skipped) != 0 || busy.changed {
-		t.Fatalf("busy plan = due %d, skipped %d, changed %v; want the occurrence held unconsumed", len(busy.due), len(busy.skipped), busy.changed)
+	if len(busy.due) != 1 || len(busy.skipped) != 0 || !busy.changed {
+		t.Fatalf("busy plan = due %d, skipped %d, changed %v; want the occurrence admitted", len(busy.due), len(busy.skipped), busy.changed)
 	}
 
-	idle := planCatchUpTask(t, task, now.Add(5*time.Minute), false)
-	if len(idle.due) != 1 || len(idle.skipped) != 0 {
-		t.Fatalf("after idle: due=%d skipped=%d, want one run", len(idle.due), len(idle.skipped))
+	for _, stillBusy := range []bool{true, false} {
+		again := planCatchUpTask(t, busy.tasks[0], now.Add(5*time.Minute), stillBusy)
+		if len(again.due) != 0 || len(again.skipped) != 0 {
+			t.Fatalf("five minutes on (busy %t): due=%d skipped=%d, want no second one", stillBusy, len(again.due), len(again.skipped))
+		}
 	}
 }
 

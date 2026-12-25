@@ -293,6 +293,8 @@ type taskExecutionEdit struct {
 	revision int64
 	record   *models.ModelRecord
 	stands   []func(Task) error // what else must hold of the task as the edit is written
+	waited   bool               // a one-off that waited to be sent as the edit began
+	untaken  bool               // and goes back to one that was not taken up
 }
 
 // prepareTaskExecutionEdit reads the model revision that the node checks will validate against.
@@ -626,6 +628,9 @@ func (c *Component) commitTaskExecutionEdit(ctx context.Context, before *Task, t
 		return models.ErrModelConflict
 	}
 	if before != nil {
+		if err := c.sendingLocked(ctx, sc, sc.Tasks[i], edit.waited); err != nil {
+			return err
+		}
 		for _, stands := range edit.stands {
 			if err := stands(sc.Tasks[i]); err != nil {
 				return err
@@ -633,6 +638,9 @@ func (c *Component) commitTaskExecutionEdit(ctx context.Context, before *Task, t
 		}
 		if err := MergeTaskEditRuntime(&task, *before, sc.Tasks[i]); err != nil {
 			return err
+		}
+		if edit.untaken {
+			task.LastRun = task.StatusRun // what waits is of another start now, and is dropped
 		}
 	}
 	tasks := slices.Clone(sc.Tasks)
@@ -648,6 +656,8 @@ func writeTaskExecutionCommitError(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, errTaskEditGone):
 		apierr.Write(w, http.StatusNotFound, err)
+	case errors.Is(err, errTaskSending):
+		apierr.Write(w, http.StatusConflict, err)
 	case errors.Is(err, errTaskStateChanged):
 		writeTaskStateError(w, err)
 	case errors.Is(err, models.ErrModelConflict):

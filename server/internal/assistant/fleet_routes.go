@@ -322,7 +322,7 @@ func (s *Service) localFleetDeviceCall(ctx context.Context, p DeviceCall) (json.
 			// The node fills in no unified state: the callers that ask whether it works or waits for the user
 			// (sessionBusy, waitTurnEnd, a repair's end) read the manager's, as the lists have it.
 			if d, found := s.decoratedSession(m.ID, a.SessionID); found {
-				sess.State, sess.PendingInteractions, sess.StateSince = d.State, d.PendingInteractions, d.StateSince
+				sess.State, sess.PendingInteractions, sess.StateSince, sess.BackgroundWorking = d.State, d.PendingInteractions, d.StateSince, d.BackgroundWorking
 			} else if s.sessionHiddenByHubDeletion(m.ID, sess) {
 				sess, ok = proto.Session{}, false
 			}

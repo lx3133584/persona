@@ -9,6 +9,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/scheduledrun"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -278,8 +279,8 @@ func TestRunOutputRejectsPlaceholdersAndErrors(t *testing.T) {
 		{"real assistant text", []proto.Item{ask, {ID: "a1", Role: "assistant", Kind: proto.KindText, Text: "All checks green."}}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := runOutput(tc.items); got != tc.want {
-				t.Fatalf("runOutput(%s) = %v, want %v", tc.name, got, tc.want)
+			if got := scheduledrun.HasOutput(tc.items); got != tc.want {
+				t.Fatalf("HasOutput(%s) = %v, want %v", tc.name, got, tc.want)
 			}
 		})
 	}

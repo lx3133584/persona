@@ -12,8 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
-	"github.com/nwverse/persona/server/internal/hooks"
 	"github.com/nwverse/persona/server/internal/host"
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/prompts"
@@ -195,30 +193,6 @@ func sourceSocket(t *testing.T) (*Node, *assistantProc, *runtimeHub) {
 	p.cmd = &exec.Cmd{Process: &os.Process{Pid: os.Getpid()}}
 	p.born = time.Now()
 	return n, p, hub
-}
-
-func TestPostToolUseInTurnSocket(t *testing.T) {
-	n, _, hub := sourceSocket(t)
-	_, send := mcpRelayChecked(t, n, hub)
-	hub.mu.Lock()
-	hub.answer = func(method string, params json.RawMessage) (any, error, bool) {
-		if method != assistantwire.NodeInTurn {
-			return nil, nil, false
-		}
-		return assistantwire.InTurnReply{Block: "pending update", Receipt: "receipt"}, nil, true
-	}
-	hub.mu.Unlock()
-	in := hookInput{SessionID: sidA, ToolName: "Bash", HookEventName: "PostToolUse"}
-	post := func() string { return send(map[string]any{"kind": "hook", "input": in}) }
-	if strings.Contains(post(), "pending update") {
-		t.Fatal("clean hook pulled")
-	}
-	n.receipts.Signal(assistantwire.EventInTurn, json.RawMessage(`{"session_id":"`+sidA+`","pending":true}`))
-	n.receipts.Save(proto.Interaction{SessionID: sidA, ID: "card", CanAttachReceipt: true},
-		proto.Resolution{AnsweredBy: proto.AnsweredByAssistant, AttachReceipt: true, ReceiptMessage: "allowed"}, hooks.PermissionScope(in), hooks.PermissionKey(in))
-	if line := post(); !strings.Contains(line, `"additionalContext":"allowed\n\npending update"`) {
-		t.Fatal(line)
-	}
 }
 
 func TestSourcePermissionSocketRebuildsCallerClaims(t *testing.T) {

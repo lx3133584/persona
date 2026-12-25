@@ -43,8 +43,9 @@ const EventUpdateDraining = "node.update.draining"
 // change the node protocol floor or become a required capability.
 const PersonaContracts = "persona_contracts_v1"
 
-// InTurnHook lets the manager signal pending updates for local tool results.
-const InTurnHook = "in_turn_hook_v1"
+// MidTurn: assistant.send and session.a2a.send take mid_turn, a message only for the reply that runs now, and
+// session.echo_status says whether the agent still holds it unread.
+const MidTurn = "mid_turn_v1"
 
 // MCPWait is the additive enum-only wait-update contract. As a hub feature it gates local MCP opt-in; as a manager
 // capability it gates hub-mediated relays; as a node capability it promises to preserve call_id across computer.call
@@ -469,7 +470,7 @@ const OwnerLines = "owner_lines_v1"
 const MarkdownCloseout = "closeout.markdown.v1"
 
 // Announced is what a node built from this code announces.
-var Announced = []string{MarkdownCloseout, TaskWorkspace, ScratchWorkspace, SpaceWorkspace, TaskInstructions, SourcePermissions, OwnerControls, SessionSkills, ShareProjection, ShareProjectionAgy, CreationReceipt, TodoCreationID, PersonaContracts, ManagerUpdateInventory, MCPWait, InTurnHook, Sessions, SessionExists, SessionsSearch, SessionEchoStatus, SessionImagePreview, ModelConfiguration, AssistantConfigDir, AssistantSupervisionInstructions, AssistantStyleInstructions, AssistantSegmentClear, AssistantServiceTier, SessionStartSpeed, SessionStartServiceTier, SessionStartModelAliases, TaskExecution, TaskInput, NodeUpdate, Engines, MachineUID, HerdrServer, PluginNodeCall, Ultracode, ModelQueue, Preview, SecretRun, SecretRunEnv, Clipboard, SecretEnv, LauncherSwitch, ModelHTTP, EngineSwitch, ModelRun, LauncherSwitchNow, LauncherSwitchIdle, SessionClear, PaneCwd, NodeUpdateIdle, NodeUpdateDrain, PaneNewSpace, MachineDiagnose, MachineStorageUsage, StartGoal, StartContinue, LauncherCheckAssistantTurn, StartAnswer, AssistantToolSearchFallback, AgentDirsBlocked, HerdrSessionsBlocked, PersonaStartedSessionsOnly, NodeLanes, GoalSync, ResumeOutsideHealth, DenyDirs, StartOpID, StartIdempotency, OrcaBots, NodeInstance, BrowserSiteAllowlist, NetTunnel, BrowserSecretFill, SecretEnvLaunchers, ComputerSecretFill, ComputerInspect, OwnerLines, DeliveryEvidence, MachinesExec}
+var Announced = []string{MarkdownCloseout, TaskWorkspace, ScratchWorkspace, SpaceWorkspace, TaskInstructions, SourcePermissions, OwnerControls, SessionSkills, ShareProjection, ShareProjectionAgy, CreationReceipt, TodoCreationID, PersonaContracts, ManagerUpdateInventory, MCPWait, MidTurn, Sessions, SessionExists, SessionsSearch, SessionEchoStatus, SessionImagePreview, ModelConfiguration, AssistantConfigDir, AssistantSupervisionInstructions, AssistantStyleInstructions, AssistantSegmentClear, AssistantServiceTier, SessionStartSpeed, SessionStartServiceTier, SessionStartModelAliases, TaskExecution, TaskInput, NodeUpdate, Engines, MachineUID, HerdrServer, PluginNodeCall, Ultracode, ModelQueue, Preview, SecretRun, SecretRunEnv, Clipboard, SecretEnv, LauncherSwitch, ModelHTTP, EngineSwitch, ModelRun, LauncherSwitchNow, LauncherSwitchIdle, SessionClear, PaneCwd, NodeUpdateIdle, NodeUpdateDrain, PaneNewSpace, MachineDiagnose, MachineStorageUsage, StartGoal, StartContinue, LauncherCheckAssistantTurn, StartAnswer, AssistantToolSearchFallback, AgentDirsBlocked, HerdrSessionsBlocked, PersonaStartedSessionsOnly, NodeLanes, GoalSync, ResumeOutsideHealth, DenyDirs, StartOpID, StartIdempotency, OrcaBots, NodeInstance, BrowserSiteAllowlist, NetTunnel, BrowserSecretFill, SecretEnvLaunchers, ComputerSecretFill, ComputerInspect, OwnerLines, DeliveryEvidence, MachinesExec}
 
 // NodeInstance: node.info's instance, the node process answering now ({id, pid, started_at}; a new id each time the
 // process starts, an in-place exec included). Older nodes leave both the capability and the field out.

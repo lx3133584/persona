@@ -47,8 +47,9 @@ func (m *logicalExecutionMemStore) LogicalConversations(context.Context) ([]db.L
 func (m *logicalExecutionMemStore) AdoptConversationAliases(context.Context, string, string, string, string, string, []string) error {
 	return nil
 }
-func (m *logicalExecutionMemStore) AcquireConversationLease(context.Context, db.ConversationLeaseRequest) (*db.ConversationLease, *db.LogicalConversation, error) {
-	return nil, nil, nil
+func (m *logicalExecutionMemStore) AcquireConversationLease(ctx context.Context, r db.ConversationLeaseRequest) (*db.ConversationLease, *db.LogicalConversation, error) {
+	c, err := m.LogicalConversation(ctx, r.Machine, r.Session)
+	return &db.ConversationLease{}, c, err
 }
 func (m *logicalExecutionMemStore) RenewConversationLease(context.Context, *db.ConversationLease, time.Duration) (time.Time, error) {
 	return time.Time{}, nil

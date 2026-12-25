@@ -1592,21 +1592,35 @@ The owner's switch "Agents' cards to me" (`agent_card_supervision` `off`, below)
 other scopes now govern only open to-dos' Agents and Agents no party started. Standing authorizations answer for an
 Agent a party dispatched without a to-do too: its session's title is the task, and no to-do decision is kept.
 
-**What reaches a conversation in its turn.** An A2A child's report (a question, completion, progress) waits while its
-parent's owner is on a turn (up to `ownerTurnMax`) or the parent is busy, and a card on its way up (a chain card's
-relay, a to-do card's supervision entry) waits for its rung's turn to end. A cross-conversation message from the
-reporting chain sent with `conversation_send` while the receiver is running is queued in the relay queue as usual and
-also kept in the same in-turn book under its stable relay id. All are also kept for the conversation's next Persona tool call in that turn, which carries them after the tool's
-result (a report's body budgeted as an `expand_event`), and are marked delivered then, so each is shown once: a card
-shown there leaves its relay or supervision entry, a conversation relay is claimed out of the durable relay queue (the
-end-of-turn drain is the fallback and never redelivers it), and its rung's hold starts then, though the turn goes on.
-The block is attached only when the whole result stays within the 8 KiB inline budget (and not to an error result): if
-the existing result or the next oldest entries would exceed it, those entries are neither taken nor claimed and wait
-for a later small tool result or the end-of-turn delivery. Receipt events for one A2A task are gated by event sequence so an `auth_required` receipt cannot overtake a later
-`resumed work` receipt. Several
-kept for one conversation come together as one block, and a wake that delivers one report to an idle conversation
-carries the report/card entries kept for it (conversation relays stay for the tool-result path)
-(`server/internal/assistant/a2a_inturn.go`, `server/internal/assistant/inturn`, `server/internal/assistant/convinturn`). A
+**What reaches a conversation in its turn.** What another conversation, an Agent or a card's custody chain has for a
+conversation that is answering goes into the running turn as a message of its own, with its sender on it. It is never
+part of a tool's result: a model rightly refuses orders it finds there. It does not come with a hook's text either,
+which speaks with the system's authority and not the sender's. This is so for a `conversation_send` message, for an A2A
+child's report (a question, completion, progress) and for a card on its way up (a chain card's relay, a to-do card's
+supervision entry; those that wait together go as one message). Nothing is interrupted for it, except that the owner's
+own words make foreground work give way ("Between an owner message and the reply to it", `assistant.md`).
+
+- **When it is read.** Claude Code and Codex read it once the tool calls under way have returned, not at the end of the
+  turn. The longest wait is therefore one step: a foreground command (Claude Code stops one after 2 minutes unless the
+  model asked for up to 10) or a foreground subagent, which has no limit.
+- **Where it waits for the turn's end.** agy reads nothing before its turn ends. A node without `mid_turn_v1` can't say
+  what became of a message. A turn also refuses one after its last words, while the conversation is compacted, and in
+  Codex while a card is open. The message then stays in its queue, tried again every 5 seconds while the turn goes on,
+  and no refusal counts as a failed try.
+- **Once.** The manager saves before a send that it is one for the running turn, and asks the node what became of it
+  whatever the send was answered, also when nobody answered or the manager restarted meanwhile. The node keeps which
+  messages the agent holds unread (`sessionexec/unread.go`), also across a node restart. A message counts as delivered
+  only when the agent read it, or its line is in the transcript. When the agent ends first, alone or with its node, it
+  stays in the queue and goes again under the same id (`agentdelivery.MidTurnFate`). One that the user takes out of the
+  queue there does not. What nobody can say yet waits. A `conversation_send` message whose send nobody
+  answered, and that neither the node nor, in three looks, the transcript knows, goes again under its id, also into the
+  same turn. A child's report waits ten minutes at most for a conversation that its computer says is gone. A card counts
+  as shown, and its rung's hold starts, once it is sent, and it waits again when the agent ended without reading it.
+
+Receipt events for one A2A task are gated by event sequence so an `auth_required` receipt cannot overtake a later
+`resumed work` receipt. A wake that delivers one report to an idle conversation carries the other reports and the cards
+kept for it, as one block (`server/internal/assistant/a2a_inturn.go`, `server/internal/assistant/inturn`,
+`server/internal/node/send.go`). A
 dispatched task's end notice names the conversation supervising it.
 
 #### Repeated card burst coalescing and fail-closed circuit breaker

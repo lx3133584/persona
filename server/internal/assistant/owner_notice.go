@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"context"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/inturn"
@@ -26,12 +27,6 @@ func (s *Service) ownerNoticeText(sessionID string) string {
 // ownerNoticeText returns the notice for the calling conversation's currently-unannounced verified owner quotes.
 // It must be called without holding b.mu; the lock is taken inside.
 func (b *relayBook) ownerNoticeText(sessionID string, now time.Time) string {
-	return b.ownerNoticeTextFiltered(sessionID, now, nil)
-}
-
-// ownerNoticeTextFiltered is ownerNoticeText with an exclusion predicate evaluated under the relay lock; the predicate
-// must not call back into the relay book (lock order: relay lock -> in-turn book lock only).
-func (b *relayBook) ownerNoticeTextFiltered(sessionID string, now time.Time, exclude func(relayMsg) bool) string {
 	if b == nil {
 		return ""
 	}
@@ -39,7 +34,7 @@ func (b *relayBook) ownerNoticeTextFiltered(sessionID string, now time.Time, exc
 	defer b.mu.Unlock()
 	var quotes inturn.Quotes
 	for _, m := range b.st.Queue[sessionID] {
-		if m.Quote == nil || exclude != nil && exclude(m) {
+		if m.Quote == nil {
 			continue
 		}
 		at := m.At
@@ -54,17 +49,17 @@ func (b *relayBook) ownerNoticeTextFiltered(sessionID string, now time.Time, exc
 // appendOwnerWaitingNotice is the tools.go hook: it appends the notice as a separate second text block without
 // touching the first block's JSON. When there is no notice it returns result unchanged (same slice header and
 // contents), preserving the byte-for-byte no-wait contract.
-func appendOwnerWaitingNotice(result proto.ToolResult, sessionID string, s *Service) proto.ToolResult {
-	if s == nil || s.a2aInTurn.Busy(sessionID) {
-		// An outstanding claim must not clear the existing announcement marks.
+//
+// It is only for a conversation whose running turn can't be given the message itself (hearsMidTurn): agy, and a node or
+// a Claude Code too old for it. All others read it as soon as if the owner had written there (midTurnParams).
+func (s *Service) appendOwnerWaitingNotice(ctx context.Context, result proto.ToolResult, machine, sessionID string) proto.ToolResult {
+	if s.queuedFor(sessionID) == 0 {
 		return result
 	}
-	notice := s.relays.ownerNoticeTextFiltered(sessionID, time.Now().UTC(), func(m relayMsg) bool {
-		once := relayMsgID(sessionID, m)
-		return s.a2aInTurn.HasMatching(sessionID, func(n inTurnNote) bool {
-			return n.conv != nil && relayMsgID(sessionID, *n.conv) == once
-		})
-	})
+	if c, ok := s.session(ctx, machine, sessionID); ok && !s.relays.leftAlone(sessionID) && s.hearsMidTurn(ctx, machine, c) {
+		return result
+	}
+	notice := s.ownerNoticeText(sessionID)
 	if notice == "" {
 		return result
 	}

@@ -311,7 +311,6 @@ func (s *Service) runFanoutWake(ctx context.Context, w schedule.DelayedWait, per
 	}
 	if machine != "" {
 		s.unarchiveOnSend(machine, target)
-		s.signalInTurn(ctx, machine, target)
 	}
 	s.publish(context.WithoutCancel(ctx))
 	go s.releaseHeldAsks(target)

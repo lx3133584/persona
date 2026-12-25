@@ -57,6 +57,12 @@ func TestParsePSEnvLauncherVars(t *testing.T) {
 	if e := parseProcEnv("HOME=/h\x00ANTHROPIC_MODEL=model-b\x00ANTHROPIC_BASE_URL=https://other.example.com\x00"); e != (procEnv{BaseURL: "https://other.example.com", Model: "model-b"}) {
 		t.Fatalf("environ: %+v", e)
 	}
+	if e := parseProcEnv("CLAUDE_CONFIG_DIR=/p/a\x00HOME=/h\x00"); e.ConfigDir != "/p/a" {
+		t.Fatalf("parseProcEnv = %+v", e)
+	}
+	if p, ok := codexProcessArgs(7, []string{"codex"}, "CODEX_HOME=/c\x00"+herdrPaneEnv+"=w1:p2\x00"); !ok || p.home != "/c" || p.pane != "w1:p2" {
+		t.Fatalf("codexProcessArgs = %+v %v", p, ok)
+	}
 }
 
 func TestSessionEnvFromSessionsFile(t *testing.T) {

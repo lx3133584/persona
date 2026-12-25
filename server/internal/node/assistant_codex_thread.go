@@ -15,6 +15,7 @@ import (
 	"github.com/nwverse/persona/server/internal/node/secgate/leaderguard"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/sessionexec"
 )
 
 const codexAssistantClient = "persona"
@@ -315,6 +316,26 @@ func codexSandboxPolicy(mode, memDir string) map[string]any {
 	return codexPolicySpec(mode).sandboxPolicy(memDir)
 }
 
+// steerMidTurn is deliver for a message that may only go into the running turn (takesMidTurn).
+func (c *codexConn) steerMidTurn(ctx context.Context, id, text, thread, turn string, input []map[string]any) error {
+	if turn == "" {
+		return a2aBusy()
+	}
+	unread := c.p.ownerOr(c.n).execution().Deliveries()
+	unread.Handed(c.p, id, text)
+	err := c.call(ctx, "turn/steer", map[string]any{"threadId": thread, "input": input, "expectedTurnId": turn}, nil)
+	var refused *codexError
+	if err == nil {
+		c.p.printed()
+		markSendQueued(ctx)
+		return nil
+	} else if errors.As(err, &refused) { // whatever it says: it did not take it
+		unread.LetGo(c.p, text)
+		return a2aBusy()
+	}
+	return codexSendError(err)
+}
+
 // deliver starts an idle thread or sends a follow-up to the active thread.
 // live is the optional <persona-context> block (assistant_context.go).
 func (c *codexConn) deliver(ctx context.Context, live, text string, images []proto.Image, skills ...assistantskills.Entry) (err error) {
@@ -358,6 +379,9 @@ func (c *codexConn) deliver(ctx context.Context, live, text string, images []pro
 	message := n.resident.LeaderGuard().Send(ctx, leaderguard.Codex, sessionID, c.key, text, turn)
 	queued := false
 	defer func() { message.Sent(queued, err, neverDelivered(err)) }()
+	if once := sessionexec.MidTurn(ctx); once != "" {
+		return c.steerMidTurn(ctx, once, text, thread, turn, input)
+	}
 	if turn != "" {
 		// Older Assistant sends omit the choice and merge into the live turn.
 		if explicitQueue(ctx) || waiting || c.p.compactionInProgress() || n.steerBlocked(sessionID) {

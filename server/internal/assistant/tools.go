@@ -219,7 +219,7 @@ func (s *Service) tool(ctx context.Context, call ToolCall) (ret proto.ToolResult
 	// #18709: while a verified owner correction sits in this conversation's relay queue, tell the model in a
 	// separate second text block to close out/yield the turn before more irreversible external writes. The first
 	// block's JSON is untouched; with nothing new to announce the result is returned unchanged.
-	return appendOwnerWaitingNotice(result, call.SessionID, s)
+	return s.appendOwnerWaitingNotice(ctx, result, call.MachineID, call.SessionID)
 }
 
 // appTool runs a tool that is app's (app.call app.tool).

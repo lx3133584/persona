@@ -201,7 +201,7 @@ type Service struct {
 	a2aWake            chan struct{}
 	a2aLogicalWrites   chan struct{}
 	a2aWakes           a2aWakeBook
-	a2aInTurn          inturn.Book[inTurnNote] // reports and chain cards for a conversation's next tool call (a2a_inturn.go)
+	a2aInTurn          inturn.Book[inTurnNote] // reports and cards that wait for a conversation (a2a_inturn.go)
 	history            durableHistoryRef       // durable conversation history, made on first use (durablehistory_wire.go)
 	notifs             notificationBook
 	branches           logicalHistoryRef // logical history and branches, made on first use (logicalhistory_wire.go)

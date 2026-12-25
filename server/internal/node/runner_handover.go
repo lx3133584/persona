@@ -114,6 +114,7 @@ type runnerRecord struct {
 	Partial         string                        `json:"partial,omitempty"`
 	InitSeen        bool                          `json:"init_seen,omitempty"`
 	Lifecycle       bool                          `json:"lifecycle,omitempty"`
+	Unread          map[string]string             `json:"unread,omitempty"` // Claude Code's names for the messages it holds unread, by their ids (sessionexec/unread.go)
 	TUI             bool                          `json:"tui,omitempty"`
 	CacheBase       string                        `json:"cache_base,omitempty"`
 	Gate            bool                          `json:"gate,omitempty"`

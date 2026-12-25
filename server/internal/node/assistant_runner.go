@@ -575,6 +575,9 @@ func (p *assistantProc) snapshot(cursor uint64, gp runnerLeases) runnerRecord {
 	rec.ClaudeVersion, rec.ReplyModel, rec.Partial = p.claudeVersion, p.replyModel, p.partial.String()
 	rec.InitSeen, rec.Lifecycle = p.initSeen, p.lifecycle
 	p.mu.Unlock()
+	if o := p.owner.Load(); o != nil && p.cx == nil { // Codex names them only by their words, which stay out of a record
+		rec.Unread = o.execution().Deliveries().UnreadOf(p)
+	}
 	rec.Model.StartupContext = nil
 	if gp != nil && rec.Gate {
 		rec.Leases = gp.leasesOf(p.id)
@@ -796,6 +799,7 @@ func (claudeRunner) restore(ctx context.Context, n *Node, entry sessionhost.Host
 	p.partial.WriteString(rec.Partial)
 	p.started() // its CLI started long ago, in the earlier process
 	n.bindOwner(p)
+	n.execution().Deliveries().TakeOver(p, rec.Unread)
 	liveAssistants.Store(p, struct{}{})
 	if cacheProxy != nil {
 		n.cacheWarmPool().put(id, cacheProxy, rec.Launcher, rec.Model, n.executionFingerprint(rec.Launcher, modelExecution{}))

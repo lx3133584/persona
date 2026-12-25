@@ -7,6 +7,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/node/compactbeforeinput"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/sessionexec"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
@@ -103,6 +104,9 @@ func (n *Node) recordIdleCompactionContext(id string, tokens int) {
 // Called with typing and assistantLife held, after resuming a stopped process
 // but before computing the snapshot delta or writing the unattended message.
 func (n *Node) idleCompactBeforeInput(ctx context.Context, p *assistantProc) error {
+	if sessionexec.MidTurn(ctx) != "" {
+		return nil // a message for the turn that runs compacts nothing before it
+	}
 	if _, a2a := ctx.Value(a2aIdleKey{}).(bool); a2a {
 		p.mu.Lock()
 		busy := p.busy || p.compacting

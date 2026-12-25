@@ -418,6 +418,10 @@ func (s *Service) a2aProcessQueued(ctx context.Context, st a2aStore, cfg assista
 func (s *Service) a2aDeliver(ctx context.Context, st a2aStore, cfg assistantwire.A2AConfig, t *a2aTask, i int, to, from a2aRef) (bool, error) {
 	e := &t.Events[i]
 	id := a2aDeliveryID(t.ID, e.Seq)
+	absent := func() bool { return s.probeUnlistedSession(ctx, to.Machine, to.Session, false).absent }
+	gone := func(listed bool) (changed bool) { // a report waits only so long for a conversation that its computer no longer has
+		return e.Kind != "message" && relaypriority.UnlistedWait(&e.WaitingSince, &e.Delivery, listed, absent, time.Now(), a2aConfirmFor)
+	}
 	// Seq gate (C): defer a queued event while an earlier same-task event is queued/sending, keeping receipts ordered.
 	// Exempt the one-shot sender-side queue-wait alert, which intentionally fires while the original message is still queued.
 	if e.Delivery == a2aQueued && e.Seq != t.QueueAlertSeq && a2aEarlierDeliveryPending(t, i) {
@@ -425,7 +429,17 @@ func (s *Service) a2aDeliver(ctx context.Context, st a2aStore, cfg assistantwire
 	}
 	if e.Delivery != a2aQueued {
 		if items, err := s.a2aItems(ctx, to); err == nil && relaypriority.TurnEcho(items, id) {
-			return true, s.a2aReceipt(ctx, st, t.ID, e.Seq, a2aDelivered)
+			return true, s.a2aReceipt(ctx, st, t.ID, e.Seq, a2aDelivered, "")
+		}
+		if e.DeliveryReason == relaypriority.MidTurnWaitingReason { // a report given to a running reply (a2aMidTurn)
+			fate, takenBack := s.midTurnFate(ctx, to.Machine, to.Session, id)
+			if fate == proto.SendWritten || fate == proto.SendNotTaken {
+				return true, s.a2aReceipt(ctx, st, t.ID, e.Seq, relaypriority.MidTurnReceipt(fate, takenBack), "")
+			}
+			if _, listed := s.session(ctx, to.Machine, to.Session); fate == proto.SendInDoubt && gone(listed) {
+				return true, s.a2aSave(ctx, st, t)
+			}
+			return false, nil
 		}
 		var status proto.SessionEchoStatus
 		if err := s.call(ctx, to.Machine, proto.MethodSessionEchoStatus, map[string]string{"session_id": to.Session, "client_msg_id": id}, &status); err == nil {
@@ -450,21 +464,13 @@ func (s *Service) a2aDeliver(ctx context.Context, st a2aStore, cfg assistantwire
 		return s.a2aExpireDelivery(ctx, st, t, i)
 	}
 	sess, ok, err := s.sessionNow(ctx, to.Machine, to.Session)
-	if err == nil && ok && e.Kind != "message" && relaypriority.ClearUnlistedWait(&e.WaitingSince) {
+	if err == nil && gone(ok) {
 		return true, s.a2aSave(ctx, st, t)
 	}
 	if err != nil || !ok {
 		if errors.Is(err, apierr.ErrOffline) {
 			if _, setErr := s.a2aSetWaitingReason(ctx, st, t, i, a2aComputerOfflineWaitingReason); setErr != nil {
 				return false, setErr
-			}
-		} else if err == nil && !ok && e.Kind != "message" && s.probeUnlistedSession(ctx, to.Machine, to.Session, false).absent {
-			started, expired := relaypriority.NoteUnlistedWait(&e.WaitingSince, time.Now(), a2aConfirmFor)
-			if expired {
-				e.Delivery = a2aExpired
-			}
-			if started || expired {
-				return true, s.a2aSave(ctx, st, t)
 			}
 		}
 		return deferOrExpire()
@@ -474,7 +480,10 @@ func (s *Service) a2aDeliver(ctx context.Context, st a2aStore, cfg assistantwire
 	urgent := relaypriority.IsUrgent(t.Priority, t.OwnerAuthorized)
 	allowBusy, canInterrupt := relaypriority.A2ABusyEligible(e.Kind == "message", cfg.PriorityQueueEnabled(), cfg.UrgentInterruptEnabled(), t.Interrupt, urgent, sess.Assistant, sess.Agent, sess.Status, sess.Starting)
 	if sess.Assistant && s.a2aOwnerTurnActive(to.Session, now) && !(canInterrupt && relaypriority.OwnerTurnPreemptAllowed(relaypriority.BoolPtrOn(s.settings(ctx).RelayNoInterruptOwnerTurn), true, t.OwnerAuthorized)) {
-		s.a2aHoldInTurn(ctx, t, i, to, from, sess) // the parent sees a child's report at its next tool call (a2a_inturn.go)
+		if sent, err := s.a2aMidTurn(ctx, st, t, i, to, from, sess); sent || err != nil {
+			return sent, err
+		}
+		s.a2aHoldInTurn(ctx, t, i, to, from, sess)
 		if _, err := s.a2aSetWaitingReason(ctx, st, t, i, a2aOwnerTurnWaitingReason); err != nil {
 			return false, err
 		}
@@ -484,6 +493,9 @@ func (s *Service) a2aDeliver(ctx context.Context, st a2aStore, cfg assistantwire
 	assistantWake := a2aAssistantWakeAllowed(sess, t, to)
 	resume := !assistantWake && e.Kind != "message" && a2aResumeAllowed(sess, allowSubagent)
 	if !assistantWake && !resume && (!a2aTaskSendable(sess, t, to) || (!a2aIdle(sess) && !allowBusy)) {
+		if sent, err := s.a2aMidTurn(ctx, st, t, i, to, from, sess); sent || err != nil {
+			return sent, err
+		}
 		s.a2aHoldInTurn(ctx, t, i, to, from, sess)
 		if reason := a2aCannotDeliverReason(sess, e.Kind == "message"); reason != "" {
 			if _, err := s.a2aSetWaitingReason(ctx, st, t, i, reason); err != nil {
@@ -519,7 +531,7 @@ func (s *Service) a2aDeliver(ctx context.Context, st a2aStore, cfg assistantwire
 		senderKey := a2aWakeSenderKey(t, e.Kind == "message")
 		proceed, waitReason := s.a2aWakes.begin(to, senderKey, now)
 		if !proceed {
-			s.a2aHoldInTurn(ctx, t, i, to, from, sess) // it goes with the wake in flight's next one, or a tool call (M3)
+			s.a2aHoldInTurn(ctx, t, i, to, from, sess) // it goes with the wake in flight's next one (M3)
 			if waitReason != "" {
 				if _, err := s.a2aSetWaitingReason(ctx, st, t, i, waitReason); err != nil {
 					return false, err
@@ -544,7 +556,7 @@ func (s *Service) a2aDeliver(ctx context.Context, st a2aStore, cfg assistantwire
 		var more string
 		var wakeClaim wakeInTurnClaim
 		if !a2ahop.GroupOwner(t.Owner) {
-			more, wakeClaim = s.takeInTurnForWake(ctx, st, to.Session)
+			more, wakeClaim = s.claimInTurn(ctx, st, to.Session, nil)
 		}
 		if more != "" {
 			params["text"] = text + "\n\n" + more // M3: what else is kept for it goes in this one wake
@@ -562,8 +574,8 @@ func (s *Service) a2aDeliver(ctx context.Context, st a2aStore, cfg assistantwire
 			if !wakeClaim.empty() {
 				keep, keepCancel := context.WithTimeout(context.WithoutCancel(wakeCtx), 3*time.Second)
 				s.finishWakeInTurn(keep, st, wakeClaim, receipt, reason, noDelivery)
-				s.signalInTurn(keep, to.Machine, to.Session)
 				keepCancel()
+				s.cardsIntoTurn(to.Machine, to.Session)
 			}
 			s.a2aWakes.finish(to, senderKey, wakeAt, noDelivery, reason)
 			if sendErr != nil {
@@ -625,6 +637,9 @@ func (s *Service) a2aSendNodeWithOutcome(ctx context.Context, st a2aStore, taskI
 	receipt, reason = out.Receipt(method, to.Session, callErr, assistantWake)
 	if assistantWake && reason == relaypriority.NodeBusyWaitingReason && s.a2aOwnerTurnActive(to.Session, s.a2aWakes.clock()) {
 		reason = a2aOwnerTurnWaitingReason
+	}
+	if params["mid_turn"] == true && receipt == a2aUncertain {
+		reason = relaypriority.MidTurnWaitingReason // also of one that nobody answered: the node says later whether it has it
 	}
 	keep, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
 	defer cancel()

@@ -113,6 +113,9 @@ const (
 // SessionEchoStatus is the node's answer to a session.echo_status request.
 type SessionEchoStatus struct {
 	State SessionEchoState `json:"state"`
+	// Queue says of a message given to a running agent whether the agent still holds it unread (EchoQueueHeld) or ended
+	// without having read it (EchoQueueDropped). An older node leaves it out.
+	Queue EchoQueue `json:"queue,omitempty"`
 }
 
 // SendTraceID is a bounded diagnostic correlation, never the original message ID.

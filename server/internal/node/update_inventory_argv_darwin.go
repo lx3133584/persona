@@ -1,13 +1,17 @@
 package node
 
-import "golang.org/x/sys/unix"
+import (
+	"golang.org/x/sys/unix"
+
+	"github.com/nwverse/persona/server/internal/procinfo"
+)
 
 func updateProcessArgv(pid int) ([]string, error) {
 	data, err := unix.SysctlRaw("kern.procargs2", pid)
 	if err != nil {
 		return nil, err
 	}
-	return updateDarwinArgv(data)
+	return procinfo.DarwinArgv(data)
 }
 
 // processExecPath is the executable the kernel ran for pid: KERN_PROCARGS2's executable path, which a process that
@@ -17,5 +21,5 @@ func processExecPath(pid int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return darwinExecPath(data)
+	return procinfo.DarwinExecPath(data)
 }

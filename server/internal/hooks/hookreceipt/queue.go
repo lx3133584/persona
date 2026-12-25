@@ -24,7 +24,6 @@ const maxPending = 512
 type Queue struct {
 	mu      sync.Mutex
 	pending []entry
-	signals map[string]*signal
 	history map[scope]*history
 }
 

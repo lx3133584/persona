@@ -24,6 +24,7 @@ type a2aPriorityKey struct{}
 type a2aPriorityOpts struct {
 	Priority  string
 	Interrupt bool
+	MidTurn   bool // it may go into the reply that runs now (takesMidTurn)
 }
 
 func (o a2aPriorityOpts) urgent() bool {
@@ -50,11 +51,41 @@ func a2aTurnInterrupted() error {
 	})
 }
 
+// takesMidTurn refuses unless a reply of conversation id runs that can take an input: Claude Code, which has to say
+// what becomes of each, or Codex. What another conversation or an Agent sends to one that is answering goes into that
+// reply as an input of its own, never inside a tool's result: a model rightly refuses orders it finds there. Nothing is
+// interrupted for it, and it starts no reply. Refused, it stays with the manager, whose rules for a conversation at
+// rest then apply; taken, it is "queued" until the agent reads it (sessionexec/unread.go).
+func (n *Node) takesMidTurn(id string) error {
+	n.mu.Lock()
+	p := n.processes.Session(id)
+	n.mu.Unlock()
+	if p == nil || !p.alive() || p.guest || p.origin == originInbox || p.compactionInProgress() {
+		return a2aBusy()
+	}
+	p.mu.Lock()
+	open := p.busy && (p.cx != nil || p.agent == "claude" && p.lifecycle && !p.finalMessage)
+	p.mu.Unlock()
+	if open && p.cx != nil {
+		p.cx.mu.Lock()
+		open = p.cx.turnID != "" && len(p.cx.asks) == 0
+		p.cx.mu.Unlock()
+		open = open && !n.steerBlocked(id)
+	}
+	if !open {
+		return a2aBusy()
+	}
+	return nil
+}
+
 func (n *Node) a2aSessionReady(ctx context.Context, id string, wake, refresh bool) error {
 	return n.a2aSessionReadyFor(ctx, id, wake, refresh, a2aPriorityOpts{})
 }
 
 func (n *Node) a2aSessionReadyFor(ctx context.Context, id string, wake, refresh bool, opt a2aPriorityOpts) error {
+	if opt.MidTurn {
+		return n.takesMidTurn(id)
+	}
 	for _, sess := range n.sessionList(ctx, refresh) {
 		if sess.SessionID != id || sess.Archived || sess.Starting {
 			continue

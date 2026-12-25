@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/inturn"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -119,7 +118,7 @@ func chainCardAt(s *Service, p *pending) string {
 	return at
 }
 
-// G3/M3: a busy rung sees chain cards at its next tool call, once; its hold starts when shown, not when queued.
+// G3/M3: a busy rung sees chain cards within its turn, once; its hold starts when shown, not when queued.
 func TestChainCardsReachABusyRungInItsTurn(t *testing.T) {
 	s := custodyWorld(t)
 	held := time.Now().Add(-10 * time.Minute)
@@ -142,22 +141,19 @@ func TestChainCardsReachABusyRungInItsTurn(t *testing.T) {
 	if s.askTick(time.Now()); chainCardAt(s, cards[0]) != "research" {
 		t.Fatal("a card not shown yet climbed")
 	}
-	large := proto.TextResult(strings.Repeat("x", inturn.MaxInlineToolResultBytes+1), false)
-	if out := s.a2aAttachInTurn(context.Background(), "research", large); len(out.Content) != 1 || s.queuedFor("research") != len(cards) {
-		t.Fatalf("the oversized result consumed the cards: content=%+v queued=%d", out.Content, s.queuedFor("research"))
+	text, claim := s.claimInTurn(context.Background(), nil, "research", inTurnNote.isCard)
+	if !strings.Contains(text, "2 updates") || !strings.Contains(text, "card ix_b") {
+		t.Fatalf("not both cards as one message: %q", text)
 	}
-	out := s.a2aAttachInTurn(context.Background(), "research", proto.TextResult("ok", false))
-	if len(out.Content) != 2 || !strings.Contains(out.Content[1].Text, "2 updates") || !strings.Contains(out.Content[1].Text, "card ix_b") {
-		t.Fatalf("the tool call did not carry both cards as one block: %+v", out.Content)
-	}
-	if again := s.a2aAttachInTurn(context.Background(), "research", proto.TextResult("ok", false)); len(again.Content) != 1 {
-		t.Fatalf("the cards were shown twice: %+v", again.Content)
+	s.finishWakeInTurn(context.Background(), nil, claim, a2aDelivered, "", false)
+	if again, _ := s.claimInTurn(context.Background(), nil, "research", nil); again != "" {
+		t.Fatalf("the cards were shown twice: %q", again)
 	}
 	s.relays.mu.Lock()
 	left := len(s.relays.st.Queue["research"])
 	s.relays.mu.Unlock()
 	if left != 0 {
-		t.Fatalf("%d card relays still queued after the tool call showed them", left)
+		t.Fatalf("%d card relays still queued after the cards were shown", left)
 	}
 	if s.askTick(time.Now().Add(askHoldFor + time.Minute)); chainCardAt(s, cards[0]) != "lead" {
 		t.Fatalf("the hold that started when it was shown ran out, and the card waits at %q, want lead", chainCardAt(s, cards[0]))
@@ -253,7 +249,7 @@ func TestSpaceConversationHandsItsCardUpItsChain(t *testing.T) {
 
 }
 
-// A task_plan agent's card reaches its space supervisor in turn like a chain card: once at the next tool call, out of the supervision entry, its hold starting when shown even while the conversation works.
+// A task_plan agent's card reaches its space supervisor in turn like a chain card: once, out of the supervision entry, its hold starting when shown even while the conversation works.
 func TestTaskPlanCardReachesItsBusySpaceSupervisorInItsTurn(t *testing.T) {
 	s := custodyWorld(t)
 	ix := chainPermission("ix_plan", "by-writing")
@@ -273,12 +269,13 @@ func TestTaskPlanCardReachesItsBusySpaceSupervisorInItsTurn(t *testing.T) {
 		t.Fatal("a card not shown yet climbed while its supervisor worked")
 	}
 	before := time.Now()
-	out := s.a2aAttachInTurn(context.Background(), "writing", proto.TextResult("ok", false))
-	if len(out.Content) != 2 || !strings.Contains(out.Content[1].Text, "ix_plan") {
-		t.Fatalf("the busy supervisor's next tool call did not carry the card: %+v", out.Content)
+	text, claim := s.claimInTurn(context.Background(), nil, "writing", inTurnNote.isCard)
+	if !strings.Contains(text, "ix_plan") {
+		t.Fatalf("the busy supervisor is not shown the card: %q", text)
 	}
-	if again := s.a2aAttachInTurn(context.Background(), "writing", proto.TextResult("ok", false)); len(again.Content) != 1 {
-		t.Fatalf("the card was shown twice: %+v", again.Content)
+	s.finishWakeInTurn(context.Background(), nil, claim, a2aDelivered, "", false)
+	if again, _ := s.claimInTurn(context.Background(), nil, "writing", nil); again != "" {
+		t.Fatalf("the card was shown twice: %q", again)
 	}
 	if asks := s.heldAsks("todo_w", "writing"); len(asks) != 0 {
 		t.Fatalf("the supervision entry lists the card shown in the turn again: %+v", asks)

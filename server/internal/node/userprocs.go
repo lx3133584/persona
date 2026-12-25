@@ -1,12 +1,8 @@
 package node
 
 import (
-	"bytes"
-	"encoding/binary"
-	"errors"
 	"os"
 	"runtime"
-	"strings"
 	"sync"
 	"time"
 )
@@ -66,40 +62,4 @@ func userProcessArgv(fresh bool) (procs map[int][]string, complete, ok bool) {
 		procs, complete = userProcessesChecked()
 	}
 	return procs, complete, procs != nil
-}
-
-// procargsEnviron is the environment in macOS's KERN_PROCARGS2 data as Linux's /proc/<pid>/environ holds it
-// (NAME=value strings, each ending in a NUL): the strings after the executable path and the argc arguments, up to the
-// first empty one. The kernel's own strings (executable_file=…, ptr_munge=…) follow after padding and are not the
-// environment. Only the Claude and Codex scans read it, for their own processes (readProcEnviron); it is never logged.
-func procargsEnviron(data []byte) (string, error) {
-	invalid := errors.New("incomplete process arguments")
-	if len(data) < 4 {
-		return "", invalid
-	}
-	argc := int(binary.NativeEndian.Uint32(data[:4]))
-	if argc < 1 || argc > len(data)-4 {
-		return "", invalid
-	}
-	data = data[4:]
-	end := bytes.IndexByte(data, 0)
-	if end < 1 {
-		return "", invalid
-	}
-	data = bytes.TrimLeft(data[end:], "\x00")
-	for range argc {
-		if end = bytes.IndexByte(data, 0); end < 0 {
-			return "", invalid
-		}
-		data = data[end+1:]
-	}
-	var env strings.Builder
-	for {
-		end = bytes.IndexByte(data, 0)
-		if end <= 0 { // the first empty string, or the end of the data
-			return env.String(), nil
-		}
-		env.Write(data[:end+1])
-		data = data[end+1:]
-	}
 }

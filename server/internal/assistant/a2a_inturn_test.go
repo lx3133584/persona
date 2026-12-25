@@ -3,253 +3,26 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/convinturn"
-	"github.com/nwverse/persona/server/internal/assistant/inturn"
+	"github.com/nwverse/persona/server/internal/assistant/ownerpreempt"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
-
-// A child's report held behind its parent's owner turn reaches the parent in that turn, at its
-// next Persona tool call, without the turn ending first; it is shown once, and not sent again after the turn.
-func TestChildReportReachesTheParentAtItsNextToolCallInTheTurn(t *testing.T) {
-	s, h, st, cfg, child, parent := a2aAssistantWakeFixture(t)
-	ctx := t.Context()
-	task, seq := seedChildReport(t, s, st, parent, child.Ref, "inturn-req-1", a2aInput, "Which airport, the city or the coast?")
-
-	s.userSpoke(parent.Session) // the owner is in a turn with the parent: no message can deliver the report now
-	sent := len(h.sentCalls())
-	task = processMemA2A(t, s, st, cfg, task.ID)
-	if got := task.Events[a2aEventIndex(task, seq)].Delivery; got != a2aQueued || len(h.sentCalls()) != sent {
-		t.Fatalf("the report went out during the owner's turn: delivery %q, calls %d", got, len(h.sentCalls())-sent)
-	}
-	if !s.a2aOwnerTurnActive(parent.Session, time.Now()) {
-		t.Fatal("the owner's turn ended: the test must show the report inside it")
-	}
-
-	large := proto.TextResult(strings.Repeat("x", inturn.MaxInlineToolResultBytes+1), false)
-	if out := s.a2aAttachInTurn(ctx, parent.Session, large); len(out.Content) != 1 || a2aDeliveryNow(st, task.ID, seq) != a2aQueued {
-		t.Fatal("oversized result changed or claimed a pending report")
-	}
-	out := s.a2aAttachInTurn(ctx, parent.Session, proto.TextResult("listed", false)) // its next tool call carries it
-	if len(out.Content) != 2 || out.Content[0].Text != "listed" || !strings.Contains(out.Content[1].Text, "Which airport") {
-		t.Fatalf("the tool call did not carry the child's report: %+v", out.Content)
-	}
-	if got := a2aDeliveryNow(st, task.ID, seq); got != a2aDelivered {
-		t.Fatalf("report delivery %q after the tool call showed it, want delivered", got)
-	}
-	requireNoneHeld(t, s, parent, "already shown report")
-	h.mu.Lock()
-	h.sessions[parent.Machine][0].Status = proto.StatusDone
-	h.mu.Unlock()
-	s.ownerRoundsSeen([]proto.Session{{SessionID: parent.Session, Assistant: true, Status: proto.StatusDone, Agent: "claude"}})
-	processMemA2A(t, s, st, cfg, task.ID)
-	for _, c := range h.sentCalls()[sent:] {
-		if strings.Contains(string(c.Params), "Which airport") {
-			t.Fatalf("the report was delivered again after the turn: %s", c.Params)
-		}
-	}
-}
-
-// A report the delivery already sent is not shown again by a tool call.
-func TestDeliveredReportIsNotAttachedAgain(t *testing.T) {
-	s, _, st, _, child, parent := a2aAssistantWakeFixture(t)
-	task, seq := seedChildReport(t, s, st, parent, child.Ref, "inturn-req-2", a2aInput, "Two rooms or one?")
-	ctx := t.Context()
-	i := a2aEventIndex(task, seq)
-	s.a2aHoldInTurn(ctx, task, i, parent, child.Ref, proto.Session{Assistant: true})
-	task.Events[i].Delivery = a2aDelivered // the ordinary delivery won the race
-	if err := s.a2aSave(ctx, st, task); err != nil {
-		t.Fatal(err)
-	}
-	requireNoneHeld(t, s, parent, "delivered report")
-}
-
-// Both senders use the normal authorization path. Only the receiver can consume the persisted queue.
-func TestConversationRelayReachesRunningTurnInTurn(t *testing.T) {
-	st := &spaceA2AStore{memA2AStore: newMemA2AStore(), rows: []db.Track{{Slug: "qa-notes", Kind: trackKindSpace, Title: "Notes", Template: trackTemplateSpace, Revision: 1}}}
-	s, f := newQuietServiceOn(t, st)
-	ctx := context.WithValue(t.Context(), ownerConfirmedKey{}, true)
-	target := proto.Session{SessionID: "conv2", MachineID: "server", Assistant: true, Agent: "claude", Space: "qa-notes", Status: proto.StatusWorking}
-	lead := target
-	lead.SessionID, lead.Status = "lead", proto.StatusIdle
-	f.setSessions("server", target, lead, proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle})
-	for _, from := range []string{"conv1", "lead"} {
-		text := "Alert from " + from
-		if from == "conv1" {
-			text += strings.Repeat("x", 5000)
-		}
-		args, _ := json.Marshal(map[string]string{"id": "conv2", "text": text})
-		if receipt, err := s.toolConversationSend(ctx, from, args); err != nil || !strings.Contains(receipt, "is running") {
-			t.Fatalf("send from %s: %q, %v", from, receipt, err)
-		}
-	}
-	if s.queuedFor("conv2") != 2 || f.sentTo("conv2") != 0 {
-		t.Fatal("busy receiver should have two pending messages and no new turn")
-	}
-	// A new manager has no in-memory notes. A failed claim must leave both messages available.
-	r, h := newQuietServiceOn(t, st)
-	h.mu.Lock()
-	h.known[target.SessionID] = true // the turn-end fallback must successfully resume the receiver
-	h.mu.Unlock()
-	h.setSessions("server", target)
-	small := proto.TextResult("ok", false)
-	large := proto.TextResult(strings.Repeat("x", inturn.MaxInlineToolResultBytes+1), false)
-	if len(r.a2aAttachInTurn(ctx, "lead", small).Content) != 1 || len(r.a2aAttachInTurn(ctx, "conv2", large).Content) != 1 {
-		t.Fatal("wrong recipient or oversized result took the messages")
-	}
-	for _, result := range []proto.ToolResult{proto.TextResult("failed", true), proto.TextResult(strings.Repeat("x", 4096), false)} {
-		if len(r.a2aAttachInTurn(ctx, "conv2", result).Content) != 1 || r.queuedFor("conv2") != 2 {
-			t.Fatal("error or partial budget let the shorter second message pass the first")
-		}
-	}
-	r.relays.mu.Lock()
-	r.relays.draining["conv2"] = true
-	r.relays.mu.Unlock()
-	during := r.a2aAttachInTurn(ctx, "conv2", small)
-	r.relays.mu.Lock()
-	delete(r.relays.draining, "conv2")
-	r.relays.mu.Unlock()
-	if len(during.Content) != 1 || r.queuedFor("conv2") != 2 {
-		t.Fatal("ordinary message overtook the draining head")
-	}
-	st.FailPuts(errors.New("write unavailable"))
-	if len(r.a2aAttachInTurn(ctx, "conv2", small).Content) != 1 || r.queuedFor("conv2") != 2 {
-		t.Fatal("failed save consumed a message")
-	}
-	st.FailPuts(nil)
-	out := r.a2aAttachInTurn(ctx, "conv2", small)
-	if len(out.Content) != 2 || out.Content[0].Text != "ok" || strings.Count(out.Content[1].Text, "Alert from conv1") != 1 ||
-		strings.Index(out.Content[1].Text, "Alert from conv1") >= strings.Index(out.Content[1].Text, "Alert from lead") ||
-		strings.Count(out.Content[1].Text, "Alert from lead") != 1 || strings.Contains(out.Content[1].Text, inturn.OwnerNoticePrefix) {
-		t.Fatalf("expected each ordinary message once after the result: %+v", out.Content)
-	}
-	if r.queuedFor("conv2") != 0 || len(r.a2aAttachInTurn(ctx, "conv2", small).Content) != 1 {
-		t.Fatal("claimed messages still pending")
-	}
-	target.Status = proto.StatusDone
-	h.setSessions("server", target)
-	r.ownerRoundsSeen([]proto.Session{target})
-	r.drainRelays("server", []proto.Session{target})
-	if h.sentTo("conv2") != 0 {
-		t.Fatal("claimed relay redelivered by drain")
-	}
-	r.queueRelay("conv2", relayMsg{From: "lead", Tool: "conversation_send", Text: "Deliver at turn end.", At: time.Now().UTC()})
-	if len(r.a2aAttachInTurn(ctx, "conv2", large).Content) != 1 || r.queuedFor("conv2") != 1 {
-		t.Fatal("oversized result consumed the fallback relay")
-	}
-	r.drainRelays("server", []proto.Session{target})
-	waitFor(t, "turn-end delivery", func() bool { return h.sentTo("conv2") == 1 && r.queuedFor("conv2") == 0 })
-	r.drainRelays("server", []proto.Session{target})
-	if h.sentTo("conv2") != 1 {
-		t.Fatal("turn-end relay delivered twice")
-	}
-}
-
-func TestConversationRelayEligibility(t *testing.T) {
-	s, _ := newQuietService(t)
-	ctx, now := t.Context(), time.Now().UTC()
-	for _, m := range []relayMsg{
-		{Text: "held for rate", Due: now.Add(time.Minute)},
-		{Text: "held for receipt", TriedAt: now},
-		{Text: "held downstream", DeliveryQueued: true},
-		{Text: "held in doubt", DoubtedAt: now},
-		{Text: "held after withdrawal", Withdrawn: true},
-		{Text: "released", Due: now.Add(-time.Minute)},
-	} {
-		m.From, m.Tool, m.At = "lead", "conversation_send", now
-		s.queueRelay("conv1", m)
-	}
-	if got := s.inTurnBlock(ctx, "conv1", true, inturn.MaxInlineToolResultBytes); !strings.Contains(got, "released") || strings.Contains(got, "held") || s.queuedFor("conv1") != 5 {
-		t.Fatalf("only the expired rate limit should pass: %q", got)
-	}
-}
-
-func TestConversationRelayQuietDeadline(t *testing.T) {
-	s, _ := newQuietService(t)
-	ctx, now := t.Context(), time.Now().UTC()
-	m := relayMsg{From: "lead", Tool: "conversation_send", At: now, NoWake: true, Text: "silent"}
-	s.keepRelayLater("conv1", m)
-	m.NoWake, m.DeferredWake, m.WakeAt, m.Text = false, true, now.Add(time.Minute), "deadline"
-	s.keepRelayLater("conv1", m)
-	if ok, _, _, _, _ := s.promoteFanoutWake(ctx, "lead", "conv1", now); ok || len(laterFor(s, "conv1")) != 2 || s.inTurnBlock(ctx, "conv1", true, inturn.MaxInlineToolResultBytes) != "" {
-		t.Fatal("a quiet or future message entered the turn")
-	}
-	if ok, _, _, _, _ := s.promoteFanoutWake(ctx, "lead", "conv1", m.WakeAt); !ok {
-		t.Fatal("missed wake deadline")
-	}
-	got := s.inTurnBlock(ctx, "conv1", true, inturn.MaxInlineToolResultBytes)
-	if left := laterFor(s, "conv1"); len(left) != 1 || !left[0].NoWake || !strings.Contains(got, "deadline") || strings.Contains(got, "silent") {
-		t.Fatalf("deadline delivery %q, remaining %v", got, left)
-	}
-}
-
-func TestConversationRelayMixedReport(t *testing.T) {
-	for _, mode := range []string{"short", "exact", "write failure"} {
-		t.Run(mode, func(t *testing.T) {
-			s, _, st, _, child, parent := a2aAssistantWakeFixture(t)
-			ctx, id := t.Context(), parent.Session
-			task, seq := seedHeldChildReport(t, s, st, parent, child.Ref, "mixed", a2aInput, "Need a decision")
-			var report string
-			s.a2aInTurn.HasMatching(id, func(n inTurnNote) bool {
-				report = n.text
-				return true
-			})
-			m := relayMsg{From: "lead", Tool: "conversation_send", Text: "Next step", At: time.Now().UTC()}
-			s.queueRelay(id, m)
-			relay := relayText(m, s.quoteWords(ctx, nil))
-			both := inturn.Merge([]string{report, relay})
-			budget := len(both)
-			if mode == "short" {
-				budget--
-			} else if mode == "write failure" {
-				st.FailPuts(errors.New("write unavailable"))
-			}
-			got := s.inTurnBlock(ctx, id, true, budget)
-			st.FailPuts(nil)
-			if report == "" || a2aDeliveryNow(st, task.ID, seq) != a2aDelivered {
-				t.Fatal("missing child report")
-			}
-			if mode == "exact" {
-				if got != both || s.queuedFor(id) != 0 {
-					t.Fatalf("exact fit: %q", got)
-				}
-			} else if got != report || s.queuedFor(id) != 1 || s.inTurnBlock(ctx, id, true, budget) != relay {
-				t.Fatalf("report or deferred relay lost: %q", got)
-			}
-		})
-	}
-}
-
-func TestInTurnBlockWakePathLeavesConversationRelays(t *testing.T) {
-	s, _ := newQuietService(t)
-	ctx := t.Context()
-	msg := relayMsg{From: "conv2", FromTitle: "Parent", Tool: "conversation_send", Text: "keep me for a tool call" + strings.Repeat("y", inturn.MaxInlineToolResultBytes+1), At: time.Now().UTC()}
-	s.queueRelay("conv1", msg)
-	if merged := s.inTurnBlock(ctx, "conv1", false, 1<<20); merged != "" {
-		t.Fatalf("inTurnBlock(includeConv=false) must not take conv relays: %q", merged)
-	}
-	if merged, claim := s.takeInTurnForWake(ctx, nil, "conv1"); merged != "" || !claim.empty() {
-		t.Fatalf("takeInTurnForWake must not take conv relays: merged=%q claim=%+v", merged, claim)
-	}
-	if out := s.a2aAttachInTurn(ctx, "conv1", proto.TextResult("ok", false)); len(out.Content) != 1 || s.queuedFor("conv1") != 1 {
-		t.Fatalf("the oversized merged block consumed the relay: content=%+v queued=%d", out.Content, s.queuedFor("conv1"))
-	}
-	if merged := s.inTurnBlock(ctx, "conv1", true, 1<<20); !strings.Contains(merged, "keep me for a tool call") || s.queuedFor("conv1") != 0 {
-		t.Fatalf("tool path must claim and deliver the relay: %q", merged)
-	}
-}
 
 // C: receipt events stay in seq order; a later queued event waits while an earlier one is queued/sending.
 func TestA2ADeliverySequenceGate(t *testing.T) {
@@ -396,11 +169,11 @@ func waitWakeDone(t *testing.T, s *Service, st a2aStore, parent a2aRef, id strin
 	})
 }
 
-// requireNoneHeld: parent's in-turn book is empty, so a tool result comes back alone.
+// requireNoneHeld: nothing kept for parent is left to show.
 func requireNoneHeld(t *testing.T, s *Service, parent a2aRef, what string) {
 	t.Helper()
-	if out := s.a2aAttachInTurn(t.Context(), parent.Session, proto.TextResult("ok", false)); len(out.Content) != 1 {
-		t.Fatalf("%s was resurrected into in-turn book: %+v", what, out.Content)
+	if text, _ := s.claimInTurn(t.Context(), nil, parent.Session, nil); text != "" {
+		t.Fatalf("%s was resurrected into in-turn book: %q", what, text)
 	}
 }
 
@@ -632,78 +405,302 @@ func TestA2AWakeInFlightAndOutcomesForPiggybackedReport(t *testing.T) {
 	})
 }
 
-func TestInTurnHookSharesRelayClaim(t *testing.T)       { checkInTurnHook(t, "") }
-func TestInTurnHookStartedCustomDirectory(t *testing.T) { checkInTurnHook(t, t.TempDir()) }
+// midTurnNode is a computer whose agents hold what they are given while they answer, as a node has it: unread until
+// read, or gone with the agent.
+type midTurnNode struct {
+	*fakeHub
+	devs        *devsOver
+	next        func(context.Context, DeviceCall) (json.RawMessage, error)
+	machine, id string // its conversation
 
-func checkInTurnHook(t *testing.T, cwd string) {
-	t.Helper()
-	d := newFleetDevs()
-	d.add("server", "Computer")
-	row := proto.Session{SessionID: "conv1", MachineID: "server", Assistant: cwd == "", Cwd: cwd, Agent: "claude", Status: proto.StatusWorking}
-	d.setSessions("server", []proto.Session{row})
-	s, _ := newQuietServiceWithOpts(t, nil, shortSuperviseTimings, Options{Devices: d})
-	stopHolds(t, s)
-	ctx := t.Context()
-	msg := relayMsg{From: "sender", Tool: "conversation_send", Text: "check the route", At: time.Now().UTC()}
-	s.queueRelay("conv1", msg)
-	req := assistantwire.InTurnQuery{SessionID: "conv1"}
-	if _, err := s.pullInTurn(ctx, "other", req); err == nil {
-		t.Fatal("wrong machine claimed relay")
-	}
-	if cwd != "" {
-		if _, err := s.pullInTurn(ctx, "server", req); err == nil {
-			t.Fatal("custom directory without manager origin was trusted")
-		}
-		s.originSet(ctx, "server", row.SessionID, OriginUser, "", "")
-	}
-	raw, _ := json.Marshal(req)
-	out, handled, err := s.NodeRequest(ctx, "server", assistantwire.NodeInTurn, raw)
-	if !handled || err != nil {
-		t.Fatal(handled, err)
-	}
-	result := out.(assistantwire.InTurnReply)
-	if !strings.Contains(result.Block, msg.Text) || result.Receipt == "" || result.More {
-		t.Fatal(result)
-	}
-	// The hook has not acknowledged. Both competing paths must yield.
-	row.Status = proto.StatusDone
-	s.ownerRoundsSeen([]proto.Session{row})
-	var wg sync.WaitGroup
-	wg.Go(func() { s.drainRelays("server", []proto.Session{row}) })
-	mcp := s.a2aAttachInTurn(ctx, row.SessionID, proto.TextResult("ok", false))
-	wg.Wait()
-	if len(mcp.Content) != 1 || s.queuedFor(row.SessionID) != 1 || drainingNow(s, row.SessionID) {
-		t.Fatal("MCP or the drain took the pending hook claim")
-	}
-	req.Receipt = result.Receipt
-	if _, err = s.pullInTurn(ctx, "server", req); err != nil || s.queuedFor("conv1") != 0 {
-		t.Fatal("ack did not settle", err)
-	}
-	requireNoneHeld(t, s, a2aRef{Session: row.SessionID}, "acknowledged hook")
+	mu     sync.Mutex
+	refuse bool // what is for a running reply is refused
+	sends  []map[string]any
+	texts  map[string]string // held, by delivery id
+	queue  map[string]string
 }
 
-// A message with the user's own words waits in the book of quotes too. Neither way out of it hands over one whose day is over, or keeps it there.
-func TestQuotedMessageIsNotTakenAfterItsDay(t *testing.T) {
-	for age, takes := range map[time.Duration]bool{23 * time.Hour: true, 25 * time.Hour: false} {
-		for _, hook := range []bool{false, true} {
-			d := newFleetDevs()
-			d.add("server", "Computer")
-			d.setSessions("server", []proto.Session{{SessionID: "conv1", MachineID: "server", Assistant: true, Agent: "claude", Status: proto.StatusWorking}})
-			s, _ := newQuietServiceWithOpts(t, nil, shortSuperviseTimings, Options{Devices: d})
-			stopHolds(t, s)
-			now, got := time.Now().UTC(), ""
-			s.queueRelay("conv1", relayMsg{From: "conv2", Tool: "conversation_send", Text: "follow the quote", At: now.Add(-age), Quote: &relayRequest{BriefRequest: BriefRequest{Text: "please", At: now, MessageID: "m1"}}})
-			q := s.relays.st.Queue["conv1"][0]
-			s.a2aInTurn.Hold("conv1", convinturn.Key(relayMsgID("conv1", q)), now, inTurnNote{at: q.At, text: q.Text, conv: &q})
-			if hook {
-				out, _ := s.pullInTurn(t.Context(), "server", assistantwire.InTurnQuery{SessionID: "conv1"})
-				got = out.Block
-			} else {
-				got = fmt.Sprint(s.a2aAttachInTurn(t.Context(), "conv1", proto.TextResult("ok", false)).Content)
+// midTurnWorld has conversation conv1 of agent answering on such a computer, and conv2 at rest.
+func midTurnWorld(t *testing.T, agent string, capabilities ...string) (*Service, *midTurnNode) {
+	t.Helper()
+	n := newMidTurnNode(newFakeHub(), "server", "conv1", capabilities...)
+	n.show(agent, proto.StatusWorking)
+	n.settings = &Settings{Timezone: "Asia/Shanghai"}
+	s := newQuietServiceOnHub(t, n.fakeHub, newFleetMem(), shortSuperviseTimings, Options{Hub: n, Devices: n.devs})
+	stopHolds(t, s)
+	return s, n
+}
+
+func newMidTurnNode(f *fakeHub, machine, id string, capabilities ...string) *midTurnNode {
+	d := newFleetDevs()
+	d.add(machine, "Computer")
+	n := &midTurnNode{fakeHub: f, devs: overDevs(d), next: f.DeviceCall, machine: machine, id: id, texts: map[string]string{}, queue: map[string]string{}}
+	n.devs.nodeAnnounced = func(id, capability string) bool {
+		return slices.Contains(capabilities, capability) || d.NodeAnnounced(id, capability)
+	}
+	return n
+}
+
+func (n *midTurnNode) show(agent, status string) proto.Session {
+	const cwd = "/home/u/.persona/assistant"
+	row := proto.Session{SessionID: n.id, MachineID: n.machine, Assistant: true, Cwd: cwd, Agent: agent, Status: status}
+	rows := []proto.Session{row, {SessionID: "conv2", MachineID: n.machine, Assistant: true, Cwd: cwd, Agent: "claude", Status: proto.StatusIdle}}
+	n.devs.setSessions(n.machine, rows)
+	n.fakeHub.setSessions(n.machine, rows...)
+	return row
+}
+
+func (n *midTurnNode) DeviceCall(ctx context.Context, call DeviceCall) (json.RawMessage, error) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	var p map[string]any
+	_ = json.Unmarshal(call.Params, &p)
+	if p["session_id"] != n.id {
+		return n.next(ctx, call)
+	}
+	id, _ := cmp.Or(p["once_id"], p["client_msg_id"]).(string)
+	switch call.Method {
+	case DeviceAssistantSend, "session.a2a.send":
+		if p["mid_turn"] == true {
+			if n.refuse {
+				return nil, &rpc.Error{Code: "a2a_session_busy", Message: "busy"}
 			}
-			if strings.Contains(got, q.Text) != takes || s.a2aInTurn.HasMatching("conv1", nil) {
-				t.Errorf("after %s, hook %v: %q, want it handed over: %v, and nothing left in the book", age, hook, got, takes)
+			if n.queue[id] != "held" {
+				n.sends = append(n.sends, p)
+				n.queue[id], n.texts[id] = "held", p["text"].(string)
 			}
+			return json.Marshal(map[string]any{"session_id": n.id, "queued": true})
 		}
+		n.sends = append(n.sends, p)
+		return json.Marshal(map[string]any{"session_id": n.id})
+	case proto.MethodSessionEchoStatus:
+		if n.queue[id] == "seen" {
+			return json.RawMessage(`{"state":"seen"}`), nil
+		}
+		return json.Marshal(map[string]string{"state": "unknown", "queue": n.queue[id]})
+	case DeviceSessionItems:
+		return json.Marshal(map[string]any{"items": []any{}, "has_more": false})
+	}
+	return n.next(ctx, call)
+}
+
+// lets is the agent done with what it had unread, which the node then knows as state: "seen", "dropped", or "" for a new
+// node, which knows nothing of it.
+func (n *midTurnNode) lets(state string) {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	for id := range n.texts {
+		n.queue[id] = state
+	}
+	clear(n.texts)
+}
+
+// got are the sends so far, those with words in them.
+func (n *midTurnNode) got(words string) []map[string]any {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	var out []map[string]any
+	for _, p := range n.sends {
+		if strings.Contains(p["text"].(string), words) {
+			out = append(out, maps.Clone(p))
+		}
+	}
+	return out
+}
+
+// busyToolResult is all that a tool call of conversation id on machine returns to its agent.
+func busyToolResult(t *testing.T, s *Service, machine, id string) string {
+	t.Helper()
+	raw, _ := json.Marshal(map[string]any{"session_id": id, "name": "todo_list", "args": map[string]any{}, "assistant": true})
+	out, _, err := s.NodeRequest(t.Context(), machine, "mcp.call", raw)
+	res, _ := out.(proto.ToolResult)
+	if err != nil || res.IsError || len(res.Content) == 0 {
+		t.Fatalf("tool call: %+v, %v", out, err)
+	}
+	return fmt.Sprint(res.Content)
+}
+
+// relaysSettled waits until no send or look of a message is under way.
+// The owner's own words, sent on by another conversation, are read as soon as the owner's message there would be: what
+// a reply they did not start runs in the foreground makes way. Only where no message can go into the reply does the
+// next tool result say that they wait.
+func TestOwnersWordsAreReadAsSoonAsTheirOwnMessage(t *testing.T) {
+	for _, tc := range []struct {
+		agent            string
+		capability       string
+		refused, noticed bool
+	}{{"claude", "mid_turn_v1", false, false}, {"codex", "mid_turn_v1", false, false}, {"claude", "mid_turn_v1", true, true},
+		{"claude", "session_echo_status", false, true}, {"agy", "mid_turn_v1", false, true}} {
+		t.Run(fmt.Sprint(tc), func(t *testing.T) {
+			s, n := midTurnWorld(t, tc.agent, tc.capability)
+			n.refuse = tc.refused
+			ownerpreempt.NewRoundStart("conv1", "supervise", false).Sent(&s.preempt, nil) // this reply is not the owner's
+			now := time.Now().UTC()
+			s.queueRelay("conv1", relayMsg{From: "conv2", FromTitle: "Main conversation", Tool: "conversation_send", Text: "Do not publish it.", At: now,
+				Quote: &relayRequest{BriefRequest: BriefRequest{Text: "Do not publish it.", At: now, MessageID: "om_owner_1"}}})
+			s.drainRelays("server", []proto.Session{n.show(tc.agent, proto.StatusWorking)})
+			waitFor(t, "the relay drains", func() bool {
+				s.relays.mu.Lock()
+				defer s.relays.mu.Unlock()
+				return len(s.relays.draining)+len(s.relays.drainActive) == 0
+			})
+			if got := n.got("Do not publish"); (len(got) == 1) != !tc.noticed || len(got) == 1 && got[0]["interject_background"] != true {
+				t.Fatalf("sent %v", got)
+			}
+			if out := busyToolResult(t, s, "server", "conv1"); strings.Contains(out, ownerNoticePrefix) != tc.noticed {
+				t.Fatalf("tool result %s, want the notice: %v", out, tc.noticed)
+			}
+		})
+	}
+}
+
+// What a conversation that answers is not to hear yet, or no longer, does not go into its reply.
+func TestOnlyWhatIsDueGoesIntoARunningReply(t *testing.T) {
+	s, _ := newQuietService(t)
+	now := time.Now().UTC()
+	b := &s.relays
+	for i, m := range []relayMsg{
+		{Due: now.Add(time.Minute)}, {TriedAt: now, LookAfter: now.Add(2 * time.Minute)}, {Withdrawn: true}, {NoWake: true}, {DeferredWake: true}, {Ended: "x"},
+		{Tool: superviseTool}, {DoubtedAt: now, LookAfter: now.Add(-time.Second)}, {Due: now.Add(-time.Minute)},
+	} {
+		m.Tool, m.At = cmp.Or(m.Tool, "conversation_send"), now
+		b.mu.Lock()
+		b.st.Queue = map[string][]relayMsg{"conv1": append(b.st.Queue["conv1"], m)}
+		at, wait := b.pickMidTurnLocked("conv1", now)
+		b.mu.Unlock()
+		want, soonest := -1, time.Minute
+		if i == 7 {
+			want = i // a look that is due
+		} else if i == 8 {
+			want, soonest = i, 0 // a new message, which goes first
+		}
+		if at != want || wait != soonest {
+			t.Fatalf("with %d in the queue: picked %d in %s, want %d in %s", i+1, at, wait, want, soonest)
+		}
+	}
+}
+
+// A child's report goes into its parent's running reply the same way, in the owner's own turn too: while the agent has
+// it unread it is under way, however long that is; dropped it goes again; read it is delivered.
+func TestChildReportGoesIntoItsParentsReply(t *testing.T) {
+	s, h, st, cfg, child, parent := a2aAssistantWakeFixture(t)
+	n := newMidTurnNode(h.fakeHub, parent.Machine, parent.Session, "mid_turn_v1", "in_turn_hook_v1")
+	n.next = h.DeviceCall
+	n.show("claude", proto.StatusWorking)
+	n.devs.add(child.Ref.Machine, "Workstation")
+	n.devs.setSessions(child.Ref.Machine, []proto.Session{{SessionID: child.Ref.Session, Status: proto.StatusWorking, Agent: "codex"}})
+	task, seq := seedChildReport(t, s, st, parent, child.Ref, "inturn-req-1", a2aInput, "Which airport, the city or the coast?")
+	s.devs, s.hub = n.devs, n
+	s.userSpoke(parent.Session)
+	event := func() a2aEvent { return task.Events[a2aEventIndex(task, seq)] }
+	process := func(want string, sends int) {
+		t.Helper()
+		task = processMemA2A(t, s, st, cfg, task.ID)
+		if got := event().Delivery; got != want || len(n.got("Which airport")) != sends {
+			t.Fatalf("delivery %q after %d sends, want %q after %d", got, len(n.got("Which airport")), want, sends)
+		}
+	}
+	process(a2aSending, 1)
+	if out := busyToolResult(t, s, parent.Machine, parent.Session); strings.Contains(out, "Which airport") {
+		t.Fatalf("the report is in a tool's result: %s", out)
+	}
+	task.Events[a2aEventIndex(task, seq)].Attempted = time.Now().Add(-a2aConfirmFor - time.Minute)
+	if err := s.a2aSave(t.Context(), st, task); err != nil {
+		t.Fatal(err)
+	}
+	process(a2aSending, 1)
+	n.lets("dropped")
+	process(a2aQueued, 1)
+	process(a2aSending, 2)
+	n.lets("") // the node ended too: the new one knows nothing of it, and the reply may still run
+	process(a2aSending, 2)
+	n.show("claude", proto.StatusDone)
+	process(a2aQueued, 2)
+	n.show("claude", proto.StatusWorking)
+	process(a2aSending, 3)
+	n.lets("seen")
+	process(a2aDelivered, 3)
+	process(a2aDelivered, 3)
+	if event().DeliveryReason != "" {
+		t.Fatalf("a delivered report says why it waits: %q", event().DeliveryReason)
+	}
+	if p := n.got("Which airport")[2]; p["mid_turn"] != true || p["message_source"] == nil {
+		t.Fatalf("sent as %v", p)
+	}
+	requireNoneHeld(t, s, parent, "a report its parent read")
+	for _, c := range h.sentCalls() {
+		if strings.Contains(string(c.Params), "Which airport") {
+			t.Fatalf("also delivered as %s", c.Params)
+		}
+	}
+}
+
+// Cards go in together, as one message of Persona's supervision, and count as shown from then. An agent that ends
+// before it read them leaves them to be shown again.
+func TestCardsGoIntoARunningReply(t *testing.T) {
+	s, n := midTurnWorld(t, "claude", "mid_turn_v1", "in_turn_hook_v1")
+	held := time.Now().Add(-10 * time.Minute)
+	var cards []*pending
+	for _, id := range []string{"ix_a", "ix_b"} {
+		_, p := seedChainCard(t, s, id, "worker-"+id, "conv1", held, "card "+id)
+		cards = append(cards, p)
+	}
+	s.relays.mu.Lock()
+	var queue []relayMsg
+	for _, p := range cards {
+		m := routedCardRelay(p.ix, cardAgentPermission, held, prompts.RoutedCard{})
+		m.CardRouted = true
+		queue = append(queue, m)
+	}
+	s.relays.st.Queue["conv1"] = queue
+	s.relays.mu.Unlock()
+	shown := func() bool {
+		s.fleet.mu.Lock()
+		defer s.fleet.mu.Unlock()
+		return cards[0].route.delivered && cards[1].route.delivered
+	}
+	if out := busyToolResult(t, s, "server", "conv1"); strings.Contains(out, "card ix_a") {
+		t.Fatalf("a card is in a tool's result: %s", out)
+	}
+	s.cardsIntoTurn("server", "conv1")
+	waitFor(t, "the cards with the agent", func() bool { return len(n.got("")) > 0 })
+	if got := n.got(""); len(got) != 1 || !strings.Contains(got[0]["text"].(string), "card ix_a") || !strings.Contains(got[0]["text"].(string), "card ix_b") ||
+		got[0]["mid_turn"] != true || got[0]["message_source"].(map[string]any)["kind"] != "supervision" {
+		t.Fatalf("sent %v, want both cards in one message", got)
+	}
+	if !shown() || s.queuedFor("conv1") != 0 {
+		t.Fatal("the cards are not shown, or go again with their relays")
+	}
+	for i, state := range []string{"dropped", ""} { // the agent alone, and the node with it
+		n.show("claude", proto.StatusDone)
+		n.lets(state)
+		waitFor(t, "the unread cards waiting again", func() bool { return !shown() && s.queuedFor("conv1") == 2 })
+		n.show("claude", proto.StatusWorking)
+		s.cardsIntoTurn("server", "conv1")
+		waitFor(t, "the cards with the next agent", func() bool { return len(n.got("card ix_b")) == i+2 })
+	}
+	n.lets("seen")
+	waitFor(t, "the cards read", func() bool {
+		s.fleet.mu.Lock()
+		defer s.fleet.mu.Unlock()
+		return !cards[0].route.wakeInFlight && !cards[1].route.wakeInFlight
+	})
+	if !shown() || s.queuedFor("conv1") != 0 || len(n.got("card ix_b")) != 3 {
+		t.Fatalf("shown %v, %d relays left, %d sends", shown(), s.queuedFor("conv1"), len(n.got("card ix_b")))
+	}
+}
+
+// The conversation went on in another segment on another computer: what became of a message is asked there, under the segment's own id.
+func TestMidTurnReceiptIsAskedWhereTheConversationRuns(t *testing.T) {
+	st := &logicalExecutionMemStore{memStore: &memStore{}, convs: []db.LogicalConversation{{MachineID: "mac", SessionID: "root", Epoch: 2, Segments: []logwire.Segment{placeholderSegment("s2", 2, "box", "active", "", "active")}}}}
+	f, asked := newFakeHub(), ""
+	f.setSessions("box", proto.Session{SessionID: "active", MachineID: "box", Assistant: true, Status: proto.StatusWorking})
+	f.answerNode(proto.MethodSessionEchoStatus, func(device string, raw json.RawMessage) (any, error) {
+		asked += device + " " + string(raw)
+		return proto.SessionEchoStatus{State: proto.EchoSeen}, nil
+	})
+	s := New(Options{Hub: f, Store: func() Store { return st }, Logf: testLogf(t)})
+	if fate, _ := s.midTurnFate(t.Context(), "mac", "root", "once-1"); fate != proto.SendWritten || asked != `box {"client_msg_id":"once-1","session_id":"active"}` {
+		t.Fatalf("fate %q, asked %q", fate, asked)
 	}
 }

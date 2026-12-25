@@ -5,142 +5,198 @@ import (
 	"errors"
 	"time"
 
-	"github.com/nwverse/persona/server/internal/assistant/convinturn"
+	"github.com/nwverse/persona/server/internal/assistant/a2ahop"
+	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/inturn"
 	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
-	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
+	"github.com/nwverse/persona/server/internal/nodeproto"
+	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
-// inTurnNote is one in-turn entry: a child report, a held card, or a conversation relay (conv); each carries its
-// delivery text, and the conv kind claims its durable relay queue entry by id when shown.
+// What others have for a conversation that is answering goes into the reply it gives, as a message of its own (the
+// node's mid_turn): the agent reads it at its next step, and the reply is not interrupted. It never goes into a tool's
+// result. A model rightly refuses orders it finds there, so what another conversation asked was not done; nor does it
+// go in with a hook's text, which has the authority of the system and not of its sender.
+//
+// The node refuses what the running reply can't take. That stays where it waited, for the rules of a conversation at rest.
+
+// midTurnGap is how long a conversation whose reply refused a message is left alone.
+const midTurnGap = 5 * time.Second
+
+// midTurnKey marks the send of a relay as one for the running reply only.
+type midTurnKey struct{}
+
+func isMidTurn(ctx context.Context) bool { return ctx.Value(midTurnKey{}) != nil }
+
+// hearsMidTurn says whether conversation c on machine can be given a message while it answers: by its agent and its node.
+func (s *Service) hearsMidTurn(ctx context.Context, machine string, c proto.Session) bool {
+	nodes, ok := s.physicalDevices().(nodeAnnouncer)
+	return ok && agentdelivery.ReadsMidTurn(c) && nodes.NodeAnnounced(s.canonical(s.logicalExecutionMachine(ctx, machine, c.SessionID)), nodeproto.MidTurn)
+}
+
+// takesMidTurn: c answers now, and a message can go into that reply.
+func (s *Service) takesMidTurn(ctx context.Context, machine string, c proto.Session) bool {
+	return c.Status == proto.StatusWorking && !c.Starting && !c.Compaction.Running() && s.hearsMidTurn(ctx, machine, c)
+}
+
+func (b *relayBook) refusedMidTurn(id string) { b.midTurns.Refused(id, b.clock().Add(midTurnGap)) }
+
+// leftAlone: conversation id's reply just took none.
+func (b *relayBook) leftAlone(id string) bool { return b.midTurns.After(id).After(b.clock()) }
+
+// pickMidTurnLocked is what of conversation id's queue is due while it answers (supervisequeue.PickMidTurn): messages that
+// another conversation wrote.
+func (b *relayBook) pickMidTurnLocked(id string, now time.Time) (int, time.Duration) {
+	return supervisequeue.PickMidTurn(b.st.Queue[id], now, b.midTurns.After(id), func(m relayMsg) (may, tried bool, due time.Time) {
+		if due, tried = m.Due, !m.TriedAt.IsZero() || !m.DoubtedAt.IsZero(); tried {
+			due = m.LookAfter
+		}
+		return m.Tool == "conversation_send" && !m.NoWake && !m.DeferredWake && !m.Withdrawn && m.Ended == "", tried, due
+	})
+}
+
+// midTurnParams makes params, the send of msg to conversation to, one for its running reply. The owner's own words
+// (msg.Quote) are read as soon as if the owner had written there: what runs in the foreground makes way as for them.
+func (s *Service) midTurnParams(ctx context.Context, to string, msg relayMsg, params map[string]any) {
+	params["mid_turn"] = true
+	params["interject_background"] = msg.Quote != nil && !msg.InterruptAttempted && (s.ownerPreempts(to) || s.interjectBackground(ctx))
+}
+
+// midTurnFate asks what became of the message once, given to the reply of conversation to on machine.
+func (s *Service) midTurnFate(ctx context.Context, machine, to, once string) (fate proto.SendOutcome, takenBack bool) {
+	var at proto.SessionEchoStatus
+	if err := s.call(ctx, machine, proto.MethodSessionEchoStatus, map[string]string{"session_id": to, "client_msg_id": once}, &at); err != nil {
+		return proto.SendInDoubt, false
+	}
+	return agentdelivery.MidTurnFate(at, once, func() (proto.Session, bool) { return s.session(ctx, machine, to) })
+}
+
+// inTurnNote is a child's report or a card that a conversation is to see soon: in the reply it gives now, or with the
+// next message that starts one (claimInTurn).
 type inTurnNote struct {
 	task, card string
 	seq        int
 	at         time.Time
 	text       string
 	relayed    bool // a chain card whose relay is queued too (relayChainCard)
-	conv       *relayMsg
 }
 
+func (n inTurnNote) isCard() bool { return n.card != "" }
+
 // a2aHoldInTurn keeps event i of task t, a child's report to assistant conversation to that cannot be delivered now,
-// for that conversation's next tool call. A request (a message) is not a report and is never kept.
+// for the next message that starts a reply there. A request (a message) is not a report and is never kept.
 func (s *Service) a2aHoldInTurn(ctx context.Context, t *a2aTask, i int, to, from a2aRef, sess proto.Session) {
 	e := t.Events[i]
 	if e.Kind == "message" || !sess.Assistant || e.Delivery != a2aQueued || to.Session == "" {
 		return
 	}
-	body, err := s.budgetA2AReceipt(ctx, t, &e, to, from)
+	text, err := s.a2aReportText(ctx, t, i, to, from)
 	if err != nil {
 		return
 	}
-	event := e
-	event.Text = body
-	s.a2aInTurn.Hold(to.Session, a2aDeliveryID(t.ID, e.Seq), time.Now(), inTurnNote{task: t.ID, seq: e.Seq,
-		text: a2aPrompt(t, &event, from, string(s.lang(ctx)), "")})
-	s.signalInTurn(ctx, to.Machine, to.Session)
+	s.a2aInTurn.Hold(to.Session, a2aDeliveryID(t.ID, e.Seq), time.Now(), inTurnNote{task: t.ID, seq: e.Seq, text: text})
 }
 
-// Ordinary messages stay in the durable queue. Verified quotes also
-// need a book entry to suppress their separate owner notice.
-func (s *Service) holdConversationInTurn(ctx context.Context, machine, to string, msg relayMsg) {
-	if msg.Tool != "conversation_send" || to == "" {
+func (s *Service) a2aReportText(ctx context.Context, t *a2aTask, i int, to, from a2aRef) (string, error) {
+	event := t.Events[i]
+	body, err := s.budgetA2AReceipt(ctx, t, &event, to, from)
+	if err != nil {
+		return "", err
+	}
+	event.Text = body
+	return a2aPrompt(t, &event, from, string(s.lang(ctx)), ""), nil
+}
+
+// a2aMidTurn sends event i of task t, a child's report, into the reply that conversation to gives now. Not sent, the
+// report waits as before. The event is delivered once the agent read it (a2aDeliver looks).
+func (s *Service) a2aMidTurn(ctx context.Context, st a2aStore, t *a2aTask, i int, to, from a2aRef, sess proto.Session) (sent bool, err error) {
+	e := &t.Events[i]
+	if e.Kind == "message" || a2ahop.GroupOwner(t.Owner) || s.relays.leftAlone(to.Session) || !s.takesMidTurn(ctx, to.Machine, sess) {
+		return false, nil
+	}
+	text, err := s.a2aReportText(ctx, t, i, to, from)
+	if err != nil {
+		return false, err
+	}
+	e.Delivery, e.Attempted, e.DeliveryReason = a2aSending, time.Now().UTC(), relaypriority.MidTurnWaitingReason
+	if err := s.a2aSave(ctx, st, t); err != nil {
+		return false, err
+	}
+	method, params := relaypriority.A2AParams(to.Session, text, a2aDeliveryID(t.ID, e.Seq), t.messageSource(from), false, false)
+	params["mid_turn"] = true
+	receipt, _, _, err := s.a2aSendNodeWithOutcome(ctx, st, t.ID, e.Seq, to, method, params, false)
+	if receipt == a2aQueued {
+		s.relays.refusedMidTurn(to.Session)
+	}
+	return true, err
+}
+
+// cardsIntoTurn sends the cards kept for conversation id on machine into the reply it gives now, as one message. Until
+// the agent read it they count as shown only for now: one that ended with it unread leaves them waiting again.
+func (s *Service) cardsIntoTurn(machine, id string) {
+	if machine == "" || !s.a2aInTurn.HasMatching(id, inTurnNote.isCard) || !s.a2aInTurn.Begin(id) {
 		return
 	}
-	if msg.Quote != nil {
-		text := relayText(msg, s.quoteWords(ctx, msg.Quote))
-		s.a2aInTurn.Hold(to, convinturn.Key(relayMsgID(to, msg)), msg.At, inTurnNote{at: msg.At, text: text, conv: &msg})
-	}
-	s.signalInTurn(ctx, machine, to)
+	go func() {
+		ctx, cancel := context.WithTimeout(s.runCtx(), inturn.MaxAge)
+		defer cancel()
+		once := "cards-" + randomHex(16)
+		claim, sent, open := s.sendCardsMidTurn(ctx, machine, id, once)
+		s.a2aInTurn.End(id)
+		if sent {
+			s.cardsIntoTurn(machine, id)    // what came meanwhile
+			inturn.Retry(ctx, func() bool { // at the end of ctx the agent has them still, and the cards' own time runs
+				fate, takenBack := s.midTurnFate(ctx, machine, id, once)
+				sent = fate != proto.SendNotTaken || takenBack
+				return fate == proto.SendWritten || fate == proto.SendNotTaken
+			})
+		}
+		s.finishWakeInTurn(ctx, nil, claim, a2aDelivered, "", !sent)
+		if open && !sent {
+			time.AfterFunc(midTurnGap, func() { s.cardsIntoTurn(machine, id) })
+		}
+	}()
 }
 
-func (m relayMsg) readyInTurn(to string, now time.Time) bool {
-	return m.Tool == "conversation_send" && m.Quote == nil && !m.Due.After(now) && m.TriedAt.IsZero() &&
-		!m.DeliveryQueued && !m.NoWake && !m.DeferredWake && !m.Withdrawn && m.DoubtedAt.IsZero() && !m.expired(to, now)
-}
-
-func (s *Service) pendingInTurn(id string, except convinturn.Reservation) bool {
-	if s.a2aInTurn.HasMatching(id, nil) {
-		return true
+// sendCardsMidTurn is the send of cardsIntoTurn. open: conversation id was in a reply that may take them.
+func (s *Service) sendCardsMidTurn(ctx context.Context, machine, id, once string) (claim wakeInTurnClaim, sent, open bool) {
+	c, ok := s.session(ctx, machine, id)
+	if !ok || !s.takesMidTurn(ctx, machine, c) {
+		return claim, false, false
 	}
-	b := &s.relays
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	now := time.Now()
-	for _, m := range b.st.Queue[id] {
-		if m.readyInTurn(id, now) && !except.Includes(relayMsgID(id, m)) {
+	if s.relays.leftAlone(id) {
+		return claim, false, true
+	}
+	text, claim := s.claimInTurn(ctx, nil, id, inTurnNote.isCard)
+	if text == "" {
+		return claim, false, false
+	}
+	source := &proto.MessageSource{Kind: proto.SourceSupervision}
+	params := map[string]any{"session_id": id, "text": prompts.RelayMessageText(text, source, once), "message_source": source,
+		"resume_only": true, "once_id": once}
+	s.midTurnParams(ctx, id, relayMsg{}, params)
+	if err := s.relayModel(ctx, machine, id, params); err != nil {
+		return claim, false, true
+	}
+	open = inturn.Retry(ctx, func() bool { // while nobody answers, again under the same id, which the node takes once
+		send, cancel := context.WithTimeout(ctx, agentStartTimeout)
+		defer cancel()
+		err := s.call(send, machine, DeviceAssistantSend, params, nil)
+		if sent = err == nil; !sent && !relayInDoubt(err) {
+			s.relays.refusedMidTurn(id)
 			return true
 		}
-	}
-	return false
-}
-
-func (s *Service) signalInTurn(ctx context.Context, machine, id string) {
-	if _, ok := s.physicalDevices().(mcpWaitNotifier); !ok {
-		return
-	}
-	target := id
-	if c, err := s.logicalPickConversation(ctx, machine, id); err != nil {
-		return
-	} else if c != nil {
-		a, _ := c.Active()
-		machine, target = a.MachineID, a.SessionID
-	}
-	s.a2aInTurn.Signal(s.physicalDevices(), machine, target, func() bool { return s.pendingInTurn(id, nil) })
-}
-
-func (s *Service) pullInTurn(ctx context.Context, machine string, q assistantwire.InTurnQuery) (assistantwire.InTurnReply, error) {
-	id := q.SessionID.String()
-	_, guest, err := s.guestOf(ctx, machine, id)
-	if err != nil || guest || !s.assistantCaller(ctx, machine, id) || !s.listedAssistant(machine, id) || s.isShadowedAssistant(s.settings(ctx), machine, id) {
-		return assistantwire.InTurnReply{}, errors.New("unverified in-turn session")
-	}
-	return s.a2aInTurn.Pull(ctx, machine, q, func(budget int) (string, bool, func(bool)) {
-		block, claim := s.claimInTurn(ctx, nil, id, true, budget, true)
-		return block, s.pendingInTurn(id, claim.reserved), func(delivered bool) {
-			keep, cancel := context.WithTimeout(context.WithoutCancel(ctx), 3*time.Second)
-			defer cancel()
-			if delivered && len(claim.reserved) > 0 {
-				s.deliverInTurn(keep, id, s.takeQueued(id, false, false, func(m relayMsg) bool { return claim.reserved.Includes(relayMsgID(id, m)) }))
-			}
-			s.finishWakeInTurn(keep, nil, claim, a2aDelivered, "hook delivery not acknowledged", !delivered)
-			if !delivered && block != "" {
-				s.signalInTurn(keep, machine, id)
-			}
-		}
+		return sent
 	})
-}
-
-func (s *Service) a2aAttachInTurn(ctx context.Context, session string, res proto.ToolResult, machine ...string) proto.ToolResult {
-	budget, ok := inturn.InlineBudget(res)
-	if !ok {
-		return res
-	}
-	if merged := s.inTurnBlock(ctx, session, true, budget); merged != "" {
-		res.Content = append(res.Content, proto.Content{Type: "text", Text: merged})
-		if len(machine) > 0 {
-			s.signalInTurn(ctx, machine[0], session)
-		}
-	}
-	return res
-}
-
-// Tool results share a single claim. The hook keeps it through the socket
-// acknowledgement. MCP can complete it synchronously.
-func (s *Service) inTurnBlock(ctx context.Context, session string, includeConv bool, maxBytes int) string {
-	if !s.a2aInTurn.Begin(session) {
-		return ""
-	}
-	defer s.a2aInTurn.End(session)
-	block, _ := s.claimInTurn(ctx, nil, session, includeConv, maxBytes, false)
-	return block
+	return claim, sent, open
 }
 
 type wakeInTurnClaim struct {
-	session         string
-	reports, quotes []inTurnNote
-	cards           []claimedWakeCard
-	reserved        convinturn.Reservation
+	session string
+	reports []inTurnNote
+	cards   []claimedWakeCard
 }
 type claimedWakeCard struct {
 	inTurnNote
@@ -148,95 +204,39 @@ type claimedWakeCard struct {
 	relays                []relayMsg
 }
 
-func (c wakeInTurnClaim) empty() bool { return len(c.reports)+len(c.cards)+len(c.quotes) == 0 }
+func (c wakeInTurnClaim) empty() bool { return len(c.reports)+len(c.cards) == 0 }
 
-func (s *Service) takeInTurnForWake(ctx context.Context, st a2aStore, session string) (string, wakeInTurnClaim) {
-	return s.claimInTurn(ctx, st, session, false, 0, true)
-}
-
-func (s *Service) deliverInTurn(ctx context.Context, id string, msgs []relayMsg) {
-	if len(msgs) == 0 {
-		return
-	}
-	for _, m := range msgs {
-		s.relayDelivered(ctx, id, m)
-	}
-	s.publish(ctx)
-}
-
-// A wake has no inline ceiling and leaves conversation relays untouched.
-// A hook uses the wake's reversible report and card transitions, and pins
-// relay identities in place until its reply reaches the waiting process.
-func (s *Service) claimInTurn(ctx context.Context, st a2aStore, session string, includeConv bool, maxBytes int, deferCommit bool) (string, wakeInTurnClaim) {
+// claimInTurn takes what is kept for session and passes accept (nil: all) for one message, as one text. What it claimed
+// is settled by finishWakeInTurn: delivered, or waiting again.
+func (s *Service) claimInTurn(ctx context.Context, st a2aStore, session string, accept func(inTurnNote) bool) (string, wakeInTurnClaim) {
 	claim := wakeInTurnClaim{session: session}
 	if session == "" {
 		return "", claim
 	}
 	now := time.Now()
 	var texts []string
-	var notes []inTurnNote
-	accept := func(n inTurnNote) bool { return includeConv || n.conv == nil }
-	if deferCommit && !includeConv {
-		notes = s.a2aInTurn.TakeMatching(session, now, accept)
-	} else {
-		notes = s.a2aInTurn.TakeFitting(session, now, accept, func(n inTurnNote) string { return n.text }, maxBytes)
-	}
-	if deferCommit && includeConv {
-		claim.reserved = convinturn.Reservation{}
-	}
-	for _, n := range notes {
-		switch {
-		case n.conv != nil:
-			once := relayMsgID(session, *n.conv)
-			taken := s.takeQueued(session, true, deferCommit, func(m relayMsg) bool {
-				return m.Tool == "conversation_send" && m.TriedAt.IsZero() && relayMsgID(session, m) == once && !m.expired(session, now)
-			})
-			if len(taken) == 0 {
-				// Retain a failed claim only while the original is still waiting.
-				b := &s.relays
-				b.mu.Lock()
-				for _, m := range b.st.Queue[session] {
-					if m.TriedAt.IsZero() && relayMsgID(session, m) == once && !m.expired(session, now) {
-						s.a2aInTurn.Hold(session, convinturn.Key(once), n.at, n)
-						break
-					}
-				}
-				b.mu.Unlock()
-				continue
-			}
-			if deferCommit {
-				claim.reserved.Add(once)
-				claim.quotes = append(claim.quotes, n)
-			} else {
-				s.deliverInTurn(ctx, session, taken)
-			}
-		case n.card != "":
+	for _, n := range s.a2aInTurn.TakeMatching(session, now, accept) {
+		if n.isCard() {
 			var dropped []relayMsg
 			if n.relayed {
-				dropped = s.takeQueued(session, false, false, func(m relayMsg) bool { return m.CardRouted && m.Card == n.card && m.At.Equal(n.at) })
+				dropped = s.takeQueued(session, func(m relayMsg) bool { return m.CardRouted && m.Card == n.card && m.At.Equal(n.at) })
 				if len(dropped) == 0 {
 					continue
 				}
 			}
-			since, prev, ok := s.cardShownInTurnWithPrev(session, n.card, n.at, deferCommit)
+			since, prev, ok := s.cardShownInTurnWithPrev(session, n.card, n.at)
 			if !ok {
 				continue
 			}
-			if deferCommit {
-				claim.cards = append(claim.cards, claimedWakeCard{n, since, prev, dropped})
-			}
-		default:
+			claim.cards = append(claim.cards, claimedWakeCard{n, since, prev, dropped})
+		} else {
 			if st == nil {
 				st, _ = s.a2aStore()
 			}
 			if st == nil {
 				continue
 			}
-			delivery := a2aDelivered
-			if deferCommit {
-				delivery = a2aSending
-			}
-			ok, err := s.changeInTurnReport(ctx, st, n, a2aQueued, delivery, "")
+			ok, err := s.changeInTurnReport(ctx, st, n, a2aQueued, a2aSending, "")
 			if err != nil {
 				s.logf("A2A %s: keep the report for its delivery: %v", a2aDeliveryID(n.task, n.seq), err)
 				s.a2aInTurn.Hold(session, a2aDeliveryID(n.task, n.seq), now, n)
@@ -244,28 +244,9 @@ func (s *Service) claimInTurn(ctx context.Context, st a2aStore, session string, 
 			if !ok {
 				continue
 			}
-			if deferCommit {
-				claim.reports = append(claim.reports, n)
-			}
+			claim.reports = append(claim.reports, n)
 		}
 		texts = append(texts, n.text)
-	}
-	if includeConv && s.queuedFor(session) > 0 {
-		words := s.quoteWords(ctx, nil)
-		prefix := inturn.NewPrefix(texts, maxBytes)
-		taken := s.takeQueued(session, true, deferCommit, func(m relayMsg) bool {
-			return !prefix.Blocked() && m.readyInTurn(session, now) && prefix.Add(relayText(m, words))
-		})
-		if len(taken) > 0 {
-			texts = prefix.Texts()
-			if deferCommit {
-				for _, m := range taken {
-					claim.reserved.Add(relayMsgID(session, m))
-				}
-			} else {
-				s.deliverInTurn(ctx, session, taken)
-			}
-		}
 	}
 	return inturn.Merge(texts), claim
 }
@@ -304,11 +285,6 @@ func (s *Service) finishWakeInTurn(ctx context.Context, st a2aStore, claim wakeI
 				s.publish(ctx)
 			}
 			s.a2aInTurn.Hold(id, "card:"+c.card, time.Now(), c.inTurnNote)
-		}
-	}
-	if noDelivery {
-		for _, n := range claim.quotes {
-			s.a2aInTurn.Hold(id, convinturn.Key(relayMsgID(id, *n.conv)), n.at, n)
 		}
 	}
 }

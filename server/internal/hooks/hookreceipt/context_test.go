@@ -1,14 +1,12 @@
 package hookreceipt
 
 import (
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/hooks/hookwire"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/wireids"
@@ -59,7 +57,7 @@ func TestScopedReport(t *testing.T) {
 	}
 }
 
-func TestToolVolumeAndInTurn(t *testing.T) {
+func TestToolVolume(t *testing.T) {
 	var q Queue
 	in := hookwire.Input{SessionID: "chat", HookEventName: "PostToolUse", ToolName: "Read", ToolUseID: "one", ToolInput: hookwire.Payload(`{"file_path":"notes.md"}`), ToolResponse: hookwire.Payload(`"` + strings.Repeat("x", (64<<10)-2) + `"`)}
 	rows := []proto.Session{{SessionID: "chat", ContextTokens: 59, ContextWindow: 100}}
@@ -75,21 +73,6 @@ func TestToolVolumeAndInTurn(t *testing.T) {
 			t.Fatal(msg)
 		}
 	}
-	q.mark("chat", true)
-	out, done := q.Attach(t.Context(), "chat", "Bash", out, func(string) bool { return true }, func(_ context.Context, _ string, p, r any) error {
-		req := p.(assistantwire.InTurnQuery)
-		if req.Used != len(msg)+2 {
-			t.Fatal(req)
-		}
-		if req.Receipt == "" {
-			*r.(*assistantwire.InTurnReply) = assistantwire.InTurnReply{Block: "update", Receipt: "ok"}
-		}
-		return nil
-	})
-	if done == nil || out.(result).Output.Text != msg+"\n\nupdate" {
-		t.Fatal(out)
-	}
-	done()
 	in.ToolUseID = "three"
 	if q.Observe(in, rows, nil) != nil {
 		t.Fatal("repeated warning")
@@ -163,19 +146,8 @@ func TestFoldAtWatermark(t *testing.T) {
 	q.Boundary("Stop", "chat", "", "", false)
 	rows[0].ContextTokens = 60
 	out := q.Observe(in, rows, result{contextText{Event: "PostToolUse", Text: "receipt"}})
-	q.mark("chat", true)
-	out, done := q.Attach(t.Context(), "chat", "Read", out, func(string) bool { return true }, func(_ context.Context, _ string, p, r any) error {
-		if p.(assistantwire.InTurnQuery).Receipt == "" {
-			*r.(*assistantwire.InTurnReply) = assistantwire.InTurnReply{Block: "update", Receipt: "ok"}
-		}
-		return nil
-	})
-	if done == nil {
-		t.Fatal("missing receipt callback")
-	}
-	done()
 	got := out.(result).Output
-	if !strings.Contains(got.Text, "receipt") || !strings.Contains(got.Text, "turn_output_bytes") || !strings.Contains(got.Text, "update") {
+	if !strings.Contains(got.Text, "receipt") || !strings.Contains(got.Text, "turn_output_bytes") {
 		t.Fatal(got.Text)
 	}
 	var read struct {

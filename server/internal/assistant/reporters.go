@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/apierr"
-	"github.com/nwverse/persona/server/internal/assistant/convinturn"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -479,10 +479,10 @@ func (s *Service) dropQueuedTool(conversation, tool string) int {
 // dropQueued takes the queued messages drop picks off conversation's relay queue (one going in right now stays) and
 // says how many went.
 func (s *Service) dropQueued(conversation string, drop func(relayMsg) bool) int {
-	return len(s.takeQueued(conversation, false, false, drop))
+	return len(s.takeQueued(conversation, drop))
 }
 
-func (s *Service) takeQueued(conversation string, durable, reserve bool, drop func(relayMsg) bool) []relayMsg {
+func (s *Service) takeQueued(conversation string, drop func(relayMsg) bool) []relayMsg {
 	b := &s.relays
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -490,21 +490,16 @@ func (s *Service) takeQueued(conversation string, durable, reserve bool, drop fu
 		return nil
 	}
 	q := b.st.Queue[conversation]
-	taken, kept := convinturn.Select(q, b.draining[conversation], durable, drop)
-	if reserve || len(taken) == 0 {
-		return taken
+	taken, kept := supervisequeue.Take(q, b.draining[conversation], drop)
+	if len(taken) == 0 {
+		return nil
 	}
 	if len(kept) == 0 {
 		delete(b.st.Queue, conversation)
 	} else {
 		b.st.Queue[conversation] = kept
 	}
-	if !durable {
-		s.saveRelayBestEffortLocked()
-	} else if s.saveRelayLocked() != nil {
-		b.st.Queue[conversation] = q
-		return nil
-	}
+	s.saveRelayBestEffortLocked()
 	return taken
 }
 

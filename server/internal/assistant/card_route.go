@@ -591,9 +591,9 @@ func (s *Service) relayChainCard(ctx context.Context, ix proto.Interaction, to, 
 		s.workEvent(ix.MachineID, ix.SessionID, "ask_chain_delivery_failed", map[string]any{"id": ix.ID, "to": to, "reason": "queue_not_durable"})
 		return
 	}
-	// A rung on a turn sees it in its next tool call (a2aAttachInTurn), rather than once the turn ends.
+	// A rung on a turn sees it at its next step (cardsIntoTurn), rather than once the turn ends.
 	s.a2aInTurn.Hold(to, "card:"+ix.ID, time.Now(), inTurnNote{card: ix.ID, at: msg.At, text: msg.Text, relayed: true})
-	s.signalInTurn(ctx, machine, to)
+	s.cardsIntoTurn(machine, to)
 	s.drainAfter(machine, to, 0)
 	s.publish(ctx)
 }
@@ -701,7 +701,7 @@ func (s *Service) chainCardDelivered(to, id string, at time.Time) {
 	}
 }
 
-func (s *Service) cardShownInTurnWithPrev(to, id string, at time.Time, forWake bool) (prevSince, prevInTurn time.Time, ok bool) {
+func (s *Service) cardShownInTurnWithPrev(to, id string, at time.Time) (prevSince, prevInTurn time.Time, ok bool) {
 	now := time.Now()
 	s.fleet.mu.Lock()
 	defer s.fleet.mu.Unlock()
@@ -711,11 +711,11 @@ func (s *Service) cardShownInTurnWithPrev(to, id string, at time.Time, forWake b
 		return time.Time{}, time.Time{}, false
 	}
 	prevSince, prevInTurn = p.route.since, p.route.inTurn
-	p.route.delivered, p.route.since, p.route.inTurn, p.route.wakeInFlight = true, now, at, forWake
+	p.route.delivered, p.route.since, p.route.inTurn, p.route.wakeInFlight = true, now, at, true
 	return prevSince, prevInTurn, true
 }
 
-// commitCardShownInTurnWake clears the in-flight wake marker once the wake carrying card id has finished without
+// commitCardShownInTurnWake clears the in-flight marker once the message carrying card id has finished without
 // rolling back, allowing any deferred sigAsk digest to retire cleanly as moot.
 func (s *Service) commitCardShownInTurnWake(to, id string, at time.Time) {
 	s.fleet.mu.Lock()

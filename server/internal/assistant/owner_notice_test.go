@@ -72,9 +72,6 @@ func TestOwnerToolResultAppendsSecondBlockOnly(t *testing.T) {
 	plain := relayMsg{From: "conv-agent", Tool: "conversation_send", At: now, Text: "plain relay must not annotate"}
 	seedRelayQueue(t, s, "conv1", plain, ownerQuoteRelay(now.Add(-time.Minute), "Main conversation", "Use the new endpoint before writing."))
 	withNotice := call(s, 2)
-	s.a2aInTurn.Begin("conv1")
-	call(s, 1) // An outstanding hook must leave the previously announced quote marked.
-	s.a2aInTurn.End("conv1")
 	if withNotice[0].Text != base || call(s, 1)[0].Text != base {
 		t.Fatal("owner notice changed the original tool result")
 	}

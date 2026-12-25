@@ -35,6 +35,7 @@ import (
 	"github.com/nwverse/persona/server/internal/promptcontent"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/sessionexec"
 	"github.com/nwverse/persona/server/internal/transcript"
 )
 
@@ -330,6 +331,7 @@ func (n *Node) detachReaped(p *assistantProc, id, key string, ownsRecovery func(
 	p.reaped.Store(true)
 	n.retireAuthority(true, p, false) // exited between two connections
 	owner = p.ownerOr(n)
+	owner.execution().Deliveries().Ended(p)
 	owner.mu.Lock()
 	defer owner.mu.Unlock()
 	current := owner.processes.Forget(id, key, p)
@@ -650,6 +652,12 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 	}
 	if id != "" || newIDFrom(ctx) != "" {
 		if err := n.awaitStateLoaded(ctx); err != nil {
+			return "", err
+		}
+	}
+	once := sessionexec.MidTurn(ctx)
+	if once != "" {
+		if err := n.takesMidTurn(id); err != nil {
 			return "", err
 		}
 	}
@@ -1951,7 +1959,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		}
 		content = append(content, map[string]any{"type": "text", "text": prompts.RenderAssistantSelectedSkills(skills)})
 	}
-	if midTurn {
+	if from, _ := ctx.Value(idleCompactionInputKey{}).(idleCompactionInput); midTurn && !from.Source.FromAnother() { // the note says the user wrote it
 		content = append(content, interjectNote(background))
 	}
 	for _, img := range images {
@@ -1961,6 +1969,7 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		content = append(content, map[string]any{"type": "text", "text": text})
 	}
 	in := assistantInput{text: text, images: images, content: content, supervision: ctx.Value(supervisionDeliveryKey{}) == true, beforeWrite: turnresume.BeforeWriteHook(ctx, n, id)}
+	in.handed = func(input string) { n.execution().Deliveries().Handed(p, once, input) }
 	startAttemptsAt := time.Now()
 	if fresh && !p.born.IsZero() {
 		startAttemptsAt = p.born
@@ -2023,6 +2032,10 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 		}
 		p.mu.Lock()
 		wasBusy := p.busy
+		if once != "" && !wasBusy {
+			p.mu.Unlock()
+			return "", a2aBusy()
+		}
 		p.busy = true
 		p.printed() // Claude's idle record and transcript can still describe the previous turn.
 		p.turnInterrupted = false
@@ -2059,6 +2072,9 @@ func (n *Node) assistantSend(ctx context.Context, id, cwd, launcher, text string
 				n.commitModelChoice(id, execution)
 			}
 			timing.mark("input_written", werr == nil)
+			if once != "" && werr == nil {
+				markSendQueued(ctx)
+			}
 		}
 		switch {
 		case werr != nil && !fresh:
@@ -2367,6 +2383,7 @@ func (n *Node) readAssistant(p *assistantProc, r io.Reader) {
 			if ev.State == "started" {
 				n.ttft.arm(p.id, time.Now(), ev.Command)
 			}
+			n.execution().Deliveries().Lifecycle(p, ev.Command, ev.State)
 			if p.commandLifecycle(ev.Command, ev.State) {
 				n.notifySessionsSoon() // the queue strip shows it, or no longer
 			}

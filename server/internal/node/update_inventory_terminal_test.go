@@ -2,7 +2,6 @@ package node
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"strings"
 	"testing"
@@ -184,23 +183,6 @@ func TestUpdateRemoteResumeRequiresExplicitUnambiguousArguments(t *testing.T) {
 	} {
 		if ep, id := updateRemoteResume(args); ep != "" || id != "" {
 			t.Fatalf("ambiguous command bound a source: %+v", args)
-		}
-	}
-}
-
-func TestUpdateDarwinArgvDoesNotReadEnvironmentOrLoseBoundaries(t *testing.T) {
-	args := []string{"/usr/bin/codex", "resume", "--remote", "unix:///tmp/a path.sock", remoteRaw}
-	data := make([]byte, 4)
-	binary.NativeEndian.PutUint32(data, uint32(len(args)))
-	data = append(data, []byte("/usr/bin/codex\x00\x00")...)
-	data = append(data, []byte(strings.Join(args, "\x00")+"\x00SECRET=synthetic\x00")...)
-	got, err := updateDarwinArgv(data)
-	if err != nil || strings.Join(got, "|") != strings.Join(args, "|") {
-		t.Fatalf("kernel argument boundaries lost: %+v %v", got, err)
-	}
-	for _, bad := range [][]byte{nil, data[:3], data[:8], data[:len(data)-20]} {
-		if _, err := updateDarwinArgv(bad); err == nil {
-			t.Fatal("truncated kernel arguments accepted")
 		}
 	}
 }

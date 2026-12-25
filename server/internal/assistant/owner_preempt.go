@@ -22,6 +22,9 @@ type roundStart = ownerpreempt.RoundStart
 // roundStarting reads the assistant.send p to machine before it is sent: its conversation is working right after.
 func (s *Service) roundStarting(machine string, p map[string]any, kind string) *roundStart {
 	id, _ := p["session_id"].(string)
+	if p["mid_turn"] == true {
+		return nil // it is read in the round that runs, and starts none
+	}
 	return ownerpreempt.NewRoundStart(id, kind, id != "" && s.seenWorking(machine, id))
 }
 

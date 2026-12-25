@@ -308,6 +308,7 @@ type relayMsg struct {
 	EndTold      bool                 `json:"end_told,omitempty"` // it stays all the same (relayRefused), and whoever has to hear why was told
 	// DeliveryQueued records that the logical input queue or runtime accepted this exact send for later execution.
 	DeliveryQueued bool `json:"delivery_queued,omitempty"`
+	MidTurn        bool `json:"mid_turn,omitempty"`   // its last try was for a running reply, noted before that was sent
 	TakenBack      bool `json:"taken_back,omitempty"` // the user took it out of its receiver's queue there (supervisequeue.NoteTakenBack)
 	// Awaits is the id of the message in the queue of From that a queue-wait reminder tells of (awaitedLocked).
 	Awaits string `json:"awaits,omitempty"`
@@ -409,6 +410,7 @@ type relayBook struct {
 	placeholderWait map[string]bool
 	// ownerTurns: the conversations whose round the owner is on, in memory only (#6394). While one is set, every
 	ownerTurns map[string]ownerTurn
+	midTurns   supervisequeue.MidTurns
 	// ownerNoticeAnnounced: stable "<session>/<relayMsgID>" keys of verified owner-quote messages already surfaced
 	ownerNoticeAnnounced map[string]struct{}
 	// replacing: concrete retirement/migration reference count for a background rung: holds it against
@@ -1094,21 +1096,8 @@ func (s *Service) sendRelayMut(ctx context.Context, machine, to string, msgPtr *
 		"once_id": onceID} // every try of it under one id: the node sends it once (relay_once.go)
 	relaypriority.ApplyRelayInterject(params, msg.Interject, msg.Owner, relaypriority.BoolPtrOn(s.settings(ctx).RelayNoInterruptOwnerTurn), s.a2aOwnerTurnActive(to, time.Now()),
 		msg.InterruptAttempted || relaypriority.DigestSignalsInterruptAttempted(msg.Signals))
-	pick, kept, err := s.models().ReadModelPick(ctx, machine, to)
-	if err != nil {
-		return superviseRoundReply{}, false, err // unknown is not permission to use a process that still has an older ordinary connection
-	}
-	if !kept && proto.IsExternalLauncher(pick.Launcher) {
-		return superviseRoundReply{}, false, i18n.Err("external-adapter.scope_required") // a kept choice on another machine is not a fallback on this one
-	}
-	if kept {
-		if err := s.models().RelayOnPick(ctx, machine, to, params, pick); err != nil {
-			return superviseRoundReply{}, false, err
-		}
-	} else if s.isBackground(ctx, to) {
-		s.models().RelayBackgroundModel(ctx, machine, to, params) // its own model purpose, on every message as the main chat's is
-	} else if s.conversationModelPurpose(ctx, machine, to) == models.PurposeMain {
-		s.models().RelayMainModel(ctx, machine, to, params)
+	if err := s.relayModel(ctx, machine, to, params); err != nil {
+		return superviseRoundReply{}, false, err
 	}
 	var actual routedWakeWrite
 	if msg.Tool == superviseTool && msg.Signals != "" {
@@ -1118,7 +1107,12 @@ func (s *Service) sendRelayMut(ctx context.Context, machine, to string, msgPtr *
 		ctx = context.WithValue(ctx, routedWakeKey{}, *askWake)
 		ctx = context.WithValue(ctx, routedWakeWriteKey{}, &actual)
 	}
-	s.availability().AvailInput(machine, to, relayKind(msg), time.Now())
+	midTurn := isMidTurn(ctx)
+	if midTurn {
+		s.midTurnParams(ctx, to, msg, params)
+	} else {
+		s.availability().AvailInput(machine, to, relayKind(msg), time.Now())
+	}
 	var res superviseRoundReply
 	if msg.holdsSupervisionTurn() {
 		if hold {
@@ -1154,10 +1148,11 @@ func (s *Service) sendRelayMut(ctx context.Context, machine, to string, msgPtr *
 	}
 	// A hand-over of the owner's words into a lead holds its writable plans from before the send (relay_lead_hold.go).
 	handed := s.holdForHandover(to, msg)
-	// Background, scheduled, supervision, and extension-event turns do not originate from a user's device;
-	s.clearConversationOriginDevice(to)
 	rollbackFollowup := func() {}
-	if msg.Tool == pushDeliveryFailedTool {
+	// Background, scheduled, supervision, and extension-event turns do not originate from a user's device; a message for
+	// the running turn changes nothing about where that came from.
+	if midTurn {
+	} else if s.clearConversationOriginDevice(to); msg.Tool == pushDeliveryFailedTool {
 		rollbackFollowup = s.deliveryFollowupTurnSent(to)
 	} else {
 		s.clearDeliveryFollowupTurn(to)
@@ -1184,6 +1179,25 @@ func (s *Service) sendRelayMut(ctx context.Context, machine, to string, msgPtr *
 		s.registerBackgroundRoundFork(ctx, machine, res.SessionID, to)
 	}
 	return res, round, nil
+}
+
+// relayModel puts what conversation to runs on into params, a message the hub relays to it.
+func (s *Service) relayModel(ctx context.Context, machine, to string, params map[string]any) error {
+	pick, kept, err := s.models().ReadModelPick(ctx, machine, to)
+	if err != nil {
+		return err // unknown is not permission to use a process that still has an older ordinary connection
+	}
+	if !kept && proto.IsExternalLauncher(pick.Launcher) {
+		return i18n.Err("external-adapter.scope_required") // a kept choice on another machine is not a fallback on this one
+	}
+	if kept {
+		return s.models().RelayOnPick(ctx, machine, to, params, pick)
+	} else if s.isBackground(ctx, to) {
+		s.models().RelayBackgroundModel(ctx, machine, to, params) // its own model purpose, on every message as the main chat's is
+	} else if s.conversationModelPurpose(ctx, machine, to) == models.PurposeMain {
+		s.models().RelayMainModel(ctx, machine, to, params)
+	}
+	return nil
 }
 
 // relayDeliveryText sends cards, notices, supervision messages and answers as written.
@@ -1995,11 +2009,14 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 		}
 		fanoutAccepted = true
 		s.spawnReported(self, c.SessionID)
-		s.holdConversationInTurn(ctx, c.MachineID, c.SessionID, msg)
 		s.publish(ctx) // the receiver shows it waiting above its composer
 		if running {
+			if s.takesMidTurn(ctx, c.MachineID, c) {
+				s.drainRelays(c.MachineID, []proto.Session{c})
+				return fmt.Sprintf("%q is running: the message (%d waiting) goes into its running turn at the agent's next step, as a message of its own.%s", name, n, back), nil
+			}
 			s.drainIfIdle(ctx, c.MachineID, c.SessionID)
-			return fmt.Sprintf("%q is running: the message is queued (%d waiting) for a tool result or delivery after the turn.%s", name, n, back), nil
+			return fmt.Sprintf("%q is running: the message is queued (%d waiting) and goes in after the turn.%s", name, n, back), nil
 		}
 		s.drainRelays(c.MachineID, []proto.Session{c}) // deliver eligible messages after the current turn
 		return fmt.Sprintf("%q has messages waiting: the message is queued (%d waiting) and goes in after them.%s", name, n, back), nil
@@ -2051,7 +2068,6 @@ func (s *Service) toolConversationSend(ctx context.Context, self string, args js
 		return i18n.T(lang, "assistant-conversations.relay_pending_confirmation", i18n.Args{"name": name, "note": back}), nil
 	}
 	if interject {
-		s.holdConversationInTurn(ctx, c.MachineID, c.SessionID, msg)
 		s.drainIfIdle(ctx, c.MachineID, c.SessionID)
 	} else {
 		s.drainAfter(c.MachineID, c.SessionID, relayRetryGap)

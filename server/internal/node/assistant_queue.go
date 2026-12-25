@@ -44,6 +44,7 @@ type assistantInput struct {
 	// urgent: inserted through the opt-in urgent A2A channel so subsequent normal inputs stay behind it.
 	urgent bool
 	guard  *leaderguard.Message // hears of the message once Claude Code starts it
+	handed func(id string)      // a message for the running reply (sessionexec.MidTurn): told its id before it is written
 }
 
 // assistantInputKeep is how long a message whose lifecycle never comes (a Claude Code without command_lifecycle,
@@ -66,6 +67,9 @@ func (p *assistantProc) writeInput(in assistantInput) error {
 	p.written = slices.DeleteFunc(p.written, func(w assistantInput) bool { return !w.queued && time.Since(w.at) > assistantInputKeep })
 	p.written = append(p.written, in)
 	p.mu.Unlock()
+	if in.handed != nil {
+		in.handed(in.id)
+	}
 	if err := p.write(line); err != nil {
 		p.mu.Lock()
 		p.written = slices.DeleteFunc(p.written, func(w assistantInput) bool { return w.id == in.id })

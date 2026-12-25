@@ -2498,18 +2498,20 @@ other conversations) goes through one per-conversation queue (`assistant.relay`,
   unblocked: a gate holds the queue, never the owner's own answers (`relayMsg.Owner`).
 - **Not covered**: a meeting's feed (`meeting_feed.go`) is the live words of a meeting the owner had the conversation
   attend, so it is not held. Interrupting a round already running is F2 of the proposal.
-- **A waiting verified owner correction is announced at the next tool result (#18709).** While a round is running,
-  the queue is not drained into it, so an owner correction that arrives mid-turn can wait behind the rest of the
-  turn. At the successful return of every Persona tool call the hub checks the calling conversation's queue under the
-  relay lock and, when it holds a message whose `Quote` the hub verified (`relay_quote.go`), appends one separate
-  second text content block to the tool result, prefixed `[persona:owner-message-waiting]`, with the count, the newest
-  sender and age and a rune-clipped quote, bounded to 500 bytes. The first block (the tool's JSON) is untouched, so
-  every MCP runtime and every first-block parser sees the notice as an extra block; plain relays without a verified
-  quote never trigger it. Each queued message is annotated at most once per hub process (an in-memory key set pruned
-  when the message leaves the queue; a restart may re-announce once), and with nothing new the result is byte-for-byte
-  the unannotated one. The copy tells the model to stop starting irreversible external writes and end or yield the
-  turn so the full message is delivered; it changes no queue order, drain or delivery. Mid-turn delivery of the
-  correction through the interjection path remains the separate follow-up.
+- **A verified owner correction is read as soon as the owner's own message there would be.** One that another
+  conversation passes on (`Quote`, `relay_quote.go`) goes into the running turn as a message of its own ("What reaches a
+  conversation in its turn", `unified-entry.md`), and what a turn the owner did not start runs in the foreground makes
+  way for it, as it does for the owner's own message (`midTurnParams`).
+- **Where a running turn can't be given it, the next tool result announces it (#18709).** That is agy, which reads
+  nothing before its turn ends, a node without `mid_turn_v1`, and a turn that just refused a message, which a Claude
+  Code too old to report on its messages always does. At the successful return of each Persona tool call the hub checks
+  the calling conversation's queue under the relay lock and, when it holds a message whose `Quote` the hub verified,
+  appends one separate second text content block to the tool result, prefixed `[persona:owner-message-waiting]`, with the
+  count, the newest sender and age and a rune-clipped quote, bounded to 500 bytes. The first block (the tool's JSON) is
+  untouched; plain relays never trigger it. Each queued message is annotated at most once per hub process (an in-memory
+  key set pruned when the message leaves the queue; a restart may re-announce once), and with nothing new the result is
+  byte-for-byte the unannotated one. The copy tells the model to stop starting irreversible external writes and end or
+  yield the turn so the full message is delivered; it changes no queue order, drain or delivery.
 
 ## Replies where it wrote as the user (#10777)
 
@@ -2737,7 +2739,7 @@ operation then read as accepted and the bubble waited for the transcript and wen
   What one conversation sent another (`conversation_send`, `conversation_new`: `supervisequeue.Ordinary`) also has an end of its own: 24 hours
   after it was sent, by the clock, it goes back whole to the conversation that sent it and is not sent any more. Nothing else counts: not
   whether the receiver's computer was offline, for how long, or whether the receiver was busy all the time. `relayMsg.expired` is the only place
-  that decides it, for the queue and for what a running turn takes with a tool result or its hook. Until then the message waits, and goes in as
+  that decides it, whether the receiver is at rest or in a turn. Until then the message waits, and goes in as
   soon as it can; only a failed start still ends it after 8 tries and 2 hours, as above, and a try that the computer cut off by going offline
   is none of these. Before one that was sent goes back, its computer, if it is online, is asked once more: a message that is in the conversation, or still
   in its own queue there, was delivered and does not go back. Only a list from the computer's current connection says so, and when it

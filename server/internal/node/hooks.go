@@ -39,10 +39,10 @@ func questionInteraction(in hookInput, ix *proto.Interaction) bool {
 // handleHook returns the JSON Claude Code should read from the hook's stdout, or nil to let the TUI decide;
 // errNodeGone when this node lost the hub before the phone answered.
 func (n *Node) handleHook(ctx context.Context, req sockRequest) (any, error) {
-	return n.handleHookWithResult(ctx, req, nil, nil)
+	return n.handleHookWithResult(ctx, req, nil)
 }
 
-func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns func(string) bool, attach func(string, string, any) any) (any, error) {
+func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns func(string) bool) (any, error) {
 	var in hookInput
 	if json.Unmarshal(req.Input, &in) != nil {
 		if req.DispatchReadonly {
@@ -128,9 +128,6 @@ func (n *Node) handleHookWithResult(ctx context.Context, req sockRequest, owns f
 						n.logf("assistant: doc_cli_write_no_ref")
 					}
 				}
-			}
-			if attach != nil && in.HookEventName == "PostToolUse" && in.AgentID == "" && !req.Resume && n.peer != nil {
-				out = attach(sid, in.ToolName, out)
 			}
 			return out, nil
 		}

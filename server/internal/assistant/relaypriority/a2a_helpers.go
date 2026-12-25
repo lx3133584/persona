@@ -22,6 +22,7 @@ const (
 	NonAssistantOfflineReason     = "The receiving session is offline. New A2A requests only wake idle-released assistant conversations; this request will fail if it does not come online within 10 minutes."
 	AssistantStoppedWaitingReason = "The receiving assistant conversation was stopped and cannot be woken automatically; this request will fail if it does not resume within 10 minutes."
 	SessionStoppedWaitingReason   = "The receiving session was stopped and cannot be woken automatically."
+	MidTurnWaitingReason          = "Given to the receiving conversation's running turn, which reads it at its next step."
 	OwnerTurnWaitingReason        = "Waiting for the owner's active turn in the receiving assistant conversation to finish."
 	WakingWaitingReason           = "Waking the idle-released assistant conversation to deliver this request."
 	WakeCoalescedWaitingReason    = "A wake for the receiving assistant conversation is already in progress; waiting for it to become live and idle."
@@ -75,6 +76,21 @@ func ClearUnlistedWait(since *time.Time) bool {
 	}
 	*since = time.Time{}
 	return true
+}
+
+// UnlistedWait advances the wait of a report whose *delivery is undecided for a conversation that is listed or not: it ends
+// (expired) once the conversation was confirmed absent for grace. absent asks for that. changed: there is something to save.
+func UnlistedWait(since *time.Time, delivery *string, listed bool, absent func() bool, now time.Time, grace time.Duration) (changed bool) {
+	if listed {
+		return ClearUnlistedWait(since)
+	} else if !absent() {
+		return false
+	}
+	started, expired := NoteUnlistedWait(since, now, grace)
+	if expired {
+		*delivery = A2AExpired
+	}
+	return started || expired
 }
 
 // ValidA2AID validates an A2A identifier (message_id, task_id, context_id, cursor).
@@ -189,6 +205,7 @@ func IsManagedWaitingReason(reason string) bool {
 		AssistantStoppedWaitingReason,
 		SessionStoppedWaitingReason,
 		OwnerTurnWaitingReason,
+		MidTurnWaitingReason,
 		WakingWaitingReason,
 		WakeCoalescedWaitingReason,
 		TurnInterruptedWaitingReason,

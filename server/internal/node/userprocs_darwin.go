@@ -7,6 +7,8 @@ import (
 	"strconv"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/nwverse/persona/server/internal/procinfo"
 )
 
 // readProcArgv is readProcArgvChecked's map.
@@ -44,7 +46,7 @@ func readProcArgvChecked(_ string, uid uint32) (map[int][]string, bool) {
 }
 
 // readProcEnviron is pid's environment, NAME=value strings each ending in a NUL as Linux's /proc/<pid>/environ holds
-// them (procargsEnviron), and fs.ErrNotExist when the process has exited. The Claude and Codex scans read it only for
+// them (procinfo.DarwinEnviron), and fs.ErrNotExist when the process has exited. The Claude and Codex scans read it only for
 // their own processes; it is never logged.
 func readProcEnviron(pid int) (string, error) {
 	data, err := unix.SysctlRaw("kern.procargs2", pid)
@@ -54,7 +56,7 @@ func readProcEnviron(pid int) (string, error) {
 		}
 		return "", &fs.PathError{Op: "read environment", Path: "pid " + strconv.Itoa(pid), Err: err}
 	}
-	return procargsEnviron(data)
+	return procinfo.DarwinEnviron(data)
 }
 
 // processLive: pid is a process that has not exited (a zombie has).

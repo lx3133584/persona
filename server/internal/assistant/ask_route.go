@@ -547,10 +547,9 @@ func (s *Service) signalAsk(todo, to string, ix proto.Interaction, step int) {
 		return // A replaced occurrence must not modify or enqueue the new card.
 	}
 	if !held.IsZero() {
-		ctx := context.Background()
-		text := routedCardRelay(ix, s.inputCardSource(ix, false), held, prompts.RoutedCard{Language: string(s.lang(ctx)), Supervisory: true}).Text
+		text := routedCardRelay(ix, s.inputCardSource(ix, false), held, prompts.RoutedCard{Language: string(s.lang(context.Background())), Supervisory: true}).Text
 		s.a2aInTurn.Hold(to, "card:"+ix.ID, now, inTurnNote{card: ix.ID, at: held, text: text})
-		s.signalInTurn(ctx, machine, to)
+		s.cardsIntoTurn(machine, to)
 	}
 	if s.askAlreadyQueued(todo, to, ix.ID, ix.CreatedAt) {
 		return

@@ -15,24 +15,24 @@ func TestBookKeepsPerConversationOncePerKey(t *testing.T) {
 	b.Hold("parent", "b", now, "first, again") // the same key replaces
 	b.Hold("parent", "c", now, "second")
 	b.Hold("other", "d", now, "elsewhere")
-	if got := b.Take("parent", now); len(got) != 2 || got[0] != "first, again" || got[1] != "second" {
-		t.Fatalf("Take = %q", got)
+	if got := b.TakeMatching("parent", now, nil); len(got) != 2 || got[0] != "first, again" || got[1] != "second" {
+		t.Fatalf("taken: %q", got)
 	}
-	if got := b.Take("parent", now); len(got) != 0 {
+	if got := b.TakeMatching("parent", now, nil); len(got) != 0 {
 		t.Fatalf("taken twice: %q", got)
 	}
 	for i := range perConversation + 1 { // one too many: the oldest goes
 		b.Hold("parent", strconv.Itoa(i), now, strconv.Itoa(i))
 	}
-	if got := b.Take("parent", now); len(got) != perConversation || got[0] != "1" {
+	if got := b.TakeMatching("parent", now, nil); len(got) != perConversation || got[0] != "1" {
 		t.Fatalf("cap: %q", got)
 	}
-	if got := b.Take("other", now.Add(2*time.Hour)); len(got) != 0 {
+	if got := b.TakeMatching("other", now.Add(2*time.Hour), nil); len(got) != 0 {
 		t.Fatalf("an entry past the limit was taken: %q", got)
 	}
 	var none *Book[string]
 	none.Hold("x", "k", now, "v")
-	if none.Take("x", now) != nil {
+	if none.TakeMatching("x", now, nil) != nil {
 		t.Fatal("a nil book keeps nothing")
 	}
 }
@@ -54,10 +54,9 @@ func TestTakeMatchingFiltersKindsAndKeepsRest(t *testing.T) {
 	var b Book[string]
 	now := time.Now()
 	b.Hold("conv1", "card:ix", now, "card")
-	b.Hold("conv1", "conv:relay-1", now, "relay")
+	b.Hold("conv1", "relay-1", now, "relay")
 	b.Hold("conv1", "a2a:t:1", now, "report")
 
-	// The wake-merge path takes only non-conversation entries; the relay stays.
 	taken := b.TakeMatching("conv1", now, func(v string) bool { return v != "relay" })
 	if len(taken) != 2 || taken[0] != "card" || taken[1] != "report" {
 		t.Fatalf("filtered take = %q", taken)
@@ -65,7 +64,6 @@ func TestTakeMatchingFiltersKindsAndKeepsRest(t *testing.T) {
 	if !b.HasMatching("conv1", func(v string) bool { return v == "relay" }) {
 		t.Fatal("the filtered-out relay must remain in the book")
 	}
-	// The tool-result path takes everything left.
 	rest := b.TakeMatching("conv1", now, nil)
 	if len(rest) != 1 || rest[0] != "relay" {
 		t.Fatalf("remaining take = %q", rest)
@@ -79,5 +77,15 @@ func TestHasMatchingNilBook(t *testing.T) {
 	var b *Book[string]
 	if b.HasMatching("x", nil) {
 		t.Fatal("nil book has no entries")
+	}
+}
+
+func TestOneSendAtATime(t *testing.T) {
+	var b Book[string]
+	if !b.Begin("chat") || b.Begin("chat") || !b.Begin("other") {
+		t.Fatal("a conversation's entries went to two sends, or another's were held for them")
+	}
+	if b.End("chat"); !b.Begin("chat") {
+		t.Fatal("the next send found them held")
 	}
 }

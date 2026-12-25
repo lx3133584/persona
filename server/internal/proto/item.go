@@ -627,6 +627,11 @@ type MessageSource struct {
 	OwnerQuoted bool `json:"owner_quoted,omitempty"`
 }
 
+// FromAnother: another conversation, an Agent or Persona's supervision wrote the message, and not the user.
+func (s *MessageSource) FromAnother() bool {
+	return s != nil && (s.Kind == SourceConversation || s.Kind == SourceSupervision)
+}
+
 const (
 	SegmentOnceIDPrefix = "segment-once:" // Manager-assigned client message IDs for logical once-only delivery.
 	A2ADeliveryPrefix   = "persona-a2a-"  // Manager-assigned client message IDs for A2A deliveries.

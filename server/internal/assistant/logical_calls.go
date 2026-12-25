@@ -474,6 +474,9 @@ func (s *Service) logicalCall(ctx context.Context, machine, method string, raw j
 				}
 				needsQueue = len(handoff) > 0
 			}
+			if needsQueue && p["mid_turn"] == true {
+				return logicalRefusal(ctx, "busy") // it is only for the reply that runs now
+			}
 			if client == "" && needsQueue {
 				if _, external := ctx.Value(logicalTransportKey{}).(devicewire.NodeCall); external {
 					return logicalRefusal(ctx, "message_id_required")

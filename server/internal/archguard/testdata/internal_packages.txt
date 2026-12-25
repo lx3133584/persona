@@ -103,7 +103,6 @@ internal/assistant/commandgate legacy
 internal/assistant/convattention legacy
 internal/assistant/conversationhistory legacy
 internal/assistant/conversationtopics legacy
-internal/assistant/convinturn legacy
 internal/assistant/convorganize legacy
 internal/assistant/convpins legacy
 internal/assistant/convproject legacy

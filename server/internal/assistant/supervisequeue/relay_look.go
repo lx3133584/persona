@@ -67,6 +67,20 @@ func ToFront[M any](q []M, i int) {
 	q[0] = msg
 }
 
+// Take parts what pick picks from a conversation's queue q. The head stays while it is going in (draining). q is left as
+// it is.
+func Take[M any](q []M, draining bool, pick func(M) bool) (taken, kept []M) {
+	kept = make([]M, 0, len(q))
+	for i, m := range q {
+		if i == 0 && draining || !pick(m) {
+			kept = append(kept, m)
+		} else {
+			taken = append(taken, m)
+		}
+	}
+	return taken, kept
+}
+
 // Enqueue adds msg to conversation to's queue when there is one to add.
 func Enqueue[M any](queue map[string][]M, to string, msg M, some bool) {
 	if some {

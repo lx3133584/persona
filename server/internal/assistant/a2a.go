@@ -39,8 +39,8 @@ const (
 	a2aSending   = relaypriority.A2ASending
 	a2aDelivered = relaypriority.A2ADelivered
 	a2aUncertain = relaypriority.A2AUncertain
-	a2aExpired   = "unconfirmed"
-	a2aDiscarded = "discarded"
+	a2aExpired   = relaypriority.A2AExpired
+	a2aDiscarded = relaypriority.A2ADiscarded
 	a2aMaxText   = 12000
 	a2aMaxEvents = 96
 )

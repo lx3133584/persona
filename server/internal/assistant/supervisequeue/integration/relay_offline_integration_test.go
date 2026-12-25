@@ -36,6 +36,7 @@ type laptopHub struct {
 	knocks   int             // how often the server was sent something while it was off
 	look     func()          // runs before anything is said of the sender
 	cut      bool            // the computer goes in the middle of every send, which it did not take
+	midTurn  atomic.Bool     // the laptop's node gives a turn that runs messages
 }
 
 func (h *laptopHub) isOff(machine string) bool {
@@ -935,77 +936,53 @@ func TestOfflineComputerCountsAsNoFailedStart(t *testing.T) {
 	}, func(w *laptopWorld) { w.laptop.cut, w.laptop.show = true, nil })
 }
 
-// The first the manager hears of a computer that is back may be its conversation, by the hook of a turn that ran on or by a tool call. A
-// message whose day is over is not handed to it there either: it goes back.
+// A computer that is back may show its conversation in a turn that ran on. A message whose day is over does not go into that turn either: it
+// goes back.
 func TestRunningTurnTakesNoMessageWhoseDayIsOver(t *testing.T) {
-	const words = "stop build 0"
-	ask := func(t *testing.T, w *laptopWorld, method string, params map[string]any) string {
-		t.Helper()
-		raw, _ := json.Marshal(params)
-		reply, handled, err := w.svc.NodeRequest(context.Background(), "laptop", method, raw)
-		if !handled || err != nil {
-			t.Fatalf("%s: %v, handled %v", method, err, handled)
+	for name, tc := range map[string]struct {
+		after  time.Duration
+		stops  bool // the manager stops as the computer goes, and is new when it is back
+		stays  bool // the computer was there all the time, and its node learns to give a turn messages only now
+		quoted bool // the message has the user's own words with it
+		takes  bool
+	}{
+		"23 hours": {after: 23 * time.Hour, takes: true}, "25 hours": {after: 25 * time.Hour},
+		"23 hours, a new manager": {after: 23 * time.Hour, stops: true, takes: true}, "25 hours, a new manager": {after: 25 * time.Hour, stops: true},
+		"25 hours, there all the time": {after: 25 * time.Hour, stays: true}, "23 hours, there all the time": {after: 23 * time.Hour, stays: true, takes: true},
+		"25 hours, with a quote": {after: 25 * time.Hour, quoted: true},
+	} {
+		queued := long(1)
+		if tc.quoted {
+			queued[0]["quote"] = map[string]any{"message_id": "m1", "text": "please", "at": time.Now().UTC()}
 		}
-		out, _ := json.Marshal(reply)
-		return string(out)
-	}
-	exits := map[string]func(*testing.T, *laptopWorld) string{
-		"a tool call": func(t *testing.T, w *laptopWorld) string {
-			return ask(t, w, "mcp.call", map[string]any{"name": "todo_list", "session_id": "stuck", "assistant": true, "args": map[string]any{}})
-		},
-		"the hook": func(t *testing.T, w *laptopWorld) string {
-			got := ask(t, w, assistantwire.NodeInTurn, map[string]any{"session_id": "stuck"})
-			var reply assistantwire.InTurnReply
-			if json.Unmarshal([]byte(got), &reply) == nil && reply.Receipt != "" {
-				ask(t, w, assistantwire.NodeInTurn, map[string]any{"session_id": "stuck", "receipt": reply.Receipt})
+		laptopBubble(t, "after "+name, queued, func(t *testing.T, w *laptopWorld) {
+			w.until(3 * time.Minute)
+			if !tc.stays {
+				w.drop("laptop", nil)
 			}
-			return got
-		},
-	}
-	for by, take := range exits {
-		for name, tc := range map[string]struct {
-			after  time.Duration
-			stops  bool // the manager stops as the computer goes, and is new when it is back
-			stays  bool // the computer was there all the time
-			quoted bool // the message has the user's own words with it, which wait for the turn's end after an hour
-			takes  bool
-		}{
-			"23 hours": {after: 23 * time.Hour, takes: true}, "25 hours": {after: 25 * time.Hour},
-			"23 hours, a new manager": {after: 23 * time.Hour, stops: true, takes: true}, "25 hours, a new manager": {after: 25 * time.Hour, stops: true},
-			"25 hours, there all the time": {after: 25 * time.Hour, stays: true},
-			"25 hours, with a quote":       {after: 25 * time.Hour, quoted: true},
-		} {
-			queued := long(1)
-			if tc.quoted {
-				queued[0]["quote"] = map[string]any{"message_id": "m1", "text": "please", "at": time.Now().UTC()}
+			if tc.stops {
+				w.close()
+			} else {
+				w.until(20 * time.Minute)
 			}
-			laptopBubble(t, by+" after "+name, queued, func(t *testing.T, w *laptopWorld) {
-				w.until(3 * time.Minute)
-				if !tc.stays {
-					w.drop("laptop", nil)
-				}
-				if tc.stops {
-					w.close()
-				} else {
-					w.until(20 * time.Minute)
-				}
-				<-time.After(min(tc.after, 24*time.Hour-time.Minute) - time.Since(w.start)) // nothing else is reported: the turn is what comes first
-				w.off(false)
-				<-time.After(tc.after - time.Since(w.start))
-				if tc.stops {
-					w.open(t)
-				}
-				if got := take(t, w); strings.Contains(got, words) != tc.takes {
-					t.Errorf("handed over: %v, want %v: %s", !tc.takes, tc.takes, got)
-				}
-				w.until(tc.after + time.Minute)
-				w.returned(t, "a minute later", map[bool]int{true: 0, false: 1}[tc.takes], false)
-				w.want(t, "a minute later", len(w.notices()), 0, 0)
-			}, func(w *laptopWorld) {
-				w.laptop.stuck().Status = proto.StatusWorking
-				w.st.seedSetting("assistant.origins", map[string]any{"stuck": map[string]any{"machine_id": "laptop", "origin": "user", "by": "start", "at": w.start}})
-			})
-		}
+			w.laptop.midTurn.Store(true)
+			<-time.After(min(tc.after, 24*time.Hour-time.Minute) - time.Since(w.start)) // nothing else is reported: the turn is what comes first
+			w.off(false)
+			<-time.After(tc.after - time.Since(w.start))
+			if tc.stops {
+				w.open(t)
+			}
+			w.until(tc.after + time.Minute)
+			sends := map[bool]int{true: 1}[tc.takes]
+			if got := w.hub.attemptsFor("stuck"); len(got) != sends {
+				t.Errorf("sent %d times into the turn, want %d", len(got), sends)
+			}
+			w.returned(t, "a minute later", 1-sends, false)
+			w.want(t, "a minute later", len(w.notices()), sends, sends) // its agent has it, unread
+		}, func(w *laptopWorld) {
+			w.laptop.stuck().Status = proto.StatusWorking
+			w.st.seedSetting("assistant.origins", map[string]any{"stuck": map[string]any{"machine_id": "laptop", "origin": "user", "by": "start", "at": w.start}})
+		})
 	}
 }
 
@@ -1025,6 +1002,11 @@ func (d laptopDevices) List() (list []devicestate.Summary) {
 func (d laptopDevices) Summary(id string) (devicestate.Summary, bool) {
 	i := slices.IndexFunc(d.List(), func(m devicestate.Summary) bool { return m.ID == id })
 	return d.List()[max(i, 0)], i >= 0
+}
+
+// NodeAnnounced: the laptop's node gives a running turn messages, where a test has one that does.
+func (d laptopDevices) NodeAnnounced(machine, capability string) bool {
+	return machine == "laptop" && capability == "mid_turn_v1" && d.laptop.midTurn.Load()
 }
 
 // Session is what the hub shows of a conversation.

@@ -16,6 +16,8 @@ const (
 	A2ASending            = "sending"
 	A2ADelivered          = "delivered"
 	A2AUncertain          = "uncertain"
+	A2ADiscarded          = "discarded"
+	A2AExpired            = "unconfirmed"
 	NodeBusyWaitingReason = "The node could not accept the request; waiting for a live, idle session."
 )
 
@@ -83,4 +85,16 @@ func (r A2AReply) Receipt(method, session string, err error, assistantWake bool)
 		return A2AUncertain, ""
 	}
 	return A2ADelivered, ""
+}
+
+// MidTurnReceipt is the receipt of a report that a running reply was given, by what became of it
+// (agentdelivery.MidTurnFate): read, taken back by the user, or to go again.
+func MidTurnReceipt(fate proto.SendOutcome, takenBack bool) string {
+	switch {
+	case fate == proto.SendWritten:
+		return A2ADelivered
+	case takenBack:
+		return A2ADiscarded
+	}
+	return A2AQueued
 }

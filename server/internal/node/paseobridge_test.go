@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/i18n"
+	"github.com/nwverse/persona/server/internal/procinfo"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/runtimepkg"
 	"github.com/nwverse/persona/server/internal/testkit/fakeexe"
@@ -204,11 +205,11 @@ func TestDarwinExecPathIsWhatTheKernelRan(t *testing.T) {
 	binary.NativeEndian.PutUint32(data, 2)
 	data = append(data, []byte(exe+"\x00\x00\x00\x00")...)
 	data = append(data, []byte("Paseo Supervisor\x00\x00\x00\x00\x00\x00PASEO_HOME=/x\x00")...) // the title over its arguments
-	if got, err := darwinExecPath(data); err != nil || got != exe {
+	if got, err := procinfo.DarwinExecPath(data); err != nil || got != exe {
 		t.Fatalf("got %q %v", got, err)
 	}
 	for _, bad := range [][]byte{nil, data[:3], data[:4], append(slices.Clone(data[:4]), 0, 'x')} {
-		if got, err := darwinExecPath(bad); err == nil {
+		if got, err := procinfo.DarwinExecPath(bad); err == nil {
 			t.Fatalf("%q read from %q", got, bad)
 		}
 	}

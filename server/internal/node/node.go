@@ -887,7 +887,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	defer n.reload.peer(n.peer, nil)
 	// A tool call whose caller went away (the assistant's turn stopped, a hook killed) ends on the hub too: an
 	// approval it was waiting on is withdrawn, not left to run the call when allowed later (#2597).
-	n.peer.Cancels = map[string]bool{"mcp.call": true, "state.load": true, assistantwire.NodeInTurn: true}
+	n.peer.Cancels = map[string]bool{"mcp.call": true, "state.load": true}
 	n.peer.OnRequest = n.handle
 	n.streams = streams.New(n.peer.Notify)
 	n.netTunnels.reset()
@@ -900,7 +900,7 @@ func (n *Node) Serve(ctx context.Context, r io.Reader, w io.Writer, local *local
 	defer n.closeFulls()           // none of the web's full herdr clients outlives this hub connection (fullclient.go)
 	defer n.closeAgyModelRunPool() // tear down any warm agy acp model.run worker before Serve exits (modelrun_agy_pool.go)
 	n.peer.OnEvent = func(event string, params json.RawMessage) {
-		if !n.receipts.Signal(event, params) && !n.onMCPWait(event, params) && !n.streams.Event(event, params) && !n.onFullEvent(event, params) && !n.onRouteFenceEvent(event, params) &&
+		if !n.onMCPWait(event, params) && !n.streams.Event(event, params) && !n.onFullEvent(event, params) && !n.onRouteFenceEvent(event, params) &&
 			!n.onSessionsResync(event) {
 			n.onTerminalEvent(event, params)
 		}
@@ -1332,6 +1332,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		A2AWakeOnSend           bool                           `json:"a2a_wake_on_send"`
 		A2APriority             string                         `json:"a2a_priority"`
 		A2AInterrupt            bool                           `json:"a2a_interrupt"`
+		MidTurn                 bool                           `json:"mid_turn"`              // only into the reply that runs now (takesMidTurn)
 		ResumeOutsideHealth     bool                           `json:"resume_outside_health"` // session.start: an extension's resume the hub does not list (resumeOutsideHealth)
 		Host                    string                         `json:"host"`                  // session.start: the enabled host to open in ("" the default host, #2576)
 		TaskID                  string                         `json:"task_id"`
@@ -1490,14 +1491,15 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 	case "session.a2a.send":
 		// This path is called by the manager's delivery queue. The separate
 		// method prevents older nodes from ignoring the idle-only guard.
-		a2aOpt := a2aPriorityOpts{Priority: p.A2APriority, Interrupt: p.A2AInterrupt}
+		a2aOpt := a2aPriorityOpts{Priority: p.A2APriority, Interrupt: p.A2AInterrupt, MidTurn: p.MidTurn}
 		if err := n.a2aSessionReadyFor(ctx, fenceSID, p.A2AWakeOnSend, true, a2aOpt); err != nil {
 			return nil, err
 		}
 		ctx = context.WithValue(ctx, a2aIdleKey{}, p.A2AWakeOnSend)
-		if a2aOpt.urgent() || a2aOpt.Interrupt {
+		if a2aOpt.urgent() || a2aOpt.Interrupt || a2aOpt.MidTurn {
 			ctx = withA2APriority(ctx, a2aOpt)
 		}
+		ctx = sessionexec.WithMidTurn(ctx, p.MidTurn, p.ClientMsgID)
 		if err := n.segmentSendRefusal(ctx, params); err != nil {
 			return nil, err
 		}
@@ -2968,6 +2970,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			if dedupKey == "" {
 				dedupKey = opts.ClientMsgID
 			}
+			sctx = sessionexec.WithMidTurn(sctx, p.MidTurn, dedupKey)
 			var id string
 			err := n.execution().Deliveries().Once(dedupKey, func() (err error) {
 				id, err = send()
@@ -2988,7 +2991,8 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 					n.recordSegmentInput(id, opts.ClientMsgID)
 				}
 			}
-			return round.answer(n.assistantSendResult(id, *queued)), err
+			// The second: a retry of one that the agent holds unread.
+			return round.answer(n.assistantSendResult(id, *queued || n.execution().Deliveries().Queue(dedupKey) == proto.EchoQueueHeld)), err
 		}
 		if p.NewSessionID == "" || opts.ClientMsgID == "" {
 			id, err := send()
@@ -3059,8 +3063,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 		_ = json.Unmarshal(params, &to)
 		return ok(n.switchIdle(ctx, p.SessionID, p.Launcher, to.From, p.Model))
 	case proto.MethodSessionEchoStatus:
-		check := n.checkEcho(ctx, p.SessionID, p.ClientMsgID)
-		return proto.SessionEchoStatus{State: check.state}, nil
+		return n.execution().Deliveries().Status(p.ClientMsgID, func() proto.SessionEchoState { return n.checkEcho(ctx, p.SessionID, p.ClientMsgID).state }), nil
 	case "session.send", proto.MethodSessionSendUnseen:
 		var opts sendOpts
 		_ = json.Unmarshal(params, &opts)

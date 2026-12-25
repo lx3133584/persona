@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/sessionexec"
 )
 
 // fakeClaudeIn is a headless claude's stdin: it keeps the user messages written to it and answers the queue's
@@ -434,4 +435,84 @@ func TestAssistantEditQueueRewriteErrorRestoresIdleBusyAndNotifies(t *testing.T)
 		s, ok := fh.pushedSessions[queueTestID]
 		return ok && s.Status == proto.StatusDone && len(s.Queued) == 0
 	})
+}
+
+// Only a reply that can still read it takes a message meant for it (mid_turn), and the next node process hears what is unread.
+func TestWhatTakesAMessageMidTurn(t *testing.T) {
+	n := codexTestNode(t)
+	p := &assistantProc{id: queueTestID, agent: "claude", busy: true, lifecycle: true, exited: make(chan struct{}), runner: &runnerProcess{}}
+	p.owner.Bind(n, nil)
+	n.processes.Register(queueTestID, "", p)
+	if err := n.takesMidTurn(queueTestID); err != nil {
+		t.Fatal(err)
+	}
+	for name, set := range map[string]func(on bool){
+		"at rest": func(on bool) { p.busy = !on }, "after its last words": func(on bool) { p.finalMessage = on },
+		"without message receipts": func(on bool) { p.lifecycle = !on }, "while it is compacted": func(on bool) { p.compacting = on },
+		"a conversation for guests": func(on bool) { p.guest = on }, "agy": func(on bool) { p.agent = map[bool]string{true: "agy", false: "claude"}[on] },
+	} {
+		set(true)
+		if err := n.takesMidTurn(queueTestID); rpcCode(err) != "a2a_session_busy" {
+			t.Errorf("%s: %v", name, err)
+		}
+		set(false)
+	}
+	n.execution().Deliveries().Handed(p, "once-1", "input-1")
+	if rec := p.snapshot(0, nil); rec.Unread["once-1"] != "input-1" {
+		t.Errorf("handed over %v", rec.Unread)
+	}
+}
+
+// Codex takes it with turn/steer, shows it as an input of the turn when it reads it, and forgets it with the turn.
+func TestMidTurnMessageSteersCodex(t *testing.T) {
+	n := codexTestNode(t)
+	n.dir = t.TempDir()
+	withFakeHub(t, n)
+	p, c, f := newFakeCodex(t, n, t.TempDir())
+	f.results["thread/start"] = map[string]any{"thread": map[string]any{"id": testThread}}
+	f.results["turn/start"] = map[string]any{"turn": map[string]any{"id": "turn-1", "status": "inProgress"}}
+	f.results["turn/steer"] = map[string]any{"turnId": "turn-1"}
+	if err := c.start(t.Context(), "", t.TempDir(), false); err != nil {
+		t.Fatal(err)
+	}
+	n.processes.Register(testThread, "", p)
+	p.busy = true // as assistantSend leaves it
+	d := n.execution().Deliveries()
+	steer := func(once, text string) error {
+		return d.Once(once, func() error { return c.deliver(sessionexec.WithMidTurn(t.Context(), true, once), "", text, nil) })
+	}
+	if err := steer("once-0", "Too early."); rpcCode(err) != "a2a_session_busy" || len(f.sent("turn/start")) != 0 {
+		t.Fatalf("a message for a running reply started one: %v", err)
+	}
+	if err := errors.Join(c.deliver(t.Context(), "", "Upload it.", nil), n.takesMidTurn(testThread), steer("once-1", "Stop the upload."), steer("once-2", "List the files.")); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.sent("turn/steer"); len(got) != 2 || !strings.Contains(string(got[0].Params), `"expectedTurnId":"turn-1"`) || d.Queue("once-1") != proto.EchoQueueHeld {
+		t.Fatalf("steered with %v, stands at %q", got, d.Queue("once-1"))
+	}
+	c.notification("item/started", json.RawMessage(`{"threadId":"`+testThread+`","turnId":"turn-1","item":{"type":"userMessage","id":"i1","content":[{"type":"text","text":"Stop the upload."}]}}`))
+	if !d.WasRead("once-1") || d.Queue("once-2") != proto.EchoQueueHeld {
+		t.Fatalf("after the first was read: %v and %q", d.WasRead("once-1"), d.Queue("once-2"))
+	}
+	f.mu.Lock()
+	f.errors = map[string]string{"turn/steer": "Invalid params"}
+	f.mu.Unlock()
+	if err := steer("once-3", "Not now."); rpcCode(err) != "a2a_session_busy" || d.Queue("once-3") != "" {
+		t.Fatalf("Codex would not have a message: %v, and it stands at %q", err, d.Queue("once-3"))
+	}
+	f.mu.Lock()
+	f.errors = nil
+	f.mu.Unlock()
+	if err := steer("once-3", "Not now."); err != nil || len(f.sent("turn/steer")) != 4 {
+		t.Fatalf("it was not sent again: %v, %d sent", err, len(f.sent("turn/steer")))
+	}
+	c.asks["card"] = func() {}
+	if err := n.takesMidTurn(testThread); rpcCode(err) != "a2a_session_busy" {
+		t.Fatalf("a turn that waits for its card takes a message: %v", err)
+	}
+	delete(c.asks, "card")
+	c.notification("turn/completed", json.RawMessage(`{"threadId":"`+testThread+`","turn":{"id":"turn-1","status":"completed"}}`))
+	if d.Queue("once-1") != "" || d.Queue("once-2") != proto.EchoQueueDropped {
+		t.Fatalf("after the turn: %q and %q", d.Queue("once-1"), d.Queue("once-2"))
+	}
 }

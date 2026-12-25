@@ -179,6 +179,7 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 	case "item/started":
 		if ev.Item.Type == "userMessage" {
 			n.resident.LeaderGuard().TookInput(p.id, ev.TurnID, ev.Item.Content)
+			n.execution().Deliveries().ReadContent(p, ev.Item.Content)
 		}
 		if ev.Item.Type == "fileChange" {
 			var paths []string
@@ -248,6 +249,7 @@ func (c *codexConn) notification(method string, params json.RawMessage) {
 			c.policy.EndTurn()
 		}
 		c.mu.Unlock()
+		n.execution().Deliveries().Ended(p) // what the turn was given and did not read goes with it
 		var failure, failureKind string
 		modelServiceFailure := false
 		if ev.Turn.Status != "interrupted" {

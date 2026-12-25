@@ -26,7 +26,7 @@ func StartGuestParam(larkxKey string, tools []string) map[string]any {
 }
 
 // StandardCall runs one curated standard read-only tool through the root-owned assistant MCP path. The root
-// supplies it because mcpCallWithOrigin and the in-turn A2A attach stay in the assistant root package.
+// supplies it because mcpCallWithOrigin stays in the assistant root package.
 type StandardCall func(ctx context.Context, session, name string, args json.RawMessage, origin string) proto.ToolResult
 
 // Dispatch routes one private-DM guest tool call to its bounded handler. Reply and workspace calls stay in this

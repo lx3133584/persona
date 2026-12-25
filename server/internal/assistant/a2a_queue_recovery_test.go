@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/relaypriority"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 )
@@ -160,9 +161,10 @@ func TestA2AQueuedDeliveryTimesOutWhileRecipientRemainsBusy(t *testing.T) {
 
 func TestA2AQueuedResultSenderPresence(t *testing.T) {
 	for _, tc := range []struct {
-		name           string
-		unlisted, aged bool
-	}{{"offline", false, false}, {"unlisted_fresh_and_recovers", true, false}, {"unlisted_aged", true, true}} {
+		name                  string
+		unlisted, aged, given bool // given: into a reply that the parent gave then, and nobody said whether it was read
+	}{{"offline", false, false, false}, {"unlisted_fresh_and_recovers", true, false, false}, {"unlisted_aged", true, true, false},
+		{"given, offline", false, false, true}, {"given, unlisted_fresh_and_recovers", true, false, true}, {"given, unlisted_aged", true, true, true}} {
 		t.Run(tc.name, func(t *testing.T) {
 			s, h, st, cfg, parent, child := a2aFixture(t)
 			ctx := t.Context()
@@ -179,6 +181,11 @@ func TestA2AQueuedResultSenderPresence(t *testing.T) {
 			}
 			i := len(task.Events) - 1
 			task.Events[i].At = time.Now().Add(-time.Hour)
+			want := a2aQueued
+			if tc.given {
+				want = a2aSending
+				task.Events[i].Delivery, task.Events[i].Attempted, task.Events[i].DeliveryReason = want, time.Now().Add(-time.Hour), relaypriority.MidTurnWaitingReason
+			}
 			if tc.aged {
 				task.Events[i].WaitingSince = time.Now().Add(-a2aConfirmFor - time.Minute)
 			}
@@ -202,9 +209,9 @@ func TestA2AQueuedResultSenderPresence(t *testing.T) {
 			h.mu.Unlock()
 			if !tc.unlisted {
 				setStatus(h.fakeHub, parent.Ref.Machine, parent.Ref.Session, proto.StatusOffline)
+				h.answerNode(proto.MethodSessionEchoStatus, func(string, json.RawMessage) (any, error) { return nil, &rpc.Error{Code: CodeMachineOffline} })
 			}
 			task = a2aProcessOne(t, s, st, cfg, task.ID)
-			want := a2aQueued
 			if tc.aged {
 				want = a2aExpired
 			}
@@ -224,11 +231,12 @@ func TestA2AQueuedResultSenderPresence(t *testing.T) {
 				h.mu.Unlock()
 			} else {
 				setStatus(h.fakeHub, parent.Ref.Machine, parent.Ref.Session, proto.StatusDone)
+				h.answerNode(proto.MethodSessionEchoStatus, func(string, json.RawMessage) (any, error) { return proto.SessionEchoStatus{}, nil })
 			}
 			task = a2aProcessOne(t, s, st, cfg, task.ID)
-			if tc.unlisted {
+			for range 2 { // one pass clears the saved clock, one has a given report wait again, and the last delivers
 				task = a2aProcessOne(t, s, st, cfg, task.ID)
-			} // first pass clears the saved clock, next delivers
+			}
 			if task.Events[i].Delivery != a2aDelivered || !task.Events[i].WaitingSince.IsZero() {
 				t.Fatalf("recovered sender did not receive result with clear clock: %+v", task.Events[i])
 			}

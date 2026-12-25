@@ -128,14 +128,24 @@ var errSupervisionConfirmExhausted = errors.New("supervision send unconfirmed af
 // before the next transcript check.
 func (s *Service) lookForRelay(machine, to string, msg *relayMsg) (proto.SendOutcome, time.Duration) {
 	landed, err := s.relayArrived(machine, to, *msg)
-	if landed && s.confirmTodoRelay(context.Background(), *msg) {
+	fate, takenBack := proto.SendInDoubt, false
+	if !landed && msg.MidTurn { // however its send was answered
+		ctx, cancel := context.WithTimeout(context.Background(), relayCheckWait)
+		defer cancel()
+		fate, takenBack = s.midTurnFate(ctx, machine, to, relayMsgID(to, *msg))
+	}
+	if (landed || fate == proto.SendWritten) && s.confirmTodoRelay(context.Background(), *msg) {
 		s.logf("relay to %s: transcript confirmed a try in doubt; queue retirement pending", short(to))
 		s.relayDelivered(context.Background(), to, *msg)
 		return proto.SendWritten, 0
 	}
 	if err != nil {
 		s.logf("relay to %s: transcript check failed: %v", short(to), err)
+	} else if fate == proto.SendNotTaken && !takenBack { // that is for the drain (noteTakenBackLocked)
+		msg.DeliveryQueued = false
+		return fate, relayLookGap // it stays, also when this is the look right after its send
 	}
+	msg.DeliveryQueued = msg.DeliveryQueued || fate == proto.SendQueued
 	return s.advanceRelayLook(machine, to, msg, !landed && err == nil)
 }
 
@@ -348,7 +358,7 @@ func (s *Service) tryQueuedRelayText(ctx context.Context, machine, to string, he
 		// That is known now: a doubt about the next try starts anew.
 		msg.Stall.Looked(false, s.relays.clock(), 0)
 	}
-	msg.Looks, msg.LookAfter, msg.DeliveryQueued = 0, time.Time{}, false
+	msg.Looks, msg.LookAfter, msg.DeliveryQueued, msg.MidTurn = 0, time.Time{}, false, isMidTurn(ctx)
 
 	// The draining head is reserved for this try. A manager stopped during the send must find the mark on restart.
 	b := &s.relays
@@ -369,7 +379,7 @@ func (s *Service) tryQueuedRelayText(ctx context.Context, machine, to string, he
 		return queued, relayRetryGap, err
 	}
 	*head = msg
-	if s.holdMainBackground(ctx, to, msg) {
+	if !isMidTurn(ctx) && s.holdMainBackground(ctx, to, msg) {
 		return msg, 0, nil // kept beside the main chat: it goes in with the owner's own next message there
 	}
 	res, round, err := s.sendRelayMut(ctx, machine, to, &msg)

@@ -35,8 +35,9 @@ func (l *Deliveries) Replace(id string, err error) {
 
 // Deliveries remembers the client_msg_id of recent sends (10 minutes) so a retry is not typed twice.
 type Deliveries struct {
-	mu   sync.Mutex
-	sent map[string]*Receipt
+	mu     sync.Mutex
+	sent   map[string]*Receipt
+	unread map[string]unread // given to an agent in the middle of a reply, and not read yet (unread.go)
 }
 
 type Receipt struct {
@@ -93,8 +94,13 @@ func (l *Deliveries) OnceReplacing(id string, previous *Receipt, send func() err
 		<-r.done
 		return r.err
 	}
+	if u := l.unread[id]; u.agent != nil || u.read {
+		l.mu.Unlock()
+		return nil // its receipt is gone, by age or with the node's last process, but the agent holds it, or read it
+	}
 	r := &Receipt{at: time.Now(), done: make(chan struct{})}
 	l.sent[id] = r
+	delete(l.unread, id) // dropped before: this try says anew what becomes of it
 	l.mu.Unlock()
 	r.err = send()
 	if r.err != nil {

@@ -440,7 +440,7 @@ func (b *relayBook) endInflight() {
 func sameRelayHeadContent(a, b relayMsg) bool {
 	for _, m := range []*relayMsg{&a, &b} {
 		m.TriedAt, m.DoubtedAt, m.LookAfter, m.Looks, m.ConfirmFails = time.Time{}, time.Time{}, time.Time{}, 0, 0
-		m.Stall, m.Ended, m.DeliveryQueued, m.TakenBack = supervisequeue.Stall{}, "", false, false
+		m.Stall, m.Ended, m.DeliveryQueued, m.MidTurn, m.TakenBack = supervisequeue.Stall{}, "", false, false, false
 		m.QueueAlerted, m.EndTold = false, false
 	}
 	return sameRelayValue(a, b)
@@ -564,7 +564,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 		list = append(list, proto.Session{SessionID: id, Status: proto.StatusUnknown})
 	}
 	placeholders := make([]bool, len(list))
-	undeliveredWaiting, shadowed := make([]bool, len(list)), make([]bool, len(list))
+	undeliveredWaiting, shadowed, midTurn := make([]bool, len(list)), make([]bool, len(list)), make([]bool, len(list))
 	for i := range list {
 		if list[i].LogicalPlaceholder {
 			placeholders[i] = true
@@ -573,6 +573,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 		}
 		undeliveredWaiting[i] = s.keptMessages().HasWaiting(list[i].SessionID) || s.directionClearInProgress(ctx, machine, list[i].SessionID)
 		shadowed[i] = s.isShadowedAssistant(cfg, machine, list[i].SessionID)
+		midTurn[i] = list[i].Status == proto.StatusWorking && s.queuedFor(list[i].SessionID) > 0 && s.takesMidTurn(ctx, machine, list[i])
 	}
 	b.mu.Lock()
 	if !s.relayLocked(context.Background()) || len(b.st.Queue) == 0 {
@@ -583,9 +584,9 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 		id          string
 		background  bool // the list used for this try showed background work
 		placeholder bool // the receiver's active physical segment was not yet in the node's session list
+		midTurn     bool // it goes into the reply the receiver gives now (a2a_inturn.go)
 	}
 	var due []dueRelay
-	var pending []string
 	held := map[string]time.Duration{}
 	now := b.clock()
 	b.ownerRoundsSeenLocked(list, now)
@@ -603,11 +604,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 		}
 		s.noteTakenBackLocked(c)
 		if over := b.expiredLocked(id, now); over >= 0 { // whatever the conversation is doing: nothing is sent to it
-			if s.a2aInTurn.Busy(id) {
-				held[id] = time.Second // a tool call that just took it may still confirm that
-			} else {
-				take(over, dueRelay{id: id})
-			}
+			take(over, dueRelay{id: id})
 			continue
 		}
 		if undeliveredWaiting[i] {
@@ -636,24 +633,18 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 			supervisequeue.ResumeStalled(b.st.Queue[id], (*relayMsg).stall, false, false, now) // its process runs: what waits goes in at the next pause
 		}
 		if c.Status == proto.StatusWorking || c.Starting {
-			// The normal drain owns the single timer for rate-limited relays.
-			ready := false
-			for _, m := range b.st.Queue[id] {
-				if m.readyInTurn(id, now) {
-					ready = true
-				}
-				if wait := m.Due.Sub(now); m.Tool == "conversation_send" && wait > 0 && (held[id] == 0 || wait < held[id]) {
-					held[id] = wait
-				}
+			if midTurn[i] {
+				b.midTurns.Runs(id)
 			}
-			if ready && !s.a2aInTurn.Busy(id) {
-				pending = append(pending, id)
+			if at, wait := b.pickMidTurnLocked(id, now); midTurn[i] && at >= 0 {
+				take(at, dueRelay{id: id, midTurn: true})
+			} else if wait > 0 { // the drain owns the single timer of what is due later
+				held[id] = wait
 			}
 			continue
 		}
-		if s.a2aInTurn.Busy(id) {
-			held[id] = time.Second
-			continue
+		if b.midTurns.Rests(id) {
+			supervisequeue.LookNow(b.st.Queue[id], func(m *relayMsg) (bool, *time.Time) { return m.DeliveryQueued, &m.LookAfter })
 		}
 		if waiting && sawWork {
 			delete(b.roleChange, id)
@@ -691,11 +682,8 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 		s.drainAfterLocked(machine, id, wait)
 	}
 	b.mu.Unlock()
-	for _, id := range pending {
-		s.signalInTurn(ctx, machine, id)
-	}
 	for _, next := range due {
-		go func(id string, background, placeholder bool) {
+		go func(id string, background, placeholder, midTurn bool) {
 			defer b.endInflight()
 			defer func() {
 				b.mu.Lock()
@@ -721,6 +709,9 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 			original := msg
 			b.mu.Unlock()
 			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+			if midTurn {
+				ctx = context.WithValue(ctx, midTurnKey{}, true)
+			}
 			// A needs notice may have been answered on the phone after it queued while the agent's node still
 			stale, keep := msg.Withdrawn || s.chatReplyStale(ctx, msg), false
 			var ending error // why it is not sent any more: whoever has to hear of it is told (relayRefused)
@@ -818,7 +809,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 			}
 			compactDeferred := false
 			compactTracked := false
-			if !stale && !keep && !landed {
+			if !stale && !keep && !landed && !midTurn {
 				if wait, hold, tracked := s.maybeCompactMainBeforeRelay(ctx, machine, id, msg, true); hold {
 					keep, retry, compactDeferred, compactTracked = true, wait, true, tracked
 				}
@@ -841,6 +832,9 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 					keep, retry, err = true, relayRetryGap, nil
 				} else if errors.Is(err, errStandalonePermissionStale) || errors.Is(err, externalsourcestore.ErrOwnerHasInboxItem) {
 					stale, err = true, nil
+				} else if midTurn && err != nil && !relayInDoubt(err) {
+					// That reply ended, or takes nothing: no failure either. Once it is over, a normal try says what is wrong.
+					keep, retry, err = true, midTurnGap, nil
 				}
 			}
 			cancel()
@@ -1076,9 +1070,16 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 						}
 					}
 				}
-				if !compactDeferred {
+				if !compactDeferred && (!midTurn || msg.DeliveryQueued) {
 					b.stuck[id] = msg // the next drain takes another one first (pickLocked)
 				}
+			}
+			if midTurn {
+				retry = 0 // what else waits goes into the same reply now, and each has its own time for the next look
+				if !taken && !msg.DeliveryQueued {
+					b.refusedMidTurn(id)
+				}
+				s.drainAfterLocked(machine, id, 0)
 			}
 			if validationDeferred && len(b.st.Queue[id]) > 1 {
 				now := b.clock()
@@ -1092,7 +1093,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 				s.drainAfterLocked(machine, id, relayRetryGap)
 			}
 			moreQueued := len(b.st.Queue[id]) > 0
-			accepted := taken && moreQueued && err == nil && !stale && !landed
+			accepted := taken && moreQueued && err == nil && !stale && !landed && !midTurn
 			turnEndedDuringDrain := b.drainTurns.End(id, accepted, b.clock(), relayRetryGap)
 			headGone := taken || (stale && !slices.ContainsFunc(b.st.Queue[id], func(m relayMsg) bool { return relayMsgID(id, m) == relayMsgID(id, msg) }))
 			b.mu.Unlock()
@@ -1136,7 +1137,7 @@ func (s *Service) drainRelays(machine string, list []proto.Session, unlisted ...
 					s.logf("%s", line)
 				}
 			}
-		}(next.id, next.background, next.placeholder)
+		}(next.id, next.background, next.placeholder, next.midTurn)
 	}
 }
 

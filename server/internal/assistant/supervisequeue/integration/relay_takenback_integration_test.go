@@ -52,6 +52,26 @@ func (w *laptopWorld) ended(t *testing.T, when string, sends, queued, told int) 
 	}
 }
 
+// A message goes into a turn that runs, and the user takes it out of the queue there before the agent reads it. It goes neither into that
+// turn again nor to the conversation at rest, and its sender hears that once.
+func TestMessageTakenOutOfARunningTurnIsNotSentAgain(t *testing.T) {
+	for turn, status := range map[string]string{"then idle": proto.StatusDone, "then busy for an hour": proto.StatusWorking} {
+		messages(t, turn, long(1), func(t *testing.T, w *laptopWorld) {
+			w.until(3 * minute)
+			id := w.sent(t)
+			w.takeOut(status, id)
+			w.until(3*minute + saidFor)
+			w.ended(t, "while its computer names it", 1, 0, 1)
+			w.takeOut(proto.StatusDone)
+			w.until(3 * time.Hour)
+			w.ended(t, "hours later", 1, 0, 1)
+		}, func(w *laptopWorld) {
+			w.laptop.midTurn.Store(true)
+			w.laptop.stuck().Status = proto.StatusWorking
+		})
+	}
+}
+
 // The user takes a message of another conversation out of the queue on the computer it was sent to. It is not sent again, and its sender
 // hears that once: however long the message waited there, whether the conversation runs on for longer than the computer names the message,
 // and when the manager restarts.

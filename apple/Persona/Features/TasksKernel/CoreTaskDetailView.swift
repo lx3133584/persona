@@ -67,6 +67,7 @@ struct CoreTaskDetailView: View {
                 decisions.select(address.id.rawValue, manager: model.itemManager(address.manager.rawValue))
                 await decisions.load()
             }
+            .todoDecisionForm(decisions)
             .sheet(item: $editSeed) { seed in
                 CoreTaskEditSheet(address: address, seed: seed, session: session)
             }

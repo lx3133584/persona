@@ -60,23 +60,51 @@ struct ResourcesNamesLayoutTests {
         #expect(words.map(String.init) == ["\u{00A0}·", "64\u{00A0}核\u{00A0}·", "252\u{00A0}GB"])
     }
 
-    @Test func theTightestQuotaSaysWhichAccountAndWindow() async throws {
-        func tile(_ name: String) async throws -> Data {
-            let hub = FakeHub(), store = UsageWindowsStore()
-            hub.on("GET", "/api/v1/usage/windows", json: #"""
-            {"accounts":[{"id":"a","provider":"claude","name":"\#(name)","windows":[
-              {"label":"7d","window_minutes":10080,"used_percent":94,"resets_at":"2099-01-01T00:00:00Z"}]}]}
-            """#)
-            await store.load(.init(groups: ["h"], multi: false, up: ["h": hub.client]))
-            try #require(store.accounts.count == 1)
-            // A third of a 375 pt wide page, less the tiles' gaps and padding.
-            return try picture(ResourcesQuotaTileView(store: store), width: 85, size: .large)
+    @Test(arguments: sizes, names) func theTightestQuotaSaysWhichAccountAndWindow(_ size: DynamicTypeSize, _ pair: [String]) async throws {
+        for width in Self.tiles {
+            let main = try await tile(pair[0], "7d", width: width, size: size)
+            #expect(try await main != tile(pair[1], "7d", width: width, size: size), "\(size), \(width) pt: “\(pair[0])” and “\(pair[1])” look the same")
+            #expect(try await main != tile(pair[0], "5h", width: width, size: size), "\(size), \(width) pt: 7d and 5h of “\(pair[0])” look the same")
         }
-        let main = try await tile("Claude 示例主力号"), spare = try await tile("Claude 示例备用号")
-        #expect(main != spare, "the tile says the same for both accounts")
+    }
+
+    /// The window goes on its own line only under a name that would push it off.
+    @Test func aShortNameKeepsItsWindowBesideIt() throws {
+        for width in Self.tiles {
+            let together = Text(verbatim: "Claude 备用号 · 7d").font(Theme.Font.label).foregroundStyle(.secondary)
+            let drawn = try picture(ResourcesQuotaTileAccount(account: "Claude 备用号", window: "7d"), width: width, size: .large)
+            #expect(try drawn == picture(together, width: width, size: .large), "\(width) pt")
+        }
+    }
+
+    /// Under a name of three lines the window is a whole line, as large as the name.
+    @Test func aLongNamesWindowIsAsLargeAsTheName() throws {
+        let name = "release-screenshots.bot@dev-team.example.com"
+        for width in Self.tiles {
+            let apart = VStack(alignment: .leading, spacing: 0) {
+                Text(verbatim: name).lineLimit(3).truncationMode(.middle)
+                Text(verbatim: "7d")
+            }.font(Theme.Font.label).foregroundStyle(.secondary)
+            let drawn = try picture(ResourcesQuotaTileAccount(account: name, window: "7d"), width: width, size: .large)
+            #expect(try drawn == picture(apart, width: width, size: .large), "\(width) pt")
+        }
     }
 
     // MARK: - Helpers
+
+    /// The tightest-quota tile's inside: a third of a phone's page, less the tiles' gaps and padding.
+    nonisolated private static let tiles: [CGFloat] = [85, 94]
+
+    private func tile(_ name: String, _ window: String, width: CGFloat, size: DynamicTypeSize) async throws -> Data {
+        let hub = FakeHub(), store = UsageWindowsStore()
+        hub.on("GET", "/api/v1/usage/windows", json: #"""
+        {"accounts":[{"id":"a","provider":"claude","name":"\#(name)","windows":[
+          {"label":"\#(window)","window_minutes":10080,"used_percent":94,"resets_at":"2099-01-01T00:00:00Z"}]}]}
+        """#)
+        await store.load(.init(groups: ["h"], multi: false, up: ["h": hub.client]))
+        try #require(store.accounts.count == 1)
+        return try picture(ResourcesQuotaTileView(store: store), width: width, size: size)
+    }
 
     private func account(_ name: String, hours: Double = 13) -> UsageAccount {
         UsageAccount(id: "a", provider: "claude", name: name,

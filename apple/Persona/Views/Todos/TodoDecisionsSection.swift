@@ -4,8 +4,8 @@ import SwiftUI
 /// ones struck through. Add records one; Revise records one that replaces it; the row's menu marks it as revising an
 /// earlier one, or undoes that. The first five show, with Show All under them; the header's fold button (the web Agents
 /// title row's Collapse all / Expand all, here as Agents' Collapse All / Expand All symbols) folds them away and shows
-/// them whole (#6447). The model, its reload and the form are the page's (`TodoDetailView`): a modifier on a list
-/// section reaches each of its rows.
+/// them whole (#6447). The model and its reload are the page's, and the page wears the form (`todoDecisionForm`): a
+/// modifier on a list section reaches each of its rows, and goes with the ones scrolled away.
 struct TodoDecisionsSection: View {
     let todo: TodoItem
     let lookup: TodosLogic.SessionLookup

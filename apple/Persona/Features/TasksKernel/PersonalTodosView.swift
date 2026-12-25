@@ -581,7 +581,8 @@ struct PersonalTodoDetailView: View {
     var body: some View {
         content
             .themedGroupedPage()
-            .detailTitle(detailState.value?.title ?? String(localized: "Personal To-Do [Tasks Kernel]"))
+            // The page's kind, as on the task's page: the to-do's own title is the first card's, whole.
+            .detailTitle(String(localized: "Personal To-Do [Tasks Kernel]"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { toolbarContent }
             .task(id: itemID) {

@@ -1,5 +1,6 @@
 import Foundation
 import PersonaWire
+import PersonalTodos
 import SwiftUI
 import TasksKernel
 import Testing
@@ -8,7 +9,8 @@ import UIKit
 
 /// The two pages a task opens on, drawn whole in a window and read through the same accessibility tree as the UI tests:
 /// `CoreTaskDetailView` (the Tasks page's) and `TodoDetailView` (a chat's). Each says the task's title once, has the
-/// linked Agents right under the notes, and takes one line for "nothing decided yet".
+/// linked Agents right under the notes, takes one line for "nothing decided yet", and opens the form that records or
+/// revises a decision. A personal to-do's page says its title once too.
 @Suite(.serialized) @MainActor
 struct TaskDetailLayoutTests {
     private static let title = "Collect the release screenshots"
@@ -22,6 +24,51 @@ struct TaskDetailLayoutTests {
         let drawn = try await elements(page)
         let said = drawn.filter { $0.label == Self.title || $0.value == Self.title }
         #expect(said.count == 1, "\(page): the title is on the page \(said.count) times: \(said.map { ($0.label, $0.value, $0.frame) })")
+    }
+
+    @Test func aPersonalToDosTitleIsSaidOnce() async throws {
+        let session = await session("[]"), item = PersonalTodoID(Self.id)
+        let store = try #require(session.personalStore, "no personal to-dos")
+        let root = NavigationStack { PersonalTodoDetailView(itemID: item, store: store, session: session) }
+        let drawn = try await drawn(root, width: 402) { $0.contains { $0.label == Self.notes } }
+        #expect(drawn.contains { $0.label == Self.notes }, "not drawn: \(drawn.map { ($0.id, $0.label) })")
+        let said = drawn.filter { $0.label == Self.title }
+        #expect(said.count == 1, "the title is on the page \(said.count) times: \(said.map { ($0.label, $0.frame) })")
+    }
+
+    /// Add with nothing decided yet, and Revise on a decision: pressed, filled in and saved, on both pages.
+    @Test(arguments: Page.allCases, [false, true]) func theDecisionFormOpensAndSaves(_ page: Page, revising: Bool) async throws {
+        let was = #"{"id":"d1","question":"Which look first?","choice":"Light","source":"manual","created_at":"2026-12-05T09:30:00Z"}"#
+        let button = revising ? "Revise" : "Add", revise = String(localized: "Revise [Todo Decisions]")
+        try await opened(page, decisions: revising ? was : "") { window, hub in
+            let path = "/api/v1/todos/\(Self.id)/decisions"
+            hub.on("POST", path) { _ in Data(#"{"decision":{"id":"d2","question":"Which look first?","choice":"Dark"}}"#.utf8) }
+            // Revise by its words: its row's identifier covers its own.
+            let pressed = try #require(await waited(window) { $0.first { revising ? $0.label == revise : $0.id == "todo.decisions.add" } }, "\(page): no \(button)")
+            #expect(pressed.object.accessibilityActivate())
+            let save = { (all: [RuntimeCLI.Element]) in all.first { $0.id == "todo.decision.save" } }
+            try #require(await waited(window, save) != nil, "\(page): \(button) opens no form")
+
+            // The form's fields, top to bottom: question (a revision has it filled in), choice, reason. Each takes its
+            // words once the form has come up and the field has the focus.
+            let form = try #require(window.rootViewController?.presentedViewController)
+            try #require(await waited(window) { _ in form.isBeingPresented ? nil : true } == true)
+            let fields = inputs(in: form.view).sorted { $0.convert($0.bounds, to: nil).minY < $1.convert($1.bounds, to: nil).minY }
+            try #require(fields.count == 3, "\(fields)")
+            for (field, words) in zip(fields, [revising ? "" : "Which look first?", "Dark", "Easier at night"]) where !words.isEmpty {
+                try #require(await waited(window) { _ in field.isFirstResponder || field.becomeFirstResponder() ? true : nil } == true)
+                (field as? any UIKeyInput)?.insertText(words)
+                #expect(await waited(window) { _ in (field as? UITextView)?.text == words ? true : nil } == true, "“\(words)” isn't in the form")
+            }
+            let ready = try #require(await waited(window) { save($0).flatMap { $0.traits.contains(.notEnabled) ? nil : $0 } }, "Save stays off")
+            #expect(ready.object.accessibilityActivate())
+
+            #expect(await waited(window) { $0.contains { $0.id == "todo.decision.save" } ? nil : true } == true, "\(page): the form stays open")
+            let sent = try #require(hub.sent("POST", path).first?.body, "\(page): nothing was saved")
+            var want = ["question": "Which look first?", "choice": "Dark", "reason": "Easier at night"]
+            if revising { want["supersedes_id"] = "d1" }
+            #expect(try JSONSerialization.jsonObject(with: sent) as? [String: String] == want)
+        }
     }
 
     @Test(arguments: Page.allCases) func theLinkedAgentsAreRightUnderTheNotes(_ page: Page) async throws {
@@ -63,17 +110,33 @@ struct TaskDetailLayoutTests {
 
     /// The page's elements once its linked Agent and its Decisions are drawn.
     private func elements(_ page: Page) async throws -> [RuntimeCLI.Element] {
-        let model = AppModel.shared, store = TodoStore.shared, before = model.apiForTests
+        try await opened(page) { window, _ in
+            let all = await waited(window) { all in
+                all.contains { $0.id == "todo.decisions.add" } && all.contains { $0.label.contains(Self.agent) } ? all : nil
+            }
+            return try #require(all, "\(page): not drawn: \(self.elements(in: window).map { ($0.id, $0.label) })")
+        }
+    }
+
+    /// `use` with the page on screen, over a hub that has the task and `decisions` (JSON objects).
+    private func opened<T>(_ page: Page, decisions: String = "", _ use: (UIWindow, FakeHub) async throws -> T) async throws -> T {
+        let model = AppModel.shared, store = TodoStore.shared, before = model.registry
         let hub = FakeHub()
         let agents = #"[{"machine_id":"layout-mac","session_id":"layout-agent","title":"\#(Self.agent)","linked_at":"2026-12-05T09:30:00Z"}]"#
         hub.on("GET", "/api/v1/todos", json: #"""
         {"todos":[{"id":"\#(Self.id)","title":"\#(Self.title)","notes":"\#(Self.notes)","created_at":"2026-12-05T09:00:00Z",
                    "updated_at":"2026-12-05T10:00:00Z","agents":\#(agents)}]}
         """#)
-        model.apiForTests = hub.client
+        hub.on("GET", "/api/v1/todos/\(Self.id)/decisions", json: #"{"decisions":[\#(decisions)]}"#)
+        // Paired with it: the decisions are read and written through the app's own hub (`AppModel.api`).
+        model.linkHooksForTests = (transport: try #require(hub.client.transport), socket: { SyncSocket() })
+        model.registry = HubRegistry(hubs: [PairedHub(config: hub.client.config)])
+        model.buildLinks()
         await store.refresh(api: hub.client)
         defer {
-            model.apiForTests = before
+            model.linkHooksForTests = nil
+            model.registry = before
+            model.buildLinks()
             store.forget()
         }
         try #require(store.todo(id: Self.id) != nil)
@@ -85,16 +148,37 @@ struct TaskDetailLayoutTests {
             case .fromChat: TodoDetailView(todoID: Self.id)
             }
         }
-        let all = try await drawn(root, width: 402) { all in
-            all.contains { $0.id == "todo.decisions.add" } && all.contains { $0.label.contains(Self.agent) }
-        }
-        #expect(all.contains { $0.id == "todo.decisions.add" }, "\(page): not drawn: \(all.map { ($0.id, $0.label) })")
-        return all
+        return try await inWindow(root, width: 402) { try await use($0, hub) }
     }
 
-    /// The view's elements once they are `ready` (or a while has passed). The window is taller than the phone's, so that
-    /// every row of a list is drawn.
+    /// The view's elements once they are `ready` (or a while has passed).
     private func drawn(_ view: some View, width: CGFloat, ready: ([RuntimeCLI.Element]) -> Bool) async throws -> [RuntimeCLI.Element] {
+        try await inWindow(view, width: width) { window in
+            await waited(window) { ready($0) ? $0 : nil } ?? elements(in: window)
+        }
+    }
+
+    /// What `find` finds among the window's elements, a sheet's over it included; nil when a while has passed without it.
+    private func waited<T>(_ window: UIWindow, _ find: ([RuntimeCLI.Element]) -> T?) async -> T? {
+        for _ in 0..<100 {
+            window.layoutIfNeeded()
+            try? await Task.sleep(for: .milliseconds(50))
+            if let found = find(elements(in: window)) { return found }
+        }
+        return nil
+    }
+
+    private func elements(in window: UIWindow) -> [RuntimeCLI.Element] {
+        RuntimeCLI.allElements().filter { RuntimeCLI.view(of: $0.object)?.isDescendant(of: window) == true }
+    }
+
+    /// The text fields and views under `view`.
+    private func inputs(in view: UIView) -> [UIView] {
+        view is UITextField || view is UITextView ? [view] : view.subviews.flatMap(inputs)
+    }
+
+    /// `use` with the view in a window of its own, taller than the phone's, so that every row of a list is drawn.
+    private func inWindow<T>(_ view: some View, width: CGFloat, _ use: (UIWindow) async throws -> T) async throws -> T {
         try automation(true)
         defer { try? automation(false) }
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
@@ -106,28 +190,24 @@ struct TaskDetailLayoutTests {
         window.frame = CGRect(x: 0, y: 0, width: width, height: 1800)
         window.windowLevel = .alert + 1
         window.rootViewController = UIHostingController(rootView: view.environment(AppModel.shared)
-            .environment(\.tabIsActive, true).environment(\.dynamicTypeSize, .large))
+            .environment(\.tabIsActive, true).environment(\.scenePhase, .active).environment(\.dynamicTypeSize, .large))
         window.makeKeyAndVisible()
-        var drawn: [RuntimeCLI.Element] = []
-        for _ in 0..<100 {
-            window.layoutIfNeeded()
-            try await Task.sleep(for: .milliseconds(50))
-            drawn = RuntimeCLI.allElements().filter { RuntimeCLI.view(of: $0.object)?.isDescendant(of: window) == true }
-            if ready(drawn) { break }
-        }
-        return drawn
+        return try await use(window)
     }
 
-    /// The Tasks page's store with this one task, answered in memory.
+    /// The Tasks page's stores with this one task, and a personal to-do of the same words, answered in memory.
     private func session(_ agents: String) async -> TasksKernelSession {
         let row = #""id":"\#(Self.id)","manager":"assistant","title":"\#(Self.title)","phase":"working","updated_at":"2026-12-05T10:00:00Z""#
+        let personal = #"{"id":"\#(Self.id)","title":"\#(Self.title)","notes":"\#(Self.notes)","created_at":"2026-12-05T09:00:00Z","updated_at":"2026-12-05T10:00:00Z"}"#
         let answers = [
-            "/api/v1/managers": #"{"default":"assistant","managers":[{"id":"assistant","online":true,"tasks_contracts_v1":true,"tasks_write_routes_v1":true}]}"#,
+            "/api/v1/managers": #"{"default":"assistant","managers":[{"id":"assistant","online":true,"tasks_contracts_v1":true,"tasks_write_routes_v1":true,"module_features":["modules","module.personal-todos"]}]}"#,
             "/api/v1/tasks": #"{"tasks":[{\#(row)}],"counts":{"open":1,"closed":0,"needs_you":0}}"#,
             "/api/v1/tasks/\(Self.id)": #"""
             {"task":{\#(row),"notes":"\#(Self.notes)","created_at":"2026-12-05T09:00:00Z","quiet":false,"agents":\#(agents)},
              "criteria":[],"rounds":[],"decisions":[]}
             """#,
+            "/api/v1/modules/personal-todos/items": #"{"items":[\#(personal)]}"#,
+            "/api/v1/modules/personal-todos/items/\(Self.id)": #"{"item":\#(personal)}"#,
         ]
         let hub = URL(string: "https://hub.example")!
         let session = TasksKernelSession()
@@ -139,7 +219,7 @@ struct TaskDetailLayoutTests {
         } }, toast: { _ in }))
         await session.activate(scopeKey: TasksKernelScopeKey(group: "", hubURL: hub.absoluteString, tokenFingerprint: "tok-1",
                                                              scope: .manager(TaskManagerID("assistant"))),
-                               helloFeatures: ["tasks_contracts_v1", "tasks_write_routes_v1"])
+                               helloFeatures: ["tasks_contracts_v1", "tasks_write_routes_v1", "modules", "module.personal-todos"])
         return session
     }
 

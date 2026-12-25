@@ -244,11 +244,7 @@ struct ResourcesQuotaTileView: View {
                     .minimumScaleFactor(0.6)
                     .contentTransition(.numericText())
                     .accessibilityIdentifier("resources.tile.quota.left")
-                Text(verbatim: "\(tile.account) · \(tile.window)")
-                    .font(Theme.Font.label)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3) // a third of the page is too narrow for one line: it cut off which account, and the window
-                    .fixedSize(horizontal: false, vertical: true)
+                ResourcesQuotaTileAccount(account: tile.account, window: tile.window)
                 let reset = UsageWindows.resetLabel(tile.resetsAt, now: now)
                 if !reset.isEmpty {
                     Text(reset)
@@ -275,6 +271,53 @@ struct ResourcesQuotaTileView: View {
         .accessibilityElement(children: .combine)
     }
 
+}
+
+/// The quota tile's account and window. "Account · 7d" while that fits in three lines (a third of the page is too narrow
+/// for one). A longer name has the three lines to itself, cut in its middle, as its end tells a team's accounts apart,
+/// and the window is on a line of its own, where the name can't push it off.
+struct ResourcesQuotaTileAccount: View {
+    var account: String
+    var window: String
+
+    var body: some View {
+        let together = Text(verbatim: "\(account) · \(window)")
+        OfferedHeight {
+            together.lineLimit(3).hidden()
+            ViewThatFits(in: .vertical) {
+                together
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(account)
+                        .lineLimit(3)
+                        .truncationMode(.middle)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(window)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .fixedSize(horizontal: false, vertical: true) // smaller for a narrow tile only, not for the name's height
+                }
+            }
+        }
+        .font(Theme.Font.label)
+        .foregroundStyle(.secondary)
+    }
+}
+
+/// Its second view, offered the height its first takes at that width: what `ViewThatFits(in: .vertical)` needs in a
+/// column that sets no height of its own. The first is a measure only (`hidden()`).
+private struct OfferedHeight: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews[1].sizeThatFits(offer(proposal.width, subviews))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(width: proposal.width, height: nil))
+        subviews[1].place(at: bounds.origin, proposal: offer(proposal.width, subviews))
+    }
+
+    private func offer(_ width: CGFloat?, _ subviews: Subviews) -> ProposedViewSize {
+        ProposedViewSize(width: width, height: subviews[0].sizeThatFits(ProposedViewSize(width: width, height: nil)).height)
+    }
 }
 
 // MARK: - Today's Tokens Card

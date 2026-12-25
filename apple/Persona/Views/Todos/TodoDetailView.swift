@@ -92,11 +92,7 @@ struct TodoDetailView: View {
                                  ? nil : { openAgent($0) })
             }
         }
-        .sheet(item: $decisions.form) { form in
-            TodoDecisionSheet(supersedes: form.supersedes) { question, choice, reason in
-                await decisions.add(question: question, choice: choice, reason: reason, supersedes: form.supersedes)
-            }
-        }
+        .todoDecisionForm(decisions)
         // The hub moves the todo's updated_at when a decision is written, here or anywhere (an answered card too).
         .tabActiveTask(id: "\(todoID) \(currentTodo?.updatedAt?.timeIntervalSince1970 ?? 0)") {
             decisions.select(todoID)
@@ -858,4 +854,24 @@ extension TodoDetailView {
 /// it is opened from, which it goes on top of (`AppModel.openInPage`); nil for entry points that open the Agent as a root.
 @MainActor func openTodoAgentChat(_ key: SessionKey, in model: AppModel, push: ((SessionKey) -> Void)? = nil) {
     model.openInPage(key, push: push)
+}
+
+extension View {
+    /// The form Add and Revise open. A page with a `TodoDecisionsSection` wears it: the buttons only set
+    /// `decisions.form`, so without it they do nothing.
+    func todoDecisionForm(_ decisions: TodoDecisionsModel) -> some View {
+        modifier(TodoDecisionFormSheet(decisions: decisions))
+    }
+}
+
+private struct TodoDecisionFormSheet: ViewModifier {
+    @Bindable var decisions: TodoDecisionsModel
+
+    func body(content: Content) -> some View {
+        content.sheet(item: $decisions.form) { form in
+            TodoDecisionSheet(supersedes: form.supersedes) { question, choice, reason in
+                await decisions.add(question: question, choice: choice, reason: reason, supersedes: form.supersedes)
+            }
+        }
+    }
 }

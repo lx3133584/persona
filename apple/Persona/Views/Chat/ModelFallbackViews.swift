@@ -109,6 +109,16 @@ enum ModelFallbackText {
         return String(localized: "Stopped by a safety check (\(category)) · not resent automatically")
     }
 
+    /// Whether the line `item` offers the conversation's model sheet: it is the chat's last line and shows the refusal the
+    /// session stands stopped on now, in a conversation that takes messages. The last line alone does not say it: after a
+    /// switch of the model it is still the stop before, and nothing stands on that. It was written no earlier than the
+    /// stop, but for the moment between a stop's own records. A hub or node from before the field cannot tell: no offer.
+    static func offersModel(_ item: Item, last: Bool, session: Session?) -> Bool {
+        guard last, item.modelRefusal?.isTerminal == true, let session, session.canSend, !session.status.isActive,
+              let at = session.refusalStop?.at, let ts = item.ts else { return false }
+        return ts.addingTimeInterval(1) >= at
+    }
+
     // MARK: The card above the composer
 
     /// One "label · value" line of the card's Details, in plain words.
@@ -261,32 +271,45 @@ extension AppModel {
 /// An upstream refusal in the transcript (#4489), said once and quietly in every chat (#24333): the chat's model divider
 /// with its reason ("Opus 5.5 → Opus 5 · ⚠ Refused"), drawn only where the exchange's own divider does not say the switch
 /// already (`ModelChanges.mark` leaves the line out then). The record itself is the fallback card's Original while the
-/// fallback lasts. A refusal whose record names no switch is one quiet line.
+/// fallback lasts. A refusal whose record names no switch is one quiet line. Under the stop a Persona conversation still
+/// stands on (`ModelFallbackText.offersModel`) is the card of a turn's model error, whose fix is the conversation's own
+/// model sheet; it says that going on takes a message, since a switch sends none.
 struct RefusalNotice: View {
     var refusal: ModelRefusal
+    var switchModel: (() -> Void)? = nil
 
     var body: some View {
         if refusal.isFallback, let to = refusal.fallbackModel {
             ModelChangeDivider(names: (refusal.originalModel.map(replyModelName) ?? "", replyModelName(to)),
                                rawFrom: refusal.originalModel ?? "", rawTo: to, reason: ModelFallbackText.reason(refusal),
                                identifier: "refusal-notice")
-        } else {
-            HStack(spacing: Theme.Space.m) {
-                ModelChangeDivider.rule
-                HStack(spacing: Theme.Space.sm) {
-                    ThemedIcon(Theme.Icon.error).scaledFrame(width: Theme.Size.iconXS, height: Theme.Size.iconXS)
-                    Text(ModelFallbackText.line(refusal)).multilineTextAlignment(.center)
-                }
-                .font(Theme.Font.label)
-                .foregroundStyle(Theme.cautionText)
-                .layoutPriority(1)
-                ModelChangeDivider.rule
+        } else if let switchModel {
+            VStack(spacing: Theme.Space.xs) {
+                line
+                ReadinessCard(title: String(localized: "After you pick a model, send “Go on”"), tone: .danger,
+                              actionTitle: String(localized: "Switch Model and Go On"), action: switchModel)
             }
-            .padding(.vertical, Theme.Space.s)
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(ModelFallbackText.line(refusal))
-            .accessibilityIdentifier("refusal-notice")
+        } else {
+            line
         }
+    }
+
+    private var line: some View {
+        HStack(spacing: Theme.Space.m) {
+            ModelChangeDivider.rule
+            HStack(spacing: Theme.Space.sm) {
+                ThemedIcon(Theme.Icon.error).scaledFrame(width: Theme.Size.iconXS, height: Theme.Size.iconXS)
+                Text(ModelFallbackText.line(refusal)).multilineTextAlignment(.center)
+            }
+            .font(Theme.Font.label)
+            .foregroundStyle(Theme.cautionText)
+            .layoutPriority(1)
+            ModelChangeDivider.rule
+        }
+        .padding(.vertical, Theme.Space.s)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(ModelFallbackText.line(refusal))
+        .accessibilityIdentifier("refusal-notice")
     }
 }
 

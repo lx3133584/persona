@@ -74,6 +74,8 @@ export interface LineProps {
   liveLabel?: string;
   /** Only the chat's last exchange: the chat's newest plan, the pill's (SegmentView `plan`). */
   plan?: LatestPlan;
+  /** Only the line of the safety stop a Persona conversation stands on now: it offers the model panel (RefusalNotice). */
+  offersModel?: boolean;
 }
 
 export const ChatLineView = memo(function ChatLineView(props: LineProps) {
@@ -86,7 +88,7 @@ export const ChatLineView = memo(function ChatLineView(props: LineProps) {
   return props.bare ? body : <div className="contents" data-line={props.line.id}>{body}</div>;
 });
 
-function LineBody({ line, mid, sid, streaming, expandFold, assistant, launcher, fix, turnErrorCode, limit, exhausted, trace, renderTraceInput, busy, retryEmpty, dockTurnClock, liveLabel, plan }: LineProps) {
+function LineBody({ line, mid, sid, streaming, expandFold, assistant, launcher, fix, turnErrorCode, limit, exhausted, trace, renderTraceInput, busy, retryEmpty, dockTurnClock, liveLabel, plan, offersModel }: LineProps) {
   switch (line.kind) {
     case "supervision":
       return <SupervisionLine line={line} mid={mid} sid={sid} launcher={launcher} streaming={streaming} expandFold={expandFold} assistant={assistant} trace={trace} dockTurnClock={dockTurnClock} liveLabel={liveLabel} />;
@@ -114,7 +116,7 @@ function LineBody({ line, mid, sid, streaming, expandFold, assistant, launcher, 
         />
       );
     case "notice":
-      return <LineNotice item={line.item} onDivider={line.onDivider} />;
+      return <LineNotice item={line.item} onDivider={line.onDivider} chat={offersModel ? { mid, sid } : undefined} />;
     case "compact":
       return <CompactDivider item={line.item} />;
     case "recaps":
@@ -183,14 +185,14 @@ function SupervisionLine({ line, ...props }: LineProps & { line: Extract<ChatLin
 }
 
 /** A notice on a line of its own: a wake opening new work (a hairline divider), "Interrupted", or a long local command's output. */
-function LineNotice({ item, onDivider }: { item: Item; onDivider?: boolean }) {
+function LineNotice({ item, onDivider, chat }: { item: Item; onDivider?: boolean; chat?: { mid: string; sid: string } }) {
   const [open, setOpen] = useState(false);
   // a switch of the model is said by the next reply's model label, never as a line of its own (#26534)
   if (onDivider && typeof item.model_switch === "string") return null;
   if (item.model_refusal) {
     // a refusal whose switch the exchange's model divider already says, with its reason (#23233, #24276)
     if (onDivider) return null;
-    return <Suspense fallback={null}><RefusalNotice item={item} /></Suspense>;
+    return <Suspense fallback={null}><RefusalNotice item={item} chat={chat} /></Suspense>;
   }
   if (item.wake) {
     const w = wakeSummary(item);

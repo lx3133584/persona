@@ -88,6 +88,7 @@ vi.mock("../../ui/atoms", async (importOriginal) => ({
 const { ChatView } = await import("../shell/chat/ChatView");
 const { toast } = await import("../../ui/atoms");
 const { onModelPicker } = await import("../../lib/model-switch");
+const { assistantPickerKey } = await import("./ModelPill");
 const { onPermissionPicker } = await import("../../lib/permissions-command");
 const { getState, setOutbox, upsertSession } = await import("../../lib/store");
 const { resetOutboxClaimsForTests, resetRestoredForTests } = await import("../../lib/outbox");
@@ -890,5 +891,77 @@ describe("clean-context recovery for stalled or oversized conversations", () => 
     expect(switchCalls).toHaveLength(1);
     expect(switchCalls[0].body.fresh_segment).toBe(true);
     expect(bodies.map((b) => b.text)).toEqual(["继续整理结论"]);
+  });
+});
+
+describe("the safety stop a Persona conversation stands on", () => {
+  const stop = (id: string, seq: number) => ({ id, seq, role: "system", kind: "notice", text: "refused", ts: "2026-11-12T08:00:01Z",
+    model_refusal: { subtype: "refusal_stop", category: "frontier_llm" } }) as Item;
+  const stopped = [msg("u1", 1, "user", "接着改"), stop("r1", 2), msg("e1", 3, "assistant", "API Error: refused")];
+  const STOPPED: Session = { ...IDLE, assistant: true, refusal_stop: { id: "u1", category: "frontier_llm", at: "2026-11-12T08:00:01Z" } };
+  const offers = () => [...host.querySelectorAll("button")].filter((b) => b.textContent === "换模型接着做");
+  const notice = () => waitFor(() => expect(host.querySelector('[data-testid="refusal-notice"]')).not.toBeNull());
+  let off: () => void;
+  const opened = vi.fn();
+  beforeEach(() => {
+    opened.mockClear();
+    off = onModelPicker(assistantPickerKey("hub", "c1"), opened);
+  });
+  afterEach(() => {
+    off();
+    Object.assign(getState(), { readOnlySession: false });
+  });
+
+  it("offers the conversation's own model panel, and sends nothing by itself", async () => {
+    captured.session = STOPPED;
+    transcript.items = [msg("u0", -1, "user", "先看看"), stop("r0", 0), ...stopped];
+    await draw(true);
+    await waitFor(() => expect(host.querySelectorAll('[data-testid="refusal-notice"]')).toHaveLength(2));
+    expect(offers()).toHaveLength(1); // the stop before it, gone on from, offers nothing
+    act(() => offers()[0].click());
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(bodies).toEqual([]);
+    expect(switchCalls).toEqual([]);
+  });
+
+  it("takes the offer away once the model is switched, though nothing was said since", async () => {
+    captured.session = STOPPED;
+    transcript.items = stopped;
+    await draw(true);
+    await waitFor(() => expect(offers()).toHaveLength(1));
+    captured.session = { ...IDLE, assistant: true, model: "model-b" }; // the new segment stands on nothing
+    await draw(true);
+    await notice();
+    expect(offers()).toEqual([]);
+  });
+
+  it("offers nothing where the page is read-only or has no model panel", async () => {
+    captured.session = STOPPED;
+    transcript.items = stopped;
+    Object.assign(getState(), { readOnlySession: true });
+    await draw(true);
+    await notice();
+    expect(offers()).toEqual([]);
+    Object.assign(getState(), { readOnlySession: false });
+    await draw(true);
+    await waitFor(() => expect(offers()).toHaveLength(1));
+    act(() => off());
+    expect(offers()).toEqual([]);
+    expect(opened).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["an Agent's chat", { ...STOPPED, assistant: undefined }, stopped],
+    ["a conversation at work again", { ...STOPPED, status: "working", state: "working" }, stopped],
+    ["a conversation that takes no messages", { ...STOPPED, capabilities: { send: false } }, stopped],
+    ["one whose hub does not say what it stands on", { ...IDLE, assistant: true }, stopped],
+    ["one refused again, with only the line before it here", { ...STOPPED, refusal_stop: { ...STOPPED.refusal_stop!, id: "u9", at: "2026-11-12T08:05:00Z" } }, stopped],
+    ["a conversation that went on", { ...IDLE, assistant: true }, [...stopped, msg("u2", 4, "user", "接着做"), msg("a2", 5, "assistant", "好了", { model: "model-b" })]],
+  ] as [string, Session, Item[]][])("offers nothing in %s", async (_, session, items) => {
+    captured.session = session;
+    transcript.items = items;
+    await draw(Boolean(session.assistant));
+    await notice();
+    expect(offers()).toEqual([]);
   });
 });

@@ -490,6 +490,9 @@ export interface Session {
   turn_error_after_work?: boolean;
   /** The refusal fallback still active in this session, as Claude Code recorded it (#2289). */
   model_fallback?: ModelRefusal;
+  /** The safety refusal the session's latest turn stopped on, while nothing has gone on from it: absent once it works, on
+   *  a newer turn, in the segment a model switch opened, and from a hub or node from before the field. */
+  refusal_stop?: { id: string; category: string; at?: string };
   /** "Back to the configured model" was asked and no newer reply has come yet (#2528): the next start asks for `to`. Not
    *  proof the configured model runs. */
   model_restore?: ModelRestore;

@@ -2171,6 +2171,9 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
     /// the composer. And going back to the configured model, while that is pending. Nil from older hubs.
     var modelFallback: ModelRefusal? = nil
     var modelRestore: ModelRestore? = nil
+    /// The safety refusal its latest turn stopped on. Nil once it works, on a newer turn, in the segment a model switch
+    /// opened, and from a hub or node from before the field.
+    var refusalStop: RefusalStop? = nil
     /// The manager it belongs to (docs/protocol/protocol.md "Per-manager routing"); nil from hubs with one manager and
     /// older ones. Requests the hub routes by the manager they name (its answered questions) name it.
     var manager: String? = nil
@@ -2578,7 +2581,7 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
              starting, awaitingFirstMessage = "awaiting_first_message", startError = "start_error", startErrorCode = "start_error_code", startErrorArgs = "start_error_args", todo, quiet, hubGroup = "app_hub_group",
              attentionReason = "attention_reason", failureReason = "failure_reason",
              turnError = "turn_error", turnErrorKind = "turn_error_kind", turnErrorCode = "turn_error_code", turnErrorResetsAt = "turn_error_resets_at", turnErrorResumes = "turn_error_resumes", externalURL = "external_url", channels, origin, listBucket = "list_bucket", originRef = "origin_ref", openedBy = "opened_by", compaction, work,
-             runtime, runtimeFallback = "runtime_fallback", manager, modelFallback = "model_fallback", modelRestore = "model_restore"
+             runtime, runtimeFallback = "runtime_fallback", manager, modelFallback = "model_fallback", modelRestore = "model_restore", refusalStop = "refusal_stop"
     }
 
     init(from decoder: Decoder) throws {
@@ -2590,6 +2593,7 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
         runtimeFallback = try c.decodeIfPresent(String.self, forKey: .runtimeFallback)
         modelFallback = try c.decodeIfPresent(ModelRefusal.self, forKey: .modelFallback)
         modelRestore = try c.decodeIfPresent(ModelRestore.self, forKey: .modelRestore)
+        refusalStop = try c.decodeIfPresent(RefusalStop.self, forKey: .refusalStop)
         manager = try c.decodeIfPresent(String.self, forKey: .manager)
         title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
         cwd = try c.decodeIfPresent(String.self, forKey: .cwd) ?? ""

@@ -26238,6 +26238,29 @@
       },
       "extractionState": "manual"
     },
+    "After you pick a model, send “Go on”": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "After you pick a model, send “Go on”"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "モデルを選んだあと、「続けて」と送ってください"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选好模型后，再发一句「接着做」"
+          }
+        }
+      }
+    },
     "Afternoon": {
       "extractionState": "manual",
       "localizations": {
@@ -227265,6 +227288,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "换回 %1$@"
+          }
+        }
+      }
+    },
+    "Switch Model and Go On": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch Model and Go On"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "モデルを切り替えて続ける"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "换模型接着做"
           }
         }
       }

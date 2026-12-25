@@ -1901,6 +1901,14 @@ struct ChatView: View {
         return { showAssistantModel = true }
     }
 
+    /// The same sheet from the line of a safety stop: only where this page takes a message for the conversation itself, not
+    /// in a branch of its history, over a message being edited, in a sub-agent's chat or while its manager is away.
+    private var openModelAfterStop: (() -> Void)? {
+        guard viewing == nil, !editBranches.viewingHistory, editBranches.activeEdit == nil,
+              session.flatMap({ model.offlineManager(of: $0) }) == nil else { return nil }
+        return openAssistantModel
+    }
+
     /// Every Persona conversation's model-route remedy opens its own picker. The new turn-error code gates this remedy;
     /// the older saved-pick feature gates only the way back, not the choice of a working model.
     private var openConversationModel: (() -> Void)? {
@@ -1989,6 +1997,9 @@ struct ChatView: View {
                                       from: MessageSource(kind: "supervision").displayLabel, starItem: activity.item)
             } else if r.errorCandidate != nil, let card = turnErrorCard(line, raw: r.errorCandidate?.text) {
                 card
+            } else if case .notice(let item) = r, let refusal = item.modelRefusal, let openModelAfterStop,
+                      ModelFallbackText.offersModel(item, last: ChatLines.lastOfChat(currentLines())?.id == line.id, session: session) {
+                RefusalNotice(refusal: refusal, switchModel: openModelAfterStop)
             } else if minimalReplies, case .assistant = r {
                 rowView(r, isLatest: false, live: true, replyModel: line.replyModel)
                     .unfolding(Unfolding(revealing: scratch.revealingReply?.id == line.id

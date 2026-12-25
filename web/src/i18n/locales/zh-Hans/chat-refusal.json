@@ -27,5 +27,7 @@
   "dismiss": "关闭提示",
   "plain_refused": "这条请求被拒绝了",
   "stopped": "被安全检查拦下（{category}）· 不会自动重发",
-  "stopped_unknown": "被安全检查拦下 · 不会自动重发"
+  "stopped_unknown": "被安全检查拦下 · 不会自动重发",
+  "switch_go_on": "换模型接着做",
+  "switch_go_on_hint": "选好模型后，再发一句「接着做」"
 }

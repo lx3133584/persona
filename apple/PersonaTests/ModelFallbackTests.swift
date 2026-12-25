@@ -76,6 +76,34 @@ struct ModelFallbackTests {
         #expect(ModelFallbackText.line(ModelRefusal(subtype: "model_refusal_future", category: "frontier_llm")) == "这条请求被拒绝了")
     }
 
+    /// Only the stop a conversation stands on now offers its model sheet: its last line, by what the session says of
+    /// itself. After a switch of the model that line is still the last one, and the session stands on nothing.
+    @Test func onlyTheStopItStandsOnOffersAnotherModel() throws {
+        func offers(_ subtype: String, last: Bool = true, at: String? = "2026-11-12T08:00:01Z", _ extra: String = #","refusal_stop":{"id":"u1","category":"frontier_llm","at":"2026-11-12T08:00:01Z"}"#) throws -> Bool {
+            var line = item(2, .notice, role: "system", text: "refused")
+            line.modelRefusal = ModelRefusal(subtype: subtype, fallbackModel: subtype == ModelRefusal.fallbackSubtype ? "model-b" : nil, category: "frontier_llm")
+            line.ts = at.flatMap { ISO8601DateFormatter().date(from: $0) }
+            return ModelFallbackText.offersModel(line, last: last, session: try session(#","assistant":true"# + extra))
+        }
+        for subtype in ["model_refusal_no_fallback", "refusal_stop"] {
+            #expect(try offers(subtype))
+            #expect(try !offers(subtype, last: false))
+            #expect(try !offers(subtype, "")) // the model was switched, or its hub is from before the field
+            #expect(try !offers(subtype, at: nil))
+            #expect(try !offers(subtype, at: "2026-11-12T07:00:00Z")) // the stop before the one it stands on
+            #expect(try !offers(subtype, #","refusal_stop":{"id":"u1","category":"frontier_llm"}"#))
+            #expect(try !offers(subtype, #","capabilities":{"send":false},"refusal_stop":{"id":"u1","category":"frontier_llm","at":"2026-11-12T08:00:01Z"}"#))
+        }
+        #expect(try !offers("model_refusal_future"))
+        #expect(try !offers(ModelRefusal.fallbackSubtype))
+        var row = try session(#","refusal_stop":{"id":"u1","category":"frontier_llm","at":"2026-11-12T08:00:01Z"}"#)
+        #expect(row.refusalStop?.at != nil)
+        row = try session(#","list_waiting":false"#).preservingDetails(from: row)
+        #expect(row.refusalStop == nil) // a list row that no longer says it takes it away
+        #expect(String(localized: "Switch Model and Go On") == "换模型接着做")
+        #expect(String(localized: "After you pick a model, send “Go on”") == "选好模型后，再发一句「接着做」")
+    }
+
     /// A background or supervision round that ends on such a refusal is never folded away; a reply from a model after it
     /// puts the round back under the ordinary rules, the runtime's own words about the failure do not.
     @Test func aRefusedRoundStaysVisible() {

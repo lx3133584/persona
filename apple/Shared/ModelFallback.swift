@@ -109,6 +109,19 @@ nonisolated struct ModelRefusal: Codable, Hashable, Sendable {
     }
 }
 
+/// The safety refusal a session's latest turn stopped on (`Session.refusalStop`), while nothing has gone on from it.
+nonisolated struct RefusalStop: Codable, Hashable, Sendable {
+    /// When the turn was refused; nil when its record has no time.
+    var at: Date?
+
+    init(at: Date?) { self.at = at }
+
+    init(from decoder: Decoder) {
+        let c = try? decoder.container(keyedBy: CodingKeys.self)
+        at = (try? c?.decodeIfPresent(Date.self, forKey: .at)).flatMap { $0 }
+    }
+}
+
 /// Going back to the configured model is pending (`Session.modelRestore`): the next start uses it. It ends with a newer
 /// reply (from any model), a replaced or missing fallback record, or a node restart; it never says the model runs.
 nonisolated struct ModelRestore: Codable, Hashable, Sendable {

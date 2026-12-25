@@ -248,6 +248,7 @@ import { standaloneOn, type ChatPageProps } from "../../../core/module-host";
 import { SCREEN_PAGE, showsScreen } from "../../../lib/screen-offer";
 import { ChatOnlyNote, FailureCard, ReadinessCard, useReadinessGate, type ReadinessGate } from "../../assistant/Readiness";
 import { codedFailure, knownAction, refreshReadiness, type CodedFailure } from "../../../lib/readiness";
+import { standsOnRefusal } from "../../../lib/refusal-public";
 import { FALLBACK_UNAVAILABLE, recoveryExhausted } from "../../../lib/model-fallback";
 import { BASE } from "../../../lib/base";
 import { usageLimitLabel } from "../../../lib/usage-limit";
@@ -4139,6 +4140,9 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // Close Plan in the pill's flyout hides it until the plan changes (cindy's PinnedPlanPanel)
   const [planClosed, closePlan] = usePlanClosed(`${mid}/${sid}`, plan);
   const lastLine = lines[lines.length - 1];
+  // Not by the last line alone: after a switch of the model the stop before it is still that, and nothing stands on it.
+  const offersModelOn = isAssistantChat && canCompose && !readOnlySession && !working && !detached && !viewingHistory &&
+    lastLine?.kind === "notice" && standsOnRefusal(session, lastLine.item) ? lastLine.id : undefined;
   const latestReplyLine = latestReply && lines.findLast((line) => (
     line.kind === "segment" ? line.seg.answer?.id === latestReply.id : line.kind === "supervision" && lineItemIds(line).includes(latestReply.id)
   ));
@@ -5321,6 +5325,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
                           dockTurnClock={!viewingHistory && ("live" in d.line && d.line.live && dockTurnClock) || undefined}
                           liveLabel={!viewingHistory && ("live" in d.line && d.line.live && liveLabel) || undefined}
                           plan={!viewingHistory && d.line.id === planLine ? headPlan : undefined}
+                          offersModel={d.line.id === offersModelOn || undefined}
                         />
                       ));
                     }
@@ -5354,6 +5359,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
                             dockTurnClock={!viewingHistory && ("live" in row.line && row.line.live && dockTurnClock) || undefined}
                             liveLabel={!viewingHistory && ("live" in row.line && row.line.live && liveLabel) || undefined}
                             plan={!viewingHistory && row.line.id === planLine ? headPlan : undefined}
+                            offersModel={row.line.id === offersModelOn || undefined}
                           />
                         ));
                       }

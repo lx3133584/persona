@@ -27,5 +27,7 @@
   "dismiss": "Dismiss",
   "plain_refused": "This request was refused",
   "stopped": "Stopped by a safety check ({category}) · not resent automatically",
-  "stopped_unknown": "Stopped by a safety check · not resent automatically"
+  "stopped_unknown": "Stopped by a safety check · not resent automatically",
+  "switch_go_on": "Switch model and go on",
+  "switch_go_on_hint": "After you pick a model, send “Go on”"
 }

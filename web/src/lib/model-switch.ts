@@ -97,13 +97,24 @@ export const isModelCommand = (draft: string) => draft.trim() === "/model";
 export type ModelPickerIntent = { intent: "switch-account"; launcher: string; model?: string };
 type Opener = (intent?: ModelPickerIntent) => void;
 const openers = new Map<string, Opener>();
+const watchers = new Set<() => void>();
 
 /** The model pill of the conversation `key` answers `/model` Enter with its panel; returns the unsubscribe. */
 export function onModelPicker(key: string, open: Opener): () => void {
   openers.set(key, open);
+  watchers.forEach((changed) => changed());
   return () => {
-    if (openers.get(key) === open) openers.delete(key);
+    if (openers.get(key) !== open) return;
+    openers.delete(key);
+    watchers.forEach((changed) => changed());
   };
+}
+
+/** Whether requestModelPicker(key) would open a panel now; watchModelPickers says when that may have changed. */
+export const hasModelPicker = (key: string): boolean => openers.has(key);
+export function watchModelPickers(changed: () => void): () => void {
+  watchers.add(changed);
+  return () => void watchers.delete(changed);
 }
 
 /** Opens the conversation's model panel; false when it has none (the agent has no model switch): the composer then sends

@@ -27,5 +27,7 @@
   "dismiss": "閉じる",
   "plain_refused": "このリクエストは拒否されました",
   "stopped": "安全チェックで停止（{category}）· 自動では再送しません",
-  "stopped_unknown": "安全チェックで停止 · 自動では再送しません"
+  "stopped_unknown": "安全チェックで停止 · 自動では再送しません",
+  "switch_go_on": "モデルを切り替えて続ける",
+  "switch_go_on_hint": "モデルを選んだあと、「続けて」と送ってください"
 }

@@ -1,7 +1,7 @@
 // What a client may keep and show of a Claude Code refusal record (#2528): the record's known fields and its own
 // words. Older hubs sent the whole JSONL line too (model_refusal.raw, and as the notice's text); that line may carry
 // fields no one reviewed, so it is never shown and never kept.
-import type { Item, ModelRefusal } from "./types";
+import type { Item, ModelRefusal, Session } from "./types";
 
 /** The record's public fields, whatever else an older hub put in it. The node's bounded-recovery fields (#7824) are
  *  part of the public protocol shape, so they pass through; anything else an older hub added stays out. */
@@ -36,4 +36,11 @@ export function hasPrivateRefusal(it: Item): boolean {
 /** The runtime did not get past this refusal (server ModelRefusal.Terminal): the turn stopped there. */
 export function terminalRefusal(r: ModelRefusal | undefined): boolean {
   return r?.subtype === "model_refusal_no_fallback" || r?.subtype === "refusal_stop";
+}
+
+/** The line `it` shows the refusal the session stands stopped on now (`Session.refusal_stop`), not an earlier one: it was
+ *  written no earlier than the stop, but for the moment between a stop's own records. With no stop on the row nothing
+ *  stands, and a hub or node from before the field cannot tell: false for both. */
+export function standsOnRefusal(session: Pick<Session, "refusal_stop"> | undefined, it: Item): boolean {
+  return terminalRefusal(it.model_refusal) && Date.parse(it.ts ?? "") + 1000 >= Date.parse(session?.refusal_stop?.at ?? "");
 }

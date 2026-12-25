@@ -1645,6 +1645,13 @@ It is no continuation: it summarizes what is there, and no work goes on from it.
   notice, or a `model_refusal` notice of the subtype `refusal_stop` that the node derives when only the reply says so.
   The line keeps one item ID; a later record that says more sends it again under that ID, and it names the stop's
   category, or none while that is `unknown`.
+- **From that line to another model**: the line offers **Switch model and go on** on the web and iOS while it is a Persona
+  conversation's last one and shows the stop the conversation stands on now. That is what `Session.refusal_stop` says,
+  not the line: after a switch of the model the line is still the last one, and the session, now in another segment,
+  stands on nothing. It opens the conversation's own model panel and does nothing else, and says that going on takes a
+  message, since a switch sends none. An Agent's chat, an earlier stop, a branch of the history and a page that cannot be
+  written in or has no model panel show the line alone, and so does everything from a hub or node that does not send
+  `refusal_stop`: the line and the notification still say how to go on.
 - **Nothing resumes by itself**: what would go by itself asks about the turn it goes on with when it is set up, and again
   right before it goes, since the refusal's record can come in between. The second question has one answer for all of
   them: the node reads the transcript there and then (`node/model_refusal.go` `turnRefused`; the manager's

@@ -265,6 +265,9 @@ class LocalHubDeployTests(unittest.TestCase):
             "    p.write_text(BINARY)\n"
             "    p.chmod(0o755)\n"
             "    sys.exit(0)\n"
+            "if sys.argv[1:3] == ['run', './internal/nodeupdate/packagesize']:\n"
+            f"    with open({str(self.calls)!r}, 'a') as log: print('packagesize:', *sys.argv[3:], file=log)\n"
+            "    sys.exit(int(os.environ.get('FIXTURE_PACKAGESIZE_STATUS', '0')))\n"
             "sys.exit(2)\n",
         )
         executable(
@@ -283,6 +286,7 @@ class LocalHubDeployTests(unittest.TestCase):
             "  describe) printf 'fixture-version\\n' ;;\n"
             "  rev-parse) printf '%s\\n' 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' ;;\n"
             "  remote) printf 'https://github.com/example/persona.git\\n' ;;\n"
+            "  tag) printf 'v0.1.0\\n' ;;\n"
             "  log) printf '%s 1796000000 fixture commit\\n' 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' ;;\n"
             "esac\n",
         )
@@ -475,6 +479,27 @@ esac
             )
 
 
+    def test_a_node_program_over_the_size_budget_stops_the_deploy_before_anything_is_installed(self):
+        """Nodes refuse an executable over their limit (docs/operations/node-update.md "Package size")."""
+        result = subprocess.run(
+            [BASH, str(self.repo / "scripts/deploy/deploy.sh"), "--admin-access", "lan", "local-hub"],
+            env=self.env | {"FIXTURE_PACKAGESIZE_STATUS": "1"},
+            capture_output=True,
+            text=True,
+            timeout=DEPLOY_TIMEOUT,
+        )
+        self.assertNotEqual(result.returncode, 0, result.stdout + "\n" + result.stderr)
+        self.assertIn("nothing was deployed", result.stderr)
+        checked = [line for line in self.calls.read_text(encoding="utf-8").splitlines() if line.startswith("packagesize:")]
+        self.assertEqual(len(checked), 1, checked)
+        # Every program a node can be sent, for every platform; the hub's own programs never go to one.
+        self.assertEqual(sorted(checked[0].split()[1:]), sorted(
+            f"bin/{program}-{system}-{arch}{'.exe' if system == 'windows' else ''}"
+            for program in ("personad", "persona-node")
+            for system in ("linux", "darwin", "windows") for arch in ("amd64", "arm64")))
+        self.assertFalse((self.state / "bin/nodes").exists())
+        self.assertFalse((self.state / "web/index.html").exists())
+
     @unittest.skipUnless(os.uname().sysname == "Darwin", "Darwin build signing runs on macOS")
     def test_local_hub_deploy_signs_staged_darwin_packages_and_hub_before_install(self):
         signing = self.repo / "server/internal/update/macsign.py"
@@ -567,6 +592,7 @@ esac
         run_git(self.repo, "add", "tracked.txt")
         run_git(self.repo, "commit", "-q", "-m", "base")
         base_sha = run_git(self.repo, "rev-parse", "HEAD")
+        run_git(self.repo, "tag", "v0.1.0")
         run_git(self.repo, "checkout", "-q", "-b", "unmerged-live", base_sha)
         (self.repo / "live.txt").write_text("live fix\n", encoding="utf-8")
         run_git(self.repo, "add", "live.txt")
@@ -604,6 +630,62 @@ esac
             timeout=DEPLOY_TIMEOUT,
         )
         self.assertEqual(ok.returncode, 0, ok.stdout + "\n" + ok.stderr)
+
+    def deploy_hub(self, **extra):
+        return self.deploy("local-hub", **extra)
+
+    def deploy(self, *targets, **extra):
+        return subprocess.run(
+            [BASH, str(self.repo / "scripts/deploy/deploy.sh"), "--admin-access", "lan", *targets],
+            env=dict(self.env, **extra),
+            capture_output=True,
+            text=True,
+            timeout=DEPLOY_TIMEOUT,
+        )
+
+    def test_go_files_nobody_committed_are_refused_or_named_dirty(self):
+        self._init_real_git_repo()
+        notes = self.repo / "server/notes.txt"
+        notes.write_text("not part of any build\n", encoding="utf-8")
+        clean = self.deploy_hub()
+        self.assertEqual(clean.returncode, 0, clean.stdout + "\n" + clean.stderr)
+        self.assertNotIn("-dirty", clean.stdout)
+
+        extra = self.repo / "server/cmd/personad/extra.go"
+        extra.parent.mkdir(parents=True)
+        extra.write_text("package main\n", encoding="utf-8")
+        refused = self.deploy_hub()
+        self.assertEqual(refused.returncode, 2, refused.stdout + "\n" + refused.stderr)
+        self.assertIn("server/cmd/personad/extra.go", refused.stderr)
+        # Built on purpose, the name every node and hub goes by says it, as it does for a changed file git tracks.
+        anyway = self.deploy_hub(PERSONA_DEPLOY_ANY_COMMIT="1", PERSONA_ALLOW_DROP_LIVE_COMMITS="unknown:local-hub")
+        self.assertEqual(anyway.returncode, 0, anyway.stdout + "\n" + anyway.stderr)
+        self.assertRegex(anyway.stdout, r"built v0\.1\.0-\d+-g[0-9a-f]+-dirty-\d{12}\n")
+
+    def test_the_web_client_alone_deploys_whatever_go_files_are_there(self):
+        # Nothing in server/ is built for it, so there is nothing to refuse. Every target that builds Go still refuses.
+        self._init_real_git_repo()
+        extra = self.repo / "server/cmd/personad/extra.go"
+        extra.parent.mkdir(parents=True)
+        extra.write_text("package main\n", encoding="utf-8")
+        for targets, status in ((["web"], 0), (["local-hub"], 2), ([], 2)):
+            with self.subTest(targets=targets):
+                result = self.deploy(*targets)
+                self.assertEqual(result.returncode, status, result.stdout + "\n" + result.stderr)
+                self.assertEqual("server/cmd/personad/extra.go" in result.stderr, status != 0, result.stderr)
+        self.assertTrue((self.state / "web").exists())
+        self.assertNotIn("build:", self.calls.read_text(encoding="utf-8"))
+
+    def test_a_checkout_that_would_list_too_few_commits_is_refused(self):
+        self._init_real_git_repo()
+        subprocess.run(["git", "tag", "-d", "v0.1.0"], cwd=self.repo, check=True, capture_output=True, timeout=30)
+        refused = self.deploy_hub()
+        self.assertEqual(refused.returncode, 2, refused.stdout + "\n" + refused.stderr)
+        self.assertIn("git fetch --tags origin", refused.stderr)
+        self.assertNotIn("build:", self.calls.read_text(encoding="utf-8"))
+        anyway = self.deploy_hub(PERSONA_DEPLOY_ANY_COMMIT="1")
+        self.assertEqual(anyway.returncode, 0, anyway.stdout + "\n" + anyway.stderr)
+        self.assertIn("no release tag", anyway.stderr)
 
     def test_diverged_live_binary_aborts_before_install_until_sha_acknowledged(self):
         _, live_sha = self._init_real_git_repo()

@@ -339,13 +339,7 @@ func (d *Devices) Handler(next http.Handler) http.Handler {
 	route("PUT /api/v1/machines/{mid}/botmux", d.putBotmux)
 	route("GET /api/v1/machines/{mid}/orca-chat-starts", d.getOrcaChatStarts)
 	route("PUT /api/v1/machines/{mid}/orca-chat-starts", d.putOrcaChatStarts)
-	route("POST /api/v1/machines/{mid}/deploy", func(w http.ResponseWriter, r *http.Request, m *Machine) {
-		if err := m.startDeploy(); err != nil {
-			writeErr(w, http.StatusConflict, err)
-			return
-		}
-		writeJSON(w, map[string]any{"ok": true})
-	})
+	route("POST /api/v1/machines/{mid}/deploy", postDeploy)
 	route("POST /api/v1/machines/{mid}/link-switch", d.postLinkSwitch)
 	route("GET /api/v1/machines/{mid}/diagnosis", d.getDiagnosis)
 	route("POST /api/v1/machines/{mid}/cleanup", d.postCleanup)

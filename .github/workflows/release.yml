@@ -171,6 +171,7 @@ jobs:
       - uses: actions/checkout@v4
         if: steps.owner.outputs.release_pr == 'false'
         with:
+          fetch-depth: 0 # the programs list the commits they were made from (scripts/deploy/check_commit_list.sh)
           persist-credentials: false
       - name: Select reusable Release build
         if: steps.owner.outputs.release_pr == 'false'

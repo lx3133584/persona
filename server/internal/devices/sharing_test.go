@@ -24,13 +24,33 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/rpc"
 	"github.com/nwverse/persona/server/internal/transcript"
+	"github.com/nwverse/persona/server/internal/update/lineage"
 )
 
 func TestMain(m *testing.M) {
 	// The reconnect backoff's unit (pathRetry, 1 s): the tests cause reconnects and would wait out every backoff.
 	pathRetry = 10 * time.Millisecond
+	plain := plainlyNamed("0123456789abcdef0123456789abcdef01234567",
+		"hub-build", "old-build", "older-build", "new-build", "test", "v1", "v2", "v7-1", "v8-1", "v9-1", "1.2.3")
+	lineage.Own = func() *lineage.Commits { return plain }
 	os.Exit(dbtest.Main(m))
 }
+
+// plainlyNamed is what a hub made from commit knows of the builds the tests call by a plain name: they are all of that
+// commit, so an update from any to any is an ordinary one. The tests of what is not have builds of their own
+// (deploy_order_test.go).
+func plainlyNamed(commit string, names ...string) *lineage.Commits {
+	tags := map[string]string{}
+	for _, name := range names {
+		tags[name] = commit
+	}
+	c, err := lineage.New(commit, nil, tags)
+	if err != nil {
+		panic(err)
+	}
+	return c
+}
+
 func TestSharePreparedHTTPContract(t *testing.T) {
 	ctx := context.Background()
 	dsn := os.Getenv(dbtest.Env)

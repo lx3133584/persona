@@ -280,5 +280,22 @@
   ],
   "assistant-reports.verdict_decided_to_agent": [
     "The user's decision (a reply in Lark):\n{decision}\n\nGo on with it."
+  ],
+  "devices-deploy.node_package_refused": [
+    "invalid node executable size, sha256, or version"
+  ],
+  "devices-deploy.node_package_size_mismatch": [
+    "node executable size mismatch",
+    "node executable upload is incomplete"
+  ],
+  "devices-deploy.node_package_checksum_mismatch": [
+    "node executable sha256 mismatch"
+  ],
+  "devices-deploy.node_package_wrong_version_or_platform": [
+    "node executable self-check version or platform mismatch",
+    "node executable platform or architecture mismatch"
+  ],
+  "devices-deploy.node_already_target": [
+    "node already runs the target version"
   ]
 }

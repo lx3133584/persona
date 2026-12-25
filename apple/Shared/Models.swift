@@ -4,6 +4,19 @@ import PersonaWire
 // Wire types mirroring docs/protocol/protocol.md. Explicit CodingKeys everywhere: key strategies would also rewrite
 // arbitrary JSON keys inside tool inputs and answer dictionaries.
 
+/// The build a computer runs and the one Redeploy would put in its place: what a yes to replacing it is given for.
+nonisolated struct NodeBuilds: Encodable, Equatable, Sendable {
+    /// The 409 that says they are no longer the ones the user was shown.
+    static let changed = "node_builds_changed"
+
+    var nodeVersion: String
+    var nodeTarget: String
+
+    enum CodingKeys: String, CodingKey {
+        case nodeVersion = "node_version", nodeTarget = "node_target"
+    }
+}
+
 nonisolated struct Machine: Codable, Identifiable, Hashable, Sendable {
     var id: String
     var name: String
@@ -23,6 +36,10 @@ nonisolated struct Machine: Codable, Identifiable, Hashable, Sendable {
     var nodeMismatch: Bool?
     /// The machine's personad build.
     var nodeVersion: String?
+    /// How that build stands to `nodeTarget`, the one Redeploy installs there: older, newer or unclear
+    /// (`MachineDeployOffer`); nil when they are the same, and from older hubs.
+    var nodeBuildOrder: String? = nil
+    var nodeTarget: String? = nil
     /// The hub is installing its own build there (Redeploy); deployError: why the last try did not work.
     var deploying: Bool?
     var deployError: String?
@@ -79,7 +96,7 @@ nonisolated struct Machine: Codable, Identifiable, Hashable, Sendable {
         case engineHosts = "engine_hosts", engineDefault = "engine_default"
         case errorCode = "error_code"
         case sshHost = "ssh_host", herdrVersion = "herdr_version", claudeVersion = "claude_version", lastSeen = "last_seen"
-        case nodeMismatch = "node_mismatch", nodeVersion = "node_version", deploying, deployError = "deploy_error"
+        case nodeMismatch = "node_mismatch", nodeVersion = "node_version", nodeBuildOrder = "node_build_order", nodeTarget = "node_target", deploying, deployError = "deploy_error"
         case canDeploy = "can_deploy", deployReason = "deploy_reason", deployPhase = "deploy_phase"
         case linkSwitch = "link_switch"
         case hubID = "hub_id", hubName = "hub_name", machineUID = "machine_uid", hubGroup = "app_hub_group",
@@ -141,6 +158,8 @@ extension Machine {
         lastSeen = try c.decodeIfPresent(Date.self, forKey: .lastSeen)
         nodeMismatch = try c.decodeIfPresent(Bool.self, forKey: .nodeMismatch)
         nodeVersion = try c.decodeIfPresent(String.self, forKey: .nodeVersion)
+        nodeBuildOrder = try? c.decodeIfPresent(String.self, forKey: .nodeBuildOrder)
+        nodeTarget = try? c.decodeIfPresent(String.self, forKey: .nodeTarget)
         deploying = try c.decodeIfPresent(Bool.self, forKey: .deploying)
         deployError = try c.decodeIfPresent(String.self, forKey: .deployError)
         canDeploy = try c.decodeIfPresent(Bool.self, forKey: .canDeploy)

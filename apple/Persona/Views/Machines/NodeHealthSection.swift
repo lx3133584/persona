@@ -12,6 +12,7 @@ struct NodeHealthSection: View {
     @State private var showsAll = false
     @State private var confirmsFix = false
     @State private var deploying = false
+    @State private var askingDeploy: MachineDeployOffer?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.m) {
@@ -207,16 +208,18 @@ struct NodeHealthSection: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if NodeHealth.canDeploy(machine) {
                     let busy = deploying || machine.deploying == true
-                    Button { Task { await deploy() } } label: {
+                    let offer = MachineDeployOffer(machine)
+                    Button { if offer.warning == nil { Task { await deploy() } } else { askingDeploy = offer } } label: {
                         if busy {
                             ProgressView().controlSize(.small)
                         } else {
-                            Text("Redeploy").font(Theme.Font.labelStrong).lineLimit(1)
+                            Text(offer.action).font(Theme.Font.labelStrong).lineLimit(1)
                         }
                     }
                     .themedButton()
                     .disabled(busy)
-                    .accessibilityLabel(busy ? String(localized: "Deploying") : String(localized: "Redeploy"))
+                    .accessibilityLabel(busy ? String(localized: "Deploying") : offer.action)
+                    .machineDeployConfirmation(machine.name, asking: $askingDeploy) { await deploy(confirmed: $0) }
                 }
             }
             .padding(.horizontal, Theme.Space.l)
@@ -245,15 +248,16 @@ struct NodeHealthSection: View {
     }
 
     /// The same Redeploy as the machine card's (`DeployRow`): the hub installs its build and reconnects.
-    private func deploy() async {
+    private func deploy(confirmed: NodeBuilds? = nil) async {
         deploying = true
         defer { deploying = false }
         do {
-            try await app.api(ref.group)?.deploy(machine: ref.id)
+            try await app.api(ref.group)?.deploy(machine: ref.id, confirmed: confirmed)
             Haptics.tap()
             await app.refresh()
         } catch {
             if let m = error.shown { app.toast = Toast(String(localized: "Deploy failed: \(m)"), style: .error) }
+            if (error as? APIError)?.code == NodeBuilds.changed { await app.refresh() }
         }
     }
 }

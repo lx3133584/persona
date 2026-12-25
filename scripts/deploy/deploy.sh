@@ -122,8 +122,27 @@ BUILD="$(date -u +%Y%m%d%H%M)"
 # The nearest vX.Y.Z tag names it, a lightweight one too (a GitHub release's tag is one; plain `git describe` counts
 # annotated tags only, so builds after v0.4.0 read v0.3.1-…, #7201); testflight/<build> and other tags never do.
 VERSION="$(git describe --tags --match 'v[0-9]*' --always --dirty 2>/dev/null || echo dev)-$BUILD"
+# git describe does not see new files: say it for the Go ones, which are built in.
+untracked_go=$(git ls-files --others --exclude-standard -- '*.go' 2>/dev/null || true)
+[ -z "$untracked_go" ] || [[ "$VERSION" == *-dirty-* ]] || VERSION="${VERSION%-"$BUILD"}-dirty-$BUILD"
 TARGETS=("$@")
 [ ${#TARGETS[@]} -eq 0 ] && read -ra TARGETS <<< "$PERSONA_MACHINES"
+if [ "${TARGETS[*]}" != web ] && [ -z "${PERSONA_DEPLOY_ANY_COMMIT:-}" ]; then
+  (
+    cd ..
+    # Go builds these in too. Other files git does not track are no part of a build.
+    untracked_go=$(git ls-files --others --exclude-standard -- 'server/*.go')
+    if [ -n "$untracked_go" ]; then
+      echo "deploy: this checkout has Go files in server/ that are not committed:" $untracked_go >&2
+      echo "  Commit or move them before deploying; PERSONA_DEPLOY_ANY_COMMIT=1 deploys anyway." >&2
+      exit 2
+    fi
+  )
+fi
+if [ "${TARGETS[*]}" != web ] && ! ../scripts/deploy/check_commit_list.sh && [ -z "${PERSONA_DEPLOY_ANY_COMMIT:-}" ]; then
+  echo "deploy: nothing was built; PERSONA_DEPLOY_ANY_COMMIT=1 deploys anyway, and nodes are then not updated without asking" >&2
+  exit 2
+fi
 HUB="$PERSONA_HUB_MACHINE"
 # machine <id> <field>: a field of a machine in the config (ssh host, os, arch, hostnames, via).
 field() { python3 ../scripts/persona_config.py machine "$1" | python3 -c "import json,sys;v=json.load(sys.stdin).get('$2','');print(' '.join(v) if isinstance(v,list) else v)"; }
@@ -267,7 +286,7 @@ mkdir -p bin
 # The commit it is built from, "-dirty" after it with changes in server/ not committed: a release installs itself over
 # this build only when its code contains that commit (docs/operations/hub-update.md "No regression").
 COMMIT="$(git rev-parse HEAD 2>/dev/null || true)"
-[ -n "$COMMIT" ] && [ -n "$(git status --porcelain -- . 2>/dev/null)" ] && COMMIT="$COMMIT-dirty"
+[ -n "$COMMIT" ] && [ -n "$(git status --porcelain --untracked-files=no -- . 2>/dev/null)$untracked_go" ] && COMMIT="$COMMIT-dirty"
 # The update source built in: the config's publish.update_url, else publish.site_url's dl/ (scripts/persona_config.py
 # update_url); none without either. hub.json's update.url replaces it at run time (docs/operations/hub-update.md "Update source").
 UPDATE_URL="${PERSONA_UPDATE_URL:-${PERSONA_PUBLISH_URL:+$PERSONA_PUBLISH_URL/dl}}"
@@ -754,7 +773,7 @@ fi
 staged_hub=
 TAGS="$(cat build-tags.txt)"
 build_go() {
-  local plat p
+  local plat p node_programs=()
   # The runtime packages personad carries (the DSH plugin's code, docs/integrations/runtimes.md "Auto-update"), from integrations/.
   go generate ./internal/runtimepkg
   prepare_build_outputs
@@ -766,6 +785,7 @@ build_go() {
       GOOS=${plat%-*} GOARCH=${plat#*-} CGO_ENABLED=0 go build -tags "$TAGS" -trimpath -ldflags "$LDFLAGS" -o "bin/$p-$plat" "./cmd/$p"
       PACKAGES+=("$p-$plat")
     done
+    node_programs+=("bin/personad-$plat" "bin/persona-node-$plat")
   done
   # The Windows node programs, named with .exe as the release names them (publish.sh): no machine this script installs
   # runs Windows, but the hub keeps them for Redeploy. Without them the hub's version has no Windows build of its own,
@@ -774,8 +794,12 @@ build_go() {
     for p in personad persona-node; do
       GOOS=${plat%-*} GOARCH=${plat#*-} CGO_ENABLED=0 go build -tags "$TAGS" -trimpath -ldflags "$LDFLAGS" -o "bin/$p-$plat.exe" "./cmd/$p"
       PACKAGES+=("$p-$plat.exe")
+      node_programs+=("bin/$p-$plat.exe")
     done
   done
+  # A node refuses an executable over its own limit: stop here, while there is room left, and not at someone's Redeploy
+  # (docs/operations/node-update.md "Package size").
+  go run ./internal/nodeupdate/packagesize "${node_programs[@]}"
   adhoc_identifiers bin
   echo "built $VERSION"
   if [ "$#" -gt 0 ]; then printf '%s\n' "${PACKAGES[*]}" > "$1"; fi

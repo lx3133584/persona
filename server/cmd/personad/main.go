@@ -40,6 +40,7 @@ import (
 	"github.com/nwverse/persona/server/internal/shareproxy"
 	"github.com/nwverse/persona/server/internal/supervise"
 	"github.com/nwverse/persona/server/internal/update"
+	"github.com/nwverse/persona/server/internal/update/lineage"
 )
 
 // What the build wrote in (-X): the version for people, and for updates (docs/operations/hub-update.md) the channel
@@ -122,6 +123,7 @@ func isHelpArg(a string) bool {
 
 func main() {
 	modelhttp.SetVersion(version)
+	lineage.SetBuild(version, commit)
 	hubclient.SetVersion(version)
 	if len(os.Args) < 2 {
 		fmt.Fprintln(os.Stderr, named(usageText()))

@@ -44,7 +44,7 @@ func (m *Machine) tellAutoUpdateFailed(ctx context.Context, record nodeDeployRec
 		return
 	}
 	m.d.logf("[%s] automatic update from %s to %s failed: telling the owner", m.cfg.ID, record.From, record.Target)
-	tell(m.cfg.ID, m.name(), record.From, record.Target)
+	tell(m.cfg.ID, m.name(), record.From, record.Target, false)
 }
 
 // claimDeployNotice reports whether target is still to be told for this machine, and marks it told. A marker that

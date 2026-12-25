@@ -96,4 +96,21 @@ describe("NodeHealth", () => {
     const infoRow = host.querySelector<HTMLLIElement>('li[data-info="global-permission-hooks"]');
     expect(infoRow?.textContent).toContain("/home/me/.claude/settings.json");
   });
+
+  it("asks before the self-check's own Redeploy replaces a build that may be the newer one", async () => {
+    const posts: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+      if (init?.method === "POST" && url.includes("/deploy")) posts.push(init.body ?? null);
+      return Promise.resolve(url.includes("/deploy") ? json({ ok: true }) : json({ error: "unknown method node.doctor" }, 502));
+    }));
+    act(() => root.render(<NodeHealth heading={<h2>自检</h2>} machine={{ ...machine, kind: "ssh", can_deploy: true, node_mismatch: true, node_version: "v1", node_target: "v2", node_build_order: "unclear" }} />));
+    await flush();
+    const redeploy = [...host.querySelectorAll("button")].find((b) => b.textContent === "重新部署")!;
+    await act(async () => redeploy.click());
+    expect(posts).toEqual([]);
+    expect(document.body.textContent).toContain("这台电脑现在是 v1，继续会换成 v2");
+    await act(async () => document.body.querySelector<HTMLElement>("[data-testid=replace-confirm]")!.click());
+    await flush();
+    expect(posts.map((b) => JSON.parse(String(b)))).toEqual([{ asks: true, confirmed: { node_version: "v1", node_target: "v2" } }]);
+  });
 });

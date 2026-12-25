@@ -44,7 +44,7 @@ const (
 	cardMinutesReady       = "minutes_ready"      // kb_minutes.go: a recording's minutes
 	cardDayRecap           = "day_recap"          // kb_day.go: the day's recap
 	cardBriefFallback      = "brief_fallback"     // briefing_fallback.go: the briefing itself, when its run failed
-	cardNodeUpdateFailed   = "node_update_failed" // main.go, nodeupdate.FailedNotice: an automatic update failed (#24921)
+	cardNodeUpdateFailed   = "node_update_failed" // main.go, nodeupdate.Notice: an automatic update failed (#24921), or an ssh relay was left out
 	cardAgentDone          = "agent_done"         // fleet_push.go: a turn finished (the devices' "done" pushes setting)
 	cardAskEscalated       = "ask_escalated"      // ask_route.go: legacy/fallback ask_escalate source kept for historical rows and untagged escalations
 	cardPlanWaiting        = "plan_waiting"       // tasks_plan.go: a plan waits for Start

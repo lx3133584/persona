@@ -152,8 +152,10 @@ type Options struct {
 	HeldChanged func(machine string)
 	// NodeUpdateFailed tells the owner that an automatic update of machine (name: what the apps call it) from build
 	// from ("" when not known) to build target failed for good (deploy_notice.go): once per machine and target, never
-	// for a Redeploy. It must not block. nil: nobody is told.
-	NodeUpdateFailed func(machine, name, from, target string)
+	// for a Redeploy. With relay the update went through, a Redeploy's too, and the relay its ssh connection goes through
+	// was left on build from, which target is not known to contain, as there was nobody to ask (deploy_relay.go). It
+	// must not block. nil: nobody is told.
+	NodeUpdateFailed func(machine, name, from, target string, relay bool)
 	// DoctorChecks returns manager-side self-check entries appended to a machine's node.doctor / node.doctor.fix
 	// report (for example, mismatches between selectable picker launchers and the execution catalog). nil: none.
 	DoctorChecks func(ctx context.Context, machine string, lang i18n.Lang, fix bool) []devicewire.DoctorCheck

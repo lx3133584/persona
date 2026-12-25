@@ -519,6 +519,8 @@ const ToolVisibility = "tool_visibility"
 type NodeInfoQuery struct {
 	ManagerFeatures  []string `json:"manager_features,omitempty"`
 	RouteEpochPrefix string   `json:"route_epoch_prefix,omitempty"`
+	// ManagerBuild is the hub's build, which the node says whether its own contains (proto.NodeInfo.ContainsBuild).
+	ManagerBuild string `json:"manager_build,omitempty"`
 	// Replay: where the last manager's reading of this node's connection stopped, handed over when it stopped
 	// (devices/replay.go). A node that still has that connection writes again, before its answer, the events it wrote
 	// on it after that point (rpc.Unread); an older node ignores it.

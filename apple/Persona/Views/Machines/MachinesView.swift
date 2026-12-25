@@ -483,7 +483,7 @@ struct MachineCard: View {
             if machine.isPending, model.canConfirmComputer(machine.group) {
                 PendingRow(machine: machine)
             }
-            if machine.nodeMismatch == true || machine.deploying == true {
+            if MachineDeployOffer.isShown(for: machine, ownPage: !showsName) {
                 DeployRow(machine: machine)
             }
         }
@@ -693,61 +693,69 @@ struct AlertChip: View {
     }
 }
 
-/// A machine whose personad is not the hub's build: says so, and Redeploy has the hub install its own build there.
+/// A machine whose personad is not the hub's build: says so, and Redeploy has the hub install its own build there. For a
+/// newer one the button goes back to an older version, and that is asked first (`MachineDeployOffer`).
 struct DeployRow: View {
     @Environment(AppModel.self) private var model
     var machine: Machine
     @State private var starting = false
+    @State private var asking: MachineDeployOffer?
 
     var body: some View {
         let busy = machine.deploying == true || starting
         let canDeploy = NodeHealth.canDeploy(machine)
+        let offer = MachineDeployOffer(machine)
+        let calm = !busy && machine.nodeMismatch != true && offer.goesBack
         HStack(spacing: Theme.Space.m) {
-            Label(text(busy), systemImage: busy ? Theme.Icon.retry : Theme.Icon.errorFilled)
+            Label(text(busy, offer), systemImage: busy ? Theme.Icon.retry : calm ? Theme.Icon.info : Theme.Icon.errorFilled)
                 .font(Theme.Font.label)
-                .foregroundStyle(Theme.cautionText)
+                .foregroundStyle(calm ? AnyShapeStyle(.secondary) : AnyShapeStyle(Theme.cautionText))
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Button { Task { await deploy() } } label: {
+            Button { if offer.warning == nil { Task { await deploy() } } else { asking = offer } } label: {
                 if busy {
                     ProgressView().controlSize(.small)
                 } else {
-                    Text("Redeploy").font(Theme.Font.labelStrong).lineLimit(1)
+                    Text(offer.action).font(Theme.Font.labelStrong).lineLimit(1)
                 }
             }
             .themedButton()
             .disabled(busy || !canDeploy)
-            .accessibilityLabel(busy ? String(localized: "Deploying") : String(localized: "Redeploy"))
+            .accessibilityLabel(busy ? String(localized: "Deploying") : offer.action)
+            .accessibilityIdentifier("machine.deploy")
         }
+        .machineDeployConfirmation(machine.name, asking: $asking) { await deploy(confirmed: $0) }
     }
 
-    private func text(_ busy: Bool) -> String {
+    private func text(_ busy: Bool, _ offer: MachineDeployOffer) -> String {
         if busy {
             if machine.deploying == true, let phase = MachineDeployPhase.of(machine) { return phase.message }
             return String(localized: "Installing the hub's Persona build on this computer…")
         }
-        if !NodeHealth.canDeploy(machine), let reason = NodeHealth.deployReason(machine) { return reason }
+        if !offer.goesBack, !NodeHealth.canDeploy(machine), let reason = NodeHealth.deployReason(machine) { return reason }
         if let e = machine.deployError, !e.isEmpty { return String(localized: "Last deploy failed: \(e)") }
-        return String(localized: "Persona on this computer isn't from the same deploy as the hub")
+        return offer.message
     }
 
     /// Deploys `machine` through its owning hub group's API client rather than the default hub (#22225).
+    /// `confirmed`: the two builds `machineDeployConfirmation` asked about.
     @discardableResult
-    static func deploy(_ machine: Machine, in model: AppModel) async throws -> Bool {
+    static func deploy(_ machine: Machine, in model: AppModel, confirmed: NodeBuilds? = nil) async throws -> Bool {
         guard let api = model.api(machine.group) else { return false }
-        try await api.deploy(machine: machine.id)
+        try await api.deploy(machine: machine.id, confirmed: confirmed)
         return true
     }
 
-    private func deploy() async {
+    private func deploy(confirmed: NodeBuilds? = nil) async {
         guard model.api(machine.group) != nil else { return }
         starting = true
         defer { starting = false }
         do {
-            guard try await Self.deploy(machine, in: model) else { return }
+            guard try await Self.deploy(machine, in: model, confirmed: confirmed) else { return }
             Haptics.tap()
             await model.refresh()
         } catch {
             if let m = error.shown { model.toast = Toast(String(localized: "Deploy failed: \(m)"), style: .error) }
+            if (error as? APIError)?.code == NodeBuilds.changed { await model.refresh() }
         }
     }
 }

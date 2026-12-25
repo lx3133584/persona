@@ -30,15 +30,22 @@ type Machine struct {
 	ClaudeVersion string    `json:"claude_version,omitempty"`
 	LastSeen      time.Time `json:"last_seen,omitempty"`
 	// NodeVersion is the machine's personad build. NodeMismatch: the hub offers to redeploy the node, because it runs
-	// another build than the hub's (deploy.sh missed it, or it was installed on its own) or because its manager cannot
-	// drive it (NodeIncompatible). Another build alone is an upgrade offer, not a fault: whether the node can be used
-	// is decided by its protocol and capabilities (docs/protocol/protocol.md "Node handshake").
+	// another build than the hub's, not known to be newer (deploy.sh missed it, or it was installed on its own), or
+	// because its manager cannot drive it (NodeIncompatible). Another build alone is an upgrade offer, not a fault:
+	// whether the node can be used is decided by its protocol and capabilities (docs/protocol/protocol.md "Node
+	// handshake").
 	NodeVersion  string `json:"node_version,omitempty"`
 	NodeMismatch bool   `json:"node_mismatch,omitempty"`
 	// NodePinned is true while an online node's resolved target build comes from a manually pinned local personad
 	// binary (a .version sidecar differing from the hub's version without a matching hub-published
 	// package-manifest.json), rather than the hub's own build or a release fallback.
 	NodePinned bool `json:"node_pinned,omitempty"`
+	// NodeBuildOrder is how an online node's build compares with NodeTarget, the build Redeploy would install. Both are
+	// left out when the node runs that build already, and by an older manager. A newer node is no NodeMismatch: it needs
+	// no update. Whatever is not "older" is replaced only when the user says so for these two builds
+	// (MachineDeployParams).
+	NodeBuildOrder NodeBuildOrder `json:"node_build_order,omitempty"`
+	NodeTarget     string         `json:"node_target,omitempty"`
 	// NodeProtocol is the node protocol the node announced (0: from before the handshake). NodeIncompatible is a
 	// code when its manager cannot drive it (it then refuses everything but updating it): node_protocol_old (an older
 	// protocol, or a required capability missing: update the node) or node_protocol_new (it needs a newer manager).
@@ -160,6 +167,42 @@ func OrcaChatStartsOf(on bool) OrcaChatStarts {
 	return OrcaChatStartsOff
 }
 
+// NodeBuildOrder is which of two node builds contains the other's code, where that is proven (update/lineage).
+type NodeBuildOrder string
+
+const (
+	// NodeBuildOlder: the target contains all the code of the node's build, so installing it is an ordinary update.
+	NodeBuildOlder NodeBuildOrder = "older"
+	// NodeBuildNewer: the node's build contains all the code of the target, which would put an older version back.
+	NodeBuildNewer NodeBuildOrder = "newer"
+	// NodeBuildUnclear: they differ, and neither is proven to contain the other. It is shown as that, never as a guess.
+	NodeBuildUnclear NodeBuildOrder = "unclear"
+)
+
+// What refuses a Redeploy (409) because of the two builds.
+const (
+	// CodeNodeNewer: the node runs a newer build, and the app does not know to ask about that.
+	CodeNodeNewer = "node_newer"
+	// CodeNodeBuildsChanged: the builds are no longer the ones the app showed. It reads them again and asks again.
+	CodeNodeBuildsChanged = "node_builds_changed"
+)
+
+// NodeBuilds is a build a computer runs and the one to be installed in its place.
+type NodeBuilds struct {
+	NodeVersion string `json:"node_version"`
+	NodeTarget  string `json:"node_target"`
+}
+
+// MachineDeployParams is the optional body of POST /api/v1/machines/{id}/deploy.
+type MachineDeployParams struct {
+	// Asks: the app asks the user before a build that is not proven to be in the new one is replaced (NodeBuildOrder).
+	// Without Confirmed it showed an ordinary update, and no other goes. An app from before the question leaves it out.
+	Asks bool `json:"asks,omitempty"`
+	// Confirmed: the user was shown these two builds, told that NodeTarget is not known to contain NodeVersion, and
+	// wants it there all the same. It holds for these two only.
+	Confirmed *NodeBuilds `json:"confirmed,omitempty"`
+}
+
 // UpdateManagedBy identifies an external bundle updater (such as Persona Link.app) that replaces the entire .app bundle.
 type UpdateManagedBy string
 
@@ -271,7 +314,10 @@ type NodeInfo struct {
 	HerdrVersion       string              `json:"herdr_version"`
 	ClaudeVersion      string              `json:"claude_version"`
 	Version            string              `json:"version"`
-	System             *System             `json:"system,omitempty"`
+	// ContainsBuild is the manager's build (nodeproto.NodeInfoQuery.ManagerBuild) when this node's build is proven to
+	// contain all its code (update/lineage). Older nodes leave it out, and nothing is then known about it.
+	ContainsBuild string  `json:"contains_build,omitempty"`
+	System        *System `json:"system,omitempty"`
 	// Program is the program the node runs as (nodeproto.ProgramPersonad / ProgramPersonaNode) and Executable the file
 	// it runs from: an update brings the same kind of program, to that file. Older nodes leave both out (personad, at the
 	// machine's remote_bin).

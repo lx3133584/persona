@@ -143,6 +143,7 @@ func TestDevelopmentHostedRedeployAndWithdrawal(t *testing.T) {
 		t.Fatal(err)
 	}
 	target := fixtureDevelopment(strings.Repeat("a", 40))
+	hubMadeFrom(t, target.Commit, "old-build")
 	dir := t.TempDir()
 	name := nodeBinaryName(program, otherOS+"-"+otherArch) + ".gz"
 	var archive bytes.Buffer

@@ -7,12 +7,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/proto"
+	"github.com/nwverse/persona/server/internal/update/updatetest"
 )
 
 // An ssh install that ssh gives up on before its session opens is started again (deploy_ssh_retry.go, #24458).
@@ -78,6 +80,38 @@ func TestAutomaticUpdateInstallsAgainWhenSSHDropsTheConnectionFirst(t *testing.T
 	}
 	if n := installTries(t, tries); n != 2 {
 		t.Fatalf("install tried %d times, want 2", n)
+	}
+}
+
+// Another build takes the package's name between two tries, as a publish does: what is installed is still the build
+// the update was started, and confirmed, with.
+func TestInstallAgainSendsTheSameBuild(t *testing.T) {
+	withSSHInstallBackoff(t, 10*time.Millisecond)
+	r := newSSHRig(t, false, false)
+	tries := dropInstalls(t, r, 1, "Connection closed by 192.0.2.7 port 22")
+	name := filepath.Join(nodeBinaryDir(), "personad-"+runtime.GOOS+"-"+runtime.GOARCH)
+	another := filepath.Join(filepath.Dir(tries), "another")
+	copyFile(t, updatetest.VersionedProgram(t, "personad", runtime.GOOS, runtime.GOARCH, "another-build"), another)
+	dropped := filepath.Join(filepath.Dir(tries), "ssh")
+	script, err := os.ReadFile(dropped)
+	if err != nil {
+		t.Fatal(err)
+	}
+	swap := "then mv " + shellQuote(another) + " " + shellQuote(name) + "; printf"
+	if err := os.WriteFile(dropped, []byte(strings.Replace(string(script), "then printf", swap, 1)), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.m.deploy(context.Background(), name, "hub-build"); err != nil {
+		t.Errorf("the update failed: %v", err)
+	}
+	if n := installTries(t, tries); n != 2 {
+		t.Fatalf("install tried %d times, want 2", n)
+	}
+	if _, err := os.Stat(another); !os.IsNotExist(err) {
+		t.Fatalf("the package was not replaced between the tries: %v", err)
+	}
+	if v := r.installed(t); v != "hub-build" {
+		t.Fatalf("remote_bin runs %q, want hub-build", v)
 	}
 }
 

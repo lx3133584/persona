@@ -3,6 +3,7 @@ package devices
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -25,10 +26,16 @@ var (
 // sshInstall installs bin at remote on host (sshInstallOnce), starting ssh again, up to sshInstallTries times in all,
 // while it gives up before its session opens; the hub's log says each retry. Any other failure is final: once the
 // session is open the script may have replaced the binary and kept the old one as .prev, and running it again would
-// make the new build the .prev that a rollback puts back.
+// make the new build the .prev that a rollback puts back. bin is opened once: every try sends the build that was chosen,
+// and confirmed, also when a publish gives its name to another one between two tries.
 func (m *Machine) sshInstall(ctx context.Context, host, remote, bin string, guard bool) error {
+	f, err := os.Open(bin)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
 	for try := 1; ; try++ {
-		beforeSession, err := sshInstallOnce(ctx, host, remote, bin, guard)
+		beforeSession, err := sshInstallOnce(ctx, host, remote, f, guard)
 		if err == nil || !beforeSession || try >= sshInstallTries {
 			return err
 		}

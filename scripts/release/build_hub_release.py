@@ -135,6 +135,11 @@ def main():
     sha = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=root, text=True).strip()
     if subprocess.check_output(['git', 'status', '--porcelain', '--untracked-files=no'], cwd=root).strip():
         raise RuntimeError('Only committed source may be released')
+    # Go builds these in too, and the build would still go by the commit's name.
+    untracked = subprocess.check_output(['git', 'ls-files', '--others', '--exclude-standard', '--', 'server/*.go'], cwd=root)
+    if untracked.strip():
+        raise RuntimeError('Only committed source may be released: ' + os.fsdecode(untracked).strip().replace('\n', ', '))
+    run(['scripts/deploy/check_commit_list.sh'], root)
     run(['python3', 'scripts/privacy_check.py'], root)
     run(['go', 'mod', 'verify'], root / 'server')
     run(['go', 'vet', './...'], root / 'server')
@@ -200,6 +205,10 @@ def main():
                 env = dict(os.environ, GOOS=system, GOARCH=arch, CGO_ENABLED='0')
                 run(['go', 'build', '-tags', tags, '-trimpath', '-ldflags', flags,
                      '-o', str(bin_dir / f'{program}-{platform}'), f'./cmd/{program}'], root / 'server', env)
+        # A node refuses an executable over its own limit: stop here, while there is room left, and not at someone's
+        # Redeploy (docs/operations/node-update.md "Package size").
+        run(['go', 'run', './internal/nodeupdate/packagesize',
+             *(str(bin_dir / f'{program}-{platform}') for program in programs for platform in platforms)], root / 'server')
         run(['python3', 'scripts/release/check_bundle_privacy.py', '--whole-short', str(bin_dir)], root)
         manifest = package_release(binary, bin_dir, out, platforms, version, args.build, sha, root,
                                    publish_nodes=args.publish_nodes)

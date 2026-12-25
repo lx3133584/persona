@@ -27,6 +27,14 @@ func HandoffGrace(h assistantwire.Hello) time.Duration {
 	return time.Duration(proto.DefaultNodeUpdateHandoffGraceSeconds) * time.Second
 }
 
+// Notice is the push for the devices' Options.NodeUpdateFailed: RelayKeptNotice with relay, else FailedNotice.
+func Notice(lang i18n.Lang, machine, name, from, target string, relay bool) assistantwire.Notification {
+	if relay {
+		return RelayKeptNotice(lang, machine, name, from, target)
+	}
+	return FailedNotice(lang, machine, name, from, target)
+}
+
 // FailedNotice is the push telling the owner, in lang, that the automatic update of the computer machine (name: what
 // the apps call it) from build from ("" when not known) to build target failed for good. The tap opens that computer,
 // whose card says why and offers Redeploy; the reason itself stays off the lock screen. The same computer and build
@@ -38,17 +46,30 @@ func FailedNotice(lang i18n.Lang, machine, name, from, target string) assistantw
 	if from == "" {
 		body = i18n.T(lang, "devices-deploy.auto_failed_body_to", args)
 	}
+	return notice("node_update_", machine, target, i18n.T(lang, "devices-deploy.auto_failed_title"), body)
+}
+
+// RelayKeptNotice is the push telling the owner that machine was updated to build target and the relay its ssh
+// connection goes through still runs build version, which target is not known to contain (devices/deploy_relay.go).
+// It is sent and replaced as FailedNotice is, and stands beside it.
+func RelayKeptNotice(lang i18n.Lang, machine, name, version, target string) assistantwire.Notification {
+	return notice("node_relay_", machine, target, i18n.T(lang, "devices-deploy.relay_kept_title"),
+		i18n.T(lang, "devices-deploy.relay_kept_body", i18n.Args{"machine": name, "version": version, "target": target}))
+}
+
+// notice is a push about machine's update to build target, which opens that computer.
+func notice(id, machine, target, title, body string) assistantwire.Notification {
 	link := deeplink.Machine(machine)
 	if !assistantwire.PushLinkOK(link) { // an id a push link cannot carry: the computers, where its card is
 		link = deeplink.Machines()
 	}
 	sum := sha256.Sum256([]byte(machine + "\x00" + target))
 	return assistantwire.Notification{
-		ID:         "node_update_" + hex.EncodeToString(sum[:8]),
+		ID:         id + hex.EncodeToString(sum[:8]),
 		Kind:       assistantwire.NotifyPush,
 		Level:      assistantwire.LevelP1,
 		RelatedKey: "node.update." + machine,
-		Title:      i18n.T(lang, "devices-deploy.auto_failed_title"),
+		Title:      title,
 		Body:       body,
 		Link:       link,
 	}

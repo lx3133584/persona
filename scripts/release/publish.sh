@@ -250,7 +250,11 @@ STAMP="$COMMIT"
 if [ -n "$(git status --porcelain -- server web)" ]; then
   [ -n "${NO_DEPLOY:-}" ] || { echo "server/ or web/ has changes not committed: commit them first" >&2; exit 1; }
   STAMP="$COMMIT-dirty"
+  # git describe does not see new files: the name says it too, for whoever meets this build later.
+  [[ "$VERSION" == *-dirty* || "$VERSION" != *-"$BUILD" ]] || VERSION="${VERSION%-"$BUILD"}-dirty-$BUILD"
 fi
+# Every program carries the list of the commits it was made from: stop here when this checkout cannot give all of it.
+scripts/deploy/check_commit_list.sh
 OUT=build-publish
 rm -rf "$OUT"
 mkdir -p "$OUT/bin"
@@ -312,6 +316,9 @@ for t in windows/amd64 windows/arm64; do
       -o "../$OUT/bin/$p-${t%/*}-${t#*/}.exe" "./cmd/$p")
   done
 done
+# A node refuses an executable over its own limit: stop here, while there is room left, and not at someone's Redeploy
+# (docs/operations/node-update.md "Package size").
+(cd server && go run ./internal/nodeupdate/packagesize "../$OUT"/bin/personad-* "../$OUT"/bin/persona-node-*)
 # The hub and manager programs are released and swapped together with personad (update.ProgramNames).
 for t in linux/amd64 linux/arm64 darwin/arm64 darwin/amd64; do
   # The hub's and the manager's own programs (docs/server/server.md "Programs"): the same code as personad's hub and

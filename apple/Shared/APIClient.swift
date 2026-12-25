@@ -1489,7 +1489,15 @@ nonisolated struct APIClient: Sendable {
         return try JSON.decoder.decode(Renamed.self, from: await request("PUT", "/api/v1/machines/\(machine)/name", body: Body(name: name))).name
     }
     /// The hub installs its own personad build on the machine and reconnects; progress comes with the machine list.
-    func deploy(machine: String) async throws { try await post("/api/v1/machines/\(machine)/deploy") }
+    /// `confirmed`: the two builds the user was shown and said to replace the one by the other; without it only an ordinary
+    /// update goes. The hub refuses either once the builds are not the ones shown (409 `node_builds_changed`).
+    func deploy(machine: String, confirmed: NodeBuilds? = nil) async throws {
+        nonisolated struct Body: Encodable {
+            var asks = true
+            var confirmed: NodeBuilds?
+        }
+        try await post("/api/v1/machines/\(machine)/deploy", body: Body(confirmed: confirmed))
+    }
     /// Starts the one confirmed switch from SSH to Persona Link (#10662). The accepted state is immediate; the machine
     /// list then carries every later phase. Callers never repeat this request when its answer is uncertain.
     func startLinkSwitch(machine: String) async throws -> MachineLinkSwitch {

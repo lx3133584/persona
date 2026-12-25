@@ -197,7 +197,8 @@ type deployRun struct {
 }
 
 // Redeploy starts the same explicit deployment as the app's Redeploy route and waits for its outcome. Canceling the
-// caller stops only the wait: the deployment keeps its own manager context and machine-card state.
+// caller stops only the wait: the deployment keeps its own manager context and machine-card state. It makes only
+// ordinary updates (errBuildKept says why another was not made): what else goes, only the user can say, in the app.
 func (d *Devices) Redeploy(ctx context.Context, id string) error {
 	if err := ctx.Err(); err != nil {
 		return err
@@ -206,7 +207,7 @@ func (d *Devices) Redeploy(ctx context.Context, id string) error {
 	if m == nil {
 		return errUnknownMachine
 	}
-	run, err := m.startDeployOf(false, false)
+	run, err := m.startDeployOf(false, false, deployConsent{})
 	if err != nil {
 		return err
 	}
@@ -252,9 +253,10 @@ func (m *Machine) endDeployLocked(err error) {
 }
 
 // startDeploy checks a deploy can start and runs it in the background; the machine list shows its progress. It is the
-// explicit Redeploy: any build the node's platform resolves to goes, a fallback too.
+// explicit Redeploy, as an app from before deployConsent asks for it: any build the node's platform resolves to goes, a
+// fallback too.
 func (m *Machine) startDeploy() error {
-	_, err := m.startDeployOf(false, false)
+	_, err := m.startDeployOf(false, false, deployConsent{Unasked: true})
 	return err
 }
 
@@ -262,18 +264,20 @@ func (m *Machine) startDeploy() error {
 // update after the hub's): only a build of the hub's own version goes, the hub's or its release's; a fallback build
 // is left to Redeploy (errFallbackOnRedeploy), as nobody chose to run another version than the hub's.
 func (m *Machine) startAutoDeploy() error {
-	_, err := m.startDeployOf(true, false)
+	_, err := m.startDeployOf(true, false, deployConsent{})
 	return err
 }
 
 // startAutoResend is startAutoDeploy for a machine that answers on another build after the hub's had succeeded there
 // (updateOnConnect): its outcome is kept as the second automatic attempt (nodeDeployRecord.Resent), so there is no third.
 func (m *Machine) startAutoResend() error {
-	_, err := m.startDeployOf(true, true)
+	_, err := m.startDeployOf(true, true, deployConsent{})
 	return err
 }
 
-func (m *Machine) startDeployOf(auto, resend bool) (*deployRun, error) {
+// startDeployOf starts a deploy: auto by the manager itself, resend as its second attempt; consent: what whoever asked
+// said about a build that is not proven to be in the new one (deploy_order.go).
+func (m *Machine) startDeployOf(auto, resend bool, consent deployConsent) (*deployRun, error) {
 	if auto && !m.d.config().AutoUpdateNodes {
 		return nil, errAutoNodeUpdatesDisabled
 	}
@@ -314,13 +318,16 @@ func (m *Machine) startDeployOf(auto, resend bool) (*deployRun, error) {
 	if fallbackWouldDowngrade(m.d.hubVersion(), info, pkg) {
 		return nil, fallbackDowngradeErr(info, pkg)
 	}
+	if err := consent.allows(pkg.Version, info); err != nil {
+		return nil, err
+	}
 	// A temporary local node takes the manager's build when spawned. For a
 	// resident, never put a stand-in release into a shared local executable.
 	if m.cfg.Kind == "local" && (pkg.Fallback || pkg.Version != m.d.hubVersion()) {
 		return nil, i18n.Err("hub-machine.deploy_local")
 	}
 	if linked {
-		return m.startRPCDeploymentRunOf(pkg, nil, auto, resend)
+		return m.startRPCDeploymentRunOf(pkg, nil, auto, resend, consent)
 	}
 	m.mu.Lock()
 	if m.deploying {
@@ -367,6 +374,9 @@ func (m *Machine) startDeployOf(auto, resend bool) (*deployRun, error) {
 			err = m.d.CheckDevelopmentTarget(ctx, pkg.development)
 		}
 		if err == nil {
+			err = m.mayReplace(ctx, target, consent)
+		}
+		if err == nil {
 			err = m.deployGated(ctx, bin, target, gate)
 		}
 		if err == nil {
@@ -389,7 +399,7 @@ func (m *Machine) startDeployOf(auto, resend bool) (*deployRun, error) {
 			m.d.logf("[%s] deployed build %s", m.cfg.ID, target)
 		}
 		if !deferred {
-			m.saveDeployOutcome(ctx, deployOutcome{target: target, from: info.Version, prevInstance: prevInstance, auto: auto, resent: resend}, err)
+			m.saveDeployOutcome(ctx, deployOutcome{target: target, from: info.Version, prevInstance: prevInstance, auto: auto, resent: resend, consent: consent}, err)
 		}
 		m.d.changed()
 	}()
@@ -727,16 +737,14 @@ func sshArgs(host, command string) []string {
 // deployScript's personaNode). The transfer is bounded by inactivity (deployTransferIdle) rather than a short total
 // deadline, so a slow link that keeps moving bytes is not cut off. beforeSession: ssh gave up before its session opened
 // (sshBeforeSession), so nothing ran on the machine.
-func sshInstallOnce(ctx context.Context, host, remote, bin string, guard bool) (beforeSession bool, err error) {
-	f, err := os.Open(bin)
-	if err != nil {
+func sshInstallOnce(ctx context.Context, host, remote string, bin *os.File, guard bool) (beforeSession bool, err error) {
+	if _, err := bin.Seek(0, io.SeekStart); err != nil { // an earlier try read some of it
 		return false, err
 	}
-	defer f.Close()
 	uploadCtx, touch, stopUpload := newIdleContext(ctx, deployTransferIdle)
 	defer stopUpload()
 	cmd := exec.CommandContext(uploadCtx, "ssh", sshArgs(host, deployScript(remote, guard))...)
-	pr, closePipe := gzipPipe(f)
+	pr, closePipe := gzipPipe(bin)
 	defer closePipe()
 	cmd.Stdin = progressReader{r: pr, onProgress: touch}
 	if out, err := cmd.CombinedOutput(); err != nil {
@@ -898,7 +906,7 @@ func (m *Machine) updateAfterHub(ctx context.Context, start bool) bool {
 		}
 		return false
 	}
-	if !online || !buildDiffers(m.d.hubVersion(), info.Version) {
+	if !online || !buildDiffers(m.d.hubVersion(), info.Version) || m.keepsBuild(m.d.hubVersion(), info) {
 		return false
 	}
 	if start {
@@ -959,7 +967,7 @@ func (m *Machine) offerHubBuild(ctx context.Context, send bool) bool {
 		return false
 	}
 	version := pkg.Version
-	if !nodeMismatch(version, info) {
+	if !nodeMismatch(version, info) || m.keepsBuild(version, info) {
 		return false
 	}
 	if pkg.Fallback {
@@ -1011,12 +1019,14 @@ func (m *Machine) offerHubBuild(ctx context.Context, send bool) bool {
 }
 
 // deployOutcome is which deploy saveDeployOutcome keeps: its target build, the build the machine ran before it
-// (from) and its node process, and whether the manager made it by itself (auto) as updateOnConnect's second attempt
-// (resent; nodeDeployRecord.Auto, Resent).
+// (from) and its node process, whether the manager made it by itself (auto) as updateOnConnect's second attempt
+// (resent), and what was said about replacing that build (consent; nodeDeployRecord.Auto, Resent, deployConsent).
 type deployOutcome struct {
 	target, from string
 	prevInstance proto.NodeInstanceID
+
 	auto, resent bool
+	consent      deployConsent
 }
 
 // saveDeployOutcome keeps what came of a deploy over ssh or tailcat (the update protocol saves its own,
@@ -1027,7 +1037,7 @@ func (m *Machine) saveDeployOutcome(ctx context.Context, o deployOutcome, err er
 		return
 	}
 	record := nodeDeployRecord{Target: o.target, State: "succeeded", At: time.Now().UTC(), PreviousInstance: o.prevInstance,
-		Resent: o.resent, Auto: o.auto, From: o.from}
+		Resent: o.resent, Auto: o.auto, From: o.from, deployConsent: o.consent}
 	m.mu.Lock()
 	if m.deployVersion == o.target {
 		record.Source = m.deploySource

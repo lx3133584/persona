@@ -272,6 +272,8 @@ type nodeDeployRecord struct {
 	// attempt is told to the owner once (deploy_notice.go). Records from before both read as a Redeploy's.
 	Auto bool   `json:"auto,omitempty"`
 	From string `json:"from,omitempty"`
+	// What was said about replacing From when it is not proven to be in Target; checked again right before the transfer.
+	deployConsent
 	// Legacy Claude-only hot-update state (isolated in deploy_legacy.go, removed with that path).
 	HotUpdate        bool                 `json:"hot_update,omitempty"`
 	PreviousInstance proto.NodeInstanceID `json:"previous_instance,omitempty"`
@@ -451,12 +453,12 @@ func (m *Machine) startRPCDeployment(pkg nodePackage, saved *nodeDeployRecord) e
 }
 
 func (m *Machine) startRPCDeploymentRun(pkg nodePackage, saved *nodeDeployRecord) (*deployRun, error) {
-	return m.startRPCDeploymentRunOf(pkg, saved, false, false)
+	return m.startRPCDeploymentRunOf(pkg, saved, false, false, deployConsent{})
 }
 
 // startRPCDeploymentRunOf is startRPCDeploymentRun; auto marks a new record as an update the manager makes by itself,
 // resent as updateOnConnect's second automatic attempt (nodeDeployRecord.Auto, Resent). A resumed record keeps its own.
-func (m *Machine) startRPCDeploymentRunOf(pkg nodePackage, saved *nodeDeployRecord, auto, resent bool) (*deployRun, error) {
+func (m *Machine) startRPCDeploymentRunOf(pkg nodePackage, saved *nodeDeployRecord, auto, resent bool, consent deployConsent) (*deployRun, error) {
 	m.mu.Lock()
 	if m.deploying {
 		run := m.deployRun
@@ -499,6 +501,7 @@ func (m *Machine) startRPCDeploymentRunOf(pkg nodePackage, saved *nodeDeployReco
 		Resent:             resent,
 		Auto:               auto,
 		From:               from,
+		deployConsent:      consent,
 		PreviousInstance:   prevInstance,
 		SessionHost:        sessionHost,
 		PreviousGeneration: prevGen,
@@ -666,6 +669,9 @@ func (m *Machine) uploadNodeUpdateBinary(
 		prepareLocked()
 	}
 	m.mu.Unlock()
+	if err := m.mayReplace(ctx, record.Target, record.deployConsent); err != nil {
+		return nil, "", "", nil, err
+	}
 	if err := m.deploymentPhase(ctx, record, "transferring"); err != nil {
 		return nil, "", "", nil, err
 	}
@@ -674,14 +680,21 @@ func (m *Machine) uploadNodeUpdateBinary(
 	}
 	stepTimeout := nodeUpdateTransferStep()
 	beginCtx, cancelBegin := context.WithTimeout(ctx, stepTimeout)
-	begin, err := buswire.Call(beginCtx, peer, devicewire.NodeUpdateBeginMethod, proto.NodeUpdateBeginParams{
+	offer := proto.NodeUpdateBeginParams{
 		Size:    stat.Size(),
 		SHA256:  hex.EncodeToString(hash.Sum(nil)),
 		Version: record.Target,
-	})
+	}
+	begin, err := buswire.Call(beginCtx, peer, devicewire.NodeUpdateBeginMethod, offer)
 	cancelBegin()
 	if err != nil {
-		return nil, "", "", nil, explain(i18n.Err("devices-deploy.prepare_failed", i18n.Args{"err": err.Error()}), err)
+		why := err.Error()
+		if why == nodeupdate.LegacyBeginRefusal { // an older node's one text for three reasons
+			if known := nodeupdate.ExplainLegacyRefusal(offer); known != nil {
+				why = known.Error()
+			}
+		}
+		return nil, "", "", nil, explain(i18n.Err("devices-deploy.prepare_failed", i18n.Args{"err": why}), err)
 	}
 	if begin.ID == "" {
 		return nil, "", "", nil, i18n.Err("devices-deploy.bad_transaction")
@@ -859,7 +872,7 @@ func (m *Machine) confirmSessionHostDeployment(
 		// yet verified so both completion and same-peer failures surface immediately.
 		if online && peer != nil && verifySessionHostHandover(info, record) != nil {
 			query, qcancel := context.WithTimeout(deadline, 10*time.Second)
-			refreshed, err := buswire.Call(query, peer, devicewire.NodeInfoMethod, nodeproto.NodeInfoQuery{})
+			refreshed, err := buswire.Call(query, peer, devicewire.NodeInfoMethod, nodeproto.NodeInfoQuery{ManagerBuild: m.d.hubVersion()})
 			qcancel()
 			if err == nil && refreshed.Version != "" {
 				m.mu.Lock()
@@ -993,6 +1006,10 @@ func (m *Machine) nodeUpdateConnectedAt(ctx context.Context, peer *rpc.Peer, inf
 	}
 	if record.State != "queued" {
 		if record.State == "failed" {
+			if record.Confirmed == nil && nodeOrder(record.Target, info) == proto.NodeBuildNewer {
+				m.clearDeployErr() // the computer runs a newer build now: that this one failed no longer matters
+				return
+			}
 			matchesRecord := info.Version != "" && info.Version == record.Target
 			if !unreplacedInstance && (matchesRecord || matchesCurrent) && !(record.Development != nil && cfg.DevelopmentHold) {
 				allowLateConfirm := false
@@ -1074,14 +1091,28 @@ func (m *Machine) nodeUpdateConnectedAt(ctx context.Context, peer *rpc.Peer, inf
 		err = m.startRPCDeployment(nodePackage{Version: record.Target}, &record)
 	} else {
 		target, known := m.d.resolvedTargetKnown(ctx, info)
+		var kept error // the computer came back on a build the update may not replace
+		if buildDiffers(target, info.Version) {
+			kept = record.allows(target, info)
+		}
 		switch {
 		case !known:
 			// The release site does not answer, so what the node should run is not known: the record waits for the
 			// next connection rather than fail because of the site.
 			m.d.logf("[%s] queued node update to %s: which build it should run is not known now; it waits", m.cfg.ID, record.Target)
 			return
+		case kept != nil && record.Confirmed == nil && (record.Auto || nodeOrder(target, info) == proto.NodeBuildNewer):
+			// Its build is newer, or may be and nobody asked for this update: nothing is due any more.
+			m.d.logf("[%s] queued node update to %s dropped: the computer runs %s, which is not known to be part of %s", m.cfg.ID, record.Target, info.Version, target)
+			if err := m.saveDeployRecord(ctx, nodeDeployRecord{Target: info.Version, State: "succeeded", At: time.Now().UTC()}); err != nil {
+				m.d.logf("[%s] drop the queued node update: %v", m.cfg.ID, err)
+			}
+			m.clearDeployErr()
+			return
 		case record.Target != target:
 			err = i18n.Err("devices-deploy.hub_changed")
+		case kept != nil:
+			err = kept
 		case installed || record.Phase == "draining":
 			// An accepted install (or a drain that is no longer active on the node) may have rolled back while the
 			// hub was down. Do not automatically reinstall a build that just failed to start.
@@ -1143,6 +1174,9 @@ func (m *Machine) queueOfflineNodeUpdate(ctx context.Context) error {
 	}
 	if pkg.Fallback {
 		m.d.logf("update: [%s] build %s is a fallback (not the hub's version): not queued, sent only on Redeploy", m.cfg.ID, pkg.Version)
+		return nil
+	}
+	if m.keepsBuild(pkg.Version, info) {
 		return nil
 	}
 	var prevInstance proto.NodeInstanceID

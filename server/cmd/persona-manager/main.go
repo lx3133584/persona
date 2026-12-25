@@ -27,6 +27,7 @@ import (
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/selfprofile"
 	"github.com/nwverse/persona/server/internal/update"
+	"github.com/nwverse/persona/server/internal/update/lineage"
 )
 
 // What the build wrote in (-X), as personad's (the hub's update checks a program by `version -v`).
@@ -100,6 +101,7 @@ func isHelpArg(a string) bool {
 
 func main() {
 	modelhttp.SetVersion(version)
+	lineage.SetBuild(version, commit)
 	args := os.Args[1:]
 	if len(args) == 0 {
 		fmt.Fprintln(os.Stderr, usageText())

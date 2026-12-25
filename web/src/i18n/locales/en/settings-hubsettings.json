@@ -99,6 +99,7 @@
   "hub_package": "Package from the Persona server",
   "local_build": "Built locally by the assistant",
   "version_differs": "Version differs",
+  "version_newer": "Newer than server",
   "unknown": "Unknown",
   "offline": "Offline",
   "mirrors": "Extension download mirrors",

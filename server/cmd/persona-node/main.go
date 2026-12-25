@@ -17,14 +17,16 @@ import (
 	"github.com/nwverse/persona/server/internal/nodeproto"
 	"github.com/nwverse/persona/server/internal/selfprofile"
 	"github.com/nwverse/persona/server/internal/update"
+	"github.com/nwverse/persona/server/internal/update/lineage"
 )
 
-// What the build wrote in (-X), as personad's: the version, and the channel and build number `version -v` adds
-// (nodeupdate and the publisher check a node build by them).
+// What the build wrote in (-X), as personad's: the version, the channel and build number `version -v` adds (nodeupdate
+// and the publisher check a node build by them), and the commit (update/lineage).
 var (
 	version = "dev"
 	channel = ""
 	build   = ""
+	commit  = ""
 )
 
 var usage = `usage:
@@ -40,6 +42,7 @@ func isHelpArg(a string) bool {
 
 func main() {
 	modelhttp.SetVersion(version)
+	lineage.SetBuild(version, commit)
 	if len(os.Args) < 2 {
 		fmt.Fprintln(os.Stderr, nodecmd.Named(usage))
 		os.Exit(2)

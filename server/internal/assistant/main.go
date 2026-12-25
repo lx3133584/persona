@@ -435,8 +435,8 @@ func run(ctx context.Context, build update.Build, o runOptions) error {
 		OnResumed:              func(machine string) { svc.NodeConnected(ctx, machine) },
 		// The messages held for a machine's Agents changed (devices held.go): its rows again, nothing else of a list.
 		HeldChanged: func(machine string) { svc.publishSessions(machine) },
-		NodeUpdateFailed: func(machine, name, from, target string) { // an automatic update failed for good (#24921): the owner is pushed
-			svc.deliverCard(cardNodeUpdateFailed, nodeupdate.FailedNotice(svc.lang(context.Background()), machine, name, from, target))
+		NodeUpdateFailed: func(machine, name, from, target string, relay bool) { // an automatic update failed for good (#24921), or a relay was left out: the owner is pushed
+			svc.deliverCard(cardNodeUpdateFailed, nodeupdate.Notice(svc.lang(context.Background()), machine, name, from, target, relay))
 		},
 		// Manager-side checks appended to node.doctor / node.doctor.fix (execution_doctor.go).
 		DoctorChecks: func(ctx context.Context, machine string, lang i18n.Lang, fix bool) []devicewire.DoctorCheck {

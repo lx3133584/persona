@@ -58,7 +58,6 @@
   "fix_dialog_body": "Rewrites the hooks, MCP configuration and skill files that Persona generated on this computer for the current version ({files}), then checks again. Your own Claude Code settings are not changed.",
   "old_node": "Persona on this computer is too old. Update it to run the self-check here",
   "old_node_reason": "Persona on this computer is too old. Update it to run the self-check here. {reason}",
-  "requesting": "Requesting…",
   "old_hub": "This Persona server version doesn't support the self-check yet. Update the Persona server to see it here",
   "forbidden": "This device can only answer questions. The self-check needs a device with full access",
   "went_offline": "This computer just went offline. Check again once it's connected"

@@ -23,7 +23,7 @@ import (
 )
 
 // webDist is the web client built into a published personad (scripts/release/publish.sh copies web/dist here before building);
-// in other builds only the placeholder is there. Its hashed assets and its third-party-licenses.txt are kept gzipped
+// in other builds only the placeholder is there. Its hashed assets and the webasset.Named files are kept gzipped
 // (webasset.Precompress, run by the build after the copy): name.gz instead of name.
 //
 //go:embed all:webdist
@@ -90,12 +90,12 @@ func webFromWithIdentity(dir string, embedded fs.FS, identity func(*http.Request
 		file := name
 		asset, hidden := strings.HasPrefix(name, "assets/"), strings.HasPrefix(path.Base(name), ".")
 		extensionZip := name == "browser-extension.zip"
-		kept := asset || name == webasset.Licenses // a file the build may keep gzipped (webasset.Precompressible)
+		kept := asset || webasset.Named(name) // a file the build may keep gzipped (webasset.Precompressible)
 		// In the built-in copy an asset's .gz is how another asset is stored, never a file of its own (Vite makes none);
-		// so is the licenses' .gz, which falls back to index.html like any other path without a file. An asset's .br is
+		// so is a named file's .gz, which falls back to index.html like any other path without a file. An asset's .br is
 		// the build's brotli copy of another asset in either copy, never a file of its own either.
-		storedForm := builtIn && (asset && strings.HasSuffix(name, webasset.Suffix) || name == webasset.Licenses+webasset.Suffix) ||
-			asset && strings.HasSuffix(name, webasset.BrotliSuffix)
+		plain, gz := strings.CutSuffix(name, webasset.Suffix)
+		storedForm := builtIn && gz && (asset || webasset.Named(plain)) || asset && strings.HasSuffix(name, webasset.BrotliSuffix)
 		stored := false // file is kept as file + webasset.Suffix
 		if name == "" || hidden || storedForm || !isFile(site, name) {
 			switch {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { machineDeployment } from "./machine-deploy";
+import { machineDeployment, replaceQuestion } from "./machine-deploy";
 import type { Machine } from "./types";
 
 const machine = (fields: Partial<Machine> = {}): Machine => ({ id: "computer-example", name: "示例电脑", online: true, node_mismatch: true, ...fields });
@@ -98,5 +98,34 @@ describe("machine deployment", () => {
     const status = machineDeployment(machine({ deploy_phase: "future_phase" as Machine["deploy_phase"] }));
     expect(status.busy).toBe(true);
     expect(status.message).toBeTruthy();
+  });
+
+  const builds = { node_version: "v0.22.0-126-g7e62c189c3-202612240119", node_target: "v0.22.0-108-g5a5fb22349-202612231540" };
+
+  it("offers no update to a computer on a newer build, and names what Redeploy would do there", () => {
+    const newer = machine({ ...builds, node_mismatch: false, node_build_order: "newer", can_deploy: true });
+    expect(machineDeployment(newer)).toMatchObject({ visible: false, newer: true, canDeploy: true, label: "换回旧版" });
+    expect(machineDeployment(newer).message).toBe("这台电脑上的 Persona 比 Persona 服务器新，不用更新。");
+    expect(replaceQuestion(newer)).toEqual({ title: `把 ${newer.name} 换回旧版？`, warning: `这台电脑现在是较新的 ${builds.node_version}，继续会换回较旧的 ${builds.node_target}。`, builds });
+    // one the server can't update isn't told how to update it some other way
+    expect(machineDeployment({ ...newer, kind: "local", can_deploy: false })).toMatchObject({ newer: true, canDeploy: false, reason: "" });
+    // the last try failed: the error still shows, the button still says it goes back
+    expect(machineDeployment({ ...newer, deploy_error: "传输失败" })).toMatchObject({ visible: true, label: "换回旧版", error: "上次部署失败：传输失败" });
+    // while it goes back, the phases are the usual ones
+    expect(machineDeployment({ ...newer, deploying: true, deploy_phase: "transferring" })).toMatchObject({ visible: true, newer: false, label: "传输中" });
+  });
+
+  it("says that two builds differ when which is newer is not known, and warns before replacing one", () => {
+    const unclear = machine({ ...builds, node_build_order: "unclear", can_deploy: true });
+    expect(machineDeployment(unclear)).toMatchObject({ visible: true, newer: false, label: "重新部署", message: "这台电脑上的 Persona 与 Persona 服务器版本不同，分不清哪个更新。" });
+    expect(replaceQuestion(unclear)).toMatchObject({ title: `重新部署 ${unclear.name}？`, warning: expect.stringContaining("有可能换回旧版"), builds });
+  });
+
+  it("asks nothing more for an older build, or with an older hub that does not compare them", () => {
+    for (const node_build_order of ["older", undefined] as const) {
+      const older = machine({ ...builds, node_build_order, can_deploy: true });
+      expect(machineDeployment(older)).toMatchObject({ visible: true, newer: false, label: "重新部署" });
+      expect(replaceQuestion(older)).toBeUndefined();
+    }
   });
 });

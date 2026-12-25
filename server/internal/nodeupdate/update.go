@@ -22,13 +22,13 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/osproc"
 	"github.com/nwverse/persona/server/internal/proto"
 	"github.com/nwverse/persona/server/internal/update"
 )
 
 const (
-	MaxSize        = 256 << 20
 	MaxChunk       = proto.UploadChunkBytes
 	UploadTTL      = 10 * time.Minute
 	ConfirmTimeout = 3 * time.Minute
@@ -317,9 +317,8 @@ func (m *Manager) Begin(p proto.NodeUpdateBeginParams) (proto.NodeUpdateBeginRes
 	if err := m.available(); err != nil {
 		return proto.NodeUpdateBeginResult{}, err
 	}
-	sum, err := hex.DecodeString(p.SHA256)
-	if p.Size <= 0 || p.Size > MaxSize || err != nil || len(sum) != sha256.Size || strings.TrimSpace(p.Version) == "" || len(p.Version) > 256 {
-		return proto.NodeUpdateBeginResult{}, errors.New("invalid node executable size, sha256, or version")
+	if err := checkBegin(p); err != nil {
+		return proto.NodeUpdateBeginResult{}, err
 	}
 	p.SHA256 = strings.ToLower(p.SHA256)
 	m.expireLocked()
@@ -332,7 +331,7 @@ func (m *Manager) Begin(p proto.NodeUpdateBeginParams) (proto.NodeUpdateBeginRes
 	// The startup rollback barrier identifies loaded code by version. Refuse
 	// reinstalling different bytes under the running version's same identity.
 	if p.Version == m.version {
-		return proto.NodeUpdateBeginResult{}, errors.New("node already runs the target version")
+		return proto.NodeUpdateBeginResult{}, i18n.Err("devices-deploy.node_already_target")
 	}
 	if err := checkPendingSwap(m.exe); err != nil {
 		return proto.NodeUpdateBeginResult{}, err
@@ -420,7 +419,7 @@ func (m *Manager) Commit(ctx context.Context, id string, idle func() error) (pro
 		return result, nil
 	}
 	if u.Offset != u.Spec.Size {
-		return proto.NodeUpdateCommitResult{}, errors.New("node executable upload is incomplete")
+		return proto.NodeUpdateCommitResult{}, i18n.Err("devices-deploy.node_package_size_mismatch")
 	}
 	checked, err := executableInfo(m.exe)
 	if err != nil {
@@ -1005,14 +1004,14 @@ func validateReplacement(ctx context.Context, path string, spec proto.NodeUpdate
 		return Check{}, err
 	}
 	if st.Size() != spec.Size {
-		return Check{}, errors.New("node executable size mismatch")
+		return Check{}, i18n.Err("devices-deploy.node_package_size_mismatch")
 	}
 	sum, err := fileHash(path)
 	if err != nil {
 		return Check{}, err
 	}
 	if sum != spec.SHA256 {
-		return Check{}, errors.New("node executable sha256 mismatch")
+		return Check{}, i18n.Err("devices-deploy.node_package_checksum_mismatch")
 	}
 	info, err := buildinfo.ReadFile(path)
 	if err != nil {
@@ -1023,7 +1022,7 @@ func validateReplacement(ctx context.Context, path string, spec proto.NodeUpdate
 		settings[s.Key] = s.Value
 	}
 	if settings["GOOS"] != runtime.GOOS || settings["GOARCH"] != runtime.GOARCH {
-		return Check{}, errors.New("node executable platform or architecture mismatch")
+		return Check{}, wrongPlatform(settings["GOOS"], settings["GOARCH"])
 	}
 	if err := os.Chmod(path, 0o755); err != nil {
 		return Check{}, err
@@ -1058,8 +1057,11 @@ func selfCheck(ctx context.Context, path string, spec proto.NodeUpdateBeginParam
 	if err != nil {
 		return Check{}, err
 	}
-	if check.Version != spec.Version || check.OS != runtime.GOOS || check.Arch != runtime.GOARCH {
-		return Check{}, errors.New("node executable self-check version or platform mismatch")
+	if check.Version != spec.Version {
+		return Check{}, i18n.Err("devices-deploy.node_package_wrong_version", i18n.Args{"version": check.Version, "target": spec.Version})
+	}
+	if check.OS != runtime.GOOS || check.Arch != runtime.GOARCH {
+		return Check{}, wrongPlatform(check.OS, check.Arch)
 	}
 	if requireHandover && !check.ResidentHandover {
 		return Check{}, errors.New("node executable does not support resident listener handover")

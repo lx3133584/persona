@@ -620,7 +620,10 @@ have no available capacity or the operator cannot administer those runners.
 
 The private config supplies `repository`, `checkout`, `state_dir`, `update_url`
 and `publish_command` (an argv array), with optional `source_branch` (default
-`main`). The dedicated checkout must use the selected repository as `origin`.
+`main`). The dedicated checkout must use the selected repository as `origin`, and have its whole history and its
+release tags: the build stops without them ([Which build is newer](node-update.md#which-build-is-newer)). The worker
+fetches no tags itself, so run `git fetch --tags origin` there after each release; a computer on a release whose tag is
+missing is asked about before its update, and gets no automatic one.
 The worker verifies that origin identifies the configured status repository before
 fetching or reporting statuses. State records bind the repository, source branch, update URL and commit: another source cannot
 reuse a successful validation or an interrupted publication cache. The existing

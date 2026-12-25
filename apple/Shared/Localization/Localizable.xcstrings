@@ -326386,6 +326386,190 @@
           }
         }
       }
+    },
+    "Go Back to Older Version": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Go Back to Older Version"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "古いバージョンに戻す"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "换回旧版"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Persona on this computer is newer than the Persona server. It doesn't need an update.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona on this computer is newer than the Persona server. It doesn't need an update."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このコンピューターの Persona は Persona サーバーより新しいバージョンです。更新の必要はありません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台电脑上的 Persona 比 Persona 服务器新，不用更新。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Persona on this computer and the Persona server are different versions, and it isn't clear which is newer.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Persona on this computer and the Persona server are different versions, and it isn't clear which is newer."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このコンピューターの Persona と Persona サーバーはバージョンが異なり、どちらが新しいか判別できません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台电脑上的 Persona 与 Persona 服务器版本不同，分不清哪个更新。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "This computer runs the newer %@. Going on replaces it with the older %@.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This computer runs the newer %1$@. Going on replaces it with the older %2$@."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このコンピューターは新しい %1$@ です。続けると、古い %2$@ に置き換わります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台电脑现在是较新的 %1$@，继续会换回较旧的 %2$@。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "This computer runs %@. Going on replaces it with %@. The versions differ and it isn't clear which is newer, so this may put an older one back.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This computer runs %1$@. Going on replaces it with %2$@. The versions differ and it isn't clear which is newer, so this may put an older one back."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このコンピューターは %1$@ です。続けると %2$@ に置き換わります。バージョンが異なり、どちらが新しいか判別できないため、古いバージョンに戻る可能性があります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这台电脑现在是 %1$@，继续会换成 %2$@。两个版本不同，分不清哪个更新，有可能换回旧版。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Put an older version on %@?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Put an older version on %1$@?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ を古いバージョンに戻しますか？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "把 %1$@ 换回旧版？"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Redeploy Persona on %@?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Redeploy Persona on %1$@?"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ を再デプロイしますか？"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重新部署 %1$@？"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Newer than server": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Newer than server"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "サーバーより新しい"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "比服务器新"
+          }
+        }
+      },
+      "extractionState": "manual"
     }
   },
   "version": "1.0"

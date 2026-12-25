@@ -87,9 +87,96 @@ A fetched build is used only after it checks out, the way hub self-update checks
 
 Windows release downloads keep `.exe` before `.gz` (`personad-windows-amd64.exe.gz`, `persona-node-windows-amd64.exe.gz`), and their unpacked cache files retain `.exe`; only the `.gz` suffix is removed. They are node packages, never a native hub self-update selection. Releases up to v0.9.1 list no Windows `personad` in their manifest (the downloads were added to the GitHub release afterwards), so a hub's own update installs a Windows build into `bin/nodes` only from the next release on; `scripts/deploy/deploy.sh` puts the Windows builds there itself.
 
+### Package size
+
+A node refuses an executable larger than its own limit, before anything is transferred. The limit is in the node, so a
+newer hub cannot raise it on a computer that already runs an older Persona (`server/internal/nodeupdate/size.go`):
+
+| | Size | What happens over it |
+| --- | --- | --- |
+| Nodes built before the limit was raised (`LegacyMaxSize`) | 256 MB | The node refuses the package. The computer needs one update by hand, below. |
+| The budget of a build (`PackageBudget`) | 384 MB | `scripts/release/publish.sh`, `scripts/release/build_hub_release.py` and `scripts/deploy/deploy.sh` stop after building. |
+| Nodes since then (`MaxSize`), and what a hub's own update may unpack to | 512 MB | The node refuses the package. |
+
+MB is 1,048,576 bytes. The scripts check every `personad` and `persona-node` they built with the command below. It
+prints each size, warns over 256 MB and exits 1 over 384 MB. Run it on builds made by hand too:
+
+    cd server && go run ./internal/nodeupdate/packagesize <uncompressed node program>...
+
+**A new hub with an old node.** A computer whose node still has the 256 MB limit:
+
+- takes a package of up to 256 MB as usual, and has the new limit from then on;
+- refuses a larger one at once. Its card says that preparing the update failed: how large the package is, that this
+  computer's older Persona takes 256 MB at most, and to update Persona once on that computer. After that one update
+  ([First upgrade of an old node](#first-upgrade-of-an-old-node)), it takes updates from the hub again. The old node's
+  own answer names three possible reasons in one sentence; the hub works out which one applies to the package it sent.
+
+A refused or failed update says which check failed, in the reader's language: the package is empty or too large (with
+both sizes), its checksum is missing or does not match what arrived, it holds another version than announced, or it is
+for another system.
+
+What the size consists of, measured on linux/amd64 without debug symbols (`-s -w`): machine code is about 46%, Go's
+function tables 32%, constants and embedded files 13%, type data 9%. The embedded web client is about 15 MB. Its
+compressible files are stored gzipped, the large ones with a fixed name included
+([web.md](../web/web.md) "Precompressed assets").
+
+### Which build is newer
+
+A computer can run code the hub's Persona does not have, for example after its node was installed by hand from a later
+commit, or built from another branch. **Redeploy** would then take that code away. So another build is an ordinary
+update only when it is proven to contain everything in the one the computer runs.
+
+**The proof** is the list of commits a build was made from (`server/internal/update/lineage`). `go generate
+./internal/runtimepkg`, which every build script and the Dockerfile run, writes it: the first five bytes of each commit
+id, and the release tags in it. It is about 100 KB in each program, 0.04% of its size. The manager looks up the commit
+that the node's version names (`v1.4.0-126-g1a2b3c4d5e-202612240119`, `master-<commit>-<build>`,
+`web-dev-<commit>-<build>`, or a release's version, found by its tag in the list). A release is built before its own tag
+is made, so a program also knows the commit it was built from (`main.commit`). The other way round, a node answers in
+`node.info` whether its own list has the manager's commit. Tags, commit counts and build times decide nothing: they
+depend on the checkout, and two branches can each have commits of their own.
+
+| `node_build_order` | When | Web and iOS |
+| --- | --- | --- |
+| `older` | The build to install contains the computer's. | A version mismatch with **Redeploy**. |
+| `newer` | The computer's build contains the one to install, and the node says so. | No update is offered and the card stays quiet. The computer's page (on the web, under **Management**) says it is newer than the server, next to **Go Back to Older Version**. |
+| `unclear` | Everything else, as listed below. | "Different versions, and it isn't clear which is newer". **Redeploy** first names both versions and says that it may put an older one back. |
+
+It is `unclear` when each build has commits of its own, when either was made with changes not committed (`-dirty`), when
+the build to install is not the hub's own (a pinned or fallback build, or a hub updated before its manager), and when a
+list is missing: a build made without its git history, such as the Docker image, or a newer node from before this rule.
+A hub built that way asks before every update and makes none by itself.
+
+`deploy.sh`, `publish.sh` and `build_hub_release.py` do not let that happen unnoticed. They stop before they write the
+list when the checkout is a shallow clone or has no release tag in its history, and say which `git fetch` completes it
+(`scripts/deploy/check_commit_list.sh`). They also stop when Go files in `server/` are not committed, as `git describe`
+does not see new files. `PERSONA_DEPLOY_ANY_COMMIT=1` deploys anyway, and such files then make the version `-dirty`; so
+they do in a `publish.sh` build with `NO_DEPLOY=1`. `deploy.sh web` builds no Go and needs neither.
+
+What replaces a build:
+
+| Who asks | `older` | `newer` | `unclear` |
+| --- | --- | --- | --- |
+| Web, iOS | Goes at once | Asks, then goes | Asks, then goes |
+| An app from before the question | Goes | Refused, 409 `node_newer` | Goes without asking |
+| The assistant's `machine_redeploy` | Goes | Refused, with the reason | Refused, with the reason |
+| An automatic update | Goes | Skipped | Skipped |
+| The ssh relay, after its computer's update | Goes | Skipped, and the owner gets a push | Skipped, and the owner gets a push |
+
+- **A yes is for the two versions the question named.** The request carries both. The hub compares them with what the
+  computer runs and what it would install, when it takes the request and again right before it sends the package. When
+  either changed, nothing is sent; the answer is 409 `node_builds_changed`, or the card says so, and the app asks again.
+- The other requests are looked at again before the package is sent, too. An automatic update waiting for an offline
+  computer is dropped when the computer comes back on a build it may not replace.
+
+Known limits:
+
+- An older hub does not know this rule and can still put an older build on a newer node.
+- An older app shows an `unclear` computer as a mismatch, and its **Redeploy** does not ask.
+- An app on an older hub gets no `node_build_order` and keeps showing every other build as a mismatch.
+
 ### Redeploy and automatic updates
 
-When the web Machines page or machine detail shows a version mismatch, click **Redeploy**. The page then shows **Waiting for idle**, **Transferring**, **Waiting to restart**, **Restarting**, **Confirming** in turn. Finishing the file transfer does not mean success: a fresh redeploy never short-circuits before installing, and the hub confirms completion only after a replacement node process comes up and reports the exact non-empty target version (requiring a new `node_instance_v1` `instance.id` whenever the previous process reported one, and rejecting pre-deploy connections or unreplaced residents on both RPC and SSH / tailcat deploys). Over slow links, `node.update.begin` and each `node.update.chunk` carry a per-step progress timeout rather than a short total transfer deadline, `node.update.commit` keeps its full `nodeupdate.CommitWait` budget independently, and SSH / tailcat uploads are bounded by byte-transfer inactivity rather than a fixed wall-clock cutoff.
+When the web Machines page or machine detail shows a version mismatch, click **Redeploy** ([Which build is newer](#which-build-is-newer) says when it is not offered or asks first). The page then shows **Waiting for idle**, **Transferring**, **Waiting to restart**, **Restarting**, **Confirming** in turn. Finishing the file transfer does not mean success: a fresh redeploy never short-circuits before installing, and the hub confirms completion only after a replacement node process comes up and reports the exact non-empty target version (requiring a new `node_instance_v1` `instance.id` whenever the previous process reported one, and rejecting pre-deploy connections or unreplaced residents on both RPC and SSH / tailcat deploys). Over slow links, `node.update.begin` and each `node.update.chunk` carry a per-step progress timeout rather than a short total transfer deadline, `node.update.commit` keeps its full `nodeupdate.CommitWait` budget independently, and SSH / tailcat uploads are bounded by byte-transfer inactivity rather than a fixed wall-clock cutoff.
 
 The assistant's `machine_redeploy` tool starts this same operation for one machine and waits for its confirmed success or failure. Its wait is separate from the job: canceling the tool call does not cancel the deployment, and the machine card keeps the same phases and result as a button-started update. The tool refuses to target the machine running its own conversation, since that conversation would keep the node busy while waiting for the result; use a conversation on another machine.
 
@@ -97,9 +184,9 @@ The assistant's `machine_redeploy` tool starts this same operation for one machi
 - A normal update waits only for what the node's restart would interrupt (#6364): a conversation the node runs headless (the assistant's) that is answering, compacting or waiting on its background tasks, and an Agent still starting. The restart runs the new program in place after stopping the idle headless conversations, which resume on their next message. Terminal Agents (herdr, Orca, Claude Code or Codex started in a terminal) are other processes: they keep running through the update with their background tasks and subagents, their hooks reconnect to the new node, and their cards on the phone stay. The phone loses the computer for a few seconds. The node judges this itself: `sessions.list` answers `update_busy`, the same check `node.update.commit` makes, and the hub waits on it, since a headless conversation's row does not say whether it is busy. The node checks again before installing, in case something started during the transfer. A node that does not announce `node_update_idle` (older builds) still refuses while any Agent works or has background tasks, so the hub waits for that before sending it anything; such a machine needs one update on the computer itself ("First upgrade of an old node") or a moment when nothing runs there.
   Continuous headless work cannot hold this wait open forever. After `assistant.node_update_handoff_grace_seconds` (default 60, 0 disables), the manager's next `sessions.list` carries `update_handoff: true`. The manager and a current node then refuse new `assistant.send` / `assistant.warm` turns with `node_restarting`; unrelated RPCs and already admitted turns continue. When the current turn finishes, transfer begins. The same grace reaches the resident through `node.update.commit`: its drain keeps admission closed after the deadline instead of reopening it between RPCs, while admitted replies and current turns finish. Natural idle still takes the immediate path, and a failed deployment reopens admission.
 - Only one update transaction is accepted per machine; a dropped connection does not lose the transaction's mutual exclusion.
-- **The ssh relay goes along** (#24327, `server/internal/devices/deploy_relay.go`). On a computer reached over ssh whose node is a resident `persona-node`, an update replaces the resident's executable, not `remote_bin` (`~/.persona/bin/personad`), which the hub starts for each connection and which relays to the resident node, or serves the connection itself while none listens and moves it to one that starts later (#24268). Once the resident node's update succeeded (over the node update RPC or the ssh deploy), the manager reads the relay's `version` over ssh and, only when it differs from the hub's own personad build for that platform, installs that build there the way the ssh deploy does (staged, self-tested, the old one kept as `.prev`). A relay that is a script, an answer it cannot read, no personad build of the hub's version (a stand-in release is never sent there) or a failed install is logged as `[<machine>] relay <path> left …` and leaves the update as it was; a replaced one logs `relay <path>: <new>, was <old>`.
+- **The ssh relay goes along** (#24327, `server/internal/devices/deploy_relay.go`). On a computer reached over ssh whose node is a resident `persona-node`, an update replaces the resident's executable, not `remote_bin` (`~/.persona/bin/personad`), which the hub starts for each connection and which relays to the resident node, or serves the connection itself while none listens and moves it to one that starts later (#24268). Once the resident node's update succeeded (over the node update RPC or the ssh deploy), the manager reads the relay's `version` over ssh and, only when it differs from the hub's own personad build for that platform, installs that build there the way the ssh deploy does (staged, self-tested, the old one kept as `.prev`). A relay whose build is not proven to be in the hub's ([Which build is newer](#which-build-is-newer)) is left as it is, as there is nowhere to ask, and the owner gets a push that names it. A relay that is a script, an answer it cannot read, no personad build of the hub's version (a stand-in release is never sent there) or a failed install is logged as `[<machine>] relay <path> left …` and leaves the update as it was; a replaced one logs `relay <path>: <new>, was <old>`.
 - **A node that does not come back is rolled back** (#24458, `server/internal/devices/deploy_rollback.go`). When a node the hub starts over ssh has not reconnected within the deploy's wait after the install (an automatic update or **Redeploy**), the hub puts `<remote_bin>.prev` back over ssh, only while the installed file still answers `version` with the build it installed, reconnects, and keeps the attempt as failed (**Redeploy** tries again). A node that came back on another build is left as it is.
-- **An ssh install that never reached the computer is tried again** (#24458, `server/internal/devices/deploy_ssh_retry.go`). The install over ssh (the deploy of a node the hub starts over ssh, and of a resident node's ssh relay) starts ssh up to 3 times, 3 and then 6 seconds apart, while ssh exits 255 saying it gave up before its session opened: `Connection closed by <address> port <n>` or `Connection reset by …` during the key exchange or authentication, `kex_exchange_identification: …`, a banner exchange that failed or timed out, or `ssh: connect to host …`. Nothing ran on the computer then. A computer whose sshd drops the odd connection (its `MaxStartups` throttle, a per-source penalty) otherwise failed the whole automatic update on one drop and kept its old build until **Redeploy**, as a failed automatic attempt is final (below). The hub's log says each retry (`[<machine id>] install over ssh: …; trying again in 3s (try 2 of 3)`). A connection lost once the session is open (`Connection to <host> closed by remote host.`), a refused key or host key, and the script's own failures are not tried again: the script may already have replaced the binary and kept the old one as `.prev`, which a second run would overwrite with the new build.
+- **An ssh install that never reached the computer is tried again** (#24458, `server/internal/devices/deploy_ssh_retry.go`). The install over ssh (the deploy of a node the hub starts over ssh, and of a resident node's ssh relay) starts ssh up to 3 times, 3 and then 6 seconds apart, while ssh exits 255 saying it gave up before its session opened: `Connection closed by <address> port <n>` or `Connection reset by …` during the key exchange or authentication, `kex_exchange_identification: …`, a banner exchange that failed or timed out, or `ssh: connect to host …`. Nothing ran on the computer then. Every try sends the same open file, so a build published under its name in between is not installed instead. A computer whose sshd drops the odd connection (its `MaxStartups` throttle, a per-source penalty) otherwise failed the whole automatic update on one drop and kept its old build until **Redeploy**, as a failed automatic attempt is final (below). The hub's log says each retry (`[<machine id>] install over ssh: …; trying again in 3s (try 2 of 3)`). A connection lost once the session is open (`Connection to <host> closed by remote host.`), a refused key or host key, and the script's own failures are not tried again: the script may already have replaced the binary and kept the old one as `.prev`, which a second run would overwrite with the new build.
 - **Automatic node updates are off by default.** In Web development, **Settings › Hub › Update computers automatically** controls deployment after Hub confirmation and when a computer reconnects. The saved setting takes precedence over `hub.json`'s `auto_update_nodes`. With the switch off, open the computer and choose **Redeploy** to update it. See [Runtime node update policy](hub-update.md#runtime-node-update-policy).
 - With `auto_update_nodes: true`, after the hub updates itself it updates the online nodes one by one; Link machines that are offline at that moment keep a pending target and continue on their next connection. The connection method is never changed for the sake of an update.
 - **Every automatic update takes its turn in one queue** (#28256, `server/internal/devices/fleet_updates.go`): the fleet update after the hub's own, a machine back on another build (`updateOnConnect`, below) and a pending target continued on the next connection. The next update starts only once no other computer is updating, a manual **Redeploy** included, so computers that reconnect together after a hub restart are updated one at a time instead of all restarting at once; bringing them all up to date takes longer than it did. At its turn an update looks again whether it is still due (the computer may have gone offline, been updated meanwhile, or automatic updates may have been switched off). An update that waits for its busy node does not hold the others (below), and one that runs for more than about 17 minutes stops holding them and goes on by itself. Finishing an update already installed (confirming it, waiting for its handover) never waits, and a manual **Redeploy** goes at once.

@@ -247,7 +247,7 @@ func (m *Machine) snapshot() proto.Machine {
 			choice = *m.engineHosts
 		}
 		s.EngineHosts, s.EngineDefault = choice.Hosts, choice.Default
-		s.NodeMismatch = m.online && nodeMismatch(m.hub.version, m.info.Version)
+		s.NodeMismatch = m.online && m.info.ContainsBuild != m.hub.version && nodeMismatch(m.hub.version, m.info.Version) // as its manager will say
 		can, why := m.canDeployLocked()
 		s.CanDeploy, s.DeployReason = &can, why
 	}

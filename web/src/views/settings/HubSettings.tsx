@@ -1007,6 +1007,7 @@ function Nodes({ development }: { development: boolean }) {
         const version = m.node_version || offline || t("settings-hubsettings.unknown");
         const badge = deployment.busy ? <Pill tone="accent">{deployment.label}</Pill>
           : m.node_mismatch ? <Pill tone="orange">{t("settings-hubsettings.version_differs")}</Pill>
+          : deployment.newer ? <Pill>{t("settings-hubsettings.version_newer")}</Pill>
           : m.node_version && offline && <Pill>{offline}</Pill>;
         return (
           <Row key={m.id} onClick={() => navigate({ name: "machine", mid: m.id })} wrapHint

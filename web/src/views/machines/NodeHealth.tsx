@@ -24,7 +24,7 @@ import {
 import type { Machine } from "../../lib/types";
 import { Button, cx, Dialog, EASE, Spinner, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
-import { useDeploy } from "./MachineDeploy";
+import { DeployButton, useDeploy } from "./MachineDeploy";
 
 const STATE_TONE: Record<FeatureState, { pill: string; dot: string }> = {
   ready: { pill: "bg-green-tint text-green", dot: "bg-green" },
@@ -238,18 +238,14 @@ function CheckRow({ c }: { c: DoctorCheck }) {
 }
 
 function Unavailable({ why, machine }: { why: NonNullable<DoctorUnavailable>; machine: Machine }) {
-  const { deployment, pending, deploy } = useDeploy(machine);
+  const update = useDeploy(machine), { deployment } = update;
   if (why === "old-node") {
     return (
       <div className="flex flex-wrap items-center gap-2 px-4 py-3">
         <p className="min-w-0 flex-1 break-words text-tree-row text-ink-2" role="status">
           {!deployment.supported && deployment.reason ? t("node-health.old_node_reason", { reason: deployment.reason }) : t("node-health.old_node")}
         </p>
-        {deployment.supported && (
-          <Button tone="secondary" icon="retry" busy={deployment.busy || pending} disabled={!deployment.canDeploy || pending} title={deployment.reason || undefined} onClick={() => void deploy()}>
-            {pending && !deployment.busy ? t("node-health.requesting") : deployment.label}
-          </Button>
-        )}
+        {deployment.supported && <DeployButton machine={machine} use={update} />}
       </div>
     );
   }

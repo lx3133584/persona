@@ -10,6 +10,7 @@
 package runtimepkg
 
 //go:generate go run ./gen
+//go:generate go run ../update/lineage/gen
 
 import (
 	"archive/tar"

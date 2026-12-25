@@ -206,6 +206,19 @@ struct MultiHubTests {
         #expect(workHub.sent("POST", "/api/v1/machines/node-work/deploy").count == 1)
         #expect(defaultHub.sent("POST", "/api/v1/machines/node-work/deploy").isEmpty)
 
+        // The hub learns that this app asks, and of a yes the two builds it was given for.
+        struct Body: Decodable, Equatable {
+            var asks: Bool
+            var confirmed: [String: String]?
+        }
+        func body(_ i: Int) throws -> Body {
+            try JSONDecoder().decode(Body.self, from: try #require(workHub.sent("POST", "/api/v1/machines/node-work/deploy")[i].body))
+        }
+        #expect(try body(0) == Body(asks: true, confirmed: nil))
+        let wentBack = try await DeployRow.deploy(machine, in: model, confirmed: NodeBuilds(nodeVersion: "v2", nodeTarget: "v1"))
+        #expect(wentBack)
+        #expect(try body(1) == Body(asks: true, confirmed: ["node_version": "v2", "node_target": "v1"]))
+
         // Unknown hub group returns false without falling back to the default hub.
         var orphan = machine
         orphan.group = "missing-group"

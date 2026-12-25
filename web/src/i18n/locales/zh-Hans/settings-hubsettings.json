@@ -99,6 +99,7 @@
   "hub_package": "来自 Persona 服务器的软件包",
   "local_build": "由助手在本地编译",
   "version_differs": "版本不同",
+  "version_newer": "比服务器新",
   "unknown": "未知",
   "offline": "离线",
   "mirrors": "扩展下载镜像",

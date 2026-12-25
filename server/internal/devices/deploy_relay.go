@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/nodeproto"
+	"github.com/nwverse/persona/server/internal/update/lineage"
 )
 
 // The ssh relay of a computer whose node is a resident persona-node (#24327). The hub starts remote_bin
@@ -33,9 +34,9 @@ func relayVersionScript(remote string) string {
 // refreshRelay brings m's relay to the hub's personad build when its connection goes over ssh to a resident node that
 // runs persona-node (a resident running personad runs remote_bin itself, which its update replaced). It reads the
 // relay's build and sends the hub's personad package for the platform only when that differs: the hub's own build,
-// never a stand-in release, installed as the ssh deploy installs (staged, self-tested, kept as .prev). It reports
-// nothing back: a script, an answer it cannot read or a failed install is logged, and the resident node's update stays
-// as it was.
+// never a stand-in release, installed as the ssh deploy installs (staged, self-tested, kept as .prev). A script, an
+// answer it cannot read or a failed install is only logged, and the resident node's update stays as it was. A relay
+// whose build is not proven to be in the hub's is left alone, and the owner told, as there is nowhere to ask here.
 func (m *Machine) refreshRelay(ctx context.Context) {
 	m.mu.Lock()
 	info, via, derived := m.info, m.via, m.derived
@@ -73,6 +74,12 @@ func (m *Machine) refreshRelay(ctx context.Context) {
 		m.d.logf("[%s] relay %s left as it is: it is a script (update the personad it runs)", m.cfg.ID, remote)
 		return
 	case have == pkg.Version:
+		return
+	case !lineage.Own().Contains(pkg.Version, have):
+		m.d.logf("[%s] relay %s left as it is: its build %s is not known to be part of the hub's %s", m.cfg.ID, remote, have, pkg.Version)
+		if tell := m.d.opts.NodeUpdateFailed; tell != nil {
+			tell(m.cfg.ID, m.name(), have, pkg.Version, true)
+		}
 		return
 	}
 	var bin string

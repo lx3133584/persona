@@ -572,7 +572,7 @@ export function MachineDetail({ mid, subview = "work", mode, onToggleSidebar }: 
               <Button icon="write" onClick={() => setRenaming(true)}>{t("machines-machinedetail.rename")}</Button>)}
             <MoveToManager machineId={m.id} manager={m.manager} movable={m.kind !== "hub" && ownHub} />
           </div>
-          {deployment?.visible && <MachineDeploy machine={m} hostedManagers={hostedManagers} className="mb-3.5" onClose={NOOP} />}
+          {(deployment?.visible || deployment?.newer) && <MachineDeploy machine={m} hostedManagers={hostedManagers} className="mb-3.5" onClose={NOOP} />}
           <div className="my-3"><BotmuxSwitch key={m.id} machineID={m.id} /></div>
           {/* switching it to Persona Link (#10662), on this hub's own computer (a linked hub's switches there); while one
               runs, its disconnect is expected (machineDeployment) */}

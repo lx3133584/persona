@@ -74,7 +74,7 @@ func nodeHas(info proto.NodeInfo, cap string) bool {
 
 // buildDiffers: the node's personad is another build than the hub's. Builds are named <commit>[-dirty]-<time>
 // (deploy.sh); dev builds ("dev", empty) are never flagged. The local node is the hub binary itself. This is an
-// upgrade hint (the update offer, the hub's automatic redeploy), not compatibility: compatOf is.
+// upgrade hint (the update offer), not compatibility: compatOf is. Which of the two contains the other is nodeOrder.
 func buildDiffers(hub, node string) bool {
 	if hub == "" || node == "" || hub == "dev" || node == "dev" {
 		return false
@@ -82,10 +82,11 @@ func buildDiffers(hub, node string) bool {
 	return hub != node
 }
 
-// nodeMismatch is proto.Machine.NodeMismatch for a connected node: the redeploy offer, for another build or for a
-// node this manager cannot drive.
+// nodeMismatch is proto.Machine.NodeMismatch for a connected node: the redeploy offer, for another build that is not
+// known to be newer or for a node this manager cannot drive.
 func nodeMismatch(hub string, info proto.NodeInfo) bool {
-	return buildDiffers(hub, info.Version) || compatOf(info).Incompatible != ""
+	order := nodeOrder(hub, info)
+	return order != "" && order != proto.NodeBuildNewer || compatOf(info).Incompatible != ""
 }
 
 // usableWhileIncompatible are the node methods the manager still calls on a node it cannot drive otherwise: enough

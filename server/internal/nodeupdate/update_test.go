@@ -284,7 +284,7 @@ func TestInvalidArtifactsNeverReplaceInstalledFile(t *testing.T) {
 			m, _, _ := testManager(t)
 			before := hash(t, m.exe)
 			id := receive(t, m, data, spec(data, "next"))
-			if _, err := m.Commit(context.Background(), id, nil); err == nil || !strings.Contains(err.Error(), "platform or architecture") {
+			if _, err := m.Commit(context.Background(), id, nil); err == nil || !strings.Contains(err.Error(), target.os+"/"+target.arch) {
 				t.Fatalf("foreign executable: %v", err)
 			}
 			if hash(t, m.exe) != before {

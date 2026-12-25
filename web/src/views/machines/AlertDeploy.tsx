@@ -6,7 +6,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { formatDate, formatList, t } from "../../i18n";
 import { stateOf } from "../../lib/format";
-import { deploymentSteps, hotDeploymentSteps, legacyDeploymentSteps } from "../../lib/machine-deploy";
+import { deploymentSteps, hotDeploymentSteps, legacyDeploymentSteps, replaceQuestion, type ReplaceQuestion } from "../../lib/machine-deploy";
 import { buildGap, buildTime, gapText } from "../../lib/machine-alerts";
 import { hostedManagersForMachine, useRoster } from "../../lib/managers";
 import { useStore } from "../../lib/store";
@@ -57,9 +57,25 @@ export function deployProgress(m: Machine, started: boolean, sawBusy: boolean, f
   if (requesting) return { step: 0, outcome: "running" };
   if (refused) return { step: Math.max(0, furthest), outcome: "failed" };
   if (sawBusy && m.deploy_error) return { step: Math.max(0, furthest), outcome: "failed" };
-  if (!m.node_mismatch && !m.deploy_error && m.online) return { step: steps.length - 1, outcome: "done" };
-  if (sawBusy && m.node_mismatch) return { step: Math.max(0, furthest), outcome: "failed" };
+  const differs = !!m.node_mismatch || m.node_build_order === "newer"; // a newer build is no mismatch, but not the one asked for
+  if (!differs && !m.deploy_error && m.online) return { step: steps.length - 1, outcome: "done" };
+  if (sawBusy && differs) return { step: Math.max(0, furthest), outcome: "failed" };
   return { step: 0, outcome: "running" };
+}
+
+/** How the two builds compare: as the hub says, else (an older hub) by when they were built. */
+function buildLine(m: Machine, hubVersion: string | undefined): string {
+  const gap = buildGap(hubVersion, m.node_version);
+  switch (m.node_build_order) {
+    case "older": return gap !== undefined && gap > 0 ? t("machines-alerts.build_older", { gap: gapText(gap) }) : t("machines-alerts.build_is_older");
+    case "newer": return gap !== undefined && gap < 0 ? t("machines-alerts.build_newer", { gap: gapText(gap) }) : t("machines-alerts.build_is_newer");
+    case "unclear": return t("machines-alerts.build_unclear");
+  }
+  if (!hubVersion) return t("machines-alerts.build_hub_unknown");
+  if (gap === undefined) return t("machines-alerts.build_gap_unknown");
+  if (gap > 0) return t("machines-alerts.build_older", { gap: gapText(gap) });
+  if (gap < 0) return t("machines-alerts.build_newer", { gap: gapText(gap) });
+  return t("machines-alerts.build_same_time");
 }
 
 export function DeploySection({ machine, agents }: { machine: Machine; agents: readonly Session[] }) {
@@ -70,6 +86,7 @@ export function DeploySection({ machine, agents }: { machine: Machine; agents: r
   const pendingRestartNames = formatList(hostedManagers.filter((m) => m.pending_restart).map((m) => m.name));
   const { deployment, pending, deploy, error } = useDeploy(machine);
   const [asking, setAsking] = useState(false);
+  const [question, setQuestion] = useState<ReplaceQuestion>(); // of the dialog that is open, as it was asked
   const [started, setStarted] = useState(false);
   const sawBusy = useRef(false);
   const furthest = useRef(0);
@@ -86,7 +103,6 @@ export function DeploySection({ machine, agents }: { machine: Machine; agents: r
   const progress = deployProgress(machine, started || busy, sawBusy.current || busy, furthest.current, pending, error, hot.current);
   const working = agents.filter((s) => stateOf(s) === "working").length;
   const nodeVersion = machine.node_version;
-  const gap = buildGap(hubVersion, nodeVersion);
   // a stepper already under way (another device pressed it) shows as well
   useEffect(() => {
     if (!busy) return;
@@ -101,7 +117,7 @@ export function DeploySection({ machine, agents }: { machine: Machine; agents: r
     sawBusy.current = false;
     furthest.current = 0;
     setStarted(true);
-    await deploy();
+    await deploy(question?.builds);
   };
 
   return (
@@ -112,11 +128,7 @@ export function DeploySection({ machine, agents }: { machine: Machine; agents: r
           <Build label={t("machines-alerts.build_node", { machine: machine.name })} version={nodeVersion} />
         </div>
         <p className="mt-2 text-meta text-ink-2" data-testid="build-gap">
-          {!hubVersion ? t("machines-alerts.build_hub_unknown")
-            : gap === undefined ? t("machines-alerts.build_gap_unknown")
-            : gap > 0 ? t("machines-alerts.build_older", { gap: gapText(gap) })
-            : gap < 0 ? t("machines-alerts.build_newer", { gap: gapText(gap) })
-            : t("machines-alerts.build_same_time")}
+          {buildLine(machine, hubVersion)}
         </p>
         {machine.deploy_error && progress.outcome !== "running" && <p className="mt-1 break-words text-meta text-red" data-testid="deploy-error">{t("lib-machine-deploy.last_failed", { error: machine.deploy_error })}</p>}
         <HostedManagersList
@@ -139,7 +151,7 @@ export function DeploySection({ machine, agents }: { machine: Machine; agents: r
           </>
         ) : (
           <>
-            <p className="text-meta leading-relaxed text-ink-2">{t("machines-alerts.mismatch_why")}</p>
+            <p className="text-meta leading-relaxed text-ink-2">{t(deployment.newer ? "machines-alerts.newer_why" : "machines-alerts.mismatch_why")}</p>
             {hostedNames && (
               <p className="mt-1 text-meta leading-relaxed text-ink-2" data-testid="deploy-hosted-why">
                 {t("machines-alerts.mismatch_hosted_managers", { names: hostedNames })}
@@ -168,8 +180,8 @@ export function DeploySection({ machine, agents }: { machine: Machine; agents: r
           <p className="text-meta leading-relaxed text-ink-2" data-testid="deploy-reason">{deployment.reason}</p>
         ) : progress.outcome !== "running" && progress.outcome !== "done" ? (
           <div className="mt-2 flex flex-wrap items-center gap-2">
-            <Button tone="primary" icon="retry" disabled={!deployment.canDeploy} title={deployment.reason || undefined} onClick={() => setAsking(true)} testId="redeploy">
-              {progress.outcome === "failed" ? t("machines-alerts.try_again") : t("lib-machine-deploy.redeploy")}
+            <Button tone="primary" icon="retry" disabled={!deployment.canDeploy} title={deployment.reason || undefined} onClick={() => { setQuestion(replaceQuestion(machine)); setAsking(true); }} testId="redeploy">
+              {progress.outcome === "failed" && !deployment.newer ? t("machines-alerts.try_again") : deployment.label}
             </Button>
             {deployment.reason && <span className="text-submeta text-ink-3">{deployment.reason}</span>}
           </div>
@@ -178,18 +190,19 @@ export function DeploySection({ machine, agents }: { machine: Machine; agents: r
       <Dialog
         open={asking && !busy}
         onClose={() => setAsking(false)}
-        title={t("machines-alerts.redeploy_confirm_title", { machine: machine.name })}
+        title={question?.title ?? t("machines-alerts.redeploy_confirm_title", { machine: machine.name })}
         footer={
           <>
             <Button tone="quiet" onClick={() => setAsking(false)}>
               {t("common.cancel")}
             </Button>
             <Button tone="primary" disabled={!deployment.canDeploy || pending} onClick={() => void run()} testId="redeploy-confirm">
-              {t("lib-machine-deploy.redeploy")}
+              {deployment.label}
             </Button>
           </>
         }
       >
+        {question && <p className="mb-2 break-words text-meta leading-relaxed text-orange" data-testid="redeploy-confirm-warning">{question.warning}</p>}
         <p className="text-meta leading-relaxed text-ink-2">{t("machines-alerts.redeploy_confirm_body", { machine: machine.name })}</p>
         {hostedNames && (
           <p className="mt-2 text-meta leading-relaxed text-ink-2" data-testid="redeploy-confirm-managers">

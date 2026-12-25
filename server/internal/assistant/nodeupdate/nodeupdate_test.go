@@ -72,3 +72,20 @@ func TestFailedNoticeIdentityAndLink(t *testing.T) {
 		t.Fatalf("a computer id with a space: link %q, want /machines", n.Link)
 	}
 }
+
+// The push about a relay left as it is stands beside the one about a failed update, and says which build stayed.
+func TestRelayKeptNotice(t *testing.T) {
+	for lang, want := range map[i18n.Lang]string{
+		"zh-Hans": "「Studio」已更新到 0.10.2，但 SSH 连接经过的那份 Persona（0.10.1）没换：不能确认新版本包含它的全部内容。要换的话，请到那台电脑上手动安装",
+		"en":      "“Studio” was updated to 0.10.2, but the Persona its SSH connection goes through (0.10.1) was left as it is: the new version isn’t known to include everything in it. To replace it, install Persona on that computer by hand.",
+		"ja":      "「Studio」を0.10.2に更新しましたが、SSH接続が経由するPersona（0.10.1）はそのままです。新しいバージョンにその内容がすべて含まれているか確認できませんでした。置き換える場合は、そのコンピューターに手動でインストールしてください",
+	} {
+		n, failed := Notice(lang, "studio", "Studio", "0.10.1", "0.10.2", true), Notice(lang, "studio", "Studio", "0.10.1", "0.10.2", false)
+		if n.Body != want || n.Title == "" || n.Title == failed.Title || n.Title == "devices-deploy.relay_kept_title" {
+			t.Errorf("%s: %q, %q", lang, n.Title, n.Body)
+		}
+		if n.ID == "" || n.ID == failed.ID || n.Kind != assistantwire.NotifyPush || n.Link != "/machines/studio" {
+			t.Errorf("%s: %+v", lang, n)
+		}
+	}
+}

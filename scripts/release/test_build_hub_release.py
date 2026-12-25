@@ -57,7 +57,7 @@ class PackageReleaseTests(unittest.TestCase):
 
 
 class ManagerPackageScopeTests(unittest.TestCase):
-    def build(self, manager=False, parent_environment=None, nodes=False):
+    def build(self, manager=False, parent_environment=None, nodes=False, untracked=b''):
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -87,6 +87,8 @@ class ManagerPackageScopeTests(unittest.TestCase):
                     'GOCACHE': '/example/cache', 'GOMODCACHE': '/example/mod',
                     'GOPATH': '/example/go', 'GOFLAGS': goflags,
                 }).encode()
+            if args == ['git', 'ls-files', '--others', '--exclude-standard', '--', 'server/*.go']:
+                return untracked
             return 'a' * 40 if args[1] == 'rev-parse' else b''
 
         environment = types.ModuleType('server_test_env')
@@ -200,6 +202,14 @@ class ManagerPackageScopeTests(unittest.TestCase):
         self.assertEqual(args.count(['go', 'generate', './internal/runtimepkg']), 1)
         self.assertLess(generate, next(i for i, a in enumerate(args) if a[:2] == ['go', 'test']))
 
+    def test_source_is_whole_and_committed_before_the_commit_list_is_written(self):
+        _, calls, _ = self.build()
+        args = [args for args, _ in calls]
+        self.assertLess(args.index(['scripts/deploy/check_commit_list.sh']),
+                        args.index(['go', 'generate', './internal/runtimepkg']))
+        with self.assertRaisesRegex(RuntimeError, 'Only committed source'):
+            self.build(untracked=b'server/cmd/personad/extra.go\n')
+
     def test_release_checks_run_the_runtime_package_budget(self):
         # TestDistBudget builds only with the releasecheck tag: `go test ./...` leaves it out, and the release runs it,
         # here and in publish.sh. go test -run matches nothing, silently, once the test or its tag is renamed.
@@ -226,6 +236,27 @@ class ManagerPackageScopeTests(unittest.TestCase):
         build = next(i for i, a in enumerate(args) if a[:2] == ['go', 'build'])
         self.assertLess(scan, precompress)
         self.assertLess(precompress, build)
+
+    def test_a_build_nodes_would_soon_refuse_stops_before_it_is_packaged(self):
+        for nodes, programs in ((False, ['personad']), (True, ['personad', 'persona-node'])):
+            with self.subTest(nodes=nodes):
+                out, calls, platforms = self.build(nodes=nodes)
+                args = [args for args, _ in calls]
+                bin_dir = out.resolve() / 'bin'
+                check = ['go', 'run', './internal/nodeupdate/packagesize',
+                         *(str(bin_dir / f'{program}-{platform}') for program in programs for platform in platforms)]
+                self.assertEqual(args.count(check), 1, args)
+                self.assertGreater(args.index(check), max(i for i, a in enumerate(args) if a[:2] == ['go', 'build']))
+
+        # publish.sh builds the same programs for more platforms, and checks them all before it goes on.
+        repo = Path(__file__).resolve().parents[2]
+        publish = (repo / 'scripts/release/publish.sh').read_text()
+        check = ('(cd server && go run ./internal/nodeupdate/packagesize "../$OUT"/bin/personad-* '
+                 '"../$OUT"/bin/persona-node-*)\n')
+        self.assertIn(check, publish)
+        self.assertLess(publish.rindex('./cmd/personad)'), publish.index(check))
+        self.assertLess(publish.index('for p in personad persona-link persona-node; do'), publish.index(check))
+        self.assertTrue((repo / 'server/internal/nodeupdate/packagesize/main.go').is_file())
 
     def test_node_build_includes_both_programs_without_expanding_other_manifests(self):
         for manager in (False, True):

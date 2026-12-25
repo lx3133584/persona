@@ -421,7 +421,7 @@ func (m *Machine) confirmNodeDeployment(ctx context.Context, record *nodeDeployR
 		if (record.HotUpdate || nodeHas(info, nodeproto.SessionHost)) && online && peer != nil &&
 			info.Version == record.Target && legacyReplacementProblem(info, record, commitPeer, peer, preVersion) != nil {
 			query, qcancel := context.WithTimeout(deadline, 10*time.Second)
-			refreshed, err := buswire.Call(query, peer, devicewire.NodeInfoMethod, nodeproto.NodeInfoQuery{})
+			refreshed, err := buswire.Call(query, peer, devicewire.NodeInfoMethod, nodeproto.NodeInfoQuery{ManagerBuild: m.d.hubVersion()})
 			qcancel()
 			if err == nil && refreshed.Version != "" {
 				m.mu.Lock()

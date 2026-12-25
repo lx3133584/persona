@@ -23,7 +23,7 @@ type toldRecorder struct {
 
 func recordTold(d *Devices) *toldRecorder {
 	r := &toldRecorder{}
-	d.opts.NodeUpdateFailed = func(machine, name, from, target string) {
+	d.opts.NodeUpdateFailed = func(machine, name, from, target string, _ bool) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.told = append(r.told, [4]string{machine, name, from, target})

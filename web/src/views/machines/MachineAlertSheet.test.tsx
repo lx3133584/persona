@@ -287,6 +287,43 @@ describe("the version sheet", () => {
     expect($("[data-testid=working-count]")?.textContent).toContain("1 个 Agent 正在工作");
   });
 
+  it("puts an older build back only by that name, says so first, and is done once the older build runs", async () => {
+    routes["POST /api/v1/machines/studio/deploy"] = () => json({ ok: true });
+    const newer: Machine = { ...studio, node_mismatch: false, node_version: "v1-202611150000", node_build_order: "newer", node_target: "v1-202611141020" };
+    const show = (m: Machine) => render({ machine: m, kind: "mismatch", alerts: [{ kind: "mismatch", severity: "info" }], agents: [] });
+    show(newer);
+    await flush();
+    expect($("[data-testid=build-gap]")?.textContent).toBe("这台电脑的版本比 Persona 服务器新 13 小时。");
+    expect($("[data-part=why]")?.textContent).toContain("这台电脑不用更新");
+    expect($("[data-testid=redeploy]")?.textContent).toBe("换回旧版");
+    await click($("[data-testid=redeploy]"));
+    expect($$("[role=dialog] h2").at(-1)?.textContent).toBe("把 Studio Mac 换回旧版？");
+    expect($("[data-testid=redeploy-confirm-warning]")?.textContent).toBe("这台电脑现在是较新的 v1-202611150000，继续会换回较旧的 v1-202611141020。");
+    expect(posts("/deploy")).toHaveLength(0);
+    await click($("[data-testid=redeploy-confirm]"));
+    expect(posts("/deploy")).toEqual([{ method: "POST", path: "/api/v1/machines/studio/deploy", body: { asks: true, confirmed: { node_version: "v1-202611150000", node_target: "v1-202611141020" } } }]);
+    expect($("[data-testid=deploy-done]")).toBeNull(); // still on the newer build: nothing has happened yet
+    show({ ...newer, deploying: true, deploy_phase: "transferring" });
+    await flush();
+    show({ ...newer, node_version: "v1-202611141020", node_build_order: undefined, node_target: undefined });
+    await flush();
+    expect($("[data-testid=deploy-done]")?.textContent).toContain("v1-202611141020");
+  });
+
+  it("says when it cannot be told which build is newer, and warns before replacing one", async () => {
+    routes["POST /api/v1/machines/studio/deploy"] = () => json({ ok: true });
+    render({ machine: { ...studio, node_build_order: "unclear", node_target: "v1-202611141020" }, kind: "mismatch", alerts: [{ kind: "mismatch", severity: "info" }], agents: [] });
+    await flush();
+    expect($("[data-testid=build-gap]")?.textContent).toBe("两个版本不同，分不清哪个更新。");
+    await click($("[data-testid=redeploy]"));
+    // The yes is for the two builds the dialog names, also when the computer runs another by then.
+    render({ machine: { ...studio, node_version: "v1-202611120000", node_build_order: "older", node_target: "v1-202611141020" }, kind: "mismatch", alerts: [{ kind: "mismatch", severity: "info" }], agents: [] });
+    expect($("[data-testid=redeploy-confirm-warning]")?.textContent).toContain("现在是 v1-202611110815");
+    expect($("[data-testid=redeploy-confirm-warning]")?.textContent).toContain("有可能换回旧版");
+    await click($("[data-testid=redeploy-confirm]"));
+    expect(posts("/deploy")).toEqual([{ method: "POST", path: "/api/v1/machines/studio/deploy", body: { asks: true, confirmed: { node_version: "v1-202611110815", node_target: "v1-202611141020" } } }]);
+  });
+
   it("redeploys only after a confirmation, follows the pushed phases, and offers Try again after a failure", async () => {
     routes["POST /api/v1/machines/studio/deploy"] = () => json({ ok: true });
     const show = (m: Machine) => render({ machine: m, kind: "mismatch", alerts: [{ kind: "mismatch", severity: "info" }], agents: [] });

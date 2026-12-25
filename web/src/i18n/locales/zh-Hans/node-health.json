@@ -56,7 +56,6 @@
   "fix_dialog_body": "将按当前版本重新生成 Persona 在这台电脑上创建的 hooks、MCP 配置和技能文件（{files}），完成后会再次检查。不会修改你自己的 Claude Code 设置。",
   "old_node": "这台电脑上的 Persona 版本过旧，更新后即可在此运行自检",
   "old_node_reason": "这台电脑上的 Persona 版本过旧，更新后即可在此运行自检。{reason}",
-  "requesting": "正在请求…",
   "old_hub": "当前 Persona 服务器版本暂不支持自检，更新 Persona 服务器后即可在此查看",
   "forbidden": "当前设备仅支持回复提问，运行自检需要使用拥有完全访问权限的设备",
   "went_offline": "这台电脑刚刚离线，请待连接后重新检查"

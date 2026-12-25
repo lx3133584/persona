@@ -99,6 +99,7 @@
   "hub_package": "Persona サーバーのパッケージ",
   "local_build": "アシスタントがローカルでビルド",
   "version_differs": "バージョン不一致",
+  "version_newer": "サーバーより新しい",
   "unknown": "不明",
   "offline": "オフライン",
   "mirrors": "拡張機能のダウンロードミラー",

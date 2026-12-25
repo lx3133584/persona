@@ -41,6 +41,10 @@ export interface Machine {
   /** Clear Context support on this computer. Older hubs omit the field. */
   session_clear?: SessionClearSupport;
   node_mismatch?: boolean;
+  /** How this computer's build compares with `node_target`, the one Redeploy would install; both absent when it runs that
+   *  build, and from an older hub. "newer" is no mismatch: it needs no update, and Redeploy would put an older one back. */
+  node_build_order?: "older" | "newer" | "unclear";
+  node_target?: string;
   deploying?: boolean;
   can_deploy?: boolean;
   deploy_reason?: string;

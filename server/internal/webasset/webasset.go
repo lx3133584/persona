@@ -33,6 +33,14 @@ const BrotliSuffix = ".br"
 // without gzip costs nothing.
 const Licenses = "third-party-licenses.txt"
 
+// named are the files outside assets/ that are kept gzipped as well, by their names, as they are big and never change
+// while a hub runs: Licenses, the password sign-in's WebAssembly (web/scripts/build-pake.mjs: 6.7 MB plain, 1.8 MB
+// gzipped, in every personad) and the Tailwind build an agent's embedded page may ask for.
+var named = map[string]bool{Licenses: true, "pake/client.wasm": true, "agent-embed/tailwindcss.min.js": true}
+
+// Named says whether the file at name (a slash path below the web root) is one the build keeps gzipped by its name.
+func Named(name string) bool { return named[name] }
+
 // CompressibleType: a media type that gzip makes much smaller, and that is not an event stream.
 func CompressibleType(contentType string) bool {
 	mt, _, err := mime.ParseMediaType(contentType)
@@ -52,12 +60,12 @@ func CompressibleType(contentType string) bool {
 
 // Precompressible says whether the build keeps the file at name (a slash path below the web root) gzipped, when it
 // has MinSize bytes or more: a file under assets/ (Vite names them by their content hash, so they never change
-// under one name) whose extension is of a CompressibleType, and the root's Licenses. A brotli copy (BrotliSuffix) is
+// under one name) whose extension is of a CompressibleType, and the Named ones. A brotli copy (BrotliSuffix) is
 // compressed already and stays as it is; that is said by name, since mime.TypeByExtension also reads the system's
-// mime.types, which may give .br any type. index.html, sw.js, the manifest, the admin page's files and the root's
-// other files stay as they are.
+// mime.types, which may give .br any type. index.html, sw.js, the manifest, the admin page's files and the other
+// files outside assets/ stay as they are.
 func Precompressible(name string) bool {
-	if name == Licenses {
+	if Named(name) {
 		return true
 	}
 	base := path.Base(name)

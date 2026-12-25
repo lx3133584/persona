@@ -933,6 +933,7 @@ go server/internal/noderunner core
 go server/internal/noderunner/runnerproto core
 go server/internal/nodesign core
 go server/internal/nodeupdate core
+go server/internal/nodeupdate/packagesize core
 go server/internal/operations/backup core
 go server/internal/operations/profileexport core
 go server/internal/operations/recovery core
@@ -1036,6 +1037,8 @@ go server/internal/tunnel core
 go server/internal/turnerr core
 go server/internal/tzguard core
 go server/internal/update core
+go server/internal/update/lineage core
+go server/internal/update/lineage/gen core
 go server/internal/update/updatetest core
 go server/internal/updatelayers core
 go server/internal/upgrade core

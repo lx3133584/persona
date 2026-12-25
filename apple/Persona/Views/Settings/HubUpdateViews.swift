@@ -1197,7 +1197,11 @@ struct HubSettingsPage: View {
                     HStack(spacing: Theme.Space.s) {
                         Text(m.name).lineLimit(1)
                         Spacer(minLength: Theme.Space.s)
-                        if m.nodeMismatch == true { Chip(text: String(localized: "Mismatch"), look: .tone(StatusPalette.working)) }
+                        if m.nodeMismatch == true {
+                            Chip(text: String(localized: "Mismatch"), look: .tone(StatusPalette.working))
+                        } else if MachineDeployOffer(m).goesBack {
+                            Chip(text: String(localized: "Newer than server"))
+                        }
                         Text(m.nodeVersion ?? (m.online ? String(localized: "Unknown [Session Modes 4d8c1c]") : String(localized: "Offline [Machine Entity be1b4f]")))
                             .font(Theme.Font.code).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
                     }

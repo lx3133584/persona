@@ -152,6 +152,25 @@ func TestRefreshRelayLeavesWhatIsNotItsToReplace(t *testing.T) {
 	}
 }
 
+// A relay whose build is not proven to be in the hub's is not replaced, as there is nowhere to ask here: the owner is
+// told which one stayed.
+func TestRefreshRelayTellsOfABuildItCannotProve(t *testing.T) {
+	r := newRelayRig(t)
+	var told []string
+	r.m.d.opts.NodeUpdateFailed = func(machine, _, from, target string, relay bool) {
+		told = append(told, fmt.Sprint(machine, " ", from, " ", target, " ", relay))
+	}
+	const other = "v0.22.0-152-g0fc01779a0-202612250200"
+	copyFile(t, updatetest.VersionedProgram(t, "personad", runtime.GOOS, runtime.GOARCH, other), r.relay)
+	if got, calls, installs := r.refresh(t); got != other || calls != 1 || installs != 0 || strings.Join(told, ",") != "box "+other+" v2 true" {
+		t.Fatalf("relay %q after %d ssh calls, %d installs; told %q", got, calls, installs, told)
+	}
+	copyFile(t, r.v1, r.relay)
+	if got, _, installs := r.refresh(t); got != "v2" || installs != 1 || len(told) != 1 {
+		t.Fatalf("a relay in the hub's build: %q, %d installs, told %q", got, installs, told)
+	}
+}
+
 // The update's own path takes the relay along: a Redeploy of a resident persona-node over the node update RPC, on a
 // computer reached over ssh, leaves its relay at the hub's build once the update is confirmed.
 func TestRedeployOfAResidentNodeRefreshesItsRelay(t *testing.T) {

@@ -1964,7 +1964,7 @@ func (n *Node) handleMethod(ctx context.Context, method string, params json.RawM
 			}
 			n.writeUnread(ctx, q.Replay) // before the answer: the last manager's unread events come first
 		}
-		return n.info(ctx), nil
+		return nodeupdate.SayContained(n.info(ctx), q.ManagerBuild), nil
 	case "herdr.server.start": // the "Start" button beside "herdr is not running" (herdrstart.go)
 		return n.startHerdrServer(ctx)
 	case "herdr.server.status": // whether it answers now: the hub asks when an app reads the row (herdrstart.go)

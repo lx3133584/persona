@@ -325,6 +325,7 @@ func (m *Machine) establishViaOnce(ctx context.Context, p *nodePath, via string,
 		c.info, err = buswire.Call(ictx, peer, devicewire.NodeInfoMethod, nodeproto.NodeInfoQuery{
 			ManagerFeatures:  []string{nodeproto.SourcePermissions, nodeproto.ToolVisibility, nodeproto.NetTunnel, nodeproto.SessionRouteLeases, nodeproto.SessionRouteFencing, nodeproto.SessionListPatch, assistantwire.NodeGoalWait, assistantwire.ManagerFeatureGoalSync},
 			RouteEpochPrefix: m.d.routeEpochs.prefixID(),
+			ManagerBuild:     m.d.hubVersion(),
 			Replay:           replay,
 		})
 		if err != nil {

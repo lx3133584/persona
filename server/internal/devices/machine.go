@@ -366,6 +366,13 @@ func (m *Machine) snapshot() proto.Machine {
 	if m.online && version != "" && m.info.Version == version && !sameFailedInstance {
 		deployErr = ""
 	}
+	var order proto.NodeBuildOrder
+	target := ""
+	if m.online {
+		if order = nodeOrder(version, m.info); order != "" {
+			target = version
+		}
+	}
 	var updateManagedBy proto.UpdateManagedBy
 	if (m.online || warm) && isMacBundleManaged(m.info) {
 		updateManagedBy = cmp.Or(m.info.UpdateManagedBy, proto.UpdateManagedByPersonaLinkApp)
@@ -383,7 +390,7 @@ func (m *Machine) snapshot() proto.Machine {
 		Hostname: m.info.Hostname, OS: m.info.OS, Arch: m.info.Arch, Home: m.info.Home,
 		HerdrVersion: m.info.HerdrVersion, ClaudeVersion: m.info.ClaudeVersion, LastSeen: m.lastSeen,
 		NodeVersion: m.info.Version, NodeMismatch: m.online && nodeMismatch(version, m.info),
-		NodePinned:   m.online && pinned,
+		NodePinned: m.online && pinned, NodeBuildOrder: order, NodeTarget: target,
 		NodeProtocol: m.info.Protocol, NodeIncompatible: incompatible,
 		SessionClear: proto.SessionClearSupportOf(m.online && m.peer != nil && incompatible == "" && nodeHas(m.info, nodeproto.SessionClear)),
 		Deploying:    m.deploying, DeployError: deployErr,

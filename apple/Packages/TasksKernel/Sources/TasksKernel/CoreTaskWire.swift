@@ -288,6 +288,8 @@ public struct CoreTaskDetail: Decodable, Sendable {
         public let title: String
         public let linkedAt: Date
         public let releasedAt: Date?
+        /// Taken off the task by hand.
+        public let dismissedAt: Date?
 
         private enum CodingKeys: String, CodingKey {
             case title
@@ -295,6 +297,7 @@ public struct CoreTaskDetail: Decodable, Sendable {
             case sessionID = "session_id"
             case linkedAt = "linked_at"
             case releasedAt = "released_at"
+            case dismissedAt = "dismissed_at"
         }
     }
 

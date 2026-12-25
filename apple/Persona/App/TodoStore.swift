@@ -806,6 +806,9 @@ final class TodoStore {
     /// (docs/protocol/protocol.md "Per-manager routing"); none for the default's, or one the list doesn't have.
     func named(_ id: String) -> String? { managers.naming(byID[id]?.manager) }
 
+    /// The manager a request about this very row names, whichever other one has a to-do of its id.
+    func named(_ todo: TodoItem) -> String? { managers.naming(todo.manager) }
+
     /// The client a change to to-do `id` goes through: the one given (tests) or the hub's, preserving an explicit
     /// `manager` or scoped `injected.managerID` before falling back to `byID[id]?.manager`.
     private func client(for id: String, manager: String? = nil, _ injected: APIClient?) -> APIClient? {
@@ -1669,6 +1672,16 @@ final class TodoStore {
 
     func todo(id: String) -> TodoItem? {
         byID[id]
+    }
+
+    /// `manager`'s own to-do `id`: another manager may have one of the same id. One that says no manager is the default's,
+    /// and with one manager it is that one's.
+    func todo(id: String, manager: String) -> TodoItem? {
+        guard byID[id] != nil, let rows = todoIndex.byIDList[id] else { return nil }
+        guard let scope = managers.scope() else {
+            return rows.first { $0.manager == manager } ?? (rows.count == 1 ? rows.first { $0.manager == nil } : nil)
+        }
+        return rows.first { scope.owner($0.manager) == scope.owner(manager) }
     }
 
     /// The id to-do `id`'s view lists for its decision asked at `round` (the accept route's `asked_at`), so an answer

@@ -260,6 +260,11 @@ final class TasksKernelSession {
         return discovery.core(for: .manager(address.manager)).canWrite
     }
 
+    /// Whether a Later of the task's question can be taken back: its manager's own word (`TasksDiscovery.keepsLater`).
+    func canTakeBackLater(at address: TaskAddress) -> Bool {
+        canWriteCoreTask(at: address) && discovery?.keepsLater(for: address.manager) == true
+    }
+
     func canWriteWorkspace(for manager: TaskManagerID) -> Bool {
         guard discoveryLoaded, state == .active, workspaceAccess == .available, let discovery else { return false }
         return discovery.core(for: .manager(manager)).canWrite

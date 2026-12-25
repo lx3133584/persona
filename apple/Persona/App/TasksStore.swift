@@ -1808,6 +1808,13 @@ final class TasksStore {
         }
     }
 
+    /// Show Now on the task's page: Undo of a Later pressed on any device, once its toast is long gone.
+    @discardableResult
+    func showNow(_ todo: TodoItem, later: DecisionLater, receipt: String, api injected: APIClient? = nil) async -> Bool {
+        guard let api = (injected ?? AppModel.shared.api)?.manager(todoStore.named(todo)) else { return false }
+        return await resumeDecision(todo, later: later, receipt: receipt, api: api)
+    }
+
     /// `decisionKey`, or the web's key for a to-do with no round (`decisionLaterKey`, an empty round).
     nonisolated static func laterKey(_ todo: TodoItem) -> String {
         decisionKey(todo) ?? "decision:\(todo.manager ?? ""):\(todo.id):"

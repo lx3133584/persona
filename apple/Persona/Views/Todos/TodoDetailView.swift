@@ -9,6 +9,8 @@ struct TodoDetailView: View {
     @Environment(\.shownAsSheet) private var shownAsSheet
     /// An Agent this page opens, pushed over it with Back to it (#12006).
     @State private var pushedAgent: SessionKey?
+    /// The linked Agents the app's list does not hold, read by id.
+    @State private var agentRows = LinkedAgentRows()
     var todoID: String
     /// In an existing value-based stack, lineage buttons append here. Sheet presentations leave it nil and use their
     /// own NavigationLink destination below.
@@ -92,6 +94,7 @@ struct TodoDetailView: View {
                                  ? nil : { openAgent($0) })
             }
         }
+        .tabActiveTask(id: missingAgents) { await agentRows.read(missingAgents, in: model) }
         .todoDecisionForm(decisions)
         // The hub moves the todo's updated_at when a decision is written, here or anywhere (an answered card too).
         .tabActiveTask(id: "\(todoID) \(currentTodo?.updatedAt?.timeIntervalSince1970 ?? 0)") {
@@ -218,6 +221,7 @@ struct TodoDetailView: View {
         let chip = CoreTaskStatus(todo).map { Chip(text: $0.title, look: .tone(TasksKernelFormat.phaseTone($0.phase))) }
             ?? Chip(text: todo.statusLabel(status), look: .tone(todo.shownState(status).todoTone))
         let releasedAgents = todo.agents.filter { !$0.isActive }
+        let linked = agentRows.linked(todo.agents, closed: todo.isDone || todo.isCancelled, in: model) { lookup($0.machineID, $0.sessionID) }
 
         return ScrollViewReader { proxy in List {
             Section {
@@ -290,6 +294,8 @@ struct TodoDetailView: View {
                     link = LinkTarget(url: url)
                 }
             }
+
+            DecisionLaterNotice(todo: todo, canTakeBack: TasksStore.shared.hubKeepsLater)
 
             TodoPlanSection(todo: todo).id(todo.id) // due date, reminder, priority (#1683)
 
@@ -422,9 +428,7 @@ struct TodoDetailView: View {
                             .foregroundStyle(.secondary)
                             .padding(.vertical, Theme.Space.xs)
                     } else {
-                        ForEach(activeAgents, id: \.sessionID) { a in
-                            agentRow(a, todo: todo, isReleased: false, lookup: lookup)
-                        }
+                        ForEach(linked.rows.filter(\.agent.isActive)) { agentRow($0, todo: todo, lookup: lookup) }
                     }
                 } header: {
                     Text("Agents · \(activeAgents.count)")
@@ -436,9 +440,7 @@ struct TodoDetailView: View {
             if !releasedAgents.isEmpty {
                 Section {
                     DisclosureSection(isExpanded: $showReleased) {
-                        ForEach(releasedAgents, id: \.sessionID) { a in
-                            agentRow(a, todo: todo, isReleased: true, lookup: lookup)
-                        }
+                        ForEach(linked.rows.filter { !$0.agent.isActive }) { agentRow($0, todo: todo, lookup: lookup) }
                     } label: {
                         Text("Earlier · \(releasedAgents.count)")
                             .font(Theme.Font.sectionHeader)
@@ -512,9 +514,13 @@ struct TodoDetailView: View {
         model.machine(model.hubRef(id), inFront: inFront)?.title ?? id
     }
 
-    private func agentRow(_ a: TodoItem.Agent, todo: TodoItem, isReleased: Bool, lookup: @escaping TodosLogic.SessionLookup) -> some View {
-        let key = SessionKey(group: model.hub?.group ?? "", machineID: a.machineID, sessionID: a.sessionID)
-        let s = lookup(a.machineID, a.sessionID)
+    /// The linked Agents to ask the hub for: read again whenever one more leaves the app's list.
+    private var missingAgents: [TodoItem.Agent] { agentRows.missing(currentTodo?.agents ?? [], in: model) }
+
+    private func agentRow(_ row: TaskLinkedAgents.Row, todo: TodoItem, lookup: @escaping TodosLogic.SessionLookup) -> some View {
+        let a = row.agent, isReleased = row.standing == .released
+        let key = LinkedAgentRows.key(a, in: model)
+        let s = row.session ?? lookup(a.machineID, a.sessionID)
         let isFailed = a.startError.map { !$0.isEmpty } ?? false
         let title = a.title ?? s?.displayTitle ?? String(localized: "Agent Session")
         let subtitle: String = {
@@ -540,8 +546,9 @@ struct TodoDetailView: View {
                         .font(Theme.Font.body)
                         .padding(.top, Theme.Space.xs)
                 } else {
-                    StatusDot(state: isReleased ? .idle : (s?.state ?? .offline), size: Theme.Size.dotL)
+                    StatusDot(state: row.dot, size: Theme.Size.dotL)
                         .padding(.top, Theme.Space.xs)
+                        .accessibilityHidden(true) // the words beside it say the state
                 }
 
                 VStack(alignment: .leading, spacing: Theme.Space.xs) {
@@ -557,7 +564,8 @@ struct TodoDetailView: View {
                         }
                     }
 
-                    let place = [machineName(a.machineID), s?.spaceName, s?.slotLabel].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+                    // Where it stands comes first, in the app's state words; one that never started, or was let go, says so below
+                    let place = [isFailed || isReleased ? nil : row.words, machineName(a.machineID), s?.spaceName, s?.slotLabel].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
                     if !place.isEmpty {
                         Text(place)
                             .font(Theme.Font.caption)
@@ -574,7 +582,7 @@ struct TodoDetailView: View {
 
                     Text(subtitle)
                         .font(Theme.Font.secondary)
-                        .foregroundStyle(isFailed ? Theme.danger : s?.state == .needsYou ? StatusPalette.needsYou.text : .secondary)
+                        .foregroundStyle(isFailed ? Theme.danger : row.needsYou ? StatusPalette.needsYou.text : .secondary)
                         .lineLimit(2)
                 }
                 ThemedIcon(Theme.Icon.disclosure)
@@ -585,6 +593,7 @@ struct TodoDetailView: View {
             .padding(.vertical, Theme.Space.xs)
         }
         .buttonStyle(.plain)
+        .accessibilityIdentifier("todo.agent.\(a.sessionID)")
         .swipeActions(edge: .trailing) {
             Button(role: .destructive) {
                 Task {

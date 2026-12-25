@@ -16,9 +16,16 @@ nonisolated struct CoreTaskDetailRoute: Hashable, Identifiable, Sendable {
 struct CoreTaskDetailView: View {
     let address: TaskAddress
     let session: TasksKernelSession
+    /// The sheet's way to open an Agent, over the page under it. Nil: over this page, or as `TodoDetailView` does in a sheet.
+    var onOpenAgent: ((SessionKey) -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.shownAsSheet) private var shownAsSheet
     @Environment(AppModel.self) private var model
+    /// The linked Agents the app's list does not hold, read by id.
+    @State private var agentRows = LinkedAgentRows()
+    /// A linked Agent opened from its row, pushed over this page with Back to it.
+    @State private var pushedAgent: SessionKey?
     /// Its decisions, the to-dos page's own (`TodoDecisionsSection`): a task and its to-do share the ledger and the id.
     @State private var decisions = TodoDecisionsModel()
     @State private var showEdit = false
@@ -67,12 +74,20 @@ struct CoreTaskDetailView: View {
                 decisions.select(address.id.rawValue, manager: model.itemManager(address.manager.rawValue))
                 await decisions.load()
             }
+            .task(id: missingAgents) { await agentRows.read(missingAgents, in: model) }
+            // Its question was put off or taken back, here or elsewhere: its status is another one now
+            .onChange(of: listed?.activeDecisionLater) {
+                guard session.coreStore?.selectedTask == address else { return }
+                Task { await session.openCoreDetail(address) }
+            }
             .todoDecisionForm(decisions)
+            .pushedAgentChat($pushedAgent)
             .sheet(item: $editSeed) { seed in
                 CoreTaskEditSheet(address: address, seed: seed, session: session)
             }
             .navigationDestination(item: $openedTask) { route in
-                CoreTaskDetailView(address: route.address, session: session)
+                // a page pushed in a sheet can't close it: the sheet's own page does
+                CoreTaskDetailView(address: route.address, session: session, onOpenAgent: onOpenAgent ?? (shownAsSheet ? { openAgent($0) } : nil))
             }
             .sheet(item: $openedLink) { target in
                 LinkSheet(target: target)
@@ -314,9 +329,12 @@ struct CoreTaskDetailView: View {
                 .themedRow()
             }
 
+            // Put off with Later, here or on another device: says so in the question's place
+            DecisionLaterNotice(todo: listed, canTakeBack: session.canTakeBackLater(at: address))
+
             // What it waits on you for (D1, #24893): the hub's own ask on the to-do with the task's id, answered with the
             // to-dos page's card (`AskCard`, `AskCardModel`: the same route and receipt as a task's answer)
-            if let ask = TodoStore.shared.views[address.id.rawValue]?.asks?.first, let todo = TodoStore.shared.todo(id: address.id.rawValue) {
+            if let todo = listed, let ask = TodoStore.shared.view(todo.id, manager: todo.manager)?.asks?.first(where: { !($0.kind == OwnerAskKind.decision && todo.activeDecisionLater != nil) }) {
                 Section(TasksKernelFormat.phaseTitle(.needsYou)) {
                     AskCard(ask: ask, todo: todo, model: .shared)
                         .themedRow()
@@ -339,24 +357,7 @@ struct CoreTaskDetailView: View {
             // Right under the notes: who works on it comes before what was decided and the rest
             if !row.agents.isEmpty {
                 Section(String(localized: "Linked Agents [Tasks Kernel]")) {
-                    ForEach(row.agents, id: \.sessionID) { agent in
-                        HStack(spacing: Theme.Space.s) {
-                            ThemedIcon(Theme.Icon.agents)
-                                .foregroundStyle(.secondary)
-                            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
-                                Text(agent.title.isEmpty ? agent.sessionID.rawValue : agent.title)
-                                    .font(Theme.Font.body)
-                                Text(TasksKernelFormat.shortDateTime(agent.linkedAt))
-                                    .font(Theme.Font.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                            Spacer()
-                            if agent.releasedAt != nil {
-                                Chip(text: String(localized: "Released [Tasks Kernel]"), look: .neutral, compact: true)
-                            }
-                        }
-                        .themedRow()
-                    }
+                    ForEach(linkedAgents(detail).rows) { agentRow($0) }
                 }
             }
 
@@ -435,7 +436,10 @@ struct CoreTaskDetailView: View {
             }
         }
         .themedPage()
-        .refreshable { await loadAll() }
+        .refreshable {
+            await loadAll()
+            await agentRows.read(missingAgents, in: model)
+        }
     }
 
     /// What the task waits for and what waits for it (#26743): drawn only when there is something to show.
@@ -460,16 +464,69 @@ struct CoreTaskDetailView: View {
         }
     }
 
-    /// 「交给 Agent」 is offered on a task still open with no Agent working on it, the web's rule (`TaskDetailView`) and the
-    /// to-dos page's: a done or cancelled one can't be handed over (the hub refuses, #1856), and a working Agent is
-    /// already under Linked Agents. Where it shows, it is the main action and 「完成」 steps back.
+    /// A linked Agent: its name, when it was linked and where it stands. A tap opens its conversation.
+    private func agentRow(_ row: TaskLinkedAgents.Row) -> some View {
+        let agent = row.agent, title = agent.title ?? ""
+        return Button {
+            openAgent(LinkedAgentRows.key(agent, in: model))
+        } label: {
+            HStack(spacing: Theme.Space.s) {
+                ThemedIcon(Theme.Icon.agents)
+                    .foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                    Text(title.isEmpty ? row.session?.displayTitle ?? agent.sessionID : title)
+                        .font(Theme.Font.body)
+                        .foregroundStyle(.primary)
+                    if let linkedAt = agent.linkedAt {
+                        Text(TasksKernelFormat.shortDateTime(linkedAt))
+                            .font(Theme.Font.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                Spacer()
+                Chip(text: row.words, look: row.look, compact: true)
+                ThemedIcon(Theme.Icon.disclosure)
+                    .font(Theme.Font.label)
+                    .foregroundStyle(.tertiary)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .themedRow()
+        .accessibilityIdentifier("tasksKernel.core.detail.agent.\(agent.sessionID)")
+    }
+
+    private func openAgent(_ key: SessionKey) {
+        if let onOpenAgent { return onOpenAgent(key) }
+        let push = pageAgentPush(inSheet: shownAsSheet) { pushedAgent = $0 }
+        if push == nil { dismiss() }
+        openTodoAgentChat(key, in: model, push: push)
+    }
+
+    /// The to-do of this task: its own manager's.
+    private var listed: TodoItem? { TodoStore.shared.todo(id: address.id.rawValue, manager: address.manager.rawValue) }
+
+    private func linkedAgents(_ detail: CoreTaskDetail) -> TaskLinkedAgents {
+        agentRows.linked(detail.task.agents.map(TodoItem.Agent.init), closed: detail.task.doneAt != nil, in: model)
+    }
+
+    /// The linked Agents to ask the hub for: read again whenever one more leaves the app's list.
+    private var missingAgents: [TodoItem.Agent] {
+        agentRows.missing(detailState.value?.task.agents.map(TodoItem.Agent.init) ?? [], in: model)
+    }
+
+    /// 「交给 Agent」 is offered on a task still open with nobody on it (`TaskLinkedAgents.attended`), the web's rule
+    /// (`TaskDetailView`): a done or cancelled one can't be handed over (the hub refuses, #1856), and an Agent still there
+    /// is already under Linked Agents. One that stopped is there too, and does not stand in the way. Where it shows, it is
+    /// the main action and 「完成」 steps back.
     nonisolated static func offersHandOff(phase: CoreTaskPhase, done: Bool, hasActiveAgent: Bool) -> Bool {
         !done && phase != .done && phase != .cancelled && !hasActiveAgent
     }
 
     private func offersHandOff(_ detail: CoreTaskDetail) -> Bool {
         Self.offersHandOff(phase: detail.task.summary.phase, done: detail.task.doneAt != nil,
-                           hasActiveAgent: detail.task.agents.contains { $0.releasedAt == nil })
+                           hasActiveAgent: linkedAgents(detail).attended(idle: detail.task.summary.idle?.reason))
     }
 
     @ViewBuilder
@@ -694,6 +751,13 @@ struct CoreTaskDetailView: View {
         } catch {
             actionError = TasksKernelFormat.errorMessage(error)
         }
+    }
+}
+
+private extension TodoItem.Agent {
+    init(_ agent: CoreTaskDetail.Agent) {
+        self.init(machineID: agent.machineID.rawValue, sessionID: agent.sessionID.rawValue, title: agent.title,
+                  releasedAt: agent.releasedAt, linkedAt: agent.linkedAt, dismissedAt: agent.dismissedAt)
     }
 }
 

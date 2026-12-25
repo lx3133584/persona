@@ -3150,7 +3150,8 @@ final class AppModel {
         !aggregateInteractions(for: key).isEmpty
     }
 
-    func interactions(for key: SessionKey) -> [Interaction] {
+    /// `known`: the caller has the session's row itself, so a card folded onto it shows although the list lacks the row.
+    func interactions(for key: SessionKey, known: Bool = false) -> [Interaction] {
         let cell: SessionInteractionCell
         if let existing = sessionTargetInteractionCells[key] {
             cell = existing
@@ -3160,7 +3161,7 @@ final class AppModel {
         }
         let rows = cell.value
         guard !rows.isEmpty else { return [] }
-        return rows.filter { $0.sessionKey == key || session(key) != nil }
+        return rows.filter { $0.sessionKey == key || known || session(key) != nil }
     }
 
     private func showsInteraction(_ ix: Interaction, in key: SessionKey) -> Bool {

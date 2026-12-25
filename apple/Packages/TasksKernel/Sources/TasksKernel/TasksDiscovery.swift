@@ -34,6 +34,8 @@ public struct TaskManagerRoster: Decodable, Sendable {
         public let tasksInbox: Bool?
         /// Its Task list takes `q` (#24893).
         public let tasksSearch: Bool?
+        /// It keeps Later of a task's question for every device, and takes it back.
+        public let tasksDecisionLater: Bool?
         public let moduleFeatures: [String]?
 
         private enum CodingKeys: String, CodingKey {
@@ -42,6 +44,7 @@ public struct TaskManagerRoster: Decodable, Sendable {
             case tasksWriteRoutes = "tasks_write_routes_v1"
             case tasksInbox = "tasks_inbox_v1"
             case tasksSearch = "tasks_search_v1"
+            case tasksDecisionLater = "tasks_decision_later_v1"
             case moduleFeatures = "module_features"
         }
 
@@ -128,6 +131,13 @@ public struct TasksDiscovery: Sendable {
             let online = roster.managers.filter { $0.online == true }
             return !online.isEmpty && online.allSatisfy { $0.tasksSearch == true }
         }
+    }
+
+    /// Whether `manager` keeps Later of a task's question: its own roster entry, as the web's task page reads it. The hello's
+    /// `todo_decision_later` is every manager's word, gone while another one is offline or older.
+    public func keepsLater(for manager: TaskManagerID) -> Bool {
+        guard let entry = roster?.managers.first(where: { $0.id == manager }) else { return false }
+        return entry.online == true && entry.tasksDecisionLater == true
     }
 
     public func supportsInbox(for manager: TaskManagerID) -> Bool {

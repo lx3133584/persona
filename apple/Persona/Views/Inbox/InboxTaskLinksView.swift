@@ -284,7 +284,7 @@ struct InboxTaskLinksView: View {
             }) { route in
                 InboxLinkedWorkDetailSheet(
                     route: route,
-                    onOpenLegacyAgent: pushChat == nil ? nil : { key in
+                    onOpenAgent: pushChat == nil ? nil : { key in
                         pendingAgent = key
                         workRoute = nil
                     }
@@ -697,7 +697,7 @@ struct InboxTaskLinksView: View {
 /// - On older Hubs or non-iOS targets, falls back to legacy `TodoDetailView` only after verifying `(manager, id)` ownership.
 private struct InboxLinkedWorkDetailSheet: View {
     let route: InboxLinkedWorkRoute
-    var onOpenLegacyAgent: ((SessionKey) -> Void)?
+    var onOpenAgent: ((SessionKey) -> Void)?
 
     @Environment(AppModel.self) private var appModel
     @Environment(\.dismiss) private var dismiss
@@ -741,7 +741,8 @@ private struct InboxLinkedWorkDetailSheet: View {
                    let manager = resolvedCoreManager {
                     CoreTaskDetailView(
                         address: TaskAddress(manager: manager, id: TaskID(id)),
-                        session: session
+                        session: session,
+                        onOpenAgent: onOpenAgent
                     )
                     .sheetDone { dismiss() }
                 } else {
@@ -809,7 +810,7 @@ private struct InboxLinkedWorkDetailSheet: View {
             todos: TodoStore.shared.todos,
             sameManager: { appModel.sameManager($0, $1) }
         ) {
-            TodoDetailView(todoID: route.workID, onOpenAgent: onOpenLegacyAgent)
+            TodoDetailView(todoID: route.workID, onOpenAgent: onOpenAgent)
                 .sheetDone { dismiss() }
         } else {
             EmptyStateView(

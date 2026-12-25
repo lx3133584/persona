@@ -1,0 +1,1292 @@
+{
+  "version": 1,
+  "agents": [
+    {
+      "name": "nobody was ever linked",
+      "task": {
+        "phase": "idle",
+        "idle": {
+          "reason": "not_started"
+        },
+        "agents": []
+      },
+      "sessions": [],
+      "active": [],
+      "past": [],
+      "first": null,
+      "hand_over": true
+    },
+    {
+      "name": "its only Agent stopped and is still linked",
+      "task": {
+        "phase": "idle",
+        "idle": {
+          "reason": "stopped"
+        },
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          }
+        ]
+      },
+      "sessions": [
+        {
+          "machine_id": "mac",
+          "session_id": "a-draft",
+          "title": "a-draft",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "offline",
+          "state": "offline",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "idle",
+            "reason": {
+              "kind": "not_running"
+            },
+            "rank": 42
+          }
+        }
+      ],
+      "active": [],
+      "past": [
+        "a-draft"
+      ],
+      "first": null,
+      "hand_over": true
+    },
+    {
+      "name": "its only Agent was let go of",
+      "task": {
+        "phase": "idle",
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z",
+            "released_at": "2026-12-25T08:00:00Z"
+          }
+        ]
+      },
+      "sessions": [
+        {
+          "machine_id": "mac",
+          "session_id": "a-draft",
+          "title": "a-draft",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "working",
+          "state": "working",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "working",
+            "reason": {
+              "kind": "turn"
+            },
+            "rank": 30
+          }
+        }
+      ],
+      "active": [],
+      "past": [
+        "a-draft"
+      ],
+      "first": null,
+      "hand_over": true
+    },
+    {
+      "name": "one works and one waits for the owner",
+      "task": {
+        "phase": "needs_you",
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "a-check",
+            "title": "Check the links",
+            "linked_at": "2026-12-25T09:00:00Z"
+          }
+        ]
+      },
+      "sessions": [
+        {
+          "machine_id": "mac",
+          "session_id": "a-draft",
+          "title": "a-draft",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "working",
+          "state": "working",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "working",
+            "reason": {
+              "kind": "turn"
+            },
+            "rank": 30
+          }
+        },
+        {
+          "machine_id": "mac",
+          "session_id": "a-check",
+          "title": "a-check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "blocked",
+          "state": "needs_you",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "needs_you",
+            "reason": {
+              "kind": "cards",
+              "n": 1
+            },
+            "rank": 10
+          }
+        }
+      ],
+      "active": [
+        {
+          "session_id": "a-draft",
+          "state": "working"
+        },
+        {
+          "session_id": "a-check",
+          "state": "needs_you"
+        }
+      ],
+      "past": [],
+      "first": "a-check",
+      "hand_over": false
+    },
+    {
+      "name": "one works, one finished unseen and one was seen",
+      "task": {
+        "phase": "working",
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-old",
+            "title": "First try",
+            "linked_at": "2026-12-25T07:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "a-check",
+            "title": "Check the links",
+            "linked_at": "2026-12-25T09:00:00Z"
+          }
+        ]
+      },
+      "sessions": [
+        {
+          "machine_id": "mac",
+          "session_id": "a-old",
+          "title": "a-old",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "idle",
+          "state": "idle",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "idle",
+            "reason": {
+              "kind": "seen"
+            },
+            "rank": 40
+          }
+        },
+        {
+          "machine_id": "mac",
+          "session_id": "a-draft",
+          "title": "a-draft",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "done",
+          "state": "unread",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "done",
+            "reason": {
+              "kind": "unseen"
+            },
+            "rank": 20
+          }
+        },
+        {
+          "machine_id": "mac",
+          "session_id": "a-check",
+          "title": "a-check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "working",
+          "state": "working",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "working",
+            "reason": {
+              "kind": "turn"
+            },
+            "rank": 30
+          }
+        }
+      ],
+      "active": [
+        {
+          "session_id": "a-old",
+          "state": "idle"
+        },
+        {
+          "session_id": "a-draft",
+          "state": "unread"
+        },
+        {
+          "session_id": "a-check",
+          "state": "working"
+        }
+      ],
+      "past": [],
+      "first": "a-check",
+      "hand_over": false
+    },
+    {
+      "name": "one stopped and another works",
+      "task": {
+        "phase": "working",
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-old",
+            "title": "First try",
+            "linked_at": "2026-12-25T07:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          }
+        ]
+      },
+      "sessions": [
+        {
+          "machine_id": "mac",
+          "session_id": "a-old",
+          "title": "a-old",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "offline",
+          "state": "offline",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "idle",
+            "reason": {
+              "kind": "not_running"
+            },
+            "rank": 42
+          }
+        },
+        {
+          "machine_id": "mac",
+          "session_id": "a-draft",
+          "title": "a-draft",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "working",
+          "state": "working",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "working",
+            "reason": {
+              "kind": "turn"
+            },
+            "rank": 30
+          }
+        }
+      ],
+      "active": [
+        {
+          "session_id": "a-draft",
+          "state": "working"
+        }
+      ],
+      "past": [
+        "a-old"
+      ],
+      "first": "a-draft",
+      "hand_over": false
+    },
+    {
+      "name": "one stopped and another was let go of",
+      "task": {
+        "phase": "idle",
+        "idle": {
+          "reason": "stopped"
+        },
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-old",
+            "title": "First try",
+            "linked_at": "2026-12-25T07:00:00Z",
+            "released_at": "2026-12-25T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          }
+        ]
+      },
+      "sessions": [
+        {
+          "machine_id": "mac",
+          "session_id": "a-old",
+          "title": "a-old",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "offline",
+          "state": "offline",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "idle",
+            "reason": {
+              "kind": "not_running"
+            },
+            "rank": 42
+          }
+        },
+        {
+          "machine_id": "mac",
+          "session_id": "a-draft",
+          "title": "a-draft",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "offline",
+          "state": "offline",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "idle",
+            "reason": {
+              "kind": "not_running"
+            },
+            "rank": 42
+          }
+        }
+      ],
+      "active": [],
+      "past": [
+        "a-old",
+        "a-draft"
+      ],
+      "first": null,
+      "hand_over": true
+    },
+    {
+      "name": "its Agent is at rest, seen",
+      "task": {
+        "phase": "idle",
+        "idle": {
+          "reason": "finished"
+        },
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          }
+        ]
+      },
+      "sessions": [
+        {
+          "machine_id": "mac",
+          "session_id": "a-draft",
+          "title": "a-draft",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "idle",
+          "state": "idle",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "idle",
+            "reason": {
+              "kind": "seen"
+            },
+            "rank": 40
+          }
+        }
+      ],
+      "active": [
+        {
+          "session_id": "a-draft",
+          "state": "idle"
+        }
+      ],
+      "past": [],
+      "first": "a-draft",
+      "hand_over": false
+    },
+    {
+      "name": "its Agent's computer does not say",
+      "task": {
+        "phase": "idle",
+        "idle": {
+          "reason": "computer_offline"
+        },
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          }
+        ]
+      },
+      "sessions": [
+        {
+          "machine_id": "mac",
+          "session_id": "a-draft",
+          "title": "a-draft",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "unknown",
+          "state": "unknown",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "idle",
+            "reason": {
+              "kind": "host_unknown"
+            },
+            "rank": 41
+          }
+        }
+      ],
+      "active": [
+        {
+          "session_id": "a-draft",
+          "state": "unknown"
+        }
+      ],
+      "past": [],
+      "first": "a-draft",
+      "hand_over": false
+    },
+    {
+      "name": "its Agent is not read yet",
+      "task": {
+        "phase": "working",
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          }
+        ]
+      },
+      "sessions": [],
+      "active": [
+        {
+          "session_id": "a-draft",
+          "state": "unknown"
+        }
+      ],
+      "past": [],
+      "first": "a-draft",
+      "hand_over": false
+    },
+    {
+      "name": "a card asks the owner before the row says so",
+      "task": {
+        "phase": "working",
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "a-check",
+            "title": "Check the links",
+            "linked_at": "2026-12-25T09:00:00Z"
+          }
+        ]
+      },
+      "sessions": [
+        {
+          "machine_id": "mac",
+          "session_id": "a-draft",
+          "title": "a-draft",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "working",
+          "state": "working",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "working",
+            "reason": {
+              "kind": "turn"
+            },
+            "rank": 30
+          }
+        },
+        {
+          "machine_id": "mac",
+          "session_id": "a-check",
+          "title": "a-check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "working",
+          "state": "working",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "working",
+            "reason": {
+              "kind": "turn"
+            },
+            "rank": 30
+          }
+        }
+      ],
+      "cards": [
+        {
+          "id": "ix-1",
+          "machine_id": "mac",
+          "session_id": "a-check",
+          "kind": "permission",
+          "title": "Bash",
+          "created_at": "2026-12-25T08:00:00Z"
+        }
+      ],
+      "active": [
+        {
+          "session_id": "a-draft",
+          "state": "working"
+        },
+        {
+          "session_id": "a-check",
+          "state": "needs_you"
+        }
+      ],
+      "past": [],
+      "first": "a-check",
+      "hand_over": false
+    },
+    {
+      "name": "a card of a row folded under it asks the owner",
+      "task": {
+        "phase": "working",
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          }
+        ]
+      },
+      "sessions": [
+        {
+          "machine_id": "mac",
+          "session_id": "a-draft",
+          "title": "a-draft",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "working",
+          "state": "working",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "working",
+            "reason": {
+              "kind": "turn"
+            },
+            "rank": 30
+          }
+        }
+      ],
+      "cards": [
+        {
+          "id": "ix-2",
+          "machine_id": "mac",
+          "session_id": "a-child",
+          "kind": "permission",
+          "title": "Bash",
+          "created_at": "2026-12-25T08:00:00Z",
+          "folded_under": "a-draft"
+        }
+      ],
+      "active": [
+        {
+          "session_id": "a-draft",
+          "state": "needs_you"
+        }
+      ],
+      "past": [],
+      "first": "a-draft",
+      "hand_over": false
+    },
+    {
+      "name": "its task's supervisor holds its only card",
+      "task": {
+        "phase": "working",
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          }
+        ]
+      },
+      "sessions": [
+        {
+          "machine_id": "mac",
+          "session_id": "a-draft",
+          "title": "a-draft",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "blocked",
+          "state": "needs_you",
+          "updated_at": "2026-12-25T08:00:00Z"
+        }
+      ],
+      "cards": [
+        {
+          "id": "ix-3",
+          "machine_id": "mac",
+          "session_id": "a-draft",
+          "kind": "permission",
+          "title": "Bash",
+          "created_at": "2026-12-25T08:00:00Z",
+          "delegating": true
+        }
+      ],
+      "active": [
+        {
+          "session_id": "a-draft",
+          "state": "working"
+        }
+      ],
+      "past": [],
+      "first": "a-draft",
+      "hand_over": false
+    },
+    {
+      "name": "a copy of a card that waits elsewhere asks nothing here",
+      "task": {
+        "phase": "working",
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          }
+        ]
+      },
+      "sessions": [
+        {
+          "machine_id": "mac",
+          "session_id": "a-draft",
+          "title": "a-draft",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "working",
+          "state": "working",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "working",
+            "reason": {
+              "kind": "turn"
+            },
+            "rank": 30
+          }
+        }
+      ],
+      "cards": [
+        {
+          "id": "ix-4",
+          "machine_id": "mac",
+          "session_id": "a-draft",
+          "kind": "permission",
+          "title": "Bash",
+          "created_at": "2026-12-25T08:00:00Z",
+          "mirror_of": "ix-5"
+        }
+      ],
+      "active": [
+        {
+          "session_id": "a-draft",
+          "state": "working"
+        }
+      ],
+      "past": [],
+      "first": "a-draft",
+      "hand_over": false
+    },
+    {
+      "name": "the hub's view says more than the old state",
+      "task": {
+        "phase": "idle",
+        "idle": {
+          "reason": "finished"
+        },
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "a-check",
+            "title": "Check the links",
+            "linked_at": "2026-12-25T09:00:00Z"
+          }
+        ]
+      },
+      "sessions": [
+        {
+          "machine_id": "mac",
+          "session_id": "a-draft",
+          "title": "a-draft",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "idle",
+          "state": "idle",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "done",
+            "reason": {
+              "kind": "unseen"
+            },
+            "rank": 20
+          }
+        },
+        {
+          "machine_id": "mac",
+          "session_id": "a-check",
+          "title": "a-check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "idle",
+          "state": "idle",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "idle",
+            "reason": {
+              "kind": "not_running"
+            },
+            "rank": 42
+          }
+        }
+      ],
+      "active": [
+        {
+          "session_id": "a-draft",
+          "state": "unread"
+        }
+      ],
+      "past": [
+        "a-check"
+      ],
+      "first": "a-draft",
+      "hand_over": false
+    },
+    {
+      "name": "an older hub: a row folded under it waits for the owner",
+      "task": {
+        "phase": "needs_you",
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          }
+        ]
+      },
+      "sessions": [
+        {
+          "machine_id": "mac",
+          "session_id": "a-draft",
+          "title": "a-draft",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "idle",
+          "state": "idle",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "children": {
+            "total": 1,
+            "needs_you": 1
+          }
+        },
+        {
+          "machine_id": "mac",
+          "session_id": "a-child",
+          "title": "a-child",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "blocked",
+          "state": "needs_you",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "folded_under": "a-draft"
+        }
+      ],
+      "active": [
+        {
+          "session_id": "a-draft",
+          "state": "needs_you"
+        }
+      ],
+      "past": [],
+      "first": "a-draft",
+      "hand_over": false
+    },
+    {
+      "name": "an older hub: its Agent stopped",
+      "task": {
+        "phase": "idle",
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          }
+        ]
+      },
+      "sessions": [
+        {
+          "machine_id": "mac",
+          "session_id": "a-draft",
+          "title": "a-draft",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "offline",
+          "state": "offline",
+          "updated_at": "2026-12-25T08:00:00Z"
+        }
+      ],
+      "active": [],
+      "past": [
+        "a-draft"
+      ],
+      "first": null,
+      "hand_over": true
+    },
+    {
+      "name": "the task is done and its Agent still works",
+      "task": {
+        "phase": "done",
+        "done_at": "2026-12-25T08:00:00Z",
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "a-check",
+            "title": "Check the links",
+            "linked_at": "2026-12-25T09:00:00Z"
+          }
+        ]
+      },
+      "sessions": [
+        {
+          "machine_id": "mac",
+          "session_id": "a-draft",
+          "title": "a-draft",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "working",
+          "state": "working",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "working",
+            "reason": {
+              "kind": "turn"
+            },
+            "rank": 30
+          }
+        },
+        {
+          "machine_id": "mac",
+          "session_id": "a-check",
+          "title": "a-check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "idle",
+          "state": "idle",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "idle",
+            "reason": {
+              "kind": "seen"
+            },
+            "rank": 40
+          }
+        }
+      ],
+      "active": [
+        {
+          "session_id": "a-draft",
+          "state": "working"
+        }
+      ],
+      "past": [
+        "a-check"
+      ],
+      "first": "a-draft",
+      "hand_over": false
+    },
+    {
+      "name": "the task was cancelled and its Agent stopped",
+      "task": {
+        "phase": "cancelled",
+        "done_at": "2026-12-25T08:00:00Z",
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          }
+        ]
+      },
+      "sessions": [
+        {
+          "machine_id": "mac",
+          "session_id": "a-draft",
+          "title": "a-draft",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "offline",
+          "state": "offline",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "idle",
+            "reason": {
+              "kind": "not_running"
+            },
+            "rank": 42
+          }
+        }
+      ],
+      "active": [],
+      "past": [
+        "a-draft"
+      ],
+      "first": null,
+      "hand_over": false
+    }
+  ],
+  "later": [
+    {
+      "name": "the open question was put off",
+      "task": {
+        "ask": {
+          "outcome": "decide",
+          "verdict": "Which look first?",
+          "question": "Which look first?",
+          "asked_at": "2026-12-25T09:30:00.123456789Z",
+          "options": [
+            {
+              "label": "Light"
+            },
+            {
+              "label": "Dark"
+            }
+          ]
+        },
+        "decision_later": {
+          "round_at": "2026-12-25T09:30:00.123456789Z",
+          "later_until": "2099-01-02T11:30:00Z",
+          "receipt": "later_1"
+        }
+      },
+      "shows": true
+    },
+    {
+      "name": "a review with no question was put off",
+      "task": {
+        "decision_review": {
+          "review_at": "2026-12-25T09:30:00.123456789Z"
+        },
+        "decision_later": {
+          "round_at": "2026-12-25T09:30:00.123456789Z",
+          "later_until": "2099-01-02T11:30:00Z",
+          "receipt": "later_1"
+        }
+      },
+      "shows": true
+    },
+    {
+      "name": "the question names the round, not the review under it",
+      "task": {
+        "ask": {
+          "outcome": "decide",
+          "verdict": "Which look first?",
+          "question": "Which look first?",
+          "asked_at": "2026-12-25T10:00:00Z",
+          "options": [
+            {
+              "label": "Light"
+            },
+            {
+              "label": "Dark"
+            }
+          ]
+        },
+        "decision_review": {
+          "review_at": "2026-12-25T09:30:00.123456789Z"
+        },
+        "decision_later": {
+          "round_at": "2026-12-25T10:00:00Z",
+          "later_until": "2099-01-02T11:30:00Z",
+          "receipt": "later_1"
+        }
+      },
+      "shows": true
+    },
+    {
+      "name": "the hub still sends it past its time: the hub ends it",
+      "task": {
+        "ask": {
+          "outcome": "decide",
+          "verdict": "Which look first?",
+          "question": "Which look first?",
+          "asked_at": "2026-12-25T09:30:00.123456789Z",
+          "options": [
+            {
+              "label": "Light"
+            },
+            {
+              "label": "Dark"
+            }
+          ]
+        },
+        "decision_later": {
+          "round_at": "2026-12-25T09:30:00.123456789Z",
+          "later_until": "2026-12-25T11:30:00Z",
+          "receipt": "later_1"
+        }
+      },
+      "shows": true
+    },
+    {
+      "name": "nothing was put off",
+      "task": {
+        "ask": {
+          "outcome": "decide",
+          "verdict": "Which look first?",
+          "question": "Which look first?",
+          "asked_at": "2026-12-25T09:30:00.123456789Z",
+          "options": [
+            {
+              "label": "Light"
+            },
+            {
+              "label": "Dark"
+            }
+          ]
+        }
+      },
+      "shows": false
+    },
+    {
+      "name": "a newer question came since",
+      "task": {
+        "ask": {
+          "outcome": "decide",
+          "verdict": "Which look first?",
+          "question": "Which look first?",
+          "asked_at": "2026-12-25T10:00:00Z",
+          "options": [
+            {
+              "label": "Light"
+            },
+            {
+              "label": "Dark"
+            }
+          ]
+        },
+        "decision_later": {
+          "round_at": "2026-12-25T09:30:00.123456789Z",
+          "later_until": "2099-01-02T11:30:00Z",
+          "receipt": "later_1"
+        }
+      },
+      "shows": false
+    },
+    {
+      "name": "the round was not handled at all",
+      "task": {
+        "ask": {
+          "outcome": "decide",
+          "verdict": "Which look first?",
+          "question": "Which look first?",
+          "asked_at": "2026-12-25T09:30:00.123456789Z",
+          "options": [
+            {
+              "label": "Light"
+            },
+            {
+              "label": "Dark"
+            }
+          ]
+        },
+        "decision_review": {
+          "review_at": "2026-12-25T09:30:00.123456789Z",
+          "dismissal_id": "d1"
+        },
+        "decision_later": {
+          "round_at": "2026-12-25T09:30:00.123456789Z",
+          "later_until": "2099-01-02T11:30:00Z",
+          "receipt": "later_1"
+        }
+      },
+      "shows": false
+    },
+    {
+      "name": "nothing waits for the owner any more",
+      "task": {
+        "decision_later": {
+          "round_at": "2026-12-25T09:30:00.123456789Z",
+          "later_until": "2099-01-02T11:30:00Z",
+          "receipt": "later_1"
+        }
+      },
+      "shows": false
+    }
+  ],
+  "show_now": [
+    {
+      "name": "its manager and every other one keep Later",
+      "features": [
+        "todo_decision_later"
+      ],
+      "managers": [
+        {
+          "id": "assistant",
+          "online": true,
+          "tasks_contracts_v1": true,
+          "tasks_write_routes_v1": true,
+          "tasks_decision_later_v1": true
+        },
+        {
+          "id": "work",
+          "online": true,
+          "tasks_contracts_v1": true,
+          "tasks_write_routes_v1": true,
+          "tasks_decision_later_v1": true
+        }
+      ],
+      "offers": true
+    },
+    {
+      "name": "another manager is older, so the hub does not say it for all",
+      "features": [],
+      "managers": [
+        {
+          "id": "assistant",
+          "online": true,
+          "tasks_contracts_v1": true,
+          "tasks_write_routes_v1": true,
+          "tasks_decision_later_v1": true
+        },
+        {
+          "id": "work",
+          "online": true,
+          "tasks_contracts_v1": true,
+          "tasks_write_routes_v1": true
+        }
+      ],
+      "offers": true
+    },
+    {
+      "name": "another manager is offline",
+      "features": [],
+      "managers": [
+        {
+          "id": "assistant",
+          "online": true,
+          "tasks_contracts_v1": true,
+          "tasks_write_routes_v1": true,
+          "tasks_decision_later_v1": true
+        },
+        {
+          "id": "work",
+          "online": false
+        }
+      ],
+      "offers": true
+    },
+    {
+      "name": "its own manager does not keep Later",
+      "features": [
+        "todo_decision_later"
+      ],
+      "managers": [
+        {
+          "id": "assistant",
+          "online": true,
+          "tasks_contracts_v1": true,
+          "tasks_write_routes_v1": true
+        },
+        {
+          "id": "work",
+          "online": true,
+          "tasks_contracts_v1": true,
+          "tasks_write_routes_v1": true,
+          "tasks_decision_later_v1": true
+        }
+      ],
+      "offers": false
+    },
+    {
+      "name": "its own manager is offline",
+      "features": [],
+      "managers": [
+        {
+          "id": "assistant",
+          "online": false,
+          "tasks_contracts_v1": true,
+          "tasks_write_routes_v1": true,
+          "tasks_decision_later_v1": true
+        },
+        {
+          "id": "work",
+          "online": true,
+          "tasks_contracts_v1": true,
+          "tasks_write_routes_v1": true,
+          "tasks_decision_later_v1": true
+        }
+      ],
+      "offers": false
+    }
+  ]
+}

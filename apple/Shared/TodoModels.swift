@@ -106,12 +106,18 @@ nonisolated extension TodoItem {
         return [ask?.askedAt, decisionReview?.reviewAt].compactMap { $0 }.first { !$0.isEmpty }
     }
 
+    /// The Later of this very round, pressed on any device (the web's `activeDecisionLater`): what the to-do's page says. The
+    /// hub ends it, by leaving it out once its time has come.
+    var activeDecisionLater: DecisionLater? {
+        guard let later = decisionLater, let round = laterRound else { return nil }
+        if later.roundAt == round { return later }
+        guard let put = JSON.parseDate(later.roundAt), let current = JSON.parseDate(round) else { return nil }
+        return put == current ? later : nil
+    }
+
     /// Later was pressed for this very round, on any device, and its time has not come.
     func decisionPutOff(now: Date) -> Bool {
-        guard let later = decisionLater, let round = laterRound, let until = JSON.parseDate(later.laterUntil) else { return false }
-        if later.roundAt == round { return until > now }
-        guard let put = JSON.parseDate(later.roundAt), let current = JSON.parseDate(round) else { return false }
-        return until > now && put == current
+        activeDecisionLater.flatMap { JSON.parseDate($0.laterUntil) }.map { $0 > now } ?? false
     }
 
     /// An open task its supervisor accepted, reopened by the hub when its agent got more work, with nothing of it

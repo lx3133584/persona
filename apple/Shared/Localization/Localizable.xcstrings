@@ -214819,6 +214819,29 @@
       },
       "extractionState": "manual"
     },
+    "Show Now [Decision Later]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Now"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今すぐ表示"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "现在显示"
+          }
+        }
+      }
+    },
     "Show Older": {
       "localizations": {
         "en": {

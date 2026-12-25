@@ -21,13 +21,16 @@ let deps: Pick<FeedbackDeps, "getSession" | "send" | "receiptsAllowed" | "watchC
 
 export type SendFeedback = "sending" | "processing" | "unknown" | "";
 type Phase = "sending" | "processing" | "delivered" | "failed" | "unknown";
+/** How far a chat was written: its last line, and the transcript (`history`) that line is in. A transcript that takes its
+ *  place numbers its lines from the start again, so a line says nothing without it. */
+export interface ChatPlace { history?: string; seq: number }
 interface Flight {
   mid: string; sid: string; id: string; scope: string; phase: Phase; feedback: SendFeedback;
   at?: string; echoed?: boolean; queuedAccepted?: boolean; settled?: boolean; stopped?: boolean; handoff?: boolean; retry?: boolean; retired?: boolean; text?: string;
-  since?: string; state?: string; failure?: string; work?: string; baseSeq?: number; takenSeq?: number; queued: string[]; timer?: ReturnType<typeof setTimeout>;
+  since?: string; state?: string; failure?: string; work?: string; base?: ChatPlace; taken?: ChatPlace; queued: string[]; timer?: ReturnType<typeof setTimeout>;
 }
 const observed = new Map<string, { scope: string; mid: string; sid: string; seq: number; done: boolean }>();
-const pages = new Map<string, { scope: string; seq: number }>();
+const pages = new Map<string, { scope: string } & ChatPlace>();
 const flights = new Map<string, Flight>();
 // Pending requests are not a UI cache: eviction must not cancel dispatch or discard its HTTP result.
 const requests = new Map<string, Flight>();
@@ -51,6 +54,11 @@ const scope = () => JSON.stringify([globalThis.location?.origin, BASE, credentia
 function scopedObservation(k: string, owner = scope()) {
   const item = observed.get(k);
   return item?.scope === owner ? item : undefined;
+}
+/** How far this page saw the chat written. */
+export function chatPlace(mid: string, sid: string): ChatPlace | undefined {
+  const page = pages.get(key(mid, sid, ""));
+  return page?.scope === scope() ? { history: page.history, seq: page.seq } : undefined;
 }
 const publish = () => { handoffAuthority(); listeners.forEach((f) => f()); };
 const owned = (e: Flight) => e.scope === scope() && !e.retired;
@@ -82,8 +90,7 @@ function create(mid: string, sid: string, id: string, old = flights.get(key(mid,
   }
   const row = deps.getSession(mid, sid);
   const e: Flight = { mid, sid, id, scope: scope(), phase: "sending", feedback: "sending", since: row?.state_since, state: row && activityOf(row), queued: row?.queued ?? [], failure: row?.failure_reason, at: old?.at, retry: Boolean(old) };
-  const page = pages.get(key(mid, sid, ""));
-  e.baseSeq = page?.scope === e.scope ? page.seq : undefined;
+  e.base = chatPlace(mid, sid);
   e.work = row?.work?.phase;
   if (scopedObservation(key(mid, sid, id), e.scope)?.done) { e.settled = true; e.feedback = ""; }
   flights.set(key(mid, sid, id), e);
@@ -109,6 +116,7 @@ export function beginMessageSend(mid: string, sid: string, id: string, text?: st
   const isCurrent = () => pending && owned(e);
   return {
     current: isCurrent,
+    after: e.base?.history || e.base?.seq === 0 ? e.base : undefined, // a line of a transcript with no name tells a later page nothing
     echoed: () => Boolean(e.echoed),
     accepted: () => Boolean(e.echoed || e.queuedAccepted),
     request: { token: getToken(), tokenOwner: credentialOwner(), isAuthContextCurrent: isCurrent, headers: manager ? { [MANAGER_HEADER]: manager, ...SEND_HEADERS } : SEND_HEADERS },
@@ -182,7 +190,7 @@ export function resumeMessageHandoff(mid: string, sid: string, id: string, text?
   }
   if (e.phase === "failed") return;
   e.handoff = true;
-  e.takenSeq = pages.get(key(mid, sid, ""))?.seq; // what was written while it waited in the queue is not its copy
+  e.taken = chatPlace(mid, sid); // what was written while it waited in the queue is not its copy
   e.state = row ? activityOf(row) : e.state;
   e.since = row?.state_since ?? e.since;
   e.work = row?.work?.phase ?? e.work;
@@ -245,16 +253,16 @@ export function messageFeedback(mid: string, sid: string, id?: string, exclude?:
 export function useMessageFeedback(mid: string, sid: string, id?: string, exclude?: ReadonlySet<string>) {
   return useSyncExternalStore((f) => { listeners.add(f); return () => { listeners.delete(f); }; }, () => messageFeedback(mid, sid, id, exclude), () => undefined);
 }
-export function observeMessageItems(mid: string, sid: string, items: Item[]) {
+export function observeMessageItems(mid: string, sid: string, items: Item[], history?: string) {
   const owner = scope();
-  const pageKey = key(mid, sid, "");
-  const old = pages.get(pageKey);
-  let seq = old?.scope === owner ? old.seq : 0, assistant = 0;
+  const old = chatPlace(mid, sid);
+  const goesOn = old && (!history || history === old.history);
+  let seq = goesOn ? old.seq : 0, assistant = 0;
   for (const item of items) {
     seq = Math.max(seq, item.seq);
     if (item.role === "assistant") assistant = Math.max(assistant, item.seq);
   }
-  pages.set(pageKey, { scope: owner, seq });
+  pages.set(key(mid, sid, ""), { scope: owner, history: history || (goesOn ? old.history : undefined), seq });
   if (pages.size > 128) pages.delete(pages.keys().next().value!);
   for (const item of items) if (item.client_msg_id) {
     const id = key(mid, sid, item.client_msg_id);
@@ -268,16 +276,18 @@ export function observeMessageItems(mid: string, sid: string, items: Item[]) {
   while (observed.size > 256) observed.delete(observed.keys().next().value!);
   let changed = false;
   for (const e of flights.values()) {
-    const input = e.text && e.baseSeq !== undefined ? items.find(i => i.seq > e.baseSeq! && i.role === "user" && i.kind === "text" && sameMessage(i.text ?? "", e.text!)) : undefined;
+    const input = e.text && e.base ? items.find(i => i.seq > e.base!.seq && i.role === "user" && i.kind === "text" && sameMessage(i.text ?? "", e.text!)) : undefined;
     if (current(e) && e.mid === mid && e.sid === sid && e.feedback && (scopedObservation(key(mid, sid, e.id), owner)?.done || (e.state !== "working" && input && assistant > input.seq))) { e.settled = true; end(e); changed = true; }
   }
   if (changed) publish();
 }
-/** Nothing was written in the conversation since it got the message, so the message's copy cannot be there in other words. */
-export function quietSince(mid: string, sid: string, id: string): boolean {
-  const e = flights.get(key(mid, sid, id)), page = pages.get(key(mid, sid, ""));
-  const from = e?.takenSeq ?? e?.baseSeq;
-  return Boolean(e && current(e) && from !== undefined && page?.scope === e.scope && page.seq <= from && !e.text?.startsWith("/"));
+/** Nothing was written in the conversation since it got the message, so the message's copy cannot be there in other words.
+ *  Said only of the transcript it was sent in, as another may have it already, or of a chat that had none and is still
+ *  empty (an Agent starting). `kept`: what a page before this one kept of a message it sent. */
+export function quietSince(mid: string, sid: string, id: string, kept?: { text: string; after?: ChatPlace }): boolean {
+  const e = flights.get(key(mid, sid, id)), now = chatPlace(mid, sid);
+  const from = e ? e.taken ?? e.base : kept?.after;
+  return Boolean((!e || current(e)) && from && now && now.seq <= from.seq && (now.history === from.history || !from.history && !from.seq) && !(e ?? kept)?.text?.startsWith("/"));
 }
 export function resetMessageFeedback() {
   managerGeneration++; requests.clear();
@@ -291,7 +301,7 @@ export function configureMessageFeedback(next: FeedbackDeps) {
   next.onHubEvent("message_send_state", receiveMessageSend);
   next.onHubEvent("items", (msg) => {
     if (!Array.isArray(msg.items)) return;
-    observeMessageItems(String(msg.machine_id), String(msg.session_id), msg.items as Item[]);
+    observeMessageItems(String(msg.machine_id), String(msg.session_id), msg.items as Item[], typeof msg.history === "string" ? msg.history : undefined);
   });
   next.onHubEvent("hello", () => { for (const e of flights.values()) if (current(e) && e.feedback) reconcile(e, true); });
   next.subscribe(() => { if (handoffAuthority()) publish(); });

@@ -1903,7 +1903,7 @@ describe("sending in order, and with no row yet", () => {
     expect(host.querySelector('[data-outbox="live"]')?.textContent).toContain(t("chat-outboxbubbles.retry"));
   });
 
-  it("brings a reload's unconfirmed message back only once the chat is known and the hub's first page is in", async () => {
+  it("brings a reload's unconfirmed message back once the chat is known, as sending, with Retry only once the hub's first page is in", async () => {
     keepOutgoing(outboxKey("hub", "c1"), { id: "kept", text: "unconfirmed", images: [], at: Date.now(), state: "sending" });
     captured.session = undefined;
     transcript.firstRead = false;
@@ -1915,7 +1915,9 @@ describe("sending in order, and with no row yet", () => {
       captured.session = known;
       act(() => root.render(<ChatView mid="hub" sid="c1" />));
       await flush();
-      expect(host.querySelector('[data-outbox="kept"]')).toBeNull(); // a known chat, but only a cached page so far
+      // a known chat, but only a cached page so far: nothing says that it did not go in
+      expect(host.querySelector('[data-outbox="kept"] [data-user-bubble]')?.getAttribute("data-send-state")).toBe("sending");
+      expect(host.querySelector('[data-outbox="kept"]')?.textContent).not.toContain(t("chat-outboxbubbles.retry"));
 
       transcript.firstRead = true;
       act(() => root.render(<ChatView mid="hub" sid="c1" />));
@@ -1941,27 +1943,31 @@ it.each([false, true])("wires runtime steering for the composer (assistant=%s)",
   expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).endsWith("/sessions/hub/c1/queue/send-now"))).toBe(true);
 });
 
+/** The hub keeps a message under the id it was sent with. */
+const postedId = () => JSON.parse(String(vi.mocked(fetch).mock.calls.find(([input]) => String(input).endsWith("/messages"))![1]?.body)).client_msg_id as string;
+
 // The assistant could not start (#10194): the hub answers 202 delivered "later" and the manager keeps the message. The
-// page drops its own sending bubble and draws the row's kept message, on this device as on any other, marked not
+// page's own copy waits behind the row's kept message, which it draws instead, on this device as on any other, marked not
 // delivered and sent by itself; a bare operation receipt (202 {"state":"unknown"}) is no delivery and stays in doubt.
 describe("a message the assistant keeps after it could not go in", () => {
   const kept = { id: "k1", text: "Synthetic kept message", at: "2026-11-17T10:00:00Z", state: "waiting" as const, attempts: 1, error: "The assistant could not start" };
-  it("shows as not delivered, sent by itself, with Delete, and leaves nothing in the outbox", async () => {
+  it("shows as not delivered, sent by itself, with Delete, over this page's own copy", async () => {
     captured.session = { machine_id: "hub", session_id: "c1", title: "Persona", cwd: "/code", state: "idle", status: "offline", assistant: true } as Session;
-    reply = () => json({ delivered: "later", undelivered: kept }, 202);
+    reply = () => json({ delivered: "later", undelivered: { ...kept, id: postedId() } }, 202);
     act(() => root.render(<ChatView mid="hub" sid="c1" assistant />)); await flush();
     let sent!: Promise<boolean>;
     act(() => { sent = captured.onSend!({ text: "Synthetic kept message", images: [] }); }); await flush();
     await act(async () => void (await sent)); await flush();
-    expect(Object.values(getState().outbox).flat()).toHaveLength(0);
-    expect(host.querySelector("[data-outbox]")).toBeNull();
-    captured.session = { ...captured.session!, undelivered: [kept] };
+    const id = postedId();
+    captured.session = { ...captured.session!, undelivered: [{ ...kept, id }] };
     act(() => root.render(<ChatView mid="hub" sid="c1" assistant />)); await flush();
+    expect(Object.values(getState().outbox).flat()).toEqual([expect.objectContaining({ id, state: "sent", held: true })]);
+    expect(host.querySelector("[data-outbox]")).toBeNull();
     // until the bubble's chunk is in, the message shows as the owner's failed bubble alone: it never blinks out
-    expect(host.querySelector('[data-undelivered="k1"]')).toBeNull();
+    expect(host.querySelector(`[data-undelivered="${id}"]`)).toBeNull();
     expect(host.querySelector('[data-user-bubble][data-send-state="failed"]')?.textContent).toContain("Synthetic kept message");
     await letKeptChunkIn(); await flush();
-    const bubble = host.querySelector('[data-undelivered="k1"]');
+    const bubble = host.querySelector(`[data-undelivered="${id}"]`);
     expect(bubble?.getAttribute("data-undelivered-state")).toBe("waiting");
     expect(bubble?.textContent).toContain("Synthetic kept message");
     expect(host.querySelectorAll("[data-user-bubble]")).toHaveLength(1);
@@ -2063,11 +2069,11 @@ describe("a message to an Agent whose computer is away", () => {
     expect(captured.composer?.placeholder).not.toBe(await awayLine());
   });
 
-  it("a held send shows on the row with the manager's line, Delete while it waits, and nothing left in the outbox", async () => {
+  it("a held send shows on the row with the manager's line, Delete while it waits, over this page's own copy", async () => {
     captured.session = agentRow;
     captured.machines = [laptop];
     captured.features = ["agent_message_hold"];
-    reply = () => json({ delivered: "later", undelivered: held }, 202);
+    reply = () => json({ delivered: "later", undelivered: { ...held, id: postedId() } }, 202);
     await shown();
     let sent!: Promise<boolean>;
     act(() => { sent = captured.onSend!({ text: "Synthetic held message", images: [] }); }); await flush();
@@ -2077,14 +2083,15 @@ describe("a message to an Agent whose computer is away", () => {
     // the send declares the feature itself: a page whose socket is down has no client_hello for the hub to go by
     const post = vi.mocked(fetch).mock.calls.find(([input]) => String(input).endsWith("/messages"));
     expect(new Headers(post?.[1]?.headers).get("X-Persona-Features")).toBe("agent_message_hold");
-    expect(Object.values(getState().outbox).flat()).toHaveLength(0);
-    expect(host.querySelector("[data-outbox]")).toBeNull();
+    const id = postedId();
     // the row has it at once, before the hub's next list carries it
-    expect(getState().sessions.hub?.find((s) => s.session_id === "c1")?.undelivered).toEqual([held]);
+    expect(getState().sessions.hub?.find((s) => s.session_id === "c1")?.undelivered).toEqual([{ ...held, id }]);
     expect(captured.composer?.disabled).toBe(false);
-    captured.session = { ...agentRow, undelivered: [held] };
+    captured.session = { ...agentRow, undelivered: [{ ...held, id }] };
     await shown();
-    const bubble = host.querySelector('[data-undelivered="k1"]');
+    expect(Object.values(getState().outbox).flat()).toEqual([expect.objectContaining({ id, state: "sent", held: true })]);
+    expect(host.querySelector("[data-outbox]")).toBeNull();
+    const bubble = host.querySelector(`[data-undelivered="${id}"]`);
     expect(bubble?.hasAttribute("data-undelivered-held")).toBe(true);
     expect(bubble?.getAttribute("data-undelivered-state")).toBe("waiting");
     expect(host.querySelectorAll("[data-user-bubble]")).toHaveLength(1);
@@ -2093,7 +2100,8 @@ describe("a message to an Agent whose computer is away", () => {
     expect(line?.className).toContain("text-orange");
     expect([...bubble!.querySelectorAll('[role="status"] button')].map((b) => b.textContent)).toEqual([t("chat-outboxbubbles.delete")]);
     await act(async () => (bubble!.querySelector('[role="status"] button') as HTMLButtonElement).click()); await flush();
-    expect(fetched().at(-1)).toEqual({ url: "/api/v1/sessions/hub/c1/held/k1", method: "DELETE" });
+    expect(fetched().at(-1)).toEqual({ url: `/api/v1/sessions/hub/c1/held/${id}`, method: "DELETE" });
+    expect(Object.values(getState().outbox).flat()).toEqual([]);
   });
 
   it("one that stopped says why in red, with Retry and Delete on the held routes", async () => {

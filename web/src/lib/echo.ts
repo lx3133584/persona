@@ -52,10 +52,13 @@ export interface Sent {
   /** Its send ended in doubt: it is settled by words alone, so only a copy written after it counts (5 s for the
    *  clocks, not CLOCK_SLACK_MS), and an earlier message with the same words does not stand in for it. */
   inDoubt?: boolean;
+  /** The last line of this same transcript when it was sent. */
+  after?: number;
 }
 
 export interface Seen {
   id?: string;
+  seq?: number;
   /** The message it came from, as the hub tied it (Item.client_msg_id). */
   client_msg_id?: string;
   source?: Item["source"];
@@ -75,6 +78,7 @@ export interface Seen {
 export function isEcho(sent: Sent, user: Seen): boolean {
   if (user.client_msg_id && sent.id) return user.client_msg_id === sent.id;
   if (user.source || user.injected || user.from) return false;
+  if (user.seq !== undefined && sent.after !== undefined && user.seq <= sent.after) return false;
   const at = timeOrNaN(user.ts);
   if (!Number.isNaN(at) && at < sent.at - (sent.inDoubt ? 5_000 : CLOCK_SLACK_MS)) return false;
   if (user.images.length + (user.photos?.length ?? 0) < sent.images.length) return false;

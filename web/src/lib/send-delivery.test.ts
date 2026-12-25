@@ -348,6 +348,20 @@ describe("a delivered message in a silent conversation", () => {
     expect(shown(op)).toBeUndefined();
   });
 
+  it("says nothing of another transcript, whose lines number from the start again, nor of one with no name", async () => {
+    observeMessageItems("m", "s", [item(12)], "a");
+    const { id: op, sent } = queueToSession("m", "s", { text: "Hello" });
+    await vi.advanceTimersByTimeAsync(0); await sent;
+    expect(sentGrace("m", "s", op)).toBeGreaterThan(SENT_GRACE_MS);
+    observeMessageItems("m", "s", [item(2)], "b");
+    expect(sentGrace("m", "s", op)).toBe(SENT_GRACE_MS);
+    resetMessageFeedback(); // a page loaded again
+    const kept = (after?: { history?: string; seq: number }) => sentGrace("m", "s", op, { text: "Hello", after });
+    observeMessageItems("m", "s", [item(12)], "a");
+    expect(kept({ history: "a", seq: 12 })).toBeGreaterThan(SENT_GRACE_MS);
+    for (const after of [undefined, { seq: 12 }, { history: "b", seq: 12 }, { history: "a", seq: 11 }]) expect(kept(after)).toBe(SENT_GRACE_MS);
+  });
+
   it("counts from when a queued message was taken, not from what the turn before it wrote", async () => {
     row = { ...row, state: "working" } as Session;
     observeMessageItems("m", "s", [item(3)]);

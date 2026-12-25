@@ -681,6 +681,10 @@ export function getSession(mid: string, sid: string): Session | undefined {
     ?? rowHints.get(runtimeIdentity({ machine_id: mid, session_id: sid } as Session));
 }
 
+/** Whether that row is the hub's of this visit, and not one kept from an earlier visit to show at once. */
+export const rowIsCurrent = (mid: string, sid: string) => Boolean(state.sessions[mid]?.some((s) => s.session_id === sid)
+  || !restoredAssistant && state.assistant?.conversations.some((s) => s.machine_id === mid && s.session_id === sid));
+
 /** Complete snapshots replace optional fields as well: omitted task arrays must not survive from an older snapshot.
  *  `also` goes in the same update (one render for both). */
 export function applyCompleteSessions(rows: Session[], remove: string[] = [], also: Partial<State> = {}) {

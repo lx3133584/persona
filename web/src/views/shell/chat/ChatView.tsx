@@ -37,7 +37,7 @@ import { isPinned } from "../../../lib/pins";
 import { acknowledgeLaunch } from "../../../lib/new-agent";
 import { useRuntimeSession } from "../../../lib/runtime-session";
 import { asBackgroundSupervisorCard, isBackgroundSupervisor, isBackgroundSupervisorInteraction } from "../../../lib/background-supervisor";
-import { canInterruptAgentRow, getSession, getState, hubHas, listenSession, markRead, refresh, refreshAssistant, refreshTodos, saveMutes, taskSessionLookup, upsertSession, useStore, viewSession } from "../../../lib/store";
+import { canInterruptAgentRow, getSession, getState, hubHas, listenSession, markRead, refresh, refreshAssistant, refreshTodos, rowIsCurrent, saveMutes, taskSessionLookup, upsertSession, useStore, viewSession } from "../../../lib/store";
 import { useStoreRows } from "../../../lib/store-rows";
 import { usePublicUIPlacements, usePublicUIPlacementsReadOnly } from "../../../lib/ui-placements-client";
 import { useCodexThread, waitsForFirstMessage } from "../../../lib/codex-waiting";
@@ -51,7 +51,7 @@ import { spawnedChild, workLineStyle } from "../../../lib/work-groups";
 import { echoed, taggedSeen, type Sent } from "../../../lib/echo";
 import { AGENT_MESSAGE_HOLD_FEATURE, isKept, keptBubble, settledReply, showKept, shownUndelivered, type KeptReply } from "../../../lib/undelivered";
 import { lazyPage } from "../../../lib/lazy-page";
-import { acceptOutgoing, askQueued, discardOutbox, FAILED_RETENTION_MS, forgetOutgoing, heldBack, inSendOrder, keepFailed, keepOutgoing, noteWritten, outboxKey, outboxMessage, outboxSent, outboxWhileLoading, placeFailed, pruneOutboxBefore, registerOutboxRecheck, relayNotice, restoreOutbox, retryCompactionWaiters, retryOutbox, SENT_GRACE_MS, sentGrace, settleOutbox, type DeliveryReply } from "../../../lib/outbox";
+import { acceptOutgoing, askQueued, discardOutbox, FAILED_RETENTION_MS, followHeld, forgetOutgoing, heldBack, inSendOrder, keepFailed, keepHeld, keepOutgoing, linesBefore, noteWritten, outboxKey, outboxMessage, outboxSent, outboxWhileLoading, placeFailed, pruneOutboxBefore, registerOutboxRecheck, relayNotice, restoreOutbox, retryCompactionWaiters, retryOutbox, SENT_GRACE_MS, sentGrace, settleOutbox, type DeliveryReply } from "../../../lib/outbox";
 import { effectiveRequestedModel } from "../../../lib/model-change";
 import { apiOp } from "../../../lib/ops";
 import { beginMessageSend, markMessageQueued, observeMessageItems, resumeMessageHandoff, settleMessageEcho, settleMessageWithdrawn, useMessageFeedback } from "../../../lib/message-send";
@@ -459,6 +459,7 @@ function readerScrollDelta(view: HTMLElement, lastTop: number, height: number): 
 interface Pending extends QueueCandidate {
   msg: UserMessage;
   at: number;
+  after?: ReturnType<typeof beginMessageSend>["after"];
   acceptedAt?: number;
   /** The node held it back until an ultracode change waiting for the turn is through (#3428): it goes again then. */
   waits?: boolean;
@@ -478,7 +479,7 @@ interface Pending extends QueueCandidate {
   handoff?: boolean;
 }
 
-const pendingSent = (p: Pending): Sent => ({ id: p.id, text: p.msg.text, images: p.msg.images, at: p.at });
+const pendingSent = (p: Pending, history?: string): Sent => ({ id: p.id, text: p.msg.text, images: p.msg.images, at: p.at, after: linesBefore(p, history) });
 
 /** How many times a message held back for an ultracode change goes again before it is taken as not sent. */
 const ULTRACODE_SEND_TRIES = 4;
@@ -900,7 +901,13 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   pendingRef.current = pending;
   const [draftRefusal, setDraftRefusal] = useState<{ id: string; draft: string; clearable?: string } | null>(null);
   // what other pages sent here ("Ask Persona", "Hand to AI"…): shown like this page's own sending bubbles (lib/outbox.ts)
-  const outbox = useStore((s) => s.outbox[outboxKey(mid, sid)] ?? []);
+  const sentFromHere = useStore((s) => s.outbox[outboxKey(mid, sid)] ?? []);
+  // Not one the hub keeps to send later: the row's own bubble covers it, with its Delete (#10194). And until the
+  // hub's first page is in, not one a line of the cached page is tied to: only hidden, as that page settles nothing.
+  const outbox = useMemo(() => {
+    const drawn = new Set([...(session?.undelivered ?? []).map((m) => m.id), ...(live.firstRead ? [] : live.items).map((i) => i.client_msg_id)]);
+    return sentFromHere.some((e) => drawn.has(e.id)) ? sentFromHere.filter((e) => !drawn.has(e.id)) : sentFromHere;
+  }, [sentFromHere, session?.undelivered, live.firstRead, live.items]);
   const online = useStore((s) => s.conn === "online");
   const cancelBeforePost = useRef(new Map<string, () => void>());
   const cancelQueued = useCallback((id: string) => {
@@ -1388,28 +1395,36 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   const reviewSource = useMemo(() => ({ sid: session?.session_id, assistant: Boolean(assistant) }), [session?.session_id, assistant]);
 
   const deliveryEchoes = useCallback(() => [
-    ...segs.flatMap((seg) => seg.user && !seg.user.injected ? [seg.user] : []),
+    ...segs.flatMap((seg) => seg.user && !seg.user.injected ? [{ ...seg.user, seq: seg.user.rawInput?.[0]?.seq }] : []),
     ...taggedSeen(live.items),
   ], [segs, live.items]);
   useEffect(() => {
-    // what a reload interrupted, once the hub's first page can tell what went in (a cached page cannot),
-    // and not before this chat is known: a restored bubble's Retry posts without passing through deliver
-    if (live.firstRead && !refusedNoRow) restoreOutbox(mid, sid, pending.map((p) => p.id));
-    observeMessageItems(mid, sid, live.items);
+    // what a reload interrupted, judged once the hub's first page can tell what went in (a cached page cannot), and
+    // not before this chat is known: a restored bubble's Retry posts without passing through deliver
+    if (!refusedNoRow) restoreOutbox(mid, sid, pending.map((p) => p.id), live.firstRead);
     const users = deliveryEchoes();
     users.forEach((user) => acknowledgeLaunch(mid, sid, user));
-    settleOutbox(mid, sid, users);
+    if (live.firstRead) settleOutbox(mid, sid, users);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- a transcript update supplies the delivery evidence
-  }, [deliveryEchoes, live.firstRead, refusedNoRow]);
+  }, [deliveryEchoes, live.history, live.firstRead, refusedNoRow]);
+
+  const heldByHub = session?.undelivered?.map((m) => m.id).join("\n") ?? "", rowNow = useStore(() => rowIsCurrent(mid, sid));
+  useLayoutEffect(() => {
+    followHeld(mid, sid, heldByHub.split("\n"), rowNow);
+  }, [mid, sid, heldByHub, rowNow, sentFromHere]);
 
   // Reconcile visible sending bubbles before paint so the reply moves to its saved turn with the echo.
   const claimed = useRef(new Set<string>());
   useLayoutEffect(() => {
+    observeMessageItems(mid, sid, live.items, live.history); // first: how long a message waits goes by how far this page is
+    // The lines a reloaded page has cached are not drawn without what was on its way. They may be old: until the hub's
+    // page is in, they settle nothing kept from before. One sent from this page goes with its own copy at any time.
+    if (!live.firstRead && !refusedNoRow) restoreOutbox(mid, sid, pending.map((p) => p.id), false);
     if (!pending.length && !outbox.length) return;
     const users = deliveryEchoes();
-    if (outbox.length) settleOutbox(mid, sid, users);
+    if (live.firstRead) settleOutbox(mid, sid, users);
     if (!pending.length) return;
-    const shown = echoed(pending, users, pendingSent, claimed.current);
+    const shown = echoed(pending, users, (p) => pendingSent(p, live.history), claimed.current);
     if (!shown.size) return;
     const drop = new Set([...shown].map((p) => p.id));
     const key = outboxKey(mid, sid);
@@ -1419,7 +1434,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     }
     setPending((ps) => ps.filter((p) => !drop.has(p.id)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [deliveryEchoes, live.firstRead, refusedNoRow]);
+  }, [deliveryEchoes, live.history, live.firstRead, refusedNoRow]);
 
   // A message the computer took and then let go of is the outbox's from then on, as not sent (lib/outbox.ts).
   useEffect(() => {
@@ -1440,13 +1455,13 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     ];
     if (!deadlines.length) return;
     const timer = setTimeout(() => {
-      settleOutbox(mid, sid, []);
+      if (live.firstRead) settleOutbox(mid, sid, []);
       // its computer may hold it for hours (a Codex App chat's turn), however it was answered: the hub is asked before it goes
       for (const p of expiringPending) if (Date.now() >= expires(p)) void askQueued(mid, sid, p.id, working).then((askAt) =>
         setPending((ps) => ps.flatMap((x) => x.id !== p.id ? x : askAt ? { ...x, askAt } : [])));
     }, Math.max(0, Math.min(...deadlines) - Date.now()));
     return () => clearTimeout(timer);
-  }, [mid, sid, state, expiringPending, outbox, live.items]);
+  }, [mid, sid, state, expiringPending, outbox, live.items, live.firstRead]);
 
   // A message of this tab's that Claude Code took back before answering it (#24231): the chat no longer draws it
   // (lib/turns.ts), its send settled above by its client_msg_id, and its words, pictures and attachments go back into
@@ -2572,7 +2587,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         controlOrEdit,
       });
       const queueing = initialPlan.queueing;
-      const p: Pending = { id, raw: out.text, images: out.images, at: Date.now(), posting: true, queueing,
+      const p: Pending = { id, raw: out.text, images: out.images, at: Date.now(), after: flight.after, posting: true, queueing,
         msg: { id: `pending:${id}`, ...parseUserText(out.text), images: out.images.map((image, i) => ({ id: `pending:${id}#${i}`, seq: 0, role: "user", kind: "image", image })) } };
       // a new try: an earlier failure's card no longer applies (its bubble stays, with Retry)
       setSendFailure(null);
@@ -2593,7 +2608,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
       const launcher = assistant ? pickedLauncher(conversationKey(mid, sid)) : undefined;
       const model = assistant ? pickedModel(conversationKey(mid, sid)) : undefined;
       const kept: Parameters<typeof keepFailed>[2] = {
-        id, text: out.text, images: out.images, at: p.at, launcher, model,
+        id, text: out.text, images: out.images, at: p.at, after: flight.after, launcher, model,
         editGroupId: meta?.editGroupId, reuseImagesFromItemId: meta?.reuseImagesFromItemId, afterRewind: meta?.afterRewind,
       };
       keepOutgoing(key, { ...kept, state: "sending" }); // still on its way: a reload asks the hub what became of it
@@ -2642,9 +2657,12 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
         if (isKept(reply)) {
           // it did not go in, and the assistant keeps it and sends it by itself: the row's bubble shows it from now on
           flight.finish("failed");
-          forgetOutgoing(key, id);
           setPending((ps) => ps.filter((x) => x.id !== id));
-          showKept(mid, sid, reply?.undelivered);
+          if (flight.echoed()) forgetOutgoing(key, id); // in the chat already, or taken back since
+          else {
+            keepHeld(mid, sid, kept);
+            showKept(mid, sid, reply?.undelivered);
+          }
           return true;
         }
         flight.finish(reply?.queued ? "queued" : "delivered");

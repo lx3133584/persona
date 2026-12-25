@@ -40,7 +40,7 @@ vi.mock("./store", () => {
 vi.mock("./router", () => ({ navigate: vi.fn() }));
 vi.mock("../ui/atoms", async (actual) => ({ ...(await actual<typeof import("../ui/atoms")>()), toast: vi.fn() }));
 
-import { acceptOutgoing, arrived, checkOutbox, conversationSwitching, entryReason, FAILED_RETENTION_MS, failureText, forgetOutgoing, askPersona, discardOutbox, inSendOrder, keepFailed, keepOutgoing, notePendingHandoff, noteSent, noteWritten, outboxMessage, outboxWhileLoading, placeFailed, pruneOutboxBefore, queueToSession, registerOutboxRecheck, resetOutboxClaimsForTests, resetRestoredForTests, restoreOutbox, retryCompactionWaiters, retryOutbox, sendToSession, waitsForCompaction, settle, settleOutbox, SENT_GRACE_MS, startOutboxRechecks, type OutboxEntry } from "./outbox";
+import { acceptOutgoing, arrived, checkOutbox, conversationSwitching, entryReason, FAILED_RETENTION_MS, failureText, forgetOutgoing, askPersona, discardOutbox, followHeld, inSendOrder, keepFailed, keepOutgoing, notePendingHandoff, noteSent, noteWritten, outboxMessage, outboxWhileLoading, placeFailed, pruneOutboxBefore, queueToSession, registerOutboxRecheck, resetOutboxClaimsForTests, resetRestoredForTests, restoreOutbox, retryCompactionWaiters, retryOutbox, sendToSession, waitsForCompaction, settle, settleOutbox, SENT_GRACE_MS, startOutboxRechecks, type OutboxEntry } from "./outbox";
 import { askPersona as askPersonaLoaded, askPersonaOfWithContext } from "./ask-persona";
 import { messageFeedback, resetMessageFeedback } from "./message-send";
 import type { ChatLine } from "./turns";
@@ -862,7 +862,7 @@ describe("automatic delivery checks", () => {
     await vi.advanceTimersByTimeAsync(250);
     await vi.advanceTimersByTimeAsync(30_000);
     expect(posts(fetcher)).toEqual([]);
-    expect(outbox()["m/a"] ?? []).toEqual([]); // the conversation's row draws it, as kept
+    expect(outbox()["m/a"]).toEqual([expect.objectContaining({ id: uuidOf(1), state: "sent", held: true })]); // the conversation's row draws it, as kept
   });
 
   it("goes again as the same request: on the same model, into the running turn, clearing the same draft", async () => {
@@ -1283,6 +1283,41 @@ describe("messages kept across a reload", () => {
     expect(outbox()["m/s"]).toBeUndefined();
   });
 
+  it("keeps the last minute of a message the hub's row let go of to one minute, over a row from an earlier visit too", () => {
+    vi.useFakeTimers();
+    try {
+      const letGo = () => {
+        acceptOutgoing("m/s", "a1");
+        restoreOutbox("m", "s");
+        followHeld("m", "s", ["a1"], true);
+        followHeld("m", "s", [], true); // sent on, or taken back on another device
+      };
+      keepOutgoing("m/s", { id: "a1", text: "Is the museum open?", images: [], at: Date.now(), state: "sending" });
+      letGo();
+      const { acceptedAt } = outbox()["m/s"][0];
+      vi.advanceTimersByTime(50_000);
+      reload();
+      restoreOutbox("m", "s");
+      followHeld("m", "s", ["a1"], false); // that row still lists it: its bubble covers this one, no more
+      followHeld("m", "s", [], true);
+      expect(outbox()["m/s"]).toMatchObject([{ id: "a1", state: "sent", held: false, acceptedAt }]);
+      vi.advanceTimersByTime(9000);
+      settleOutbox("m", "s", []);
+      expect(outbox()["m/s"]).toHaveLength(1);
+      vi.advanceTimersByTime(1000);
+      settleOutbox("m", "s", []);
+      expect(outbox()["m/s"]).toBeUndefined();
+      expect(store.size).toBe(0);
+
+      keepOutgoing("m/s", { id: "a1", text: "Is the museum open?", images: [], at: Date.now(), state: "sending" });
+      letGo();
+      followHeld("m", "s", ["a1"], true); // the hub's row of now does list it again
+      vi.advanceTimersByTime(120_000);
+      settleOutbox("m", "s", []);
+      expect(outbox()["m/s"]).toMatchObject([{ id: "a1", held: true }]);
+    } finally { vi.useRealTimers(); }
+  });
+
   it.each(["sending", "failed", undefined] as const)("restores another tab's %s entry only on the first visit per page", (state) => {
     restoreOutbox("m", "s"); // this page opened before the other tab started its send
     keepOutgoing("m/s", entry({ id: "other-tab", text: "Still in the other tab", state, at: Date.now() }));
@@ -1301,6 +1336,42 @@ describe("messages kept across a reload", () => {
     restoreOutbox("m", "s");
     restoreOutbox("m", "s");
     expect(outbox()["m/s"]).toMatchObject([{ id: "other-tab", state: "failed", restored: true }]);
+  });
+
+  it("shows what was on its way before the hub's first page, without judging it, and judges it by that page", async () => {
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+    keepOutgoing("m/s", entry({ id: "taken", text: "One", state: "sent", at: Date.now(), acceptedAt: Date.now() }));
+    keepOutgoing("m/s", entry({ id: "open", text: "Two", state: "sending", at: Date.now() }));
+    keepFailed("m", "s", { id: "refused", text: "Three", images: [], at: Date.now() }, new ApiError(409, "refused", { error: "refused", delivered: "none" }));
+    reload();
+    restoreOutbox("m", "s", [], false);
+    restoreOutbox("m", "s", [], false);
+    expect(outbox()["m/s"].map((e) => [e.id, e.state])).toEqual([["taken", "sent"], ["open", "sending"]]);
+    expect(await retryOutbox("m", "s", "open")).toBe(false); // nobody can say yet that it did not go in
+    restoreOutbox("m", "s");
+    restoreOutbox("m", "s", [], false); // the chat is read again: what was judged stays so
+    expect(outbox()["m/s"].map((e) => [e.id, e.state, Boolean(e.unsure)])).toEqual([["taken", "sent", false], ["open", "failed", true], ["refused", "failed", false]]);
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it("leaves another tab's send alone before the first page of a later visit, and forgets nothing until one is read", () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    try {
+      restoreOutbox("m", "s");
+      keepOutgoing("m/s", entry({ id: "other-tab", state: "sending", at: 1_000 }));
+      restoreOutbox("m", "s", [], false);
+      expect(outbox()["m/s"]).toBeUndefined();
+      keepOutgoing("m/s", entry({ id: "taken", state: "sent", at: 1_000, acceptedAt: 1_000 }));
+      clock.mockReturnValue(1_000 + SENT_GRACE_MS);
+      restoreOutbox("m", "s", [], false);
+      expect(outbox()["m/s"]).toBeUndefined();
+      expect(store.has("outbox-msg:m/s/taken")).toBe(true);
+      restoreOutbox("m", "s");
+      expect(store.has("outbox-msg:m/s/taken")).toBe(false);
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("restores a newly accepted entry after the first visit and again on navigation without resending", async () => {

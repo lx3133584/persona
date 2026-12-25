@@ -129,7 +129,7 @@ describe("what the page declares", () => {
 });
 
 describe("a send from another page (lib/outbox.ts)", () => {
-  it("held by the hub, leaves the outbox and shows on the Agent's row at once", async () => {
+  it("held by the hub, waits behind the Agent's row, which shows it at once", async () => {
     applyCompleteSessions([agent()]);
     answer = (url) => url.endsWith("/messages")
       ? new Response(JSON.stringify({ delivered: "later", undelivered: held("k1") }), { status: 202, headers: { "Content-Type": "application/json" } })
@@ -138,7 +138,7 @@ describe("a send from another page (lib/outbox.ts)", () => {
     await expect(r.sent).resolves.toBe(true);
     // the send declares the feature itself: a page whose socket is down has no client_hello for the hub to go by
     expect(calls.find((c) => c.url.endsWith("/messages"))).toEqual({ url: "/api/v1/sessions/m1/s1/messages", method: "POST", features: "agent_message_hold" });
-    expect(getState().outbox["m1/s1"] ?? []).toEqual([]);
+    expect(getState().outbox["m1/s1"]).toEqual([expect.objectContaining({ state: "sent", held: true })]);
     expect(ids()).toEqual(["k1"]);
     expect(getSession("m1", "s1")?.undelivered?.[0].computer).toBe("Laptop");
   });

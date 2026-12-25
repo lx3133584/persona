@@ -17,7 +17,7 @@ import { apiOp, isTransient, OP_OFFLINE_MS, OP_RETRY_MS } from "./ops";
 import { echoed, isEcho, type Seen, type Sent } from "./echo";
 import { parseUserText, type ChatLine, type UserMessage } from "./turns";
 import type { Item } from "./types";
-import { beginMessageSend, quietSince, settleMessageEcho } from "./message-send";
+import { beginMessageSend, chatPlace, quietSince, settleMessageEcho, type ChatPlace } from "./message-send";
 import { isKept, settledReply, showKept, type KeptReply } from "./undelivered";
 
 export interface OutboxImage {
@@ -46,8 +46,13 @@ export interface OutboxEntry {
   at: number;
   /** Acceptance starts the transcript grace without changing the send time used to match an untagged copy. */
   acceptedAt?: number;
+  /** How far the chat was written when it was sent, kept with it: a page loaded again also knows whether it is silent since. */
+  after?: ChatPlace;
   /** sent: the hub has it (or it started the conversation); the bubble waits for the transcript. */
   state: "sending" | "sent" | "failed";
+  /** The hub took it to send later: the row's bubble is it while the row lists it (`true`), and this one waits behind that,
+   *  never sent again from here. `false`: the row let go of it, which does not say whether it went in (followHeld). */
+  held?: boolean;
   error?: string;
   /** The code its failed send was refused with (dialog_open: a dialog had the terminal, #7343). Kept across a reload
    *  (keepOutgoing); cleared once it is sent, retried or settled by a Check. */
@@ -98,7 +103,8 @@ export const SENT_GRACE_MS = 60_000;
 /** The same while the conversation is silent (an Agent still starting): the copy cannot be there in other words, and a
  *  delivered message must not vanish. As long as in the iPhone app (AppModel.sentWait). */
 const SENT_QUIET_MS = 16 * 60_000;
-export const sentGrace = (mid: string, sid: string, id: string) => quietSince(mid, sid, id) ? SENT_QUIET_MS : SENT_GRACE_MS;
+export const sentGrace = (mid: string, sid: string, id: string, kept: Pick<OutboxEntry, "text" | "after" | "held"> | undefined = outboxEntry(mid, sid, id)) =>
+  kept?.held ? FAILED_RETENTION_MS : kept?.held === undefined && quietSince(mid, sid, id, kept) ? SENT_QUIET_MS : SENT_GRACE_MS;
 
 /** How long an abandoned failed message keeps its words, Retry and Delete locally before retention drops it. */
 export const FAILED_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
@@ -118,8 +124,12 @@ export function outboxMessage(e: OutboxEntry): UserMessage {
 
 type Described = Pick<OutboxEntry, "text" | "images" | "at"> & Partial<Pick<OutboxEntry, "id" | "wordsOnly">>;
 
-export const outboxSent = (e: Described & Partial<Pick<OutboxEntry, "inDoubt">>): Sent => ({
+/** How far the chat `history` was written when it was sent; nothing where another transcript, or none, was kept with it. */
+export const linesBefore = (e: Pick<OutboxEntry, "after">, history?: string) => history && e.after?.history === history ? e.after.seq : undefined;
+
+export const outboxSent = (e: Described & Partial<Pick<OutboxEntry, "inDoubt" | "after">>, history?: string): Sent => ({
   id: e.wordsOnly ? undefined : e.id, text: parseUserText(e.text).text, images: e.images, at: e.at, inDoubt: e.inDoubt,
+  after: linesBefore(e, history),
 });
 
 /** The transcript has this message: one of its latest user messages, or an item the hub tied to it, is its copy (lib/echo.ts). */
@@ -136,8 +146,8 @@ export function arrived(e: Described, users: Seen[]): boolean {
  *  `users`: the latest user messages and the items the hub tied to a message (taggedSeen). `claimed`: the ones that
  *  already answered one, kept across calls. A definite new-id failure never settles by words alone: its Retry must
  *  stay until the bounded retention expires it. */
-export function settle(list: OutboxEntry[], users: Seen[], now: number, claimed = new Set<string>(), grace: (id: string) => number = () => SENT_GRACE_MS): OutboxEntry[] {
-  const shown = echoed(list.filter((e) => e.state !== "failed" || (!e.newId && (e.restored || e.inDoubt))), users, outboxSent, claimed);
+export function settle(list: OutboxEntry[], users: Seen[], now: number, claimed = new Set<string>(), grace: (id: string) => number = () => SENT_GRACE_MS, history?: string): OutboxEntry[] {
+  const shown = echoed(list.filter((e) => e.state !== "failed" || (!e.newId && (e.restored || e.inDoubt))), users, (e) => outboxSent(e, history), claimed);
   const tied = new Set(users.flatMap((u) => u.client_msg_id ?? []));
   return list.filter((e) => !shown.has(e) && !(e.state === "failed" && !e.wordsOnly && tied.has(e.id)) &&
     (e.state !== "failed" || now - e.at < FAILED_RETENTION_MS) &&
@@ -276,7 +286,7 @@ function write(key: string, next: OutboxEntry[]) {
   for (const e of next) {
     const previous = before.find((x) => x.id === e.id);
     if (previous === e) continue; // another tab may already have settled this entry
-    if (e.state === "sent" && previous) acceptOutgoing(key, e.id, e.acceptedAt ?? e.at, e.queued);
+    if (e.state === "sent" && previous) acceptOutgoing(key, e.id, e.acceptedAt ?? e.at, e.queued, e.held);
     else keepOutgoing(key, e);
   }
 }
@@ -300,11 +310,39 @@ export function settleOutbox(mid: string, sid: string, users: Seen[]) {
   if (!before.length) return;
   const claimed = claimedBy.get(key) ?? new Set<string>();
   claimedBy.set(key, claimed);
-  const after = settle(before, users, Date.now(), claimed, (id) => sentGrace(mid, sid, id));
+  const after = settle(before, users, Date.now(), claimed, (id) => sentGrace(mid, sid, id), chatPlace(mid, sid)?.history);
   if (after.length !== before.length) {
     for (const e of before) if (!after.includes(e) && arrived(e, users)) settleMessageEcho(mid, sid, e.id);
     write(key, after);
   }
+}
+
+/** The row lists the messages the hub keeps to send later (`ids`: `undelivered`, lib/undelivered.ts). Its bubble covers what
+ *  this browser kept of one, which stays: the row also lets go of a message that went in, before the chat has its line.
+ *  One let go of shows from here for a last minute, as it may have been taken back on another device. By id alone; and
+ *  only the row as it is now (`current`) says that one was let go of, or is kept again: a row shown from an earlier visit
+ *  covers it no less, and leaves that minute as it runs. */
+export function followHeld(mid: string, sid: string, ids: string[], current: boolean) {
+  const key = outboxKey(mid, sid), before = list(key);
+  const next = before.map((e) => ids.includes(e.id) ? e.held || e.held === false && !current ? e : { ...e, ...handedOver() }
+    : e.held && current ? { ...e, held: false, acceptedAt: Date.now() } : e);
+  if (next.some((e, i) => e !== before[i])) write(key, next);
+}
+
+const handedOver = () => ({ ...accepted(Date.now()), clearable: undefined, held: true });
+
+/** A send of this conversation's own composer that the hub answered it keeps (ChatView): it waits here behind the row's bubble. */
+export function keepHeld(mid: string, sid: string, sent: Outgoing) {
+  const key = outboxKey(mid, sid);
+  write(key, [...list(key).filter((e) => e.id !== sent.id), { ...sent, ...handedOver() }]);
+}
+
+/** Taken back here (Delete on the row's bubble): nothing of it is kept, and an answer still to come brings nothing back. */
+export function dropHeld(mid: string, sid: string, id: string) {
+  settleMessageEcho(mid, sid, id, true);
+  const key = outboxKey(mid, sid);
+  forgetOutgoing(key, id);
+  write(key, list(key).filter((e) => e.id !== id));
 }
 
 const clearFailure = { error: undefined, unsure: undefined, code: undefined, dialog: undefined, dialogMachine: undefined, dialogSession: undefined };
@@ -344,7 +382,7 @@ function failedWith(err: unknown): FailureDetails & Pick<OutboxEntry, "state" | 
 
 /** A message this conversation's own composer sent that did not go (ChatView): from now on a failed bubble here, with
  *  why, "Retry" and "Delete", where it was sent; the box stays empty (#1122). */
-export function keepFailed(mid: string, sid: string, sent: Pick<OutboxEntry, "id" | "text" | "images" | "at" | "launcher" | "model" | "editGroupId" | "reuseImagesFromItemId" | "afterRewind" | "request">, err: unknown) {
+export function keepFailed(mid: string, sid: string, sent: Pick<OutboxEntry, "id" | "text" | "images" | "at" | "launcher" | "model" | "editGroupId" | "reuseImagesFromItemId" | "afterRewind" | "request" | "after">, err: unknown) {
   const key = outboxKey(mid, sid);
   write(key, [...list(key).filter((e) => e.id !== sent.id), { ...sent, ...failedWith(err) }]);
 }
@@ -409,7 +447,7 @@ export function keepOutgoing(key: string, e: Outgoing) {
     storeValue(storageKey, JSON.stringify({
       id: e.id, text: e.text, at: e.at, launcher: e.launcher, model: e.model, newId: e.newId, inDoubt: e.inDoubt, unsure: e.unsure,
       error: e.error, code: e.code, dialog: e.dialog, dialogMachine: e.dialogMachine, dialogSession: e.dialogSession,
-      relay: e.relay, state: e.state, acceptedAt: e.acceptedAt, queued: e.queued, wordsOnly: e.wordsOnly, clearable: e.clearable, images: e.images.length,
+      relay: e.relay, state: e.state, acceptedAt: e.acceptedAt, after: e.after, held: e.held, queued: e.queued, wordsOnly: e.wordsOnly, clearable: e.clearable, images: e.images.length,
       editGroupId: e.editGroupId, reuseImagesFromItemId: e.reuseImagesFromItemId, afterRewind: e.afterRewind, inboxItemId: e.inboxItemId,
       request: e.request, wentAgain: e.wentAgain || hasGoneAgain(storageKey),
     }));
@@ -421,26 +459,29 @@ export function keepOutgoing(key: string, e: Outgoing) {
   }
 }
 
+const accepted = (acceptedAt: number, queued?: boolean) =>
+  ({ ...clearFailure, state: "sent" as const, acceptedAt, queued: queued || undefined, newId: undefined, inDoubt: undefined });
+
 /** HTTP acceptance keeps the bubble pending across reloads, but never revives a copy already settled by an echo
  *  (possibly in another tab) before the HTTP response arrived. */
-export function acceptOutgoing(key: string, id: string, acceptedAt = Date.now(), queued?: boolean) {
+export function acceptOutgoing(key: string, id: string, acceptedAt = Date.now(), queued?: boolean, held?: boolean) {
   if (conversationKeyDeleted(key)) return;
-  const accepted = { ...clearFailure, state: "sent" as const, acceptedAt, queued: queued || undefined, newId: undefined, inDoubt: undefined };
+  const taken = { ...accepted(acceptedAt, queued), held };
   // Navigation can restore the message while its original page's POST is still open. Update that existing bubble
   // too; the original component's setPending no longer reaches it. An already settled entry stays absent.
   const entries = list(key);
   if (entries.some((e) => e.id === id && e.state !== "sent")) {
-    setOutbox(key, entries.map((e) => e.id === id ? { ...e, ...accepted, clearable: undefined } : e));
+    setOutbox(key, entries.map((e) => e.id === id ? { ...e, ...taken, clearable: undefined } : e));
   }
   const storageKey = keptKey(key, id);
   const mem = keptImageOnly.get(storageKey);
   if (mem) {
-    keptImageOnly.set(storageKey, { ...mem, ...accepted, clearable: undefined });
+    keptImageOnly.set(storageKey, { ...mem, ...taken, clearable: undefined });
   }
   try {
     const saved = storedValue(storageKey);
     if (saved === null) return;
-    storeValue(storageKey, JSON.stringify({ ...JSON.parse(saved), ...accepted }));
+    storeValue(storageKey, JSON.stringify({ ...JSON.parse(saved), ...taken }));
   } catch {
     // storage unavailable: keep only the current page's bubble
   }
@@ -510,44 +551,49 @@ const restored = new Set<string>();
 /** After a reload: accepted messages return as sent, without resending; unconfirmed ones as failed with Retry (or Check
  *  when their outcome was uncertain) and Delete, once the transcript is in, so a message that did reach the hub is
  *  settled (settle) before it shows. Abandoned failed and unsent entries past FAILED_RETENTION_MS are forgotten.
- *  `inFlight`: ids this page is sending right now, which already have their bubble. */
-export function restoreOutbox(mid: string, sid: string, inFlight: string[] = []) {
+ *  `inFlight`: ids this page is sending right now, which already have their bubble.
+ *  `read`: the hub's first page is in. Until then nobody can say that a message did not go in, but the page may show the
+ *  chat without it for as long as its computer takes to answer: one on its way or accepted shows as just that, with no
+ *  Retry. Nothing kept is dropped by a cached page or by the clock; all of it is judged once the page is in. */
+export function restoreOutbox(mid: string, sid: string, inFlight: string[] = [], read = true) {
   if (conversationDeleted(mid, sid)) return;
   const key = outboxKey(mid, sid);
   const first = !restored.has(key);
-  restored.add(key);
+  if (read) restored.add(key);
+  const had = list(key), have = read && first ? had.filter((e) => !e.restored || e.state !== "sending") : had;
   const now = Date.now();
   const back = keptEntries(key).filter((k) => {
     // Only the first visit recovers unconfirmed/failed sends. A later transcript update must not turn another tab's
     // live POST into a failed bubble with Retry. Accepted messages can return whenever this conversation is revisited.
-    if (k.state !== "sent" && !first) return false;
-    if (inFlight.includes(k.id) || list(key).some((e) => e.id === k.id)) return false;
+    if (k.state !== "sent" && !(first && (read || k.state === "sending"))) return false;
+    if (inFlight.includes(k.id) || have.some((e) => e.id === k.id)) return false;
     // Every message has a bounded local life; fresh refusals keep Retry and Delete.
     if (now - (k.state === "sent" ? k.acceptedAt ?? k.at : k.at) >= FAILED_RETENTION_MS) {
-      forgetOutgoing(key, k.id);
+      if (read) forgetOutgoing(key, k.id);
       return false;
     }
     // Preserve the original grace across reloads: a transcript may never echo a command verbatim, and retaining it
     // indefinitely would leave a stale pending bubble. Unconfirmed sends still need Retry.
-    if (k.state === "sent" && now - (k.acceptedAt ?? k.at) >= SENT_GRACE_MS) {
+    if (k.state === "sent" && now - (k.acceptedAt ?? k.at) >= (k.queued ? SENT_GRACE_MS : sentGrace(mid, sid, k.id, k))) {
+      if (!read) return false;
       if (k.queued) void askQueued(mid, sid, k.id);
       else forgetOutgoing(key, k.id);
       return false;
     }
     return true;
   });
-  if (!back.length) return;
+  if (!back.length && have.length === had.length) return;
   const entries = back.map(({ lostImages, images, ...k }): OutboxEntry => ({
     ...k, images, restored: true,
-    ...(k.state === "sent"
-      ? { ...clearFailure, state: "sent" }
+    ...(k.state === "sent" || !read
+      ? { ...clearFailure, state: k.state === "sent" ? "sent" : "sending" }
       : {
         state: "failed", lostImages, unsure: k.unsure ?? (k.state === "sending" && !k.wordsOnly && !k.inboxItemId ? true : undefined),
         error: lostImages ? t("lib-outbox.not_confirmed_images")
           : k.error ?? t(k.inDoubt ? "lib-outbox.delivery_unknown" : "lib-outbox.not_confirmed"),
       }),
   }));
-  setOutbox(key, [...list(key), ...entries]);
+  setOutbox(key, [...have, ...entries]);
 }
 
 /** A fresh page for the tests: every conversation can restore its unconfirmed messages once again. */
@@ -607,8 +653,11 @@ async function deliver(mid: string, sid: string, e: OutboxEntry, flight = beginM
     if (isKept(r)) {
       // the assistant keeps it and sends it by itself: the row's bubble shows it on every device from now on
       flight.finish("failed");
-      write(key, list(key).filter((x) => x.id !== e.id));
-      showKept(mid, sid, r?.undelivered);
+      const now = outboxEntry(mid, sid, e.id);
+      if (now && now.held === undefined) { // else the row had it already, and it may be taken back since
+        update(key, e.id, handedOver());
+        showKept(mid, sid, r?.undelivered);
+      }
       return true;
     }
     flight.finish("delivered");
@@ -641,8 +690,8 @@ export function sendToSession(mid: string, sid: string, out: { text: string; ima
 /** sendToSession, also naming the entry it made: for a place that offers its own retry of it (the overview's Continue). */
 export function queueToSession(mid: string, sid: string, out: { text: string; images?: OutboxImage[] }, opts: { launcher?: string; model?: string } = {}): { id: string; sent: Promise<boolean> } {
   const key = outboxKey(mid, sid);
-  const e: OutboxEntry = { id: uuid(), text: out.text, images: out.images ?? [], at: Date.now(), state: "sending", launcher: opts.launcher, model: opts.model, request: {} };
-  const flight = beginMessageSend(mid, sid, e.id, e.text);
+  const id = uuid(), flight = beginMessageSend(mid, sid, id, out.text);
+  const e: OutboxEntry = { id, text: out.text, images: out.images ?? [], at: Date.now(), after: flight.after, state: "sending", launcher: opts.launcher, model: opts.model, request: {} };
   noteWritten(e.id, e.at);
   write(key, [...list(key), e]);
   return { id: e.id, sent: deliver(mid, sid, e, flight) };
@@ -772,7 +821,8 @@ function readDelivery(mid: string, sid: string, id: string, refreshTranscript: b
     const outcome = receipt && (receipt.state === "failed" || receipt.state === "unknown") ? operationOutcome(receipt) : undefined;
     const shows = receipt && deliveryShows(receipt);
     if (shows === "kept" || asked && gone) {
-      drop(); // kept: the row's bubble shows it (lib/undelivered.ts)
+      if (shows === "kept") update(key, id, handedOver()); // the row's bubble shows it (lib/undelivered.ts)
+      else drop();
       return "applied";
     }
     if (shows === "sent") {
@@ -832,6 +882,7 @@ export function askQueued(mid: string, sid: string, id: string, working = false)
     if (Date.now() - (e.acceptedAt ?? e.at) >= FAILED_RETENTION_MS) return forgetOutgoing(key, id);
     if (working && !answer.receipt && !answer.gone) return Date.now() + SENT_GRACE_MS;
     if (working && answer.gone && answer.receipt?.delivered !== "yes" && answer.receipt?.delivered !== "later") return Infinity;
+    if (answer.receipt && deliveryShows(answer.receipt) === "kept") return keepHeld(mid, sid, e);
     if (answer.gone || !answer.receipt && e.state === "sent" && !e.queued) return forgetOutgoing(key, id);
     setOutbox(key, [...list(key), { ...e, lostImages: e.lostImages || undefined, state: "sent", queued: true, restored: true }]);
     await readDelivery(mid, sid, id, false, answer);
@@ -990,9 +1041,9 @@ export function retryOutboxEntry(mid: string, sid: string, id: string, clearDraf
   if (e.inDoubt) return { id, sent: checkOutbox(mid, sid, id).then((result) => result === "applied") };
   // It keeps its id: the hub runs one that went in nowhere again, and answers any other from its receipt. One it never
   // answered goes as the same request; one it refused may clear the draft in the way.
-  const next: OutboxEntry = { ...e, ...clearFailure, newId: false, state: "sending", acceptedAt: undefined, at: Date.now(),
+  const flight = beginMessageSend(mid, sid, id, e.text);
+  const next: OutboxEntry = { ...e, ...clearFailure, newId: false, state: "sending", acceptedAt: undefined, at: Date.now(), after: flight.after,
     request: e.newId ? { ...e.request, clear_draft: clearDraft } : e.request };
-  const flight = beginMessageSend(mid, sid, id, next.text);
   noteWritten(id, next.at);
   write(key, list(key).map((x) => (x.id === id ? next : x)));
   return { id, sent: deliver(mid, sid, next, flight) };

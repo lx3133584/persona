@@ -1,6 +1,7 @@
 // Retry and Delete on a kept message (lib/undelivered.ts, #10194). Only the kept message's bubble uses them, so they
 // come with its chunk (views/chat/UndeliveredBubbles.tsx), not with the first screen (#10357).
 import { api, enc, sessionPath } from "./api";
+import { dropHeld } from "./outbox";
 import { getSession, upsertSession } from "./store";
 import type { UndeliveredMessage } from "./types";
 
@@ -36,6 +37,7 @@ export async function retryUndelivered(mid: string, sid: string, m: Kept): Promi
 /** Delete: it is never sent. */
 export async function deleteUndelivered(mid: string, sid: string, m: Kept): Promise<void> {
   await api(keptPath(mid, sid, m), { method: "DELETE" });
+  dropHeld(mid, sid, m.id);
   dropLocally(mid, sid, m.id);
 }
 

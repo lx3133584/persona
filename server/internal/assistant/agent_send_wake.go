@@ -396,6 +396,29 @@ func (w *agentSendWaitTracker) unreadTargetsLocked(supervisor string, signalAt t
 	return unread
 }
 
+// supersedes reports whether t was sent after what a answers: a belongs to a round that is over.
+func (t *agentSendWaitTarget) supersedes(a agentSendWakeTarget) bool {
+	return t.sentAt.After(a.SentAt) && (t.inputID == "" || t.inputID != a.InputID)
+}
+
+// keepsAnswers reports whether the answers in g keep their time when the lead writes to another Agent: they wait for the
+// batch interval, or did until it was switched off. Any other later send withdraws g as a whole.
+func (s *Service) keepsAnswers(g superviseSignal) bool {
+	return len(g.AgentSendTargets) > 0 && !isAgentSendAlertSignal(g) && (g.batchReleased || s.supervisionDigestPolicy(context.Background()).Batch > 0)
+}
+
+// lastRoundLocked is what g tells without the answers that a later send supersedes.
+func (w *agentSendWaitTracker) lastRoundLocked(g superviseSignal, keeps bool) []agentSendWakeTarget {
+	batch := w.batches[agentSendWaitKey{Supervisor: g.To, TodoID: g.Todo}]
+	if batch == nil || !keeps || !batch.supervised {
+		return g.AgentSendTargets
+	}
+	return slices.DeleteFunc(slices.Clone(g.AgentSendTargets), func(a agentSendWakeTarget) bool {
+		asked := batch.targets[SessionRef{MachineID: a.MachineID, SessionID: a.SessionID}]
+		return asked != nil && asked.supersedes(a)
+	})
+}
+
 func (w *agentSendWaitTracker) allRefsHandledLocked(supervisor string, signalAt time.Time, refs []SessionRef) bool {
 	if supervisor == "" || len(refs) == 0 || len(w.handledAt) == 0 {
 		return false
@@ -427,6 +450,8 @@ func (s *Service) trackAgentSendReplyWait(ctx context.Context, self, machine str
 		}
 	}
 	ref := SessionRef{MachineID: machine, SessionID: pre.SessionID}
+	// Answers that wait for the batch interval keep their place and their time; only ref's old one is taken out.
+	keep := supervised && s.supervisionDigestPolicy(ctx).Batch > 0
 	w := &s.tasks.agentSendWaits
 	var retracts, flushed []superviseSignal
 	w.mu.Lock()
@@ -449,7 +474,7 @@ func (s *Service) trackAgentSendReplyWait(ctx context.Context, self, machine str
 		}
 		w.retractAlertKeyLocked(key, batch, target.alertKey, sentAt, &retracts)
 	}
-	if oldWakeKey := batch.wakeKey; oldWakeKey != "" && !strings.HasPrefix(oldWakeKey, "alert:") {
+	if oldWakeKey := batch.wakeKey; !keep && oldWakeKey != "" && !strings.HasPrefix(oldWakeKey, "alert:") {
 		old := superviseSignal{Todo: key.TodoID, Kind: sigAgentSendReplies, To: self, Key: oldWakeKey}
 		w.markRetractedLocked(old, sentAt)
 		retracts = append(retracts, old)
@@ -472,6 +497,9 @@ func (s *Service) trackAgentSendReplyWait(ctx context.Context, self, machine str
 	w.mu.Unlock()
 	for _, g := range retracts {
 		s.retractSuperviseSignal(g)
+	}
+	if keep {
+		s.consumePendingAgentSendReplyTarget(self, ref, sentAt, false, &agentSendWaitTarget{sentAt: sentAt, inputID: inputID})
 	}
 	for _, g := range flushed {
 		s.signal(g)
@@ -1417,7 +1445,7 @@ func (s *Service) noteAgentSendReplyRead(self, machine string, sess proto.Sessio
 	for _, g := range wakes {
 		s.signal(g)
 	}
-	s.consumePendingAgentSendReplyTarget(self, ref, readAt, false)
+	s.consumePendingAgentSendReplyTarget(self, ref, readAt, false, nil)
 }
 
 // dismissAgentSendReplyTarget retires any tracked wait or pending wake for (self, ref) after an
@@ -1444,7 +1472,7 @@ func (s *Service) dismissAgentSendReplyTarget(self string, ref SessionRef, at ti
 	for _, g := range wakes {
 		s.signal(g)
 	}
-	s.consumePendingAgentSendReplyTarget(self, ref, at, false)
+	s.consumePendingAgentSendReplyTarget(self, ref, at, false, nil)
 }
 
 // dismissAgentSendReplyWaitsForTodo retires reply waits and pending sigAgentSendReplies wakes for
@@ -1607,7 +1635,7 @@ func (s *Service) noteAgentSendInteractionAnswered(self, machine, sessionID stri
 		s.signal(g)
 	}
 	if !activeInBatch {
-		s.consumePendingAgentSendReplyTarget(self, ref, at, true)
+		s.consumePendingAgentSendReplyTarget(self, ref, at, true, nil)
 	}
 }
 
@@ -1634,14 +1662,14 @@ func parseAgentSendDetailRefs(detail string) []SessionRef {
 	return refs
 }
 
-func narrowAgentSendSignal(g superviseSignal, ref SessionRef, at time.Time, onlyNeedsYou bool, nextEpoch func() uint64) (superviseSignal, bool, bool) {
+func narrowAgentSendSignal(g superviseSignal, ref SessionRef, at time.Time, onlyNeedsYou bool, asked *agentSendWaitTarget, nextEpoch func() uint64) (superviseSignal, bool, bool) {
 	if len(g.AgentSendTargets) > 0 {
 		remaining := make([]agentSendWakeTarget, 0, len(g.AgentSendTargets))
 		removed := false
 		for _, t := range g.AgentSendTargets {
 			if t.MachineID == ref.MachineID && t.SessionID == ref.SessionID &&
 				(!onlyNeedsYou || t.Outcome == "needs_you") &&
-				(t.SettledAt.IsZero() || !t.SettledAt.After(at)) {
+				(asked != nil && asked.supersedes(t) || asked == nil && (t.SettledAt.IsZero() || !t.SettledAt.After(at))) {
 				removed = true
 				continue
 			}
@@ -1660,6 +1688,9 @@ func narrowAgentSendSignal(g superviseSignal, ref SessionRef, at time.Time, only
 		narrowed.AgentSendIncomplete = incomplete
 		narrowed.AgentSendTargets = sorted
 		narrowed.PendingPredecessors = nil
+		if asked != nil && g.BatchWindow == nil {
+			narrowed.BatchWindow = g.gatherWindow() // what is left keeps the deadline it shared, after a restart too
+		}
 		if !latestAt.IsZero() {
 			narrowed.At = latestAt
 		}
@@ -1714,8 +1745,9 @@ func clearEmptyBatchBucketLocked(b *superviseBook, to string) {
 }
 
 // consumePendingAgentSendReplyTarget narrows or retracts restored pending/durable sigAgentSendReplies
-// entries for self when ref is read or handled after a restart (when w.batches has no live batch).
-func (s *Service) consumePendingAgentSendReplyTarget(self string, ref SessionRef, at time.Time, onlyNeedsYou bool) {
+// entries for self when ref is read or handled after a restart (when w.batches has no live batch), or was sent asked:
+// that supersedes its answers by the send they belong to, and abnormal events stay.
+func (s *Service) consumePendingAgentSendReplyTarget(self string, ref SessionRef, at time.Time, onlyNeedsYou bool, asked *agentSendWaitTarget) {
 	b := &s.supervise
 	w := &s.tasks.agentSendWaits
 	b.mu.Lock()
@@ -1723,6 +1755,9 @@ func (s *Service) consumePendingAgentSendReplyTarget(self string, ref SessionRef
 	b.init()
 
 	liveOwned := func(g superviseSignal) bool {
+		if asked != nil && isAgentSendAlertSignal(g) {
+			return true
+		}
 		w.mu.Lock()
 		defer w.mu.Unlock()
 		batch := w.batches[agentSendWaitKey{Supervisor: g.To, TodoID: g.Todo}]
@@ -1758,7 +1793,7 @@ func (s *Service) consumePendingAgentSendReplyTarget(self string, ref SessionRef
 		if cur.Kind != sigAgentSendReplies || cur.To != self || liveOwned(cur) {
 			continue
 		}
-		narrowed, changed, drop := narrowAgentSendSignal(cur, ref, at, onlyNeedsYou, markAndNext(cur))
+		narrowed, changed, drop := narrowAgentSendSignal(cur, ref, at, onlyNeedsYou, asked, markAndNext(cur))
 		if !changed {
 			continue
 		}
@@ -1794,7 +1829,7 @@ func (s *Service) consumePendingAgentSendReplyTarget(self string, ref SessionRef
 				dirty = true
 				continue
 			}
-			narrowed, changed, drop := narrowAgentSendSignal(cur, ref, at, onlyNeedsYou, markAndNext(cur))
+			narrowed, changed, drop := narrowAgentSendSignal(cur, ref, at, onlyNeedsYou, asked, markAndNext(cur))
 			if !changed {
 				continue
 			}
@@ -1898,14 +1933,14 @@ func (s *Service) agentSendReplyWakeCurrent(g superviseSignal) bool {
 	if g.Kind != sigAgentSendReplies {
 		return true
 	}
-	w := &s.tasks.agentSendWaits
+	keeps, w := s.keepsAnswers(g), &s.tasks.agentSendWaits
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if w.isRetractedLocked(g) {
 		return false
 	}
 	if batch := w.batches[agentSendWaitKey{Supervisor: g.To, TodoID: g.Todo}]; batch != nil && !isAgentSendAlertSignal(g) {
-		if !strings.HasPrefix(g.Key, "timeout:") {
+		if !strings.HasPrefix(g.Key, "timeout:") && (!keeps || !batch.supervised || batch.wakeKey == g.Key) {
 			return batch.wakeKey != "" && batch.wakeKey == g.Key
 		}
 	}
@@ -1913,7 +1948,7 @@ func (s *Service) agentSendReplyWakeCurrent(g superviseSignal) bool {
 		return false
 	}
 	if len(g.AgentSendTargets) > 0 {
-		unread := w.unreadTargetsLocked(g.To, g.At, g.AgentSendTargets)
+		unread := w.unreadTargetsLocked(g.To, g.At, w.lastRoundLocked(g, keeps))
 		if g.AgentSendSupervised && !isAgentSendAlertSignal(g) && len(w.turnCovered) > 0 {
 			filtered := make([]agentSendWakeTarget, 0, len(unread))
 			for _, t := range unread {
@@ -1940,7 +1975,7 @@ func (s *Service) agentSendReplyStillValid(g superviseSignal, triedQueued bool) 
 	if g.Kind != sigAgentSendReplies {
 		return g, true
 	}
-	w := &s.tasks.agentSendWaits
+	keeps, w := !triedQueued && s.keepsAnswers(g), &s.tasks.agentSendWaits
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if !triedQueued {
@@ -1948,7 +1983,7 @@ func (s *Service) agentSendReplyStillValid(g superviseSignal, triedQueued bool) 
 			return superviseSignal{}, false
 		}
 		if batch := w.batches[agentSendWaitKey{Supervisor: g.To, TodoID: g.Todo}]; batch != nil && !isAgentSendAlertSignal(g) {
-			if !strings.HasPrefix(g.Key, "timeout:") {
+			if !strings.HasPrefix(g.Key, "timeout:") && (!keeps || !batch.supervised) {
 				if batch.wakeKey == "" || batch.wakeKey != g.Key {
 					return superviseSignal{}, false
 				}
@@ -1959,7 +1994,7 @@ func (s *Service) agentSendReplyStillValid(g superviseSignal, triedQueued bool) 
 		return superviseSignal{}, false
 	}
 	if len(g.AgentSendTargets) > 0 {
-		unread := w.unreadTargetsLocked(g.To, g.At, g.AgentSendTargets)
+		unread := w.unreadTargetsLocked(g.To, g.At, w.lastRoundLocked(g, keeps))
 		if !triedQueued && g.AgentSendSupervised && !isAgentSendAlertSignal(g) && len(w.turnCovered) > 0 {
 			filtered := make([]agentSendWakeTarget, 0, len(unread))
 			for _, t := range unread {

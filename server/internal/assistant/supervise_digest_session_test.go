@@ -184,8 +184,8 @@ func TestSupervisionAskMustStillBeLiveToReleaseRoutine(t *testing.T) {
 					return todoNow(s, x.ID)
 				}
 				now := time.Now()
-				future := now.Add(time.Hour)
-				routine := superviseSignal{Todo: create("Waiting report").ID, Kind: sigReport, Report: upReportDone, Key: "waiting", Detail: "Future routine payload", At: now.Add(-time.Hour), batchTo: to, batchUntil: future}
+				future := now.Add(10 * time.Minute)
+				routine := superviseSignal{Todo: create("Waiting report").ID, Kind: sigReport, Report: upReportDone, Key: "waiting", Detail: "Future routine payload", At: now.Add(-time.Minute), batchTo: to, batchUntil: future}
 				s.signal(routine)
 				if withDue {
 					// The due report is an independent retry of an already released sibling.
@@ -245,7 +245,7 @@ func TestSupervisionAskMustStillBeLiveToReleaseRoutine(t *testing.T) {
 					t.Fatalf("waiting report was not returned at its original deadline: %+v", p)
 				}
 				// Verify that a queue admission or earlier reservation did not mark it told for good.
-				s.holdDigestBatch(to, now.Add(-time.Minute), []superviseSignal{routine})
+				s.holdDigestBatchWindow(to, now.Add(-time.Minute), []superviseSignal{routine}, 0)
 				s.sendDigest(t.Context())
 				s.sendDigest(t.Context())
 				after := sendsToConversation(f, to)

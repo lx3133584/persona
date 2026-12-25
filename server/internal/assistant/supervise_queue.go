@@ -355,7 +355,13 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 		b := &s.relays
 		b.mu.Lock()
 		if q := b.st.Queue[to]; len(q) > 0 && sameRelayValue(q[0], msg) {
-			if compacted, abs, meta, stats := supervisequeue.CollectBacklog(q, func(m relayMsg) ([]superviseSignal, bool) { return eligibleBacklogSupervision(to, m, b.doubted) }, relayMsgQueueMeta, superviseSignalMeta, mergeTwoSignals); len(compacted) > 0 {
+			if compacted, abs, meta, stats := supervisequeue.CollectBacklog(q, func(m relayMsg) ([]superviseSignal, bool) {
+				cand, ok := eligibleBacklogSupervision(to, m, b.doubted)
+				if !ok || !s.samePrivateBucket(ctx, to, signals, cand) {
+					return nil, false
+				}
+				return cand, true
+			}, relayMsgQueueMeta, superviseSignalMeta, mergeTwoSignals); len(compacted) > 0 {
 				signals, absorbed, backlogMeta, compactStats = compacted, abs, meta, stats
 				*merged = len(absorbed) > 0
 			}
@@ -381,12 +387,10 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 	groups := map[string][]superviseSignal{}
 	entries := map[string][]prompts.SuperviseEntry{}
 	for i, g := range signals {
-		g = s.currentSupervisorSignal(g)
-		if g.Kind == sigReview {
-			g.reviewUrgent = s.reviewSignalAtOnce(g)
-		}
-		signals[i] = g
+		signals[i] = s.currentSupervisorSignal(g)
 	}
+	policy := s.supervisionDigestPolicy(ctx)
+	s.refreshBatchTiersWithPending(ctx, signals, policy.Batch)
 	if !tried {
 		signals, _ = supervisequeue.CompactSignals(signals, superviseSignalMeta, mergeTwoSignals)
 	} else {
@@ -501,15 +505,15 @@ func (s *Service) recheckQueuedDigestAtDetailed(ctx context.Context, to string, 
 					clearSignalDriftCheck(&g)
 				}
 			}
+			e = s.maskPrivateDigestEntry(ctx, target, g, e)
 			groups[target] = append(groups[target], g)
 			entries[target] = append(entries[target], e)
 		}
 	}
 	if !tried {
-		enabled := s.supervisionDigestPolicy(ctx).Enabled
 		for target, list := range groups {
 			var waiting []superviseSignal
-			entries[target], groups[target], waiting = s.returnBorrowedDigestMembers(entries[target], list, now, enabled)
+			entries[target], groups[target], waiting = s.returnBorrowedDigestMembers(entries[target], list, now, policy)
 			if len(groups[target]) == 0 {
 				delete(groups, target)
 			}

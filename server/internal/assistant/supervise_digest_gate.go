@@ -18,9 +18,7 @@ func (s *Service) gateDigestBatchesForPolicy(ctx context.Context, order []string
 	out := make([]string, 0, len(order))
 	for _, to := range order {
 		list := groups[to]
-		s.refreshReviewUrgencyList(list)
-		// Judge before assigning a merge deadline. A failed/uncertain model verdict is immediate and must not wait
-		// for the window it was meant to classify.
+		s.refreshBatchTiersWithPending(ctx, list, policy.Batch)
 		mustWake, judged := s.supervisionDigestMustWake(ctx, list)
 		list = judged
 		if mustWake {
@@ -42,7 +40,7 @@ func (s *Service) gateDigestBatchesForPolicy(ctx context.Context, order []string
 		if len(list) > 0 && policy.Batch > 0 {
 			deadline := s.sharedDigestDeadline(to, list, now, policy.Batch)
 			if deadline.After(now.Add(time.Second)) {
-				s.holdDigestBatchWindow(to, deadline, list)
+				s.holdDigestBatchWindow(to, deadline, list, policy.Batch)
 				list = nil
 			} else {
 				list = s.takePendingBatchWindow(to, list, now)
@@ -85,7 +83,7 @@ func (s *Service) sharedDigestDeadline(to string, list []superviseSignal, now ti
 	if deadline.IsZero() {
 		return batchGroupDeadline(list, now, interval)
 	}
-	if tighter := reviewTightenDeadline(list, now, interval); !tighter.IsZero() && tighter.Before(deadline) {
+	if tighter := tightenBatchDeadline(list, now, interval); !tighter.IsZero() && tighter.Before(deadline) {
 		return tighter
 	}
 	return deadline
@@ -105,7 +103,7 @@ func (b *superviseBook) digestTodoCooldownUntilLocked(to string, g superviseSign
 	if cap := batchGroupDeadline([]superviseSignal{g}, now, policy.Batch); !cap.IsZero() && cap.Before(until) {
 		until = cap
 	}
-	if cap := ordinaryReviewDeadline(g, now, policy.Batch); !cap.IsZero() && cap.Before(until) {
+	if cap := cappedSignalDeadline(g, now, policy.Batch); !cap.IsZero() && cap.Before(until) {
 		until = cap
 	}
 	return until
@@ -137,37 +135,6 @@ func (s *Service) gateDigestTodoCooldown(to string, list []superviseSignal, now 
 
 func supervisionTodoToldKey(to, todo string) string { return to + "\x00" + todo }
 
-// holdDigestBatchWindow places list into recipient to's shared merge window at deadline and tightens any already-held
-// non-cooling signals for to whose deadline is later.
-func (s *Service) holdDigestBatchWindow(to string, deadline time.Time, list []superviseSignal) {
-	b := &s.supervise
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	b.init()
-	for id, existing := range b.pending {
-		if existing.batchTo == to && !existing.batchCooling && existing.batchUntil.After(deadline) {
-			existing.batchUntil = deadline
-			b.pending[id] = existing
-		}
-	}
-	for _, g := range list {
-		if b.sent[g.id()] == g.Key {
-			delete(b.sent, g.id())
-		}
-		if cur, ok := b.pending[g.id()]; ok {
-			if g.digestUrgency != "" {
-				cur.digestUrgency = g.digestUrgency
-			}
-			g = cur
-		}
-		g.batchTo, g.batchUntil, g.batchCooling = to, deadline, false
-		b.pending[g.id()] = g
-	}
-	b.recomputeBatchEarliestLocked(to)
-}
-
-// takePendingBatchWindow pulls every non-cooling pending signal held in recipient to's merge window (except explicit
-// future NotBefore holds) so the whole direction flushes as one digest when its window matures.
 func (s *Service) takePendingBatchWindow(to string, current []superviseSignal, now time.Time) []superviseSignal {
 	b := &s.supervise
 	b.mu.Lock()
@@ -235,8 +202,6 @@ func (g superviseSignal) releasedForRecheck() superviseSignal {
 	return g
 }
 
-// splitDigestBatchRetries separates already released entries from ordinary entries that still need the batch gate.
-// A retry skips only its own window; it does not change what the regular entries are allowed to do.
 func splitDigestBatchRetries(list []superviseSignal) (retries, regular []superviseSignal) {
 	regular = list[:0]
 	for _, g := range list {

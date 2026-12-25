@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1376,4 +1377,80 @@ func TestAgentSendRepliesSameTurnDedupAndTiering(t *testing.T) {
 			t.Fatal("agentSendReplyStillValid must keep durable outbox wake alive after tracker TTL eviction")
 		}
 	})
+}
+
+// The answers of a finished batch are on their way into the gather when the lead writes to one of its Agents again: what
+// that one said belongs to a round that is over, and what the other one said is still told.
+func TestAgentSendReplyOfAnEarlierRoundIsDroppedOnItsWay(t *testing.T) {
+	s, _ := newQuietService(t)
+	s.stopSuperviseTimers()
+	setSettings(t, s, func(v *Settings) { v.SupervisionBatchMinutes = ptr(120) })
+	ctx, base := t.Context(), time.Now().Add(-time.Hour)
+	todo, err := s.createTodo(ctx, "Two rounds", "", "conv1", "")
+	if err == nil {
+		err = s.superviseTodo(ctx, todo.ID, "conv1", nil, 0)
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := []proto.Session{agentSendWakeSession("agent-aa", "First"), agentSendWakeSession("agent-bb", "Second")}
+	for i, row := range rows {
+		if err := s.linkTodoAgent(ctx, todo.ID, "box", row.SessionID, row.Title, row.Cwd, "codex"); err != nil {
+			t.Fatal(err)
+		}
+		s.trackAgentSendReplyWait(ctx, "conv1", "box", row, base, "in-"+strconv.Itoa(i))
+	}
+	key, w := agentSendWaitKey{Supervisor: "conv1", TodoID: todo.ID}, &s.tasks.agentSendWaits
+	w.mu.Lock()
+	for _, target := range w.batches[key].targets {
+		target.settle("replied", base.Add(time.Minute))
+	}
+	g, ok := w.batches[key].completedSignal(key)
+	w.mu.Unlock()
+	if !ok {
+		t.Fatal("the batch is not complete")
+	}
+	s.trackAgentSendReplyWait(ctx, "conv1", "box", rows[0], base.Add(2*time.Minute), "in-again")
+	s.signal(g)
+	expectAgentSendWake(t, s, "conv1", todo.ID, g.Detail) // it came late, and is narrowed when it is told
+	if left, ok := s.agentSendReplyStillValid(g, false); !ok || left.Detail != "Second (box/agent-bb): replied" {
+		t.Errorf("still told: %v %q, want the second Agent's answer", ok, left.Detail)
+	}
+	if left, ok := s.agentSendReplyStillValid(g, true); !ok || left.Detail != g.Detail {
+		t.Errorf("a letter that was tried was changed to %q", left.Detail)
+	}
+	s.trackAgentSendReplyWait(ctx, "conv1", "box", rows[1], base.Add(3*time.Minute), "in-again-too")
+	s.signal(g)
+	s.supervise.mu.Lock()
+	defer s.supervise.mu.Unlock()
+	if cur, ok := s.supervise.pending[g.id()]; ok {
+		t.Errorf("answers of a round that is over wait to be told: %q", cur.Detail)
+	}
+}
+
+// An Agent was offline, and the lead writes to it again before it is told: that is told all the same.
+func TestAgentSendAbnormalEventOutlivesTheNextSend(t *testing.T) {
+	s, _ := newQuietService(t)
+	s.stopSuperviseTimers()
+	setSettings(t, s, func(v *Settings) { v.SupervisionBatchMinutes = ptr(120) })
+	ctx, base, row := t.Context(), time.Now().Add(-time.Hour), agentSendWakeSession("agent-aa", "First")
+	todo, err := s.createTodo(ctx, "Offline once", "", "conv1", "")
+	if err == nil {
+		err = s.superviseTodo(ctx, todo.ID, "conv1", nil, 0)
+	}
+	if err == nil {
+		err = s.linkTodoAgent(ctx, todo.ID, "box", row.SessionID, row.Title, row.Cwd, "codex")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.signal(superviseSignal{ // as after a restart: no batch knows of it
+		Todo: todo.ID, To: "conv1", Kind: sigAgentSendReplies, Key: "alert:restored", At: base.Add(time.Minute), Detail: "First (box/agent-aa): offline",
+		AgentSendIncomplete: true, AgentSendAlert: true, AgentSendSupervised: true,
+		AgentSendTargets: []agentSendWakeTarget{{MachineID: "box", SessionID: "agent-aa", Label: "First", Outcome: "offline", InputID: "in-0", SentAt: base, SettledAt: base.Add(time.Minute)}},
+	})
+	s.trackAgentSendReplyWait(ctx, "conv1", "box", row, base.Add(2*time.Minute), "in-1")
+	if g, ok := s.agentSendReplyStillValid(expectAgentSendWake(t, s, "conv1", todo.ID, "First (box/agent-aa): offline"), false); !ok || g.Key != "alert:restored" {
+		t.Errorf("the next send revoked it: %v %+v", ok, g)
+	}
 }

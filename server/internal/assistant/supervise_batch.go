@@ -14,51 +14,53 @@ import (
 
 const maxSupervisionBatchMinutes = 1440
 
-// syncBatchInterval releases optional deadlines when batching is switched off. The next routing pass applies the
-// ordinary recipient cooldown instead; a disabled hour-long batch must not survive as a routine cooldown. b.mu is held.
-func (b *superviseBook) syncBatchInterval(interval time.Duration) {
-	if b.batchInterval > 0 && interval <= 0 {
-		clear(b.batch)
+func (b *superviseBook) syncBatchInterval(interval time.Duration) (cleared []string) {
+	if interval <= 0 {
+		turningOff := b.batchInterval > 0
+		if turningOff {
+			clear(b.batch)
+		}
 		for id, g := range b.pending {
-			g.batchTo, g.batchUntil, g.batchCooling = "", time.Time{}, false
+			persisted := g.BatchWindow != nil || g.BorrowedWindow.endsWithBatching()
+			if !persisted && (!turningOff || g.batchCooling) {
+				continue
+			}
+			g.batchTo, g.batchUntil, g.batchCooling, g.BatchWindow, g.batchReleased = "", time.Time{}, false, nil, true
+			if g.BorrowedWindow.endsWithBatching() {
+				g.BorrowedWindow = nil
+			}
 			b.pending[id] = g
+			if persisted {
+				cleared = append(cleared, id)
+			}
 		}
 	}
 	b.batchInterval = interval
+	return cleared
 }
 
-// supervisionSignalBatchWindow returns the maximum merge-window duration allowed for g given the configured batch
-// interval. Ordinary sigReview signals use a shorter cap (superviseReviewBatchMax, bounded by interval) so finished
-// work does not wait behind multi-hour routine batch windows.
 func supervisionSignalBatchWindow(g superviseSignal, interval time.Duration) time.Duration {
-	if interval <= 0 {
+	tier := g.effectiveBatchTier()
+	if interval <= 0 || tier == batchTierImmediate {
 		return 0
 	}
-	if g.Kind == sigReview && !g.reviewUrgent && g.TaskResultID == "" && superviseReviewBatchMax > 0 && superviseReviewBatchMax < interval {
-		return superviseReviewBatchMax
+	if capWindow := tier.capWindow(); capWindow > 0 && capWindow < interval {
+		return capWindow
 	}
 	return interval
 }
 
-// ordinaryReviewDeadline returns the hard absolute wake deadline for an ordinary (non-urgent, non-explicit-send)
-// sigReview signal: at most superviseReviewBatchMax from g.At (or now), and never longer than batch when batch > 0.
-// Both merge-window and per-to-do TodoInterval cooling honor this ceiling so ordinary reviews never wait hours.
-func ordinaryReviewDeadline(g superviseSignal, now time.Time, batch time.Duration) time.Time {
-	if g.Kind != sigReview || g.reviewUrgent || g.TaskResultID != "" || superviseReviewBatchMax <= 0 {
+func cappedSignalDeadline(g superviseSignal, now time.Time, batch time.Duration) time.Time {
+	capWindow := g.effectiveBatchTier().capWindow()
+	if capWindow <= 0 {
 		return time.Time{}
 	}
-	capWindow := superviseReviewBatchMax
 	if batch > 0 && batch < capWindow {
 		capWindow = batch
 	}
-	anchor := now
-	if !g.At.IsZero() && g.At.Before(anchor) {
-		anchor = g.At
-	}
-	return anchor.Add(capWindow)
+	return g.batchAnchor(now).Add(capWindow)
 }
 
-// batchGroupDeadline returns the earliest allowed deadline across list under interval.
 func batchGroupDeadline(list []superviseSignal, now time.Time, interval time.Duration) time.Time {
 	var earliest time.Time
 	for _, g := range list {
@@ -66,41 +68,21 @@ func batchGroupDeadline(list []superviseSignal, now time.Time, interval time.Dur
 		if w <= 0 {
 			continue
 		}
-		anchor := now
-		if !g.At.IsZero() && g.At.Before(anchor) {
-			anchor = g.At
-		}
-		until := anchor.Add(w)
-		if earliest.IsZero() || until.Before(earliest) {
+		if until := g.batchAnchor(now).Add(w); earliest.IsZero() || until.Before(earliest) {
 			earliest = until
 		}
 	}
 	return earliest
 }
 
-// reviewTightenDeadline returns the earliest hard ordinary-review deadline across list when ordinary sigReview signals
-// must cap an existing recipient deadline (either a longer merge window or a longer cooldown).
-func reviewTightenDeadline(list []superviseSignal, now time.Time, interval time.Duration) time.Time {
-	if superviseReviewBatchMax <= 0 {
-		return time.Time{}
-	}
+func tightenBatchDeadline(list []superviseSignal, now time.Time, interval time.Duration) time.Time {
 	var earliest time.Time
 	for _, g := range list {
-		until := ordinaryReviewDeadline(g, now, interval)
-		if !until.IsZero() && (earliest.IsZero() || until.Before(earliest)) {
+		if until := cappedSignalDeadline(g, now, interval); !until.IsZero() && (earliest.IsZero() || until.Before(earliest)) {
 			earliest = until
 		}
 	}
 	return earliest
-}
-
-// refreshReviewUrgencyList updates reviewUrgent on any sigReview signals in list. Callers must NOT hold supervise.mu.
-func (s *Service) refreshReviewUrgencyList(list []superviseSignal) {
-	for i := range list {
-		if list[i].Kind == sigReview {
-			list[i].reviewUrgent = s.reviewSignalAtOnce(list[i])
-		}
-	}
 }
 
 // superviseRoutineCooldown is how long notices for a conversation wait after a supervision message went to it, so that
@@ -132,8 +114,6 @@ func (s *Service) toldRecipient(to string, now time.Time) {
 	}
 }
 
-// supervisionBatchMinutesOf is the additional per-recipient routine batching interval. Zero keeps the legacy shared
-// gather and spacing exactly as they were. Invalid saved values fail back to that behavior.
 func supervisionBatchMinutesOf(v Settings) int {
 	if v.SupervisionBatchMinutes == nil || *v.SupervisionBatchMinutes < 0 || *v.SupervisionBatchMinutes > maxSupervisionBatchMinutes {
 		return 0
@@ -204,7 +184,7 @@ func (s *Service) gateDigestBatchesLegacy(order []string, groups map[string][]su
 	out := make([]string, 0, len(order))
 	for _, to := range order {
 		list := groups[to]
-		s.refreshReviewUrgencyList(list)
+		s.refreshBatchTiersWithPending(context.Background(), list, interval)
 		if slices.ContainsFunc(list, superviseSignal.immediate) {
 			groups[to] = s.releaseUrgentDigestBatch(to, list, now, supervisionDigestPolicy{Batch: interval}, cooldown)
 			out = append(out, to)
@@ -226,12 +206,12 @@ func (s *Service) gateDigestBatchesLegacy(order []string, groups map[string][]su
 				if capInterval <= 0 {
 					capInterval = cooldown
 				}
-				if tighter := reviewTightenDeadline(list, now, capInterval); !tighter.IsZero() && tighter.Before(deadline) {
+				if tighter := tightenBatchDeadline(list, now, capInterval); !tighter.IsZero() && tighter.Before(deadline) {
 					deadline = tighter
 				}
 			}
 			if deadline.After(now.Add(time.Second)) {
-				s.holdDigestBatch(to, deadline, list)
+				s.holdDigestBatchWindow(to, deadline, list, interval)
 				list = nil
 			}
 		}
@@ -248,23 +228,30 @@ func (s *Service) gateDigestBatchesLegacy(order []string, groups map[string][]su
 	return out
 }
 
-// holdDigestBatch returns an unaccepted group to pending with one recipient deadline. A newer copy queued meanwhile
-// stays newer and inherits the same deadline; neither copy is marked sent. When a shorter-window signal (such as an
-// ordinary sigReview) pulls the recipient's deadline earlier, previously held signals for the same recipient tighten
-// to match so the whole direction flushes together as one digest.
-func (s *Service) holdDigestBatch(to string, deadline time.Time, list []superviseSignal) {
+// holdDigestBatchWindow has list wait for recipient to's shared window until deadline, which what waits for it already
+// keeps too. A deadline earlier than a signal's own under interval is saved with it, for a restart.
+func (s *Service) holdDigestBatchWindow(to string, deadline time.Time, list []superviseSignal, interval time.Duration) {
 	b := &s.supervise
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	b.init()
-	if b.batch == nil {
-		b.batch = map[string]time.Time{}
-	}
 	b.batch[to] = deadline
-	for id, existing := range b.pending {
-		if existing.batchTo == to && !existing.batchCooling && existing.batchUntil.After(deadline) {
-			existing.batchUntil = deadline
-			b.pending[id] = existing
+	var persistIDs []string
+	now := time.Now()
+	needPersist := func(g superviseSignal) bool {
+		if interval <= 0 {
+			return false
+		}
+		own := batchGroupDeadline([]superviseSignal{g}, now, interval)
+		return !own.IsZero() && deadline.Before(own)
+	}
+	for id, ex := range b.pending {
+		if ex.batchTo == to && !ex.batchCooling && ex.batchUntil.After(deadline) {
+			ex.batchUntil = deadline
+			if needPersist(ex) {
+				ex.BatchWindow = &digestBorrowedWindow{To: to, Until: deadline, Batch: true}
+				persistIDs = append(persistIDs, id)
+			}
+			b.pending[id] = ex
 		}
 	}
 	for _, g := range list {
@@ -272,10 +259,29 @@ func (s *Service) holdDigestBatch(to string, deadline time.Time, list []supervis
 			delete(b.sent, g.id())
 		}
 		if cur, ok := b.pending[g.id()]; ok {
+			if g.digestUrgency != "" {
+				cur.digestUrgency = g.digestUrgency
+			}
 			g = cur
 		}
 		g.batchTo, g.batchUntil, g.batchCooling = to, deadline, false
+		if needPersist(g) {
+			g.BatchWindow = &digestBorrowedWindow{To: to, Until: deadline, Batch: true}
+			persistIDs = append(persistIDs, g.id())
+		}
 		b.pending[g.id()] = g
+	}
+	b.recomputeBatchEarliestLocked(to)
+	b.mu.Unlock()
+	if len(persistIDs) > 0 {
+		s.updateSupervisePending(func(pending map[string]superviseSignal) {
+			for _, id := range persistIDs {
+				if cur, ok := pending[id]; ok {
+					cur.BatchWindow = earlierWindow(cur.BatchWindow, &digestBorrowedWindow{To: to, Until: deadline, Batch: true})
+					pending[id] = cur
+				}
+			}
+		})
 	}
 }
 
@@ -304,15 +310,33 @@ func (s *Service) releaseDigestBatch(to string, current []superviseSignal, now t
 	return out
 }
 
-// rescheduleSupervision makes a settings write take effect without waiting for an old timer. Existing nonzero batch
-// deadlines stay anchored; setting zero releases them through the legacy scheduler on the newly scheduled pass.
+func (s *Service) clearPersistedBatchWindows(ids []string) {
+	if len(ids) == 0 {
+		return
+	}
+	s.updateSupervisePending(func(pending map[string]superviseSignal) {
+		for _, id := range ids {
+			if cur, ok := pending[id]; ok {
+				cur.BatchWindow = nil
+				if cur.BorrowedWindow.endsWithBatching() {
+					cur.BorrowedWindow = nil
+				}
+				pending[id] = cur
+			}
+		}
+	})
+}
+
 func (s *Service) rescheduleSupervision() {
 	b := &s.supervise
 	b.mu.Lock()
-	defer b.mu.Unlock()
+	var cleared []string
 	if len(b.pending) > 0 {
+		cleared = b.syncBatchInterval(s.supervisionDigestPolicy(context.Background()).Batch)
 		s.scheduleDigestLocked(time.Now())
 	}
+	b.mu.Unlock()
+	s.clearPersistedBatchWindows(cleared)
 }
 
 // schedulePendingSupervision arms a batch stranded by an early screening return. Delivery failures already set a
@@ -359,11 +383,16 @@ type digestBorrowedWindow struct {
 	To      string    `json:"to"`
 	Until   time.Time `json:"until"`
 	Cooling bool      `json:"cooling,omitempty"`
+	Batch   bool      `json:"batch,omitempty"` // a wait for the batch interval
 	// Internal reservation identity, not a wire contract. A drain must acknowledge the fingerprint
 	// it actually reserved, without reading new to-do or agent state after the physical write.
 	Fingerprint string `json:"fingerprint,omitempty"`
 	Hash        string `json:"hash,omitempty"`
 }
+
+// endsWithBatching reports whether switching batching off ends the wait w. One that is not marked for a batch, as an older
+// version wrote both kinds, may be the recipient's cooldown and runs to its end.
+func (w *digestBorrowedWindow) endsWithBatching() bool { return w != nil && w.Batch }
 
 // needsPhysicalDigestAck: a queue that takes g has not told it. The queue can still refuse g for good, and then the
 // same occurrence, raised again, must go out.
@@ -371,17 +400,15 @@ func (g superviseSignal) needsPhysicalDigestAck() bool {
 	return g.Kind == sigAllStopped || g.BorrowedWindow != nil || g.p0Report()
 }
 
-// pendingBatchWindow puts g back to wait for its own window. A report that repeats earlier ones waits no longer than
-// they do.
 func (g superviseSignal) pendingBatchWindow() superviseSignal {
-	w := g.BorrowedWindow
+	w := earlierWindow(g.BorrowedWindow, g.BatchWindow)
 	if !g.P0 {
 		for _, o := range g.unsettledReports() {
 			w = earlierWindow(w, o.Window)
 		}
 	}
 	if w != nil {
-		g.batchTo, g.batchUntil, g.batchCooling = w.To, w.Until, w.Cooling
+		g.batchTo, g.batchUntil, g.batchCooling = w.To, w.Until, !w.endsWithBatching()
 	}
 	return g.inGather()
 }
@@ -418,7 +445,7 @@ func (g superviseSignal) gatherWindow() *digestBorrowedWindow {
 	if g.batchTo == "" || g.batchUntil.IsZero() {
 		return nil
 	}
-	return &digestBorrowedWindow{To: g.batchTo, Until: g.batchUntil, Cooling: g.batchCooling}
+	return &digestBorrowedWindow{To: g.batchTo, Until: g.batchUntil, Cooling: g.batchCooling, Batch: !g.batchCooling && g.batchTier != batchTierOff}
 }
 
 func earlierWindow(a, b *digestBorrowedWindow) *digestBorrowedWindow {
@@ -444,7 +471,7 @@ func (s *Service) releaseUrgentDigestBatch(to string, list []superviseSignal, no
 	defer b.mu.Unlock()
 	if !policy.Enabled && policy.Batch <= 0 && shared.IsZero() && !b.told[to].IsZero() {
 		shared = b.told[to].Add(cooldown)
-		if cap := reviewTightenDeadline(routine, now, cooldown); !cap.IsZero() && cap.Before(shared) {
+		if cap := tightenBatchDeadline(routine, now, cooldown); !cap.IsZero() && cap.Before(shared) {
 			shared = cap
 		}
 	}
@@ -461,7 +488,9 @@ func (s *Service) releaseUrgentDigestBatch(to string, list []superviseSignal, no
 			cooling = true
 		}
 		if until.After(now.Add(time.Second)) {
-			list[i].BorrowedWindow = &digestBorrowedWindow{To: to, Until: until, Cooling: cooling}
+			// Without a batch interval it is the recipient's cooldown, which having batching off does not end.
+			cooling = cooling || policy.Batch <= 0
+			list[i].BorrowedWindow = &digestBorrowedWindow{To: to, Until: until, Cooling: cooling, Batch: !cooling}
 		}
 	}
 	return list
@@ -481,18 +510,19 @@ func (s *Service) digestHasLiveUrgent(list []superviseSignal, enabled bool) bool
 	})
 }
 
-// returnBorrowedDigestMembers runs only after the caller has revalidated the kept entries, including cards.
-// Its caller either restores the pending members or atomically returns them in the same queue rewrite.
-func (s *Service) returnBorrowedDigestMembers(entries []prompts.SuperviseEntry, kept []superviseSignal, now time.Time, enabled bool) ([]prompts.SuperviseEntry, []superviseSignal, []superviseSignal) {
-	if !slices.ContainsFunc(kept, func(g superviseSignal) bool { return g.BorrowedWindow != nil }) || s.digestHasLiveUrgent(kept, enabled) {
+func (s *Service) returnBorrowedDigestMembers(entries []prompts.SuperviseEntry, kept []superviseSignal, now time.Time, policy supervisionDigestPolicy) ([]prompts.SuperviseEntry, []superviseSignal, []superviseSignal) {
+	if !slices.ContainsFunc(kept, func(g superviseSignal) bool { return g.BorrowedWindow != nil }) || s.digestHasLiveUrgent(kept, policy.Enabled) {
 		return entries, kept, nil
 	}
 	var waiting []superviseSignal
 	var n int
 	for i, g := range kept {
 		if w := g.BorrowedWindow; w != nil && w.Until.After(now.Add(time.Second)) {
-			waiting = append(waiting, g)
-			continue
+			if !w.endsWithBatching() || policy.Batch > 0 {
+				waiting = append(waiting, g)
+				continue
+			}
+			g.BorrowedWindow, g.BatchWindow, g.batchReleased = nil, nil, true
 		}
 		entries[n], kept[n] = entries[i], g
 		n++
@@ -519,7 +549,6 @@ func (s *Service) noteDigestDeliveryFacts(ctx context.Context, to string, delive
 	s.noteDigestRoutineTodos(to, delivered, now, policy)
 }
 
-// removedBorrowedMembers reports the routine members excluded by the final ask boundary.
 func removedBorrowedMembers(before, after []superviseSignal) []superviseSignal {
 	var waiting []superviseSignal
 	for _, g := range before {

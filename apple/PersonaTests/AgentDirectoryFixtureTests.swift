@@ -4,13 +4,17 @@ import Testing
 @testable import Persona
 
 /// Replays spec/fixtures/agent-directory/stopped.json through the Agents list's projection: with nothing running, every
-/// grouping lists the stopped agents the web's directory lists, in its order (AgentsDirectory.fixture.test.tsx).
+/// grouping lists the stopped agents the web's directory lists, in its order (AgentsDirectory.fixture.test.tsx). With a
+/// roster the list is the current assistant's, by the scope every page filters with (`AppModel.scoped`).
 @MainActor struct AgentDirectoryFixtureTests {
     private struct Fixture: Decodable {
         struct Case: Decodable {
             var name: String
             var sessions: [Session]
             var interactions: [Interaction]?
+            /// The hub's `GET /managers`, and the assistant picked.
+            var roster: APIClient.ManagerList?
+            var current: String?
             var listed: [String]
         }
         var cases: [Case]
@@ -42,10 +46,13 @@ import Testing
     @Test func withNothingRunningEveryGroupingListsWhatTheWebDoes() throws {
         let data = try Data(contentsOf: Self.repo.appending(path: "spec/fixtures/agent-directory/stopped.json"))
         let cases = try JSON.decoder.decode(Fixture.self, from: data).cases
-        #expect(cases.count >= 9)
+        #expect(cases.count >= 13)
+        #expect(cases.contains { $0.roster.map(ManagerRoster.init)?.isMulti == true })
         for c in cases {
+            let scope = AssistantScope(roster: c.roster.map(ManagerRoster.init), pick: c.current, group: "")
+            let own = c.sessions.filter { scope.has($0.manager, group: $0.group) }
             for grouping in Self.running {
-                let listed = build(c.sessions, grouping, pending: c.interactions ?? []).stopped.map { "\($0.machineID)/\($0.sessionID)" }
+                let listed = build(own, grouping, pending: c.interactions ?? []).stopped.map { "\($0.machineID)/\($0.sessionID)" }
                 #expect(listed == c.listed, "\(c.name), by \(grouping)")
             }
         }

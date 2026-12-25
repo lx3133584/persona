@@ -1,14 +1,14 @@
 import { memo, useCallback, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { t } from "../../i18n";
 import { awaitsReply, justFinished } from "../../lib/agent-groups";
-import { useScopedInteractions, useScopedMachines } from "../../lib/current-assistant";
+import { scoped, useScope, useScopedInteractions, useScopedMachines } from "../../lib/current-assistant";
 import { backgroundWaiting, baseName, sessionPreview, sessionTitle, stateOf } from "../../lib/format";
 import { machineWithHub } from "../../lib/mesh";
 import { plainMarkdown } from "../../lib/plain-markdown";
 import { href, navigate, type Route } from "../../lib/router";
 import { rowLine } from "../../lib/row-line";
 import { runtimeAgents, runtimeOrder, supportsPagedAgents } from "../../lib/runtime-list";
-import { useAgentSessions } from "../../lib/sessions";
+import { retryFullAgentSessions as retry, useAgentSessions, useFullAgentSessions } from "../../lib/sessions";
 import { useHomeShells } from "../../lib/shell-entry";
 import { spaceLabel } from "../../lib/space-name";
 import { stateName } from "../../lib/state-labels";
@@ -19,6 +19,7 @@ import { PHONE, useMedia } from "../../lib/viewport";
 import { Button, cx, IconButton, StatePill } from "../../ui/atoms";
 import { CodingAgentAvatar } from "../../ui/CodingAgentAvatar";
 import { Icon } from "../../ui/icons";
+import { ListLoading } from "../../ui/ListError";
 import { When } from "../../ui/When";
 import { AgentRowMenu } from "../AgentMenus";
 import { DeleteSessionDialog, RenameDialog } from "../chat/SessionDialogs";
@@ -59,7 +60,9 @@ function urgencyRank(s: Session, pending: number): number {
 }
 
 /** Main-area directory for `/agents`: lists active sessions directly with title, computer, state, last line,
- *  and pending approvals, avoiding a collapsed duplicate of the sidebar. Lazy-loaded off the first screen. */
+ *  and pending approvals, avoiding a collapsed duplicate of the sidebar. Lazy-loaded off the first screen.
+ *  With several assistants the rows, their count and the filters are the current one's (docs/assistant/managers.md
+ *  "Pages"), from the complete list: the hub's pages and their total are every assistant's. */
 export function AgentsDirectory({
   route,
   onNewAgent,
@@ -71,13 +74,15 @@ export function AgentsDirectory({
   fullSessions?: readonly Session[];
   hiddenControl?: ReactNode;
 }) {
+  const scope = useScope();
+  const complete = useFullAgentSessions(scope.several);
   const storeSessions = useAgentSessions();
   const machines = useScopedMachines();
   const interactions = useScopedInteractions();
   const features = useStore((s) => s.features);
   const loaded = useStore((s) => s.loaded);
   const hasLaunches = useStore((s) => Object.keys(s.launches).length > 0);
-  const paged = supportsPagedAgents(features);
+  const paged = !scope.several && supportsPagedAgents(features);
   const pagedSnap = useSyncExternalStore(runtimeAgents.subscribe, runtimeAgents.getSnapshot, runtimeAgents.getSnapshot);
   useEffect(() => {
     if (paged && !pagedSnap.loaded) void runtimeAgents.load();
@@ -111,7 +116,7 @@ export function AgentsDirectory({
     for (const s of storeSessions) {
       if (!s.assistant) merged.set(sessionKey(s), s);
     }
-    const list = [...merged.values()];
+    const list = scoped([...merged.values()], scope);
     list.sort((a, b) => {
       const pa = pendingApprovalsFor(a, interactions);
       const pb = pendingApprovalsFor(b, interactions);
@@ -122,7 +127,7 @@ export function AgentsDirectory({
       return runtimeOrder(a, b);
     });
     return list;
-  }, [pagedSnap.rows, fullSessions, storeSessions, interactions]);
+  }, [pagedSnap.rows, fullSessions, storeSessions, interactions, scope]);
 
   const counts = useMemo(() => {
     let needs = 0;
@@ -150,6 +155,13 @@ export function AgentsDirectory({
   }, [sessions, effectiveFilter, interactions]);
 
   const totalCount = paged && pagedSnap.loaded && pagedSnap.total > sessions.length ? pagedSnap.total : sessions.length;
+  const listNote = !scope.several || complete.loaded ? null : complete.error ? (
+    <div className="px-2 py-2">
+      <p role="alert" className="text-xs text-red">{t("sidebar.agents_read_failed")}</p>
+      {/* host-protected retry for failed list read */}
+      <Button onClick={retry}>{t("sidebar.retry")}</Button>
+    </div>
+  ) : <ListLoading />;
   const noComputers = sessions.length === 0 && loaded && machines.length === 0 && !hasLaunches;
 
   const openSession = useCallback((s: Session) => {
@@ -180,9 +192,11 @@ export function AgentsDirectory({
       {/* Toolbar: session count + state filters on the left; structured controls on the right. */}
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span data-session-total className="text-meta font-medium text-ink-2 tabular-nums">
-            {t("paged-agents.count", { count: totalCount })}
-          </span>
+          {!listNote && (
+            <span data-session-total className="text-meta font-medium text-ink-2 tabular-nums">
+              {t("paged-agents.count", { count: totalCount })}
+            </span>
+          )}
           {dirPlacements.showFilters && sessions.length > 0 && (
             <div role="group" aria-label={t("agentspage.title")} data-ui-placement={AGENTS_DIR_FILTERS} className="inline-flex flex-wrap items-center gap-1 rounded-full bg-inset p-0.5 shadow-hairline">
               {filterChips.filter((c) => c.show).map((chip) => {
@@ -288,7 +302,7 @@ export function AgentsDirectory({
       </div>
 
       {/* Session rows */}
-      {sessions.length === 0 ? (
+      {sessions.length === 0 ? !listNote && (
         <div className="rounded-card bg-surface px-5 py-10 text-center shadow-hairline">
           <p className="text-card-title font-medium text-ink">{t("agentspage.dir_empty_title")}</p>
           <p className="mx-auto mt-1.5 max-w-md text-meta text-ink-3">{t("agentspage.dir_empty_body")}</p>
@@ -426,6 +440,7 @@ export function AgentsDirectory({
         </ul>
       )}
 
+      {listNote}
       {paged && pagedSnap.hasMore && (
         <div className="mt-4 flex justify-center">
           {/* host-protected pagination button */}

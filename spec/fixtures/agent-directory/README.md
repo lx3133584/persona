@@ -9,6 +9,10 @@ Each case has a `name`, the hub's `sessions` as `GET /sessions` lists them, and 
 (`updated_at`), and at the same time the computer's id and the session's id. `interactions`: the cards the client has,
 as `GET /interactions` lists them. A session has as many as it says or as there are of its own, whichever is more.
 
+`roster`, in some cases: the hub's assistants as `GET /managers` lists them, and `current`, the one picked. With several
+installed the list is the current one's alone, by each session's `manager`: none, or one the roster has not installed, is
+the default's (`docs/assistant/managers.md`, "Pages"). With one installed, or no `roster`, nothing is left out by it.
+
 The archived ones, the assistant's conversations and the ones a directory hides are left out, and a child session is
 its parent's, not a row.
 

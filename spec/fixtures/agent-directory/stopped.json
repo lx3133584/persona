@@ -77,6 +77,69 @@
       "listed": ["studio/parent"]
     },
     {
+      "name": "with several assistants, the current one's alone",
+      "roster": {"default": "assistant", "managers": [
+        {"id": "assistant", "name": "Persona", "online": true, "default": true, "builtin": true},
+        {"id": "m-1", "name": "Work", "online": true},
+        {"id": "m-9", "name": "Lab", "online": false, "installing": "2026-12-02T08:00:00Z"}
+      ]},
+      "current": "m-1",
+      "sessions": [
+        {"machine_id": "studio", "session_id": "own-old", "title": "Tidy the changelog", "cwd": "/home/user/project", "status": "offline", "state": "offline", "manager": "m-1", "updated_at": "2026-12-01T08:00:00Z"},
+        {"machine_id": "studio", "session_id": "own-new", "title": "Update the export script", "cwd": "/home/user/project", "status": "offline", "state": "offline", "manager": "m-1", "updated_at": "2026-12-01T09:00:00Z"},
+        {"machine_id": "laptop", "session_id": "cards", "title": "Check the import", "cwd": "/home/user/other", "status": "offline", "state": "offline", "manager": "assistant", "pending_interactions": 2, "updated_at": "2026-12-01T07:00:00Z"},
+        {"machine_id": "laptop", "session_id": "unstamped", "title": "Read the logs", "cwd": "/home/user/other", "status": "offline", "state": "offline", "updated_at": "2026-12-01T11:00:00Z"},
+        {"machine_id": "laptop", "session_id": "left", "title": "Old notes", "cwd": "/home/user/other", "status": "offline", "state": "offline", "manager": "m-7", "updated_at": "2026-12-01T10:00:00Z"}
+      ],
+      "listed": ["studio/own-new", "studio/own-old"]
+    },
+    {
+      "name": "the default assistant's are its own, the unstamped ones and those of one no longer installed",
+      "roster": {"default": "assistant", "managers": [
+        {"id": "assistant", "name": "Persona", "online": true, "default": true, "builtin": true},
+        {"id": "m-1", "name": "Work", "online": true},
+        {"id": "m-9", "name": "Lab", "online": false, "installing": "2026-12-02T08:00:00Z"}
+      ]},
+      "current": "assistant",
+      "sessions": [
+        {"machine_id": "studio", "session_id": "own-old", "title": "Tidy the changelog", "cwd": "/home/user/project", "status": "offline", "state": "offline", "manager": "m-1", "updated_at": "2026-12-01T08:00:00Z"},
+        {"machine_id": "studio", "session_id": "own-new", "title": "Update the export script", "cwd": "/home/user/project", "status": "offline", "state": "offline", "manager": "m-1", "updated_at": "2026-12-01T09:00:00Z"},
+        {"machine_id": "laptop", "session_id": "cards", "title": "Check the import", "cwd": "/home/user/other", "status": "offline", "state": "offline", "manager": "assistant", "pending_interactions": 2, "updated_at": "2026-12-01T07:00:00Z"},
+        {"machine_id": "laptop", "session_id": "unstamped", "title": "Read the logs", "cwd": "/home/user/other", "status": "offline", "state": "offline", "updated_at": "2026-12-01T11:00:00Z"},
+        {"machine_id": "laptop", "session_id": "left", "title": "Old notes", "cwd": "/home/user/other", "status": "offline", "state": "offline", "manager": "m-7", "updated_at": "2026-12-01T10:00:00Z"}
+      ],
+      "listed": ["laptop/cards", "laptop/unstamped", "laptop/left"]
+    },
+    {
+      "name": "the current assistant has none, though another has",
+      "roster": {"default": "assistant", "managers": [
+        {"id": "assistant", "name": "Persona", "online": true, "default": true, "builtin": true},
+        {"id": "m-1", "name": "Work", "online": true},
+        {"id": "m-9", "name": "Lab", "online": false, "installing": "2026-12-02T08:00:00Z"}
+      ]},
+      "current": "m-1",
+      "sessions": [
+        {"machine_id": "laptop", "session_id": "other", "title": "Check the import", "cwd": "/home/user/other", "status": "offline", "state": "offline", "manager": "assistant", "updated_at": "2026-12-01T10:00:00Z"}
+      ],
+      "listed": []
+    },
+    {
+      "name": "with one assistant installed nothing is left out, whatever a session is stamped",
+      "roster": {"default": "assistant", "managers": [
+        {"id": "assistant", "name": "Persona", "online": true, "default": true, "builtin": true},
+        {"id": "m-9", "name": "Lab", "online": false, "installing": "2026-12-02T08:00:00Z"}
+      ]},
+      "current": "assistant",
+      "sessions": [
+        {"machine_id": "studio", "session_id": "own-old", "title": "Tidy the changelog", "cwd": "/home/user/project", "status": "offline", "state": "offline", "manager": "m-1", "updated_at": "2026-12-01T08:00:00Z"},
+        {"machine_id": "studio", "session_id": "own-new", "title": "Update the export script", "cwd": "/home/user/project", "status": "offline", "state": "offline", "manager": "m-1", "updated_at": "2026-12-01T09:00:00Z"},
+        {"machine_id": "laptop", "session_id": "cards", "title": "Check the import", "cwd": "/home/user/other", "status": "offline", "state": "offline", "manager": "assistant", "pending_interactions": 2, "updated_at": "2026-12-01T07:00:00Z"},
+        {"machine_id": "laptop", "session_id": "unstamped", "title": "Read the logs", "cwd": "/home/user/other", "status": "offline", "state": "offline", "updated_at": "2026-12-01T11:00:00Z"},
+        {"machine_id": "laptop", "session_id": "left", "title": "Old notes", "cwd": "/home/user/other", "status": "offline", "state": "offline", "manager": "m-7", "updated_at": "2026-12-01T10:00:00Z"}
+      ],
+      "listed": ["laptop/cards", "laptop/unstamped", "laptop/left", "studio/own-new", "studio/own-old"]
+    },
+    {
       "name": "no agent at all lists nothing",
       "sessions": [],
       "listed": []

@@ -522,6 +522,30 @@ into `NO_PROXY` and `no_proxy` (preserving existing entries) so global proxy var
 the previous route map before reverting binaries. A routed computer needs both an updated Node and local launch binary; requests from
 older builds are refused rather than given the original gateway key.
 
+### Launcher scripts in front of a routed Codex (`node/codex_machine_route_exec*.go`)
+
+A routed Codex must read the provider named above, so the `codex` found on `PATH` has to be the native CLI, an official launcher, or a
+script the node can check to pass everything on untouched. Such a script is one `exec` line: the full path of a program (`"$HOME/…"`
+is allowed), fixed words and a final `"$@"`. The program is the CLI, `bwrap`, or a sandbox launcher in sh, bash or Python that itself
+starts `bwrap` or `sandbox-exec`. Every file must belong to root or this user, be writable by nobody else and lie outside the project
+being worked on. Before `exec` the first script may ask one program whether to start now, in this form only:
+
+```sh
+check="$HOME/.local/bin/example-check"
+if [ -x "$check" ]; then
+  "$check" fixed words </dev/null >&2 || [ "$?" != 77 ] || exit 77
+fi
+```
+
+The program runs as a child and is trusted under the rules above. It gets fixed words only, may not read Codex's input or write its output
+(`>/dev/null` will do as well as `>&2`), and stops the start with that one exit code. The name is optional and has to be a new lower-case
+one. Any other assignment, command or second check is refused.
+
+A refusal ends with the script being checked, the line and the rule: `…/bin/codex:4: before exec only one check is allowed…`. When a
+program that line names is at fault, the rule says which one in fixed words (`the program after exec: the file does not exist`). Rules are
+fixed sentences, so a refusal never quotes the script or a system error. Inside a sandbox with its own user namespace root's files appear
+to belong to nobody, so a script is refused there.
+
 ## Parameters on the launcher page (`node/launcherprobe.go`)
 
 Reading only the text of a ~/.zshrc function cannot reveal what helpers such as `_claude_proxy URL TOKEN MODEL WINDOW` or local variables ultimately set. node therefore actually runs the launcher in a

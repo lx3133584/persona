@@ -2,6 +2,7 @@ package node
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -32,6 +33,39 @@ var (
 		`|\bdel\b[^\n]*\[\s*['"](?:CODEX_HOME|CODEX_CONFIG_DIR|OPENAI_BASE_URL|OPENAI_API_KEY|CODEX_API_KEY|NODE_OPTIONS)['"]\s*\]` +
 		`|--(?:set|unset)env(?:=|(?:\\\r?\n|\s)+['"]?|['"]\s*,\s*['"])(?:CODEX_HOME|CODEX_CONFIG_DIR|OPENAI_BASE_URL|OPENAI_API_KEY|CODEX_API_KEY|NODE_OPTIONS)\b`)
 )
+
+// The rules a refused sandbox launcher can break in more than one place.
+const (
+	ruleNoProvider     = "a launcher may not set CODEX_HOME, PWD, the model provider, Codex's keys and addresses or what a loader reads"
+	ruleNoFlag         = "a launcher may not add or build options for Codex (config, profile, remote)"
+	ruleNoDollarQuote  = `$'...' and $"..." can hide an option, so they are not allowed`
+	ruleShellCommand   = "only the sandbox program and a fixed list of harmless commands may run here"
+	ruleOnlySandbox    = "only a trusted bwrap or sandbox-exec, or a read-only probe, may be started here"
+	ruleSandboxOptions = "this sandbox option could hide or replace Codex, its settings or its working directory"
+	ruleNoSandbox      = "no command that always runs starts the sandbox"
+	rulePyDynamic      = "code or text built at run time cannot be checked"
+)
+
+// scriptLineMatching finds the line the first provider or key change starts on, which may go on over the next ones.
+func scriptLineMatching(src string) int {
+	lines := strings.Split(src, "\n")
+	for i, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), "#") {
+			lines[i] = ""
+		}
+	}
+	src = strings.Join(lines, "\n")
+	first := len(src)
+	for _, at := range [][]int{codexProviderTokenRe.FindStringIndex(src), codexSensitiveEnvWriteRe.FindStringIndex(src)} {
+		if at != nil {
+			first = min(first, at[1]-len(strings.TrimLeft(src[at[0]:at[1]], " \t\r\n")))
+		}
+	}
+	if first == len(src) {
+		return 0
+	}
+	return 1 + strings.Count(src[:first], "\n")
+}
 
 func isSensitiveCodexEnvName(name string) bool {
 	switch name {
@@ -269,19 +303,24 @@ func stripHashCommentLines(src string) string {
 //   - bwrap options enforce identity/blackhole-only mounts, static non-sensitive --setenv/--unsetenv names,
 //     and no --chdir away from $PWD;
 //   - at least one reachable, non-dead-branch execution invokes bwrap/bubblewrap/sandbox-exec.
-func auditShellSandboxLauncher(raw []byte, lang syntax.LangVariant, realHome, workspaceRoot string, env []string) bool {
+func auditShellSandboxLauncher(audit *routeAudit, raw []byte, lang syntax.LangVariant, realHome, workspaceRoot string, env []string) bool {
 	_, rest, ok := strings.Cut(string(raw), "\n")
 	if !ok {
 		return false
 	}
 	body := stripHashCommentLines(rest)
 	if codexProviderTokenRe.MatchString(body) || codexSensitiveEnvWriteRe.MatchString(body) {
-		return false
+		return audit.fail(scriptLineMatching(string(raw)), ruleNoProvider)
 	}
 
 	tree, err := syntax.NewParser(syntax.Variant(lang)).Parse(bytes.NewReader(raw), "")
 	if err != nil {
-		return false
+		line := 0
+		var bad syntax.ParseError
+		if errors.As(err, &bad) {
+			line = int(bad.Pos.Line())
+		}
+		return audit.fail(line, "the script is not valid shell")
 	}
 
 	// Reject any ANSI-C ($'...') or locale ($"...") quoted words anywhere in the AST so escaped flags cannot slip past.
@@ -290,12 +329,12 @@ func auditShellSandboxLauncher(raw []byte, lang syntax.LangVariant, realHome, wo
 		switch x := n.(type) {
 		case *syntax.SglQuoted:
 			if x.Dollar {
-				hasDollarQuote = true
+				hasDollarQuote = !audit.fail(shellLine(x), ruleNoDollarQuote)
 				return false
 			}
 		case *syntax.DblQuoted:
 			if x.Dollar {
-				hasDollarQuote = true
+				hasDollarQuote = !audit.fail(shellLine(x), ruleNoDollarQuote)
 				return false
 			}
 		}
@@ -327,14 +366,14 @@ func auditShellSandboxLauncher(raw []byte, lang syntax.LangVariant, realHome, wo
 		}
 		name := a.Name.Value
 		if name == "PWD" || isSensitiveCodexEnvName(name) {
-			pass1Valid = false
+			pass1Valid = audit.fail(shellLine(a), ruleNoProvider)
 			return
 		}
 		// Reject assigning any forbidden Codex flag into a variable (prevents variable indirection).
 		if a.Value != nil {
 			if lit, ok := shellStaticWord(a.Value); ok {
 				if isForbiddenCodexFlagToken(lit) {
-					pass1Valid = false
+					pass1Valid = audit.fail(shellLine(a), ruleNoFlag)
 					return
 				}
 			}
@@ -384,7 +423,7 @@ func auditShellSandboxLauncher(raw []byte, lang syntax.LangVariant, realHome, wo
 		case *syntax.FuncDecl:
 			if c.Name != nil {
 				if isSandboxBinaryLiteral(c.Name.Value) {
-					pass1Valid = false
+					pass1Valid = audit.fail(shellLine(c), "a function may not take the sandbox program's name")
 					return
 				}
 				if c.Body != nil {
@@ -415,7 +454,7 @@ func auditShellSandboxLauncher(raw []byte, lang syntax.LangVariant, realHome, wo
 				taintedVars[wi.Name.Value] = true
 			}
 			if c.Select {
-				pass1Valid = false
+				pass1Valid = audit.fail(shellLine(c), ruleShellCommand)
 				return
 			}
 			for _, s := range c.Do {
@@ -515,6 +554,7 @@ func auditShellSandboxLauncher(raw []byte, lang syntax.LangVariant, realHome, wo
 		if !valid || len(args) == 0 {
 			return
 		}
+		line := shellLine(args[0])
 		// Unwrap `command` / `builtin` indirection so `command /usr/bin/env ...` or `command "$@"` cannot bypass checks.
 		for {
 			if len(args) == 0 {
@@ -545,14 +585,14 @@ func auditShellSandboxLauncher(raw []byte, lang syntax.LangVariant, realHome, wo
 						idx++
 						continue
 					}
-					valid = false
+					valid = audit.fail(line, ruleShellCommand)
 					return
 				}
 				if queryOnly {
 					return
 				}
 				if idx >= len(args) {
-					valid = false
+					valid = audit.fail(line, ruleShellCommand)
 					return
 				}
 				args = args[idx:]
@@ -566,7 +606,7 @@ func auditShellSandboxLauncher(raw []byte, lang syntax.LangVariant, realHome, wo
 					}
 				}
 				if idx >= len(args) {
-					valid = false
+					valid = audit.fail(line, ruleShellCommand)
 					return
 				}
 				args = args[idx:]
@@ -582,7 +622,7 @@ func auditShellSandboxLauncher(raw []byte, lang syntax.LangVariant, realHome, wo
 		if firstStatic && firstLit != "exec" {
 			if _, isFn := funcDecls[firstLit]; isFn {
 				if !auditShellNonSandboxArgs(firstLit, args[1:]) {
-					valid = false
+					valid = audit.fail(line, ruleNoFlag)
 					return
 				}
 				if !dead && !inSubst {
@@ -604,16 +644,16 @@ func auditShellSandboxLauncher(raw []byte, lang syntax.LangVariant, realHome, wo
 					break
 				}
 				// Reject exec -c / -a / -l or any unknown exec flag.
-				valid = false
+				valid = audit.fail(line, ruleShellCommand)
 				return
 			}
 			if idx >= len(args) || !isShellSandboxWord(args[idx], sandboxVars, verifier) {
-				valid = false
+				valid = audit.fail(line, ruleOnlySandbox)
 				return
 			}
 			bwrapArgs := args[idx+1:]
 			if !auditShellSandboxArgs(bwrapArgs) {
-				valid = false
+				valid = audit.fail(line, ruleSandboxOptions)
 				return
 			}
 			if !dead && !inSubst && !isShellVersionProbeArgs(bwrapArgs) {
@@ -625,7 +665,7 @@ func auditShellSandboxLauncher(raw []byte, lang syntax.LangVariant, realHome, wo
 		if isShellSandboxWord(firstWord, sandboxVars, verifier) {
 			bwrapArgs := args[1:]
 			if !auditShellSandboxArgs(bwrapArgs) {
-				valid = false
+				valid = audit.fail(line, ruleSandboxOptions)
 				return
 			}
 			if !dead && !inSubst && !isShellVersionProbeArgs(bwrapArgs) {
@@ -637,11 +677,11 @@ func auditShellSandboxLauncher(raw []byte, lang syntax.LangVariant, realHome, wo
 		// Any remaining command must be a static allowlisted setup helper (blocks variable commands like `"$target"`,
 		// absolute interpreters like `/usr/bin/env`, `cd`/`pushd`, `eval`, `source`, etc.).
 		if !firstStatic || !isAllowedShellSetupCommand(firstLit) {
-			valid = false
+			valid = audit.fail(line, ruleShellCommand)
 			return
 		}
 		if !auditShellNonSandboxArgs(firstLit, args[1:]) {
-			valid = false
+			valid = audit.fail(line, ruleNoFlag)
 			return
 		}
 	}
@@ -667,7 +707,7 @@ func auditShellSandboxLauncher(raw []byte, lang syntax.LangVariant, realHome, wo
 		case *syntax.CallExpr:
 			for _, a := range c.Assigns {
 				if a.Name != nil && (isSensitiveCodexEnvName(a.Name.Value) || a.Name.Value == "PWD") {
-					valid = false
+					valid = audit.fail(shellLine(a), ruleNoProvider)
 					return
 				}
 				walkWordSubsts(a.Value, scope, dead)
@@ -729,7 +769,7 @@ func auditShellSandboxLauncher(raw []byte, lang syntax.LangVariant, realHome, wo
 		case *syntax.DeclClause:
 			for _, a := range c.Args {
 				if a.Name != nil && (isSensitiveCodexEnvName(a.Name.Value) || a.Name.Value == "PWD") && (a.Value != nil || a.Append) {
-					valid = false
+					valid = audit.fail(shellLine(a), ruleNoProvider)
 					return
 				}
 				walkWordSubsts(a.Value, scope, dead)
@@ -745,7 +785,7 @@ func auditShellSandboxLauncher(raw []byte, lang syntax.LangVariant, realHome, wo
 	if !valid {
 		return false
 	}
-	return hasReachableLiveSandbox(scopeHasLiveSandbox, scopeCalls)
+	return hasReachableLiveSandbox(scopeHasLiveSandbox, scopeCalls) || audit.fail(0, ruleNoSandbox)
 }
 
 // auditShellNonSandboxArgs permits benign setup flags such as `mkdir -p` and `git -c` while still rejecting
@@ -1105,12 +1145,30 @@ type pyToken struct {
 	val       string // decoded string value for pyTokString
 	isFString bool
 	isBytes   bool
+	line      int
 }
 
 type pyLogicalStmt struct {
 	indent      int
 	tokens      []pyToken
 	isDocstring bool
+}
+
+func (s pyLogicalStmt) line() int {
+	if len(s.tokens) == 0 {
+		return 0
+	}
+	return s.tokens[0].line
+}
+
+// lineOf is the line name is first used on in a statement that may span several.
+func (s pyLogicalStmt) lineOf(name string) int {
+	for _, tok := range s.tokens {
+		if tok.kind == pyTokIdent && tok.raw == name {
+			return tok.line
+		}
+	}
+	return s.line()
 }
 
 // auditPythonSandboxLauncher lexes and structurally audits a Python sandbox runner script to verify:
@@ -1123,18 +1181,43 @@ type pyLogicalStmt struct {
 //   - only a guarded execv forwarding the verified CLI and its original arguments can re-enter directly;
 //     all other non-probe process calls must use a verified sandbox binary;
 //   - at least one reachable, non-dead-branch sandbox execution exists from module top-level.
-func auditPythonSandboxLauncher(raw []byte, realHome, workspaceRoot string, env []string, targetIndex int) bool {
+func auditPythonSandboxLauncher(audit *routeAudit, raw []byte, realHome, workspaceRoot string, env []string, targetIndex int) bool {
 	_, rest, ok := strings.Cut(string(raw), "\n")
 	if !ok {
 		return false
 	}
 	stmts, codeWithoutCommentsOrDocstrings, ok := parsePythonLogicalStmts(rest)
-	if !ok || len(stmts) == 0 {
-		return false
+	if !ok {
+		return audit.fail(2+strings.Count(codeWithoutCommentsOrDocstrings, "\n"), "the script is not Python this check can read")
+	}
+	if len(stmts) == 0 {
+		return audit.fail(0, ruleNoSandbox)
+	}
+	for i := range stmts {
+		for j := range stmts[i].tokens {
+			stmts[i].tokens[j].line++ // the #! line was cut off
+		}
 	}
 	if codexProviderTokenRe.MatchString(codeWithoutCommentsOrDocstrings) ||
 		codexSensitiveEnvWriteRe.MatchString(codeWithoutCommentsOrDocstrings) {
-		return false
+		// That code holds the statements without the docstrings, each on a line of its own or on as many as its texts span.
+		left := scriptLineMatching(codeWithoutCommentsOrDocstrings)
+		for _, st := range stmts {
+			if left <= 0 {
+				break
+			}
+			if st.isDocstring {
+				continue
+			}
+			left--
+			for _, tok := range st.tokens {
+				left -= strings.Count(tok.raw, "\n")
+			}
+			if left <= 0 {
+				return audit.fail(st.line(), ruleNoProvider)
+			}
+		}
+		return audit.fail(0, ruleNoProvider)
 	}
 
 	verifier := &sandboxBinaryVerifier{realHome: realHome, workspaceRoot: workspaceRoot, env: env}
@@ -1165,7 +1248,7 @@ func auditPythonSandboxLauncher(raw []byte, realHome, workspaceRoot string, env 
 			if tok.kind == pyTokIdent {
 				switch tok.raw {
 				case "environb", "__builtins__", "__subclasses__", "__dict__", "__setitem__", "__delitem__", "__import__", "fromhex":
-					return false
+					return audit.fail(tok.line, rulePyDynamic)
 				}
 			}
 		}
@@ -1173,7 +1256,7 @@ func auditPythonSandboxLauncher(raw []byte, realHome, workspaceRoot string, env 
 			funcNames[st.tokens[1].raw] = true
 		}
 		if !collectPythonImports(st.tokens, osMods, subpMods, shutilMods, ptyMods, pathTypes, directOsExec, directSubp, directWhich, directGetcwd, forbiddenFuncs) {
-			return false
+			return audit.fail(st.line(), "this import can start programs or change the environment unseen")
 		}
 	}
 
@@ -1263,7 +1346,7 @@ func auditPythonSandboxLauncher(raw []byte, realHome, workspaceRoot string, env 
 			continue
 		}
 		if !checkPyStatementStrings(st.tokens) {
-			return false
+			return audit.fail(st.line(), ruleNoFlag)
 		}
 	}
 
@@ -1317,7 +1400,7 @@ func auditPythonSandboxLauncher(raw []byte, realHome, workspaceRoot string, env 
 			freshCopy = ok && name == st.tokens[0].raw && isPyEnvironCopy(rhs, osMods)
 		}
 		if !auditPyEnvMutations(st.tokens, osMods, inheritedEnvVars, freshCopy, verifier) {
-			return false
+			return audit.fail(st.line(), "environment variables may only be changed one by one, by a fixed name that has no meaning to Codex, its provider or the loader")
 		}
 	}
 
@@ -1337,7 +1420,7 @@ func auditPythonSandboxLauncher(raw []byte, realHome, workspaceRoot string, env 
 			}
 		}
 		if !auditPyBwrapLists(stmts, i, osMods, directGetcwd, cwdVars) {
-			return false
+			return audit.fail(st.line(), ruleSandboxOptions)
 		}
 	}
 
@@ -1362,7 +1445,7 @@ func auditPythonSandboxLauncher(raw []byte, realHome, workspaceRoot string, env 
 		}
 		if _, rhs, ok := parsePySimpleAssign(toks); ok {
 			if isPyProcessAliasRHS(rhs, osMods, subpMods, ptyMods, directOsExec, directSubp, forbiddenFuncs) {
-				return false
+				return audit.fail(st.line(), rulePyDynamic)
 			}
 		}
 	}
@@ -1494,15 +1577,16 @@ func auditPythonSandboxLauncher(raw []byte, realHome, workspaceRoot string, env 
 		}
 		calls := extractPyCalls(st.tokens)
 		for _, c := range calls {
+			line := st.lineOf(c.name)
 			if c.mod == "" && forbiddenFuncs[c.name] {
-				return false
+				return audit.fail(line, rulePyDynamic)
 			}
 			if ptyMods[c.mod] && c.name == "spawn" {
-				return false
+				return audit.fail(line, ruleOnlySandbox)
 			}
 			if osMods[c.mod] {
 				if isPyForbiddenOsFunc(c.name) {
-					return false
+					return audit.fail(line, "this os function starts a program, changes directory or changes the environment unseen")
 				}
 				if isPyOsExecFunc(c.name) {
 					if !auditPyOsExecCall(c.name, c.args, isBinExpr, osMods, inheritedEnvVars) {
@@ -1511,14 +1595,17 @@ func auditPythonSandboxLauncher(raw []byte, realHome, workspaceRoot string, env 
 							reentryScope[stmtFn[i]] = st.tokens[4].raw
 							continue
 						}
-						return false
+						if c.name == "execv" && len(st.tokens) > 5 && st.tokens[5].raw == "[" {
+							return audit.fail(line, "execv may skip the sandbox only once, for the untouched program and arguments, under one of the few forms of if that Persona knows to prove this process is in the sandbox already")
+						}
+						return audit.fail(line, ruleOnlySandbox)
 					}
 					cmd := reentryScope[stmtFn[i]]
 					if restrictLaunch && (cmd == "" || c.name != "execv" || len(c.args) != 2 || len(c.args[0]) != 1 || pyPriorValue(stmts, i, c.args[0][0].raw) == nil) {
-						return false
+						return audit.fail(line, "a launcher that masks files must start the sandbox with execv, after the check for being inside it already")
 					}
 					if cmd != "" && !pyForwardsCommand(stmts, i, c.args, cmd) {
-						return false
+						return audit.fail(line, "the sandbox must get its options, then --, then the untouched program and arguments")
 					}
 					if !stmtDead[i] {
 						scopeHasLiveSandbox[stmtFn[i]] = true
@@ -1528,7 +1615,7 @@ func auditPythonSandboxLauncher(raw []byte, realHome, workspaceRoot string, env 
 			}
 			if c.mod == "" && directOsExec[c.name] {
 				if restrictLaunch || !auditPyOsExecCall(c.name, c.args, isBinExpr, osMods, inheritedEnvVars) {
-					return false
+					return audit.fail(line, ruleOnlySandbox)
 				}
 				if !stmtDead[i] {
 					scopeHasLiveSandbox[stmtFn[i]] = true
@@ -1537,12 +1624,12 @@ func auditPythonSandboxLauncher(raw []byte, realHome, workspaceRoot string, env 
 			}
 			if subpMods[c.mod] {
 				if c.name == "getoutput" || c.name == "getstatusoutput" {
-					return false
+					return audit.fail(line, ruleOnlySandbox)
 				}
 				if isPySubprocessFunc(c.name) {
 					isLive, ok := auditPySubprocessCall(c.args, isCmdExpr, osMods, inheritedEnvVars)
 					if !ok || isLive && restrictLaunch {
-						return false
+						return audit.fail(line, ruleOnlySandbox)
 					}
 					if isLive && !stmtDead[i] {
 						scopeHasLiveSandbox[stmtFn[i]] = true
@@ -1553,7 +1640,7 @@ func auditPythonSandboxLauncher(raw []byte, realHome, workspaceRoot string, env 
 			if c.mod == "" && directSubp[c.name] {
 				isLive, ok := auditPySubprocessCall(c.args, isCmdExpr, osMods, inheritedEnvVars)
 				if !ok || isLive && restrictLaunch {
-					return false
+					return audit.fail(line, ruleOnlySandbox)
 				}
 				if isLive && !stmtDead[i] {
 					scopeHasLiveSandbox[stmtFn[i]] = true
@@ -1567,7 +1654,7 @@ func auditPythonSandboxLauncher(raw []byte, realHome, workspaceRoot string, env 
 						arg = arg[2:]
 					}
 					if isPyInheritedEnvRef(arg, osMods, inheritedEnvVars) {
-						return false
+						return audit.fail(line, "the environment may not be handed to a function")
 					}
 				}
 				addCallEdge(stmtFn[i], c.name)
@@ -1577,10 +1664,10 @@ func auditPythonSandboxLauncher(raw []byte, realHome, workspaceRoot string, env 
 
 	for scope := range reentryScope {
 		if !scopeHasLiveSandbox[scope] {
-			return false
+			return audit.fail(0, ruleNoSandbox)
 		}
 	}
-	return hasReachableLiveSandbox(scopeHasLiveSandbox, scopeCalls)
+	return hasReachableLiveSandbox(scopeHasLiveSandbox, scopeCalls) || audit.fail(0, ruleNoSandbox)
 }
 
 func isPyOsExecFunc(name string) bool {
@@ -2275,17 +2362,26 @@ func collectPythonImports(
 	return true
 }
 
+// parsePythonLogicalStmts returns the statements of src and its code without comments and docstrings. When it cannot read
+// src it returns false, and the text before the string or bracket it stopped at instead of the code.
 func parsePythonLogicalStmts(src string) ([]pyLogicalStmt, string, bool) {
 	var stmts []pyLogicalStmt
 	var cleanCode strings.Builder
 
 	var curTokens []pyToken
 	curIndent := -1
-	parenDepth := 0
+	parenDepth, opened := 0, 0
 	lineStart := true
 	lineIndent := 0
 	n := len(src)
 	i := 0
+	line, counted := 1, 0
+	add := func(tok pyToken, start int) {
+		line += strings.Count(src[counted:start], "\n")
+		counted = start
+		tok.line = line
+		curTokens = append(curTokens, tok)
+	}
 
 	flushStmt := func() {
 		if len(curTokens) == 0 {
@@ -2364,9 +2460,9 @@ func parsePythonLogicalStmts(src string) ([]pyLogicalStmt, string, bool) {
 		// String literals (with optional 1-2 char prefix like r/f/b/u/rb/rf).
 		if tok, next, matched, validStr := scanPyString(src, i); matched {
 			if !validStr {
-				return nil, "", false
+				return nil, src[:i], false
 			}
-			curTokens = append(curTokens, tok)
+			add(tok, i)
 			i = next
 			continue
 		}
@@ -2378,7 +2474,7 @@ func parsePythonLogicalStmts(src string) ([]pyLogicalStmt, string, bool) {
 			for i < n && (src[i] == '_' || unicode.IsLetter(rune(src[i])) || unicode.IsDigit(rune(src[i]))) {
 				i++
 			}
-			curTokens = append(curTokens, pyToken{kind: pyTokIdent, raw: src[start:i]})
+			add(pyToken{kind: pyTokIdent, raw: src[start:i]}, start)
 			continue
 		}
 
@@ -2389,7 +2485,7 @@ func parsePythonLogicalStmts(src string) ([]pyLogicalStmt, string, bool) {
 			for i < n && ((src[i] >= '0' && src[i] <= '9') || src[i] == '_' || src[i] == '.' || src[i] == 'x' || src[i] == 'X' || (src[i] >= 'a' && src[i] <= 'f') || (src[i] >= 'A' && src[i] <= 'F')) {
 				i++
 			}
-			curTokens = append(curTokens, pyToken{kind: pyTokNumber, raw: src[start:i]})
+			add(pyToken{kind: pyTokNumber, raw: src[start:i]}, start)
 			continue
 		}
 
@@ -2397,7 +2493,7 @@ func parsePythonLogicalStmts(src string) ([]pyLogicalStmt, string, bool) {
 		if i+2 < n {
 			op3 := src[i : i+3]
 			if op3 == "//=" || op3 == "**=" || op3 == "<<=" || op3 == ">>=" {
-				curTokens = append(curTokens, pyToken{kind: pyTokOp, raw: op3})
+				add(pyToken{kind: pyTokOp, raw: op3}, i)
 				i += 3
 				continue
 			}
@@ -2406,7 +2502,7 @@ func parsePythonLogicalStmts(src string) ([]pyLogicalStmt, string, bool) {
 			op2 := src[i : i+2]
 			switch op2 {
 			case "==", "!=", "<=", ">=", "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", ":=", "->", "//", "**", "<<", ">>":
-				curTokens = append(curTokens, pyToken{kind: pyTokOp, raw: op2})
+				add(pyToken{kind: pyTokOp, raw: op2}, i)
 				i += 2
 				continue
 			}
@@ -2414,18 +2510,21 @@ func parsePythonLogicalStmts(src string) ([]pyLogicalStmt, string, bool) {
 
 		switch ch {
 		case '(', '[', '{':
+			if parenDepth == 0 {
+				opened = i
+			}
 			parenDepth++
 		case ')', ']', '}':
 			parenDepth--
 			if parenDepth < 0 {
-				return nil, "", false
+				return nil, src[:i], false
 			}
 		}
-		curTokens = append(curTokens, pyToken{kind: pyTokOp, raw: string(ch)})
+		add(pyToken{kind: pyTokOp, raw: string(ch)}, i)
 		i++
 	}
 	if parenDepth != 0 {
-		return nil, "", false
+		return nil, src[:opened], false
 	}
 	flushStmt()
 	return stmts, cleanCode.String(), true
@@ -2443,7 +2542,7 @@ func foldPyAdjacentAndConcatStrings(tokens []pyToken) []pyToken {
 			out = append(out, tokens[i])
 			continue
 		}
-		val := tokens[i].val
+		val, line := tokens[i].val, tokens[i].line
 		isF := tokens[i].isFString
 		isBytes := tokens[i].isBytes
 		merged := false
@@ -2467,7 +2566,7 @@ func foldPyAdjacentAndConcatStrings(tokens []pyToken) []pyToken {
 			break
 		}
 		if merged {
-			out = append(out, pyToken{kind: pyTokString, raw: strconv.Quote(val), val: val, isFString: isF, isBytes: isBytes})
+			out = append(out, pyToken{kind: pyTokString, raw: strconv.Quote(val), val: val, isFString: isF, isBytes: isBytes, line: line})
 		} else {
 			out = append(out, tokens[i])
 		}

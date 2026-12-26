@@ -195,8 +195,11 @@ func (n *Node) spawnAssistantAppServer(agent, id, cwd, launcher string, resume, 
 			if route.Route != nil && proto.IsLoopbackLauncherRoute(route.Route.BaseURL) {
 				cmdEnv = withLoopbackNoProxy(cmdEnv)
 			}
-			if err != nil || !codexMachineRouteExecutable(bin, n.home, root, cmdEnv) {
-				return nil, errors.New("a machine-routed Codex launcher needs the native CLI or its official launcher")
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", codexMachineRouteRefused, err)
+			}
+			if err := checkCodexMachineRoute(bin, n.home, root, cmdEnv); err != nil {
+				return nil, err
 			}
 			prefix := launchArgv("codex", nil, routedCodexArgs(route.Args, route.RouteCodexProvider), "", route.Model, managed, "")
 			args := append(append(prefix[1:], n.codexAssistantArgs(key, !writePolicy.IsZero(), leaderGuard)...), "app-server")

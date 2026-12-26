@@ -297,8 +297,8 @@ func (n *Node) modelRunCodexCommand(ctx context.Context, launcher string, args [
 			env = withLoopbackNoProxy(env)
 		}
 		if provider.RouteCodexProvider != "" {
-			if !codexMachineRouteExecutable(bin, n.home, dir, env) {
-				return nil, errors.New("a machine-routed Codex launcher needs the native CLI or its official launcher")
+			if err := checkCodexMachineRoute(bin, n.home, dir, env); err != nil {
+				return nil, err
 			}
 			if err := checkMachineCodexProvider(append(slices.Clone(provider.Args), args...), provider.RouteCodexHome, dir, n.home, provider.RouteCodexProvider, provider.LaunchBaseURL()); err != nil {
 				return nil, err

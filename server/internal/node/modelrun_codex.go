@@ -52,7 +52,7 @@ func writeCodexRunCatalog(ctx context.Context, run *exec.Cmd, home string) (stri
 		}
 	}
 	catalogHome := home
-	if realHome := envValue(run.Env, "HOME"); realHome != "" && !codexCLIExecutable(bin) && codexSandboxWrapperExecutable(bin, realHome, run.Dir, run.Env) {
+	if realHome := envValue(run.Env, "HOME"); realHome != "" && !codexCLIExecutable(bin) && checkCodexSandboxWrapper(bin, realHome, run.Dir, run.Env) == nil {
 		catalogHome = realHome
 	}
 	cmd := exec.CommandContext(ctx, bin, "debug", "models", "--bundled")

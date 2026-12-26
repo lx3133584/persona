@@ -16,6 +16,10 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+func codexMachineRouteExecutable(path, home, cwd string, env []string) bool {
+	return checkCodexMachineRoute(path, home, cwd, env) == nil
+}
+
 const testELFHeader = "\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00"
 
 const testCodexProviderConfig = `

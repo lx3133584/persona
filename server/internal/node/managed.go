@@ -705,8 +705,8 @@ func Launch(ctx context.Context, name string, args []string, ticket string) erro
 		if homeErr != nil {
 			home = ""
 		}
-		if !codexMachineRouteExecutable(exe, home, cwd, env) {
-			return errors.New("a machine-routed Codex launcher needs the native CLI or its official launcher")
+		if err := checkCodexMachineRoute(exe, home, cwd, env); err != nil {
+			return err
 		}
 		if resp.Route == nil || codexChoosesProvider(args) || codexOnRemote(args) {
 			return errors.New("a machine-routed Codex launcher cannot use a different provider or remote host")

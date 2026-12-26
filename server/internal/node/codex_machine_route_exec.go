@@ -3,6 +3,7 @@ package node
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -30,93 +31,119 @@ const (
 	sandboxRunnerPython
 )
 
-// codexMachineRouteExecutable reports whether path may launch a machine-routed Codex invocation:
-// either the native/official Codex CLI itself (codexCLIExecutable), or a strictly audited user-owned
-// single-line exec sandbox wrapper that forwards "$@" unmodified to a verified Codex CLI.
-// Callers deciding whether Codex may join a shared host app-server daemon must keep using
-// codexCLIExecutable so sandboxed wrappers never share the unsandboxed host daemon.
-func codexMachineRouteExecutable(path, home, cwd string, env []string) bool {
+// codexMachineRouteRefused starts every refusal; the reason follows.
+const codexMachineRouteRefused = "a machine-routed Codex launcher needs the native CLI or its official launcher"
+
+// checkCodexMachineRoute returns nil when path may launch a machine-routed Codex invocation: it is either the
+// native/official Codex CLI itself (codexCLIExecutable), or a strictly audited user-owned single-line exec sandbox
+// wrapper that forwards "$@" unmodified to a verified Codex CLI. Otherwise the error names the file, the line and the
+// rule. Callers deciding whether Codex may join a shared host app-server daemon must keep using codexCLIExecutable so
+// sandboxed wrappers never share the unsandboxed host daemon.
+func checkCodexMachineRoute(path, home, cwd string, env []string) error {
 	if codexCLIExecutable(path) {
-		return true
+		return nil
 	}
-	return codexSandboxWrapperExecutable(path, home, cwd, env)
+	if err := checkCodexSandboxWrapper(path, home, cwd, env); err != nil {
+		return fmt.Errorf("%s: %w", codexMachineRouteRefused, err)
+	}
+	return nil
 }
 
-// codexSandboxWrapperExecutable validates a controlled POSIX single-line exec wrapper that launches
-// a verified native/official Codex CLI (directly, through bwrap, or through an audited user-owned
-// OS-sandbox launcher script) without modifying CODEX_HOME, model_provider, or CLI arguments.
-func codexSandboxWrapperExecutable(path, home, cwd string, env []string) bool {
+// checkCodexSandboxWrapper validates a controlled POSIX single-line exec wrapper that launches a verified
+// native/official Codex CLI (directly, through bwrap, or through an audited user-owned OS-sandbox launcher script)
+// without modifying CODEX_HOME, model_provider, or CLI arguments.
+func checkCodexSandboxWrapper(path, home, cwd string, env []string) error {
+	entry := routePlace{file: path}
 	if runtime.GOOS != "linux" && runtime.GOOS != "darwin" {
-		return false
+		return entry.reject("launcher scripts are not supported on this system")
 	}
 	realHome, workspaceRoot, err := codexWrapperWorkspaceBoundary(home, cwd)
 	if err != nil {
-		return false
+		return entry.reject("the home or working directory cannot be resolved")
 	}
 	evalHome, ok := codexWrapperEvalHome(home, env)
 	if !ok {
-		return false
+		return entry.reject("HOME in the environment is not this user's home directory")
 	}
-	return verifyCodexSandboxWrapper(path, evalHome, realHome, workspaceRoot, env, 0, map[string]bool{})
+	return verifyCodexSandboxWrapper(entry, path, evalHome, realHome, workspaceRoot, env, 0, map[string]bool{})
 }
 
-func verifyCodexSandboxWrapper(path, evalHome, realHome, workspaceRoot string, env []string, depth int, seen map[string]bool) bool {
+const ruleLoop routeRule = "the launcher scripts start each other in a loop"
+
+// verifyCodexSandboxWrapper checks the script at path. named is where Persona found that path: the entry script itself,
+// or a program named by the script before it.
+func verifyCodexSandboxWrapper(named routePlace, path, evalHome, realHome, workspaceRoot string, env []string, depth int, seen map[string]bool) error {
 	if depth >= codexWrapperMaxDepth {
-		return false
+		return named.reject("too many launcher scripts start each other in a row")
 	}
 	realWrapper, err := checkTrustedWrapperPath(path, realHome, workspaceRoot)
-	if err != nil || seen[realWrapper] {
-		return false
+	if err != nil {
+		return named.rejectProgram(err)
+	}
+	if seen[realWrapper] {
+		return named.reject(ruleLoop)
 	}
 	seen[realWrapper] = true
 
 	raw, err := readTrustedExecutableFile(realWrapper, codexWrapperMaxBytes)
 	if err != nil {
-		return false
+		return named.rejectProgram(err)
 	}
-	execArgs, ok := parseSingleExecCodexWrapper(raw, evalHome, realHome, workspaceRoot)
-	if !ok || len(execArgs) == 0 {
-		return false
+	// Only the outermost script may hold the one check allowed before exec.
+	execArgs, lines, err := parseSingleExecCodexWrapper(raw, realWrapper, evalHome, realHome, workspaceRoot, env, depth == 0)
+	if err != nil {
+		return err
 	}
-	return validateCodexWrapperExec(execArgs, evalHome, realHome, workspaceRoot, env, depth, seen)
+	return validateCodexWrapperExec(realWrapper, execArgs, lines, evalHome, realHome, workspaceRoot, env, depth, seen)
 }
 
-func validateCodexWrapperExec(execArgs []string, evalHome, realHome, workspaceRoot string, env []string, depth int, seen map[string]bool) bool {
+func validateCodexWrapperExec(wrapper string, execArgs []string, lines []int, evalHome, realHome, workspaceRoot string, env []string, depth int, seen map[string]bool) error {
+	at := routePlace{wrapper, lines[0], "the program after exec: "}
+	targetAt := routePlace{wrapper, lines[len(lines)-1], `the Codex program before "$@": `}
 	launcher := execArgs[0]
 	realLauncher, err := checkTrustedWrapperPath(launcher, realHome, workspaceRoot)
-	if err != nil || seen[realLauncher] {
-		return false
+	if err != nil {
+		return at.rejectProgram(err)
+	}
+	if seen[realLauncher] {
+		return at.reject(ruleLoop)
 	}
 
 	// Case 1: direct pass-through wrapper (`exec "/path/to/codex" "$@"`).
 	if len(execArgs) == 1 {
-		return verifyCodexWrapperTarget(launcher, realLauncher, evalHome, realHome, workspaceRoot, env, depth+1, seen)
+		return verifyCodexWrapperTarget(at, launcher, realLauncher, evalHome, realHome, workspaceRoot, env, depth+1, seen)
 	}
 
 	// Case 2: direct native bubblewrap invocation (`exec /usr/bin/bwrap <flags...> -- "/path/to/codex" "$@"`).
 	if isDirectBwrapBinary(launcher, realLauncher) {
 		target, ok := extractDirectBwrapTarget(execArgs[1:])
 		if !ok {
-			return false
+			return at.reject(`bwrap may only take isolation flags and mounts of a path onto itself, then -- and the Codex program`)
 		}
 		realTarget, err := checkTrustedWrapperPath(target, realHome, workspaceRoot)
-		if err != nil || seen[realTarget] {
-			return false
+		if err != nil {
+			return targetAt.rejectProgram(err)
 		}
-		return verifyCodexWrapperTarget(target, realTarget, evalHome, realHome, workspaceRoot, env, depth+1, seen)
+		if seen[realTarget] {
+			return targetAt.reject(ruleLoop)
+		}
+		return verifyCodexWrapperTarget(targetAt, target, realTarget, evalHome, realHome, workspaceRoot, env, depth+1, seen)
 	}
 
 	// Case 3: controlled sandbox launcher (`exec <sandbox-launcher> [codex] [--] <target-codex> "$@"`).
 	target, ok := extractSandboxLauncherTarget(execArgs[1:])
 	if !ok {
-		return false
+		return at.reject(`a sandbox launcher may only be followed by an optional codex, an optional -- and the full path of the Codex program`)
 	}
 	if isDisallowedSandboxLauncher(filepath.Base(launcher)) || isDisallowedSandboxLauncher(filepath.Base(realLauncher)) {
-		return false
+		return at.reject("a shell, interpreter or command runner cannot be the sandbox launcher")
 	}
 	realTarget, err := checkTrustedWrapperPath(target, realHome, workspaceRoot)
-	if err != nil || seen[realTarget] {
-		return false
+	if err != nil {
+		return targetAt.rejectProgram(err)
+	}
+	if seen[realTarget] {
+		return targetAt.reject(ruleLoop)
 	}
 	// The last fixed argument in the outer exec is the only possible CLI
 	// target. Do not grant direct re-entry to another wrapper.
@@ -124,17 +151,20 @@ func validateCodexWrapperExec(execArgs []string, evalHome, realHome, workspaceRo
 	if codexCLIExecutable(realTarget) {
 		targetIndex = len(execArgs) - 1
 	}
-	if !isAuditedSandboxLauncherScript(realLauncher, realHome, workspaceRoot, env, targetIndex) {
-		return false
+	if err := checkSandboxLauncherScript(at, realLauncher, realHome, workspaceRoot, env, targetIndex); err != nil {
+		return err
 	}
-	return targetIndex != 0 || verifyCodexSandboxWrapper(target, evalHome, realHome, workspaceRoot, env, depth+1, seen)
+	if targetIndex != 0 {
+		return nil
+	}
+	return verifyCodexSandboxWrapper(targetAt, target, evalHome, realHome, workspaceRoot, env, depth+1, seen)
 }
 
-func verifyCodexWrapperTarget(target, realTarget, evalHome, realHome, workspaceRoot string, env []string, depth int, seen map[string]bool) bool {
+func verifyCodexWrapperTarget(at routePlace, target, realTarget, evalHome, realHome, workspaceRoot string, env []string, depth int, seen map[string]bool) error {
 	if codexCLIExecutable(realTarget) {
-		return true
+		return nil
 	}
-	return verifyCodexSandboxWrapper(target, evalHome, realHome, workspaceRoot, env, depth, seen)
+	return verifyCodexSandboxWrapper(at, target, evalHome, realHome, workspaceRoot, env, depth, seen)
 }
 
 func extractSandboxLauncherTarget(rest []string) (string, bool) {
@@ -230,25 +260,30 @@ func isDisallowedSandboxLauncher(name string) bool {
 	return false
 }
 
-func isAuditedSandboxLauncherScript(realPath, realHome, workspaceRoot string, env []string, targetIndex int) bool {
+func checkSandboxLauncherScript(named routePlace, realPath, realHome, workspaceRoot string, env []string, targetIndex int) error {
 	raw, err := readTrustedExecutableFile(realPath, codexSandboxLauncherMaxBytes)
 	if err != nil {
-		return false
+		return named.rejectProgram(err)
 	}
 	first, _, ok := strings.Cut(string(raw), "\n")
 	if !ok || strings.ContainsRune(first, '\r') {
-		return false
+		return &routeRejection{realPath, 1, "the first line must be a plain #! line"}
 	}
+	audit := &routeAudit{}
 	switch classifySandboxRunnerShebang(first, realHome, workspaceRoot) {
 	case sandboxRunnerPOSIXShell:
-		return auditShellSandboxLauncher(raw, syntax.LangPOSIX, realHome, workspaceRoot, env)
+		ok = auditShellSandboxLauncher(audit, raw, syntax.LangPOSIX, realHome, workspaceRoot, env)
 	case sandboxRunnerBash:
-		return auditShellSandboxLauncher(raw, syntax.LangBash, realHome, workspaceRoot, env)
+		ok = auditShellSandboxLauncher(audit, raw, syntax.LangBash, realHome, workspaceRoot, env)
 	case sandboxRunnerPython:
-		return auditPythonSandboxLauncher(raw, realHome, workspaceRoot, env, targetIndex)
+		ok = auditPythonSandboxLauncher(audit, raw, realHome, workspaceRoot, env, targetIndex)
 	default:
-		return false
+		ok = audit.fail(1, "a sandbox launcher must start with #! and a trusted sh, dash, bash or python3")
 	}
+	if !ok {
+		return audit.rejection(realPath)
+	}
+	return nil
 }
 
 func classifySandboxRunnerShebang(line, realHome, workspaceRoot string) sandboxRunnerKind {
@@ -325,59 +360,93 @@ func isSafePythonShebangFlag(flag string) bool {
 	return true
 }
 
-func parseSingleExecCodexWrapper(raw []byte, evalHome, realHome, workspaceRoot string) ([]string, bool) {
+// parseSingleExecCodexWrapper reads an entry script: one exec line, and before it at most one check in the only form
+// checkWrapperPrecheck accepts. It returns the program and fixed arguments exec starts, each with its line.
+func parseSingleExecCodexWrapper(raw []byte, file, evalHome, realHome, workspaceRoot string, env []string, mayCheck bool) ([]string, []int, error) {
+	reject := func(line int, rule routeRule) ([]string, []int, error) {
+		return nil, nil, &routeRejection{file, line, rule}
+	}
 	first, _, hasNL := strings.Cut(string(raw), "\n")
-	if !hasNL || strings.ContainsRune(first, '\r') || !isAllowedWrapperShebang(first, realHome, workspaceRoot) {
-		return nil, false
+	if !hasNL || strings.ContainsRune(first, '\r') {
+		return reject(1, ruleShebang)
+	}
+	if err := checkWrapperShebang(routePlace{file, 1, "the interpreter: "}, first, realHome, workspaceRoot); err != nil {
+		return nil, nil, err
 	}
 	tree, err := syntax.NewParser(syntax.Variant(syntax.LangPOSIX)).Parse(bytes.NewReader(raw), "")
-	if err != nil || len(tree.Stmts) != 1 {
-		return nil, false
+	if err != nil {
+		line := 0
+		var bad syntax.ParseError
+		if errors.As(err, &bad) {
+			line = int(bad.Pos.Line())
+		}
+		return reject(line, "the script is not valid POSIX shell")
 	}
-	stmt := tree.Stmts[0]
+	if len(tree.Stmts) == 0 {
+		return reject(0, "the script starts nothing")
+	}
+	stmt := tree.Stmts[len(tree.Stmts)-1]
+	if before := tree.Stmts[:len(tree.Stmts)-1]; len(before) > 0 {
+		if !mayCheck {
+			return reject(shellLine(before[0]), "only the script Persona starts first may check something before exec")
+		}
+		if err := checkWrapperPrecheck(file, before, evalHome, realHome, workspaceRoot, env); err != nil {
+			return nil, nil, err
+		}
+	}
+	line := shellLine(stmt)
+	const execOnly = `the last command must be exec, the full path of a program, fixed arguments and "$@", with nothing around it`
 	if stmt.Background || stmt.Coprocess || stmt.Negated || len(stmt.Redirs) != 0 {
-		return nil, false
+		return reject(line, execOnly)
 	}
 	call, ok := stmt.Cmd.(*syntax.CallExpr)
-	if !ok || len(call.Assigns) != 0 || len(call.Args) < 3 {
-		return nil, false
+	if !ok || len(call.Assigns) != 0 || len(call.Args) < 3 || call.Args[0].Lit() != "exec" {
+		return reject(line, execOnly)
 	}
-	if call.Args[0].Lit() != "exec" {
-		return nil, false
+	if last := call.Args[len(call.Args)-1]; launcherQuotedParam(last) != "@" {
+		return reject(shellLine(last), `exec must pass the arguments on untouched, as a final "$@"`)
 	}
-	if launcherQuotedParam(call.Args[len(call.Args)-1]) != "@" {
-		return nil, false
-	}
-	execArgs := make([]string, 0, len(call.Args)-2)
+	execArgs, lines := make([]string, 0, len(call.Args)-2), make([]int, 0, len(call.Args)-2)
 	for _, word := range call.Args[1 : len(call.Args)-1] {
 		val, ok := evalStrictWrapperWord(word, evalHome, false)
 		if !ok || val == "" || strings.ContainsAny(val, "\x00\r\n") {
-			return nil, false
+			return reject(shellLine(word), `exec may only name fixed words and "$HOME"`)
 		}
-		execArgs = append(execArgs, val)
+		execArgs, lines = append(execArgs, val), append(lines, shellLine(word))
 	}
-	if len(execArgs) == 0 || !filepath.IsAbs(execArgs[0]) || strings.HasPrefix(execArgs[0], "-") {
-		return nil, false
+	if !filepath.IsAbs(execArgs[0]) {
+		return reject(lines[0], "exec must name the program by its full path")
 	}
-	return execArgs, true
+	return execArgs, lines, nil
 }
 
-func isAllowedWrapperShebang(line, realHome, workspaceRoot string) bool {
+func shellLine(n syntax.Node) int { return int(n.Pos().Line()) }
+
+const ruleShebang routeRule = "the first line must be #!/bin/sh, dash or bash without options"
+
+func checkWrapperShebang(at routePlace, line, realHome, workspaceRoot string) error {
+	bad := at.reject(ruleShebang)
 	interp, ok := strings.CutPrefix(line, "#!")
 	if !ok {
-		return false
+		return bad
 	}
 	fields := strings.Fields(interp)
 	if len(fields) != 1 {
-		return false
+		return bad
 	}
 	switch fields[0] {
 	case "/bin/sh", "/usr/bin/sh", "/bin/dash", "/usr/bin/dash", "/bin/bash", "/usr/bin/bash":
 	default:
-		return false
+		return bad
 	}
 	realProg, err := checkTrustedWrapperPath(fields[0], realHome, workspaceRoot)
-	return err == nil && nativeExecutable(realProg) && isAllowedShellName(filepath.Base(realProg))
+	if err != nil {
+		return at.rejectProgram(err)
+	}
+	if !nativeExecutable(realProg) || !isAllowedShellName(filepath.Base(realProg)) {
+		return bad
+	}
+	return nil
 }
 
 // evalStrictWrapperWord evaluates a shell word allowing only static literals, single/double quotes,
@@ -512,12 +581,12 @@ func pathWithinDir(path, root string) bool {
 // checked for owner trust, non-writable permissions, and workspace/HOME-root exclusion.
 func checkTrustedWrapperPath(path, realHome, workspaceRoot string) (string, error) {
 	if path == "" || strings.ContainsRune(path, 0) || !filepath.IsAbs(path) || localpath.HasParentSegment(path) {
-		return "", errors.New("untrusted wrapper path")
+		return "", routeRule("its path must be absolute and may not contain ..")
 	}
 	clean := filepath.Clean(path)
 	sep := string(filepath.Separator)
 	if clean == sep {
-		return "", errors.New("wrapper path cannot be root")
+		return "", routeRule("its path names no file")
 	}
 
 	rootInfo, err := os.Lstat(sep)
@@ -563,27 +632,27 @@ func checkTrustedWrapperPath(path, realHome, workspaceRoot string) (string, erro
 		if info.Mode()&os.ModeSymlink != 0 {
 			hops++
 			if hops > codexWrapperMaxSymlinkHops {
-				return "", errors.New("too many symlinks in wrapper path")
+				return "", routeRule("its path has too many links")
 			}
 			// Every symlink hop must live in a trusted, non-group/world-writable direct parent directory.
 			if err := checkTrustedAncestorDir(parentInfo, true); err != nil {
 				return "", err
 			}
 			if !trustedWrapperOwner(info) {
-				return "", errors.New("untrusted symlink owner")
+				return "", "a link on its path " + untrustedOwner(info)
 			}
 			if workspaceRoot != "" && pathWithinDir(candidate, workspaceRoot) {
-				return "", errors.New("wrapper symlink lies inside workspace")
+				return "", routeRule("a link on its path lies inside the working project, whose files Codex can change")
 			}
 			if isLast && realHome != "" && filepath.Dir(candidate) == realHome {
-				return "", errors.New("wrapper symlink cannot lie directly in home root")
+				return "", routeRule("a link on its path lies directly in the home directory")
 			}
 			target, err := os.Readlink(candidate)
 			if err != nil {
 				return "", err
 			}
 			if target == "" || strings.ContainsRune(target, 0) {
-				return "", errors.New("invalid symlink target")
+				return "", routeRule("a link on its path points nowhere")
 			}
 			targetParts := splitPathComponents(target)
 			if filepath.IsAbs(target) {
@@ -599,7 +668,7 @@ func checkTrustedWrapperPath(path, realHome, workspaceRoot string) (string, erro
 				return "", err
 			}
 			if workspaceRoot != "" && pathWithinDir(candidate, workspaceRoot) {
-				return "", errors.New("wrapper path traverses workspace")
+				return "", routeRule("its path runs through the working project, whose files Codex can change")
 			}
 			resolved = candidate
 			parentInfo = info
@@ -610,17 +679,17 @@ func checkTrustedWrapperPath(path, realHome, workspaceRoot string) (string, erro
 			return "", err
 		}
 		if !notInsideWorkspace(candidate, realHome, workspaceRoot) {
-			return "", errors.New("wrapper path lies inside workspace")
+			return "", routeRule("the file may not lie inside the working project or directly in the home directory")
 		}
 		if !trustedWrapperOwner(info) {
-			return "", errors.New("untrusted wrapper owner")
+			return "", "the file " + untrustedOwner(info)
 		}
 		if !info.Mode().IsRegular() || info.Mode().Perm()&0o111 == 0 || info.Mode().Perm()&0o022 != 0 {
-			return "", errors.New("wrapper must be a non-writable regular executable")
+			return "", routeRule("it must be a regular executable file that other users cannot write")
 		}
 		return candidate, nil
 	}
-	return "", errors.New("wrapper path did not resolve to a regular executable")
+	return "", routeRule("its path does not end at a file")
 }
 
 func splitPathComponents(p string) []string {
@@ -633,19 +702,24 @@ func splitPathComponents(p string) []string {
 	return parts
 }
 
+const ruleOpenDir routeRule = "other users can write a directory above it"
+
 func checkTrustedAncestorDir(info os.FileInfo, direct bool) error {
 	if !info.IsDir() {
-		return errors.New("ancestor is not a directory")
+		return routeRule("a part of its path is not a directory")
 	}
 	if direct {
-		if !trustedWrapperOwner(info) || info.Mode().Perm()&0o022 != 0 {
-			return errors.New("wrapper parent directory must be private and trusted")
+		if !trustedWrapperOwner(info) {
+			return "a directory above it " + untrustedOwner(info)
+		}
+		if info.Mode().Perm()&0o022 != 0 {
+			return ruleOpenDir
 		}
 		return nil
 	}
 	if info.Mode().Perm()&0o022 != 0 {
 		if info.Mode()&os.ModeSticky == 0 || !trustedWrapperOwner(info) {
-			return errors.New("wrapper ancestor directory is writable")
+			return ruleOpenDir
 		}
 	}
 	return nil
@@ -654,7 +728,7 @@ func checkTrustedAncestorDir(info os.FileInfo, direct bool) error {
 func readTrustedExecutableFile(realPath string, maxSize int64) ([]byte, error) {
 	linfo, err := os.Lstat(realPath)
 	if err != nil || !linfo.Mode().IsRegular() || linfo.Mode().Perm()&0o111 == 0 || linfo.Mode().Perm()&0o022 != 0 || !trustedWrapperOwner(linfo) || linfo.Size() <= 0 || linfo.Size() > maxSize {
-		return nil, errors.New("untrusted executable file")
+		return nil, routeRule("it must be a regular executable file of root or this user, not writable by others and not too large")
 	}
 	f, err := os.Open(realPath)
 	if err != nil {
@@ -663,11 +737,11 @@ func readTrustedExecutableFile(realPath string, maxSize int64) ([]byte, error) {
 	defer f.Close()
 	finfo, err := f.Stat()
 	if err != nil || !os.SameFile(linfo, finfo) || !finfo.Mode().IsRegular() || finfo.Mode().Perm()&0o111 == 0 || finfo.Mode().Perm()&0o022 != 0 || !trustedWrapperOwner(finfo) {
-		return nil, errors.New("executable changed during verification")
+		return nil, routeRule("the file changed while it was being checked")
 	}
 	raw, err := io.ReadAll(io.LimitReader(f, maxSize+1))
 	if err != nil || len(raw) == 0 || int64(len(raw)) > maxSize || bytes.IndexByte(raw, 0) >= 0 {
-		return nil, errors.New("invalid executable script content")
+		return nil, routeRule("the file is empty, too large or not text")
 	}
 	return raw, nil
 }

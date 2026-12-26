@@ -27,6 +27,7 @@ struct MachineDetailView: View {
     @State private var selection: Date?
     @State private var launchers: [Launcher] = []
     @State private var launcherError: String?
+    @State private var launcherFaults = LauncherFaultsLoader()
     @State private var reconnecting = false
     @State private var allAgents = false
     @State private var plugins = ExtensionMachineModel()
@@ -82,29 +83,31 @@ struct MachineDetailView: View {
         let machine = model.machine(ref)
         let system = data?.system ?? machine?.system
         let online = machine?.online ?? data?.online ?? false
+        // Its values now: none while it is offline or has only sent those from before it went away (`MachineStatus.sample`).
+        let live = online && data?.online == true ? data?.latest : nil
         ScrollViewReader { scroller in
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.Space.section) {
                     if let machine {
                         VStack(spacing: Theme.Space.m) {
-                            MachineCard(machine: machine, metrics: data, showsMetrics: false, showsName: false,
+                            MachineCard(machine: machine, metrics: data, launcherFaults: launcherFaults.count(machine), showsMetrics: false, showsName: false,
                                         onLimit: { limitSheet = MachineLimitItem(ref: ref, name: machine.name, alert: $0) })
                             // The card says a known error_code in words; the hub's own words stay here.
-                            if !machine.linkSwitchRunning, AddComputerText.machineProblem(machine.errorCode) != nil, let raw = machine.error, !raw.isEmpty {
+                            if !machine.linkSwitchRunning, !machine.disconnectExpected, AddComputerText.machineProblem(machine.errorCode) != nil, let raw = machine.error, !raw.isEmpty {
                                 problemDetails(raw)
                             }
                             // Offline with its manager (the card says so): it comes back with that manager, and Reconnect
-                            // goes through it.
-                            if !online, !machine.linkSwitchRunning, !machine.isPending, model.offlineManager(of: machine, group: ref.group) == nil {
+                            // goes through it. Nor while an update or a switch brings it back.
+                            if machine.offersReconnect(managerOffline: model.offlineManager(of: machine, group: ref.group) != nil) {
                                 connection(machine)
                             }
                             MachineLinkSwitchView(machine: machine).id(Self.linkSwitchAnchor)
                         }
-                        if online, let s = data?.latest, MetricLevel.of(s.diskPercent, warn: 80, crit: 90) > .normal {
+                        if let s = live, MetricLevel.of(s.diskPercent, warn: 80, crit: 90) > .normal {
                             DiskGuidanceBanner(ref: ref, percent: s.diskPercent ?? 0)
                         }
                         agentsSection(machine)
-                        filesRow(online: online)
+                        filesRow(online: online, away: machine.awayWord)
                         #if os(iOS)
                         // Its clipboard and the phone's, both ways (#3064), next to its files: what is handed over to it.
                         // The phone only for now; the Mac and visionOS apps follow later.
@@ -117,23 +120,23 @@ struct MachineDetailView: View {
                         MachineUsageSection(ref: ref)
                         VStack(alignment: .leading, spacing: Theme.Space.m) {
                             heading(String(localized: "Monitor [Message Views fdc390]"))
-                            if let s = data?.latest, online { NowGrid(ref: ref, sample: s, cores: system?.cores) }
+                            if let s = live { NowGrid(ref: ref, sample: s, cores: system?.cores) }
                             SegmentedChoice(String(localized: "Time Range"), MetricRange.allCases.map { ($0, $0.title) }, selection: $range)
                                 .accessibilityIdentifier("metric-range")
                             charts(system: system)
-                            if let cores = data?.latest?.cores, online, cores.count > 1 { CoreBars(cores: cores) }
+                            if let cores = live?.cores, cores.count > 1 { CoreBars(cores: cores) }
                         }
                         .id(Self.monitorAnchor)
                         // The node's self-check by feature (#3018); two rows when everything works.
                         NodeHealthSection(ref: ref, machine: machine)
                         // A Linux computer's own desktop over VNC (#18142); the hub sends it only while screen sharing is on.
                         if let desktop = machine.desktop { DesktopSection(ref: ref, desktop: desktop, online: online) }
-                        if let computer = machine.computer { ComputerSection(ref: ref, computer: computer, online: online) }
-                        if let browser = machine.browser { BrowserSection(ref: ref, browser: browser, online: online) }
+                        if let computer = machine.computer { ComputerSection(ref: ref, computer: computer, online: online, returning: machine.disconnectExpected) }
+                        if let browser = machine.browser { BrowserSection(ref: ref, browser: browser, online: online, returning: machine.disconnectExpected) }
                         if machine.browser?.setUp == true { BrowserLoginsSection(ref: ref, online: online, logins: browserLogins, listOpen: $browserLoginsOpen).id(Self.browserLoginsAnchor) }
                         #if os(iOS)
                         // The iPhones paired with this computer, for the assistant (docs/extensions/iphone.md); the frozen Mac app skips it.
-                        if let iphone = machine.iphone { IPhoneControlSection(ref: ref, iphone: iphone, online: online) }
+                        if let iphone = machine.iphone { IPhoneControlSection(ref: ref, iphone: iphone, online: online, returning: machine.disconnectExpected) }
                         #endif
                         if let system {
                             VStack(alignment: .leading, spacing: Theme.Space.m) {
@@ -228,14 +231,22 @@ struct MachineDetailView: View {
             async let refreshed: Void = model.refresh()
             async let metrics: Void = load()
             async let launchersLoaded: Void = loadLaunchers(refresh: true)
+            async let faults: Void = loadFaults()
             async let sections: Void = plugins.load(ref, app: model, redraw: true)
-            _ = await (refreshed, metrics, launchersLoaded, sections)
+            _ = await (refreshed, metrics, launchersLoaded, faults, sections)
         }
         .tabActiveTask(id: Poll(range: range, active: phase == .active)) { // stops in the background and in another tab
             guard phase == .active else { return }
             while !Task.isCancelled {
                 await load()
                 try? await Task.sleep(for: .seconds(range == .hour ? 10 : 60))
+            }
+        }
+        .tabActiveTask(id: LauncherFaultsLoader.Poll(machine.map { [$0] } ?? [], active: phase == .active)) {
+            guard phase == .active else { return }
+            while !Task.isCancelled {
+                await loadFaults()
+                try? await Task.sleep(for: LauncherFaultsLoader.every)
             }
         }
         // Again when it comes online (after Reconnect): an offline machine has no launchers to list.
@@ -275,7 +286,7 @@ struct MachineDetailView: View {
         return VStack(alignment: .leading, spacing: Theme.Space.m) {
             heading("Agent", count: machine.online ? sessions.count : nil)
             if sessions.isEmpty {
-                Text(machine.online ? String(localized: "No agents running [Machine Detail View 658973]") : String(localized: "Machine offline. Its agents appear once it connects."))
+                Text(machine.online ? String(localized: "No agents running [Machine Detail View 658973]") : machine.away(String(localized: "Machine offline. Its agents appear once it connects.")))
                     .font(Theme.Font.secondary).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .card(padding: 14)
@@ -416,7 +427,7 @@ struct MachineDetailView: View {
     }
 
     /// Files: the machine's home in the file browser (upload into a folder, Save to Files; #4858).
-    private func filesRow(online: Bool) -> some View {
+    private func filesRow(online: Bool, away: String) -> some View {
         Button {
             Haptics.tap()
             filesOpen = true
@@ -425,7 +436,7 @@ struct MachineDetailView: View {
                 ThemedIcon(Theme.Icon.folder).font(Theme.Font.body).foregroundStyle(Theme.accent).scaledFrame(width: Theme.Size.icon)
                 Text("Files").font(Theme.Font.body).lineLimit(1)
                 Spacer(minLength: Theme.Space.s)
-                Text(online ? String(localized: "Home") : String(localized: "Offline [Machine Entity be1b4f]")).font(Theme.Font.body).foregroundStyle(.secondary).lineLimit(1)
+                Text(online ? String(localized: "Home") : away).font(Theme.Font.body).foregroundStyle(.secondary).lineLimit(1)
                 ThemedIcon(Theme.Icon.disclosure).font(Theme.Font.labelStrong).foregroundStyle(.tertiary)
             }
             .padding(.horizontal, Theme.Space.l)
@@ -445,7 +456,8 @@ struct MachineDetailView: View {
             heading(String(localized: "Launcher"), count: machine.online && !launchers.isEmpty ? launchers.count : nil)
             VStack(alignment: .leading, spacing: 0) {
                 if !machine.online {
-                    Text("Machine offline. Shown once it connects.").font(Theme.Font.secondary).foregroundStyle(.secondary).padding(.vertical, Theme.Space.s)
+                    Text(machine.away(String(localized: "Machine offline. Shown once it connects.")))
+                        .font(Theme.Font.secondary).foregroundStyle(.secondary).padding(.vertical, Theme.Space.s)
                 } else if let launcherError, launchers.isEmpty {
                     Label(launcherError, systemImage: Theme.Icon.error).font(Theme.Font.caption).foregroundStyle(Theme.danger)
                         .padding(.vertical, Theme.Space.s)
@@ -494,6 +506,12 @@ struct MachineDetailView: View {
     }
 
     // MARK: Loading
+
+    /// How many of its launchers fail, for the card at the top.
+    private func loadFaults() async {
+        guard let machine = model.machine(ref) else { return }
+        await launcherFaults.load([machine], in: model, only: ref.id)
+    }
 
     private func load() async {
         guard let api = model.api(ref.group) else { return }

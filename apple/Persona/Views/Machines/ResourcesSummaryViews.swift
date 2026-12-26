@@ -195,7 +195,8 @@ struct ResourcesComputersTile: View {
     @ViewBuilder private var status: some View {
         let busy = fleet.busyCount
         let offline = fleet.offlineCount
-        if busy == 0, offline == 0 {
+        let returning = fleet.returningCount
+        if busy == 0, offline == 0, returning == 0 {
             Text(String(localized: "resources.tile.allNormal", defaultValue: "All normal", comment: "Resources computers tile: no computer is busy or offline"))
                 .font(Theme.Font.labelStrong)
                 .foregroundStyle(.secondary)
@@ -209,6 +210,10 @@ struct ResourcesComputersTile: View {
                 }
                 if offline > 0 {
                     Text(String(localized: "resources.tile.offline", defaultValue: "\(offline) offline", comment: "Resources computers tile: how many computers are offline"))
+                        .foregroundStyle(.secondary)
+                }
+                if returning > 0 {
+                    Text(String(localized: "resources.tile.returning", defaultValue: "\(returning) reconnecting", comment: "Resources computers tile: how many computers an update or a switch disconnected, on their way back"))
                         .foregroundStyle(.secondary)
                 }
             }

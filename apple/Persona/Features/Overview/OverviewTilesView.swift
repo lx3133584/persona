@@ -131,7 +131,7 @@ struct OverviewComputersTile: View {
                 .scaledFrame(width: Theme.Size.dotXS, height: Theme.Size.dotXS)
             Text(item.name)
                 .font(Theme.Font.labelMedium)
-                .foregroundStyle(item.level == .offline ? .secondary : Color.primary)
+                .foregroundStyle(item.level < .offline ? Color.primary : .secondary)
                 .lineLimit(1)
             Spacer(minLength: Theme.Space.xxs)
             Text(label)
@@ -163,7 +163,7 @@ struct OverviewComputersTile: View {
         switch level {
         case .critical: Theme.danger
         case .warning: Theme.caution
-        case .offline: Color.secondary
+        case .offline, .returning: Color.secondary
         }
     }
 
@@ -171,7 +171,7 @@ struct OverviewComputersTile: View {
         switch level {
         case .critical: Theme.danger
         case .warning: Theme.cautionText
-        case .offline: Color.secondary
+        case .offline, .returning: Color.secondary
         }
     }
 
@@ -179,6 +179,8 @@ struct OverviewComputersTile: View {
         switch item.level {
         case .offline:
             return String(localized: "Offline [Machine Entity be1b4f]")
+        case .returning:
+            return Machine.returningWord
         case .critical:
             if let cpu = item.cpuPercent { return "\(cpu)%" }
             if let mem = item.memPercent { return "\(mem)%" }

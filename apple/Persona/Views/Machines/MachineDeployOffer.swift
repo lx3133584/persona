@@ -20,10 +20,10 @@ nonisolated struct MachineDeployOffer: Equatable, Sendable {
     private var version: String { builds.nodeVersion.isEmpty ? "—" : builds.nodeVersion }
     private var target: String { builds.nodeTarget.isEmpty ? "—" : builds.nodeTarget }
 
-    /// Whether the card says so and offers the button. Newer than the hub is nothing to update: only the computer's own page
-    /// says it, next to the way back.
+    /// Whether the card says so and offers the button: also for an update that failed and left the build as it was. Newer
+    /// than the hub is nothing to update: only the computer's own page says it, next to the way back.
     static func isShown(for m: Machine, ownPage: Bool) -> Bool {
-        m.nodeMismatch == true || m.deploying == true || (ownPage && MachineDeployOffer(m).goesBack)
+        m.nodeMismatch == true || m.deployRunning || m.deployFailure != nil || (ownPage && MachineDeployOffer(m).goesBack)
     }
 
     /// The computer runs a newer build than Redeploy would install: no update is offered, and going back is asked for by

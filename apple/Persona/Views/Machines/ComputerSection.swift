@@ -10,6 +10,8 @@ struct ComputerSection: View {
     let ref: MachineRef
     var computer: MachineComputer
     var online: Bool
+    /// Offline for a moment only (`Machine.disconnectExpected`).
+    var returning = false
     /// What the hub said since the page opened (newer than the machine list's).
     @State private var fresh: MachineComputer?
     @State private var saving = false
@@ -91,7 +93,7 @@ struct ComputerSection: View {
     @ViewBuilder private var state: some View {
         let c = shown
         if !online {
-            line(String(localized: "Machine is offline. You can control it once it's connected."), ok: false)
+            line(returning ? Machine.returningWord : String(localized: "Machine is offline. You can control it once it's connected."), ok: false)
         } else if let job = c.job, job.running, job.kind == "grant" {
             grantGuide(c, asking: true)
         } else if let job = c.job, job.running {

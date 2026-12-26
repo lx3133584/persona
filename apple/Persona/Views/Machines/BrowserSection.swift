@@ -11,6 +11,8 @@ struct BrowserSection: View {
     let ref: MachineRef
     var browser: MachineBrowser
     var online: Bool
+    /// Offline for a moment only (`Machine.disconnectExpected`).
+    var returning = false
     @State private var fresh: MachineBrowser?
     @State private var saving = false
     @State private var asking = false
@@ -63,7 +65,7 @@ struct BrowserSection: View {
     @ViewBuilder private var state: some View {
         let b = shown
         if !online {
-            line(String(localized: "Machine is offline. Available once it's connected."), ok: false)
+            line(returning ? Machine.returningWord : String(localized: "Machine is offline. Available once it's connected."), ok: false)
         } else if let job = b.job, job.running, job.kind == "install" {
             VStack(alignment: .leading, spacing: Theme.Space.s) {
                 HStack(spacing: Theme.Space.s) {

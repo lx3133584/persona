@@ -316,7 +316,8 @@ public nonisolated enum MetricLevel: Int, Comparable, Sendable {
 /// percentage.
 public nonisolated struct MetricAlert: Hashable, Sendable {
     /// Which value is high: a disk alert opens the usage map (#14576); processes and open files open their limit sheet.
-    public enum Kind: Sendable { case processes, openFiles, cpu, memory, disk, load, other }
+    /// `launcher` is no value: launchers that fail on the computer (`launchers(_:)`).
+    public enum Kind: Sendable { case processes, openFiles, cpu, memory, disk, load, launcher, other }
 
     public var label: String
     public var level: MetricLevel
@@ -357,8 +358,15 @@ public nonisolated struct MetricAlert: Hashable, Sendable {
         case .memory: String(localized: "Low memory")
         case .disk: String(localized: "Disk almost full")
         case .load: String(localized: "High load")
+        case .launcher: String(localized: "Launcher failing")
         case .other: ""
         }
+    }
+
+    /// The alert for `count` launchers that fail on the computer, in the web's words ("Launcher failing · 2"); nil for none.
+    public static func launchers(_ count: Int) -> MetricAlert? {
+        guard count > 0 else { return nil }
+        return .init(label: title(.launcher) + (count > 1 ? " · \(count)" : ""), level: .warning, kind: .launcher)
     }
 
     public static func of(_ s: MetricSample, cores: Int?) -> [MetricAlert] {

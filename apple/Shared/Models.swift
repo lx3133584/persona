@@ -237,6 +237,18 @@ nonisolated extension Machine {
         default: false
         }
     }
+    /// The hub is installing its own build there (Redeploy), whichever stage it names.
+    var deployRunning: Bool { deploying == true || deployPhase?.isEmpty == false }
+    /// Why the last update did not work, while none is running.
+    var deployFailure: String? { deployRunning ? nil : deployError.flatMap { $0.isEmpty ? nil : $0 } }
+    /// Offline on purpose: an update restarting its node, or a switch to Persona Link reconnecting it. It ends when the
+    /// hub says so: a computer that does not come back gets `deploy_error` and no `deploy_phase`, and reads offline
+    /// again. The web's `disconnectExpected` (`lib/machine-connection-state.ts`).
+    var disconnectExpected: Bool {
+        guard !online else { return false }
+        let restarting = ["switching", "restarting", "confirming"].contains(deployPhase) && deployError?.isEmpty != false
+        return restarting || linkSwitchRunning
+    }
 }
 
 /// A machine across groups of hubs (docs/protocol/multi-hub.md): its group and the id its hub gives it.

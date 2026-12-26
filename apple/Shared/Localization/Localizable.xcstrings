@@ -120930,7 +120930,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "上次部署没成：%1$@"
+            "value": "上次部署失败：%1$@"
           }
         }
       },
@@ -121595,6 +121595,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "启动器"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Launcher failing": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Launcher failing"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ランチャーの不具合"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "启动器异常"
           }
         }
       },
@@ -292338,6 +292361,30 @@
         }
       }
     },
+    "machine.returning": {
+      "comment": "A computer's state while an update restarts Persona on it or it is moved to Persona Link: not Offline, it comes back by itself",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reconnecting"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再接続待ち"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等待重连"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "map changed %lld times": {
       "extractionState": "manual",
       "localizations": {
@@ -294872,6 +294919,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld 台离线"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "resources.tile.returning": {
+      "comment": "Resources computers tile: how many computers an update or a switch disconnected, on their way back",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld reconnecting"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 台再接続待ち"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 台等待重连"
           }
         }
       },

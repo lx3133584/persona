@@ -32,7 +32,7 @@ struct ClipboardSection: View {
                          ?? String(localized: "Not available on this computer"), ok: false)
                 } else if state.enabled {
                     Divider()
-                    if online { actions } else { line(String(localized: "Machine is offline. Available once it's connected."), ok: false) }
+                    if online { actions } else { line(machine.away(String(localized: "Machine is offline. Available once it's connected.")), ok: false) }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)

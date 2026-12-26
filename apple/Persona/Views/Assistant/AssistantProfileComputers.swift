@@ -90,7 +90,8 @@ struct AssistantProfileComputers: View {
             ThemedIcon(computer.symbol).font(Theme.Font.labelStrong).foregroundStyle(.secondary)
             Text(computer.name).font(Theme.Font.heading)
             Spacer(minLength: Theme.Space.xs)
-            AssistantProfileOnlineBadge(online: computer.online && model.live.looksConnected)
+            AssistantProfileOnlineBadge(online: computer.online && model.live.looksConnected,
+                                        returning: computer.disconnectExpected && model.live.looksConnected)
         }
         .accessibilityElement(children: .combine)
     }

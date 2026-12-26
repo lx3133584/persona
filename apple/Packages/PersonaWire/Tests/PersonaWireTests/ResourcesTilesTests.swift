@@ -79,15 +79,17 @@ import Testing
     // MARK: - Computers counts
 
     @Test func fleetCountsBusyAndOfflineFromTheExceptions() {
-        let summary = ResourcesFleetSummary(online: 3, total: 5, cpuPercent: 50, cores: 40, memPercent: 60,
+        let summary = ResourcesFleetSummary(online: 3, total: 6, cpuPercent: 50, cores: 40, memPercent: 60,
                                             memUsed: 6, memTotal: 10, exceptions: [
             ResourcesFleetException(id: "a", name: "A", cpuPercent: 95, level: .critical),
             ResourcesFleetException(id: "b", name: "B", memPercent: 85, level: .warning),
             ResourcesFleetException(id: "c", name: "C", level: .offline),
             ResourcesFleetException(id: "d", name: "D", level: .offline),
+            ResourcesFleetException(id: "e", name: "E", level: .returning),
         ])
         #expect(summary.busyCount == 2)
         #expect(summary.offlineCount == 2)
+        #expect(summary.returningCount == 1)
         #expect(summary.anyCritical)
 
         let calm = ResourcesFleetSummary(online: 1, total: 1, cpuPercent: 10, cores: 8, memPercent: 20,

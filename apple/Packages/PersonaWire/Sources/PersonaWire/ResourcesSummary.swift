@@ -16,26 +16,31 @@ public nonisolated struct ResourcesFleetMachine: Hashable, Sendable {
     public var id: String
     public var name: String
     public var online: Bool
+    /// Not connected on purpose, and on its way back (the app's `Machine.disconnectExpected`).
+    public var returning: Bool
     public var cores: Int?
     public var memory: Int64?
     public var metrics: MachineMetrics?
 
-    public init(id: String, name: String, online: Bool, cores: Int? = nil, memory: Int64? = nil, metrics: MachineMetrics? = nil) {
+    public init(id: String, name: String, online: Bool, returning: Bool = false, cores: Int? = nil, memory: Int64? = nil, metrics: MachineMetrics? = nil) {
         self.id = id
         self.name = name
         self.online = online
+        self.returning = returning
         self.cores = cores
         self.memory = memory
         self.metrics = metrics
     }
 }
 
-/// A computer that needs attention in the Computers overview card: busy (CPU >= 75/90% or Memory >= 80/90%) or offline.
+/// A computer that needs attention in the Computers overview card: busy (CPU >= 75/90% or Memory >= 80/90%), offline, or
+/// on its way back from a restart.
 public nonisolated struct ResourcesFleetException: Hashable, Sendable, Identifiable {
     public enum Level: Int, Comparable, Hashable, Sendable {
         case critical = 0
         case warning = 1
         case offline = 2
+        case returning = 3
 
         public static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
     }
@@ -88,7 +93,7 @@ public nonisolated struct ResourcesFleetSummary: Hashable, Sendable {
 
         for (index, m) in machines.enumerated() {
             if !m.online {
-                rawExceptions.append((index, ResourcesFleetException(id: m.id, name: m.name, level: .offline)))
+                rawExceptions.append((index, ResourcesFleetException(id: m.id, name: m.name, level: m.returning ? .returning : .offline)))
                 continue
             }
             onlineCount += 1

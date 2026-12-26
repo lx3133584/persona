@@ -60,7 +60,7 @@ struct NodeHealthSection: View {
 
     @ViewBuilder private var content: some View {
         if !machine.online {
-            line(String(localized: "The machine is offline. Once it's connected you can check what this computer can do."))
+            line(machine.away(String(localized: "The machine is offline. Once it's connected you can check what this computer can do.")))
         } else if let model {
             switch model.load {
             case .idle, .loading:

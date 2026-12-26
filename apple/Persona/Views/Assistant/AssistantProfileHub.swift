@@ -205,7 +205,8 @@ private struct AssistantProfileHeader: View {
 
     private var displayName: String { model.assistantShownName }
     private var machine: Machine? { model.machine(model.hubRef(model.assistantConfig?.machineID ?? model.hubMachineID)) }
-    private var online: Bool { model.assistantManagerOffline == nil && model.live.looksConnected && machine?.online == true }
+    private var reachable: Bool { model.assistantManagerOffline == nil && model.live.looksConnected }
+    private var online: Bool { reachable && machine?.online == true }
     private var working: Bool {
         guard online, let ref = machine?.ref else { return false }
         return (model.sessionsByMachine[ref] ?? []).contains { $0.assistant && $0.state == .working }
@@ -224,7 +225,7 @@ private struct AssistantProfileHeader: View {
                 if model.currentAssistant != nil { renameButton }
             }
             HStack(spacing: Theme.Space.s) {
-                AssistantProfileOnlineBadge(online: online)
+                AssistantProfileOnlineBadge(online: online, returning: reachable && machine?.disconnectExpected == true)
                 if working { Chip(text: StateName.working.text, symbol: Theme.Icon.more, look: .tint(Theme.accent)) }
             }
         }
@@ -297,9 +298,11 @@ private struct AssistantProfileHeader: View {
 
 struct AssistantProfileOnlineBadge: View {
     let online: Bool
+    /// An update restarts its computer, which comes back by itself (`Machine.disconnectExpected`).
+    var returning = false
 
     var body: some View {
-        let text = online ? String(localized: "Online") : String(localized: "Offline [Machine Entity be1b4f]")
+        let text = online ? String(localized: "Online") : returning ? Machine.returningWord : String(localized: "Offline [Machine Entity be1b4f]")
         Chip(text: text, symbol: Theme.Icon.dot,
              look: online ? .tint(Theme.positive) : .neutral)
     }

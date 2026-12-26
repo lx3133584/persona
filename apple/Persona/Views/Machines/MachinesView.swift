@@ -17,21 +17,21 @@ struct MachineDetailRoute: Hashable {
 }
 
 /// What brings a machine to the top of Machines (docs/server/machines.md「App」), most pressing first: it is offline, a value is
-/// too high or the node reports a machine problem (#20496, with its own severity), an agent there needs you, its personad
-/// is not the hub's build.
+/// too high or the node reports a machine problem (#20496, with its own severity), its launchers fail or its last update
+/// did, an agent there needs you, its personad is not the hub's build.
 enum MachineConcern: Int, Comparable {
     case pending, offline, critical, warning, needsYou, mismatch
 
     static func < (a: Self, b: Self) -> Bool { a.rawValue < b.rawValue }
 
-    /// `alert`: the worst of the machine's latest values and problems (`MetricAlert.of`); `waiting`: its agents that need you.
+    /// `alert`: the worst of what is wrong with it (`MachineStatus.level`); `waiting`: its agents that need you.
     static func of(_ m: Machine, alert: MetricLevel, waiting: Int) -> MachineConcern? {
         if m.isPending { return .pending } // waits for It's Mine: first of all
         if !m.online { return .offline }
         if alert == .critical { return .critical }
         if alert == .warning { return .warning }
         if waiting > 0 { return .needsYou }
-        if m.nodeMismatch == true || m.deploying == true { return .mismatch }
+        if m.nodeMismatch == true || m.deployRunning { return .mismatch }
         return nil
     }
 
@@ -79,6 +79,7 @@ struct MachinesView: View {
     @Environment(\.scenePhase) private var phase
     @Environment(\.tabIsActive) private var inFront
     @State private var metricsLoader = MachineMetricsLoader()
+    @State private var launcherFaults = LauncherFaultsLoader()
     @State private var tokenUsage = TokenUsageModel()
     @State private var projectRange = 2
     @State private var pickedDay: String?
@@ -110,9 +111,9 @@ struct MachinesView: View {
         let machines = settingsScope ? settingsMachines : model.scopedMachines(inFront: inFront)
         let agents = MachineDetailView.agentsByMachine(model, inFront: inFront)
         let tallies = Dictionary(machines.map { ($0.ref, AgentTally(agents[$0.ref] ?? [])) }, uniquingKeysWith: { a, _ in a })
-        let alerts = Dictionary(machines.map { ($0.ref, alertLevel($0)) }, uniquingKeysWith: { a, _ in a })
+        let statuses = Dictionary(machines.map { ($0.ref, status($0)) }, uniquingKeysWith: { a, _ in a })
         let fleet = ResourcesFleetSummary.compute(machines.map { m in
-            ResourcesFleetMachine(id: m.ref.path, name: m.name, online: m.online,
+            ResourcesFleetMachine(id: m.ref.path, name: m.name, online: m.online, returning: m.disconnectExpected,
                                   cores: m.system?.cores, memory: m.system?.memory, metrics: metrics[m.ref])
         })
         let usageCards = machines.compactMap { metrics[$0.ref]?.usage }
@@ -147,7 +148,7 @@ struct MachinesView: View {
                     }
                     .accessibilityIdentifier("resources.section.tokens")
                 case .computers:
-                    computersSection(machines, tallies: tallies, alerts: alerts)
+                    computersSection(machines, tallies: tallies, statuses: statuses)
                         .accessibilityIdentifier("resources.section.computers")
                 case .quotas:
                     #if DEBUG
@@ -208,10 +209,12 @@ struct MachinesView: View {
             // hub must not keep the others waiting (nor the refresh spinner).
             async let refreshed: Void = model.refresh()
             async let metricsLoaded: Void = loadMetrics()
+            async let launchersLoaded: Void = launcherFaults.load(shownMachines, in: model)
             async let usageLoaded: Void = section == .quotas ? UsageWindowsStore.shared.pulled(model) : UsageWindowsStore.shared.load(model)
             async let tokensLoaded: Void = tokenUsage.loadAll()
             await refreshed
             await metricsLoaded
+            await launchersLoaded
             await usageLoaded
             await tokensLoaded
         }
@@ -223,6 +226,13 @@ struct MachinesView: View {
                 openLimitForShots()
                 #endif
                 try? await Task.sleep(for: .seconds(10))
+            }
+        }
+        .tabActiveTask(id: LauncherFaultsLoader.Poll(machines, active: phase == .active)) {
+            guard phase == .active else { return }
+            while !Task.isCancelled {
+                await launcherFaults.load(shownMachines, in: model)
+                try? await Task.sleep(for: LauncherFaultsLoader.every)
             }
         }
         .tabActiveTask(id: phase == .active ? "usage" : "") {
@@ -239,12 +249,12 @@ struct MachinesView: View {
     /// The Computers section: how many are online and what needs a look, then the cards (most pressing first), each
     /// opening its computer; or how to add the first one.
     @ViewBuilder
-    private func computersSection(_ machines: [Machine], tallies: [MachineRef: AgentTally], alerts: [MachineRef: MetricLevel]) -> some View {
+    private func computersSection(_ machines: [Machine], tallies: [MachineRef: AgentTally], statuses: [MachineRef: MachineStatus]) -> some View {
         VStack(alignment: .leading, spacing: Theme.Space.m) {
             if !machines.isEmpty {
-                let activeAlerts = alerts.values.filter { $0 > .normal }
+                let high = statuses.values.map(\.reading).filter { $0 > .normal }
                 let waiting = tallies.values.reduce(0) { $0 + $1.needsYou }
-                summary(machines, alerts: activeAlerts, waiting: waiting)
+                summary(machines, alerts: high, waiting: waiting)
             }
             if model.isMultiHub {
                 // Several groups of hubs: one block each, under its name (docs/protocol/multi-hub.md).
@@ -252,11 +262,11 @@ struct MachinesView: View {
                     let mine = machines.filter { $0.group == g }
                     if !mine.isEmpty {
                         groupHeader(g, machines: mine)
-                        grid(mine, tallies: tallies, alerts: alerts)
+                        grid(mine, tallies: tallies, statuses: statuses)
                     }
                 }
             } else {
-                grid(machines, tallies: tallies, alerts: alerts)
+                grid(machines, tallies: tallies, statuses: statuses)
             }
             if machines.isEmpty, model.canAddComputer {
                 EmptyStateView(symbol: Theme.Icon.machines, title: String(localized: "No computers yet"),
@@ -285,9 +295,9 @@ struct MachinesView: View {
     }
 
     /// The cards, what needs a look first.
-    private func grid(_ machines: [Machine], tallies: [MachineRef: AgentTally], alerts: [MachineRef: MetricLevel]) -> some View {
+    private func grid(_ machines: [Machine], tallies: [MachineRef: AgentTally], statuses: [MachineRef: MachineStatus]) -> some View {
         let ordered = MachineConcern.ordered(machines) { m in
-            MachineConcern.of(m, alert: alerts[m.ref] ?? .normal, waiting: tallies[m.ref]?.needsYou ?? 0)
+            MachineConcern.of(m, alert: statuses[m.ref]?.level ?? .normal, waiting: tallies[m.ref]?.needsYou ?? 0)
         }
         // The cards of a row are as tall as its tallest (`fillsRow`): a card with more alert chips or a two-line
         // subtitle left its neighbours short and their charts at another height (#905).
@@ -295,7 +305,8 @@ struct MachinesView: View {
                          spacing: Theme.Space.m) {
             ForEach(ordered, id: \.ref) { m in
                 NavigationLink(value: MachineDetailRoute(m.ref)) {
-                    MachineCard(machine: m, tally: tallies[m.ref], metrics: metrics[m.ref], showsMetrics: !unmonitoredGroups.contains(m.group),
+                    MachineCard(machine: m, tally: tallies[m.ref], metrics: metrics[m.ref], launcherFaults: launcherFaults.count(m),
+                                showsMetrics: !unmonitoredGroups.contains(m.group),
                                 fillsRow: true, onUsageMap: { usageMap = $0 },
                                 onLimit: { limitSheet = MachineLimitItem(ref: m.ref, name: m.name, alert: $0) })
                 }
@@ -335,11 +346,14 @@ struct MachinesView: View {
     }
     #endif
 
-    /// The worst of a machine's latest values; normal while it is offline or has sent nothing lately.
-    private func alertLevel(_ m: Machine) -> MetricLevel {
-        guard m.online, let mm = metrics[m.ref], let s = mm.latest else { return .normal }
-        return MetricAlert.of(s, cores: (mm.system ?? m.system)?.cores).first?.level ?? .normal
+    /// What is wrong with a machine: its card says it, and it decides where the card goes.
+    private func status(_ m: Machine) -> MachineStatus {
+        MachineStatus(m, metrics: metrics[m.ref], launchers: launcherFaults.count(m),
+                      managerOffline: model.offlineManager(of: m, group: m.group) != nil)
     }
+
+    /// The machines on show, as the polls ask for them.
+    private var shownMachines: [Machine] { settingsScope ? settingsMachines : model.scopedMachines() }
 
     private func summary(_ machines: [Machine], alerts: [MetricLevel], waiting: Int) -> some View {
         let online = machines.filter(\.online).count
@@ -399,6 +413,8 @@ struct MachineCard: View {
     var tally: AgentTally?
     /// Its latest values (and for Machines the last hour); nil until they come, or from a hub without machine monitoring.
     var metrics: MachineMetrics?
+    /// How many launchers fail on it (`LauncherFaultsLoader`).
+    var launcherFaults = 0
     var showsMetrics = true
     /// Off at the top of its own page, whose title is the name already.
     var showsName = true
@@ -412,8 +428,9 @@ struct MachineCard: View {
 
     var body: some View {
         let system = machine.system ?? metrics?.system
-        let sample = machine.online ? metrics?.latest : nil
-        let alerts = sample.map { MetricAlert.of($0, cores: system?.cores) } ?? []
+        let manager = model.offlineManager(of: machine, group: machine.group)
+        let sample = MachineStatus.sample(machine, metrics)
+        let alerts = MachineStatus(machine, metrics: metrics, launchers: launcherFaults, managerOffline: manager != nil).alerts
         let worst = alerts.first?.level ?? .normal
         VStack(alignment: .leading, spacing: Theme.Space.m) {
             VStack(alignment: .leading, spacing: Theme.Space.m) {
@@ -464,7 +481,7 @@ struct MachineCard: View {
                 // Sized before the stretching part above: second in line, the values (which may shrink to fit) came
                 // out smaller than in a card of their own.
                 .layoutPriority(1)
-            } else if let manager = model.offlineManager(of: machine, group: machine.group) {
+            } else if let manager {
                 // Offline with its manager on a hub with several (#1919): the hub's words would blame the computer.
                 Text("Its assistant “\(manager.name)” is offline. It comes back online once the assistant is back.")
                     .font(Theme.Font.label).foregroundStyle(Color.secondary).lineLimit(3)
@@ -552,6 +569,10 @@ struct MachineCard: View {
                 Text("Online").font(Theme.Font.labelStrong).foregroundStyle(Theme.positive)
             }
             .fixedSize()
+        } else if machine.disconnectExpected {
+            // Not Offline, and no Last Seen: it comes back by itself, and the row below says what is under way.
+            Text(Machine.returningWord).font(Theme.Font.labelStrong).foregroundStyle(Color.secondary).lineLimit(1).fixedSize()
+                .accessibilityIdentifier("machine.returning")
         } else {
             VStack(alignment: .trailing, spacing: Theme.Space.xxs) {
                 Text("Offline [Machine Entity be1b4f]").font(Theme.Font.labelStrong).foregroundStyle(Color.secondary)
@@ -693,8 +714,8 @@ struct AlertChip: View {
     }
 }
 
-/// A machine whose personad is not the hub's build: says so, and Redeploy has the hub install its own build there. For a
-/// newer one the button goes back to an older version, and that is asked first (`MachineDeployOffer`).
+/// A machine whose personad is not the hub's build, or whose last update failed: says so, and Redeploy has the hub install
+/// its own build there. For a newer one the button goes back to an older version, and that is asked first (`MachineDeployOffer`).
 struct DeployRow: View {
     @Environment(AppModel.self) private var model
     var machine: Machine
@@ -702,15 +723,23 @@ struct DeployRow: View {
     @State private var asking: MachineDeployOffer?
 
     var body: some View {
-        let busy = machine.deploying == true || starting
+        let busy = machine.deployRunning || starting
         let canDeploy = NodeHealth.canDeploy(machine)
         let offer = MachineDeployOffer(machine)
-        let calm = !busy && machine.nodeMismatch != true && offer.goesBack
+        let failure = busy ? nil : machine.deployFailure
+        let calm = !busy && failure == nil && machine.nodeMismatch != true && offer.goesBack
         HStack(spacing: Theme.Space.m) {
-            Label(text(busy, offer), systemImage: busy ? Theme.Icon.retry : calm ? Theme.Icon.info : Theme.Icon.errorFilled)
-                .font(Theme.Font.label)
-                .foregroundStyle(calm ? AnyShapeStyle(.secondary) : AnyShapeStyle(Theme.cautionText))
-                .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+                Label(text(busy, offer), systemImage: busy ? Theme.Icon.retry : calm ? Theme.Icon.info : Theme.Icon.errorFilled)
+                    .foregroundStyle(calm ? AnyShapeStyle(.secondary) : AnyShapeStyle(Theme.cautionText))
+                    .accessibilityIdentifier(failure == nil ? "machine.deploy.state" : "machine.deploy.failed")
+                // The button is off: why, under the failure.
+                if failure != nil, !offer.goesBack, !canDeploy, let reason = NodeHealth.deployReason(machine) {
+                    Text(reason).foregroundStyle(Color.secondary)
+                }
+            }
+            .font(Theme.Font.label)
+            .frame(maxWidth: .infinity, alignment: .leading)
             Button { if offer.warning == nil { Task { await deploy() } } else { asking = offer } } label: {
                 if busy {
                     ProgressView().controlSize(.small)
@@ -728,11 +757,11 @@ struct DeployRow: View {
 
     private func text(_ busy: Bool, _ offer: MachineDeployOffer) -> String {
         if busy {
-            if machine.deploying == true, let phase = MachineDeployPhase.of(machine) { return phase.message }
+            if let phase = MachineDeployPhase.of(machine) { return phase.message }
             return String(localized: "Installing the hub's Persona build on this computer…")
         }
+        if let e = machine.deployFailure { return String(localized: "Last deploy failed: \(e)") }
         if !offer.goesBack, !NodeHealth.canDeploy(machine), let reason = NodeHealth.deployReason(machine) { return reason }
-        if let e = machine.deployError, !e.isEmpty { return String(localized: "Last deploy failed: \(e)") }
         return offer.message
     }
 

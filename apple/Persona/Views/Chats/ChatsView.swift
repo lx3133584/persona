@@ -5964,7 +5964,7 @@ struct MachineSectionHeader: View {
                 Text(machine.title).font(Theme.Font.sectionHeader).foregroundStyle(.secondary).textCase(nil).lineLimit(1)
             }
             if !machine.online {
-                Text("Offline [Machine Entity be1b4f]").font(Theme.Font.labelStrong).foregroundStyle(.secondary).textCase(nil)
+                Text(machine.awayWord).font(Theme.Font.labelStrong).foregroundStyle(.secondary).textCase(nil)
             }
         } counts: {
             StateCounts(group: group)

@@ -11,6 +11,8 @@ struct IPhoneControlSection: View {
     let ref: MachineRef
     var iphone: MachineIPhone
     var online: Bool
+    /// Offline for a moment only (`Machine.disconnectExpected`).
+    var returning = false
     @State private var fresh: MachineIPhone?
     @State private var saving = false
     @State private var asking = false
@@ -59,7 +61,7 @@ struct IPhoneControlSection: View {
     @ViewBuilder private var state: some View {
         let p = shown
         if !online {
-            line(String(localized: "Machine is offline. Available once it's connected."), ok: false)
+            line(returning ? Machine.returningWord : String(localized: "Machine is offline. Available once it's connected."), ok: false)
         } else {
             VStack(alignment: .leading, spacing: Theme.Space.s) {
                 if let note = p.note, !note.isEmpty { line(note, ok: false) }

@@ -52,10 +52,13 @@ public nonisolated struct ResourcesQuotaTile: Equatable, Sendable {
 
 public extension ResourcesFleetSummary {
     /// Online computers running high (CPU or memory past its warning line), whatever their level.
-    nonisolated var busyCount: Int { exceptions.filter { $0.level != .offline }.count }
+    nonisolated var busyCount: Int { exceptions.filter { $0.level < .offline }.count }
 
-    /// Computers the hub lists as offline.
+    /// Computers the hub lists as offline, but for those on their way back.
     nonisolated var offlineCount: Int { exceptions.filter { $0.level == .offline }.count }
+
+    /// Computers an update or a switch to Persona Link disconnected, on their way back.
+    nonisolated var returningCount: Int { exceptions.filter { $0.level == .returning }.count }
 
     /// Whether any busy computer is past its critical line (the tile's busy count reads as danger, not caution).
     nonisolated var anyCritical: Bool { exceptions.contains { $0.level == .critical } }

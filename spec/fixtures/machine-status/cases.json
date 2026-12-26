@@ -1,0 +1,314 @@
+{
+  "version": 1,
+  "now": "2026-12-26T06:00:00Z",
+  "cards": [
+    {
+      "name": "an update restarts it",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": false, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}, "error": "link closed", "deploying": true, "deploy_phase": "restarting", "node_mismatch": true, "can_deploy": true},
+      "want": {"returning": true, "reconnect": false, "update_row": true, "update_failed": false, "chips": [], "launchers_failing": 0, "concern": "offline"}
+    },
+    {
+      "name": "an update switches it over",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": false, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}, "error": "link closed", "deploying": true, "deploy_phase": "switching", "node_mismatch": true, "can_deploy": true},
+      "want": {"returning": true, "reconnect": false, "update_row": true, "update_failed": false, "chips": [], "launchers_failing": 0, "concern": "offline"}
+    },
+    {
+      "name": "an update waits for it, and the hub names the closed link",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": false, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}, "error": "link closed", "deploying": true, "deploy_phase": "confirming", "node_mismatch": true, "can_deploy": true, "error_code": "link_offline"},
+      "want": {"returning": true, "reconnect": false, "update_row": true, "update_failed": false, "chips": [], "launchers_failing": 0, "concern": "offline"}
+    },
+    {
+      "name": "it went away before the update reached it",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": false, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}, "error": "link closed", "deploying": true, "deploy_phase": "transferring", "node_mismatch": true, "can_deploy": true},
+      "want": {"returning": false, "reconnect": true, "update_row": true, "update_failed": false, "chips": [], "launchers_failing": 0, "concern": "offline"}
+    },
+    {
+      "name": "it went away while the update waited for its Agents",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": false, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}, "error": "link closed", "deploying": true, "deploy_phase": "waiting_idle", "node_mismatch": true, "can_deploy": true},
+      "want": {"returning": false, "reconnect": true, "update_row": true, "update_failed": false, "chips": [], "launchers_failing": 0, "concern": "offline"}
+    },
+    {
+      "name": "it never came back, and the hub gave the update up",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": false, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}, "error": "ssh: connect to host studio port 22: Connection refused", "deploy_error": "The computer did not reconnect within 2 minutes.", "node_mismatch": true, "can_deploy": true},
+      "want": {"returning": false, "reconnect": true, "update_row": true, "update_failed": true, "chips": [], "launchers_failing": 0, "concern": "offline"}
+    },
+    {
+      "name": "a stage is still named beside the update's error",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": false, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}, "error": "link closed", "deploying": true, "deploy_phase": "restarting", "node_mismatch": true, "can_deploy": true, "deploy_error": "The new version did not start, so the old one was kept."},
+      "want": {"returning": false, "reconnect": true, "update_row": true, "update_failed": false, "chips": [], "launchers_failing": 0, "concern": "offline"}
+    },
+    {
+      "name": "it moves to Persona Link",
+      "machine": {"id": "studio", "name": "Studio", "kind": "ssh", "online": false, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}, "error": "link closed", "link_switch": {"available": false, "phase": "connecting"}},
+      "want": {"returning": true, "reconnect": false, "update_row": false, "update_failed": false, "chips": [], "launchers_failing": 0, "concern": "offline"}
+    },
+    {
+      "name": "its move to Persona Link failed",
+      "machine": {"id": "studio", "name": "Studio", "kind": "ssh", "online": false, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}, "error": "ssh: connect to host studio port 22: Connection refused", "link_switch": {"available": true, "phase": "failed", "error": "install_failed"}},
+      "want": {"returning": false, "reconnect": true, "update_row": false, "update_failed": false, "chips": [], "launchers_failing": 0, "concern": "offline"}
+    },
+    {
+      "name": "it is offline",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": false, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}, "error": "ssh: connect to host studio port 22: Connection refused"},
+      "want": {"returning": false, "reconnect": true, "update_row": false, "update_failed": false, "chips": [], "launchers_failing": 0, "concern": "offline"}
+    },
+    {
+      "name": "its assistant is offline during an update",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": false, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}, "error": "link closed", "deploying": true, "deploy_phase": "restarting", "node_mismatch": true, "can_deploy": true},
+      "manager_offline": true,
+      "launchers": [
+        {"machine": "studio", "launcher": "claude", "state": "failing", "checked_at": "2026-12-26T05:30:00Z", "kind": "auth", "error": "401"},
+        {"machine": "studio", "launcher": "codex", "state": "failing", "checked_at": "2026-12-26T05:30:00Z", "kind": "cli_outdated"},
+        {"machine": "studio", "launcher": "trae", "state": "ok", "checked_at": "2026-12-26T05:30:00Z"},
+        {"machine": "studio", "launcher": "grok", "state": "not_logged_in", "checked_at": "2026-12-26T05:30:00Z"},
+        {"machine": "other", "launcher": "claude", "state": "failing", "checked_at": "2026-12-26T05:30:00Z", "kind": "auth"}
+      ],
+      "want": {"returning": true, "reconnect": false, "update_row": true, "update_failed": false, "chips": [], "launchers_failing": 2, "concern": "offline"}
+    },
+    {
+      "name": "its assistant is offline",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": false, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}, "error": "assistant offline"},
+      "manager_offline": true,
+      "launchers": [
+        {"machine": "studio", "launcher": "claude", "state": "failing", "checked_at": "2026-12-26T05:30:00Z", "kind": "auth", "error": "401"},
+        {"machine": "studio", "launcher": "codex", "state": "failing", "checked_at": "2026-12-26T05:30:00Z", "kind": "cli_outdated"},
+        {"machine": "studio", "launcher": "trae", "state": "ok", "checked_at": "2026-12-26T05:30:00Z"},
+        {"machine": "studio", "launcher": "grok", "state": "not_logged_in", "checked_at": "2026-12-26T05:30:00Z"},
+        {"machine": "other", "launcher": "claude", "state": "failing", "checked_at": "2026-12-26T05:30:00Z", "kind": "auth"}
+      ],
+      "want": {"returning": false, "reconnect": false, "update_row": false, "update_failed": false, "chips": [], "launchers_failing": 2, "concern": "offline"}
+    },
+    {
+      "name": "it waits to be confirmed",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}, "trust": "pending"},
+      "metrics": {"machine_id": "studio", "online": true, "points": [], "latest": {"t": 1798264770, "cpu": 95, "load": 2, "mem_used": 8589934592, "mem_total": 34359738368, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000}},
+      "launchers": [
+        {"machine": "studio", "launcher": "claude", "state": "failing", "checked_at": "2026-12-26T05:30:00Z", "kind": "auth", "error": "401"},
+        {"machine": "studio", "launcher": "codex", "state": "failing", "checked_at": "2026-12-26T05:30:00Z", "kind": "cli_outdated"},
+        {"machine": "studio", "launcher": "trae", "state": "ok", "checked_at": "2026-12-26T05:30:00Z"},
+        {"machine": "studio", "launcher": "grok", "state": "not_logged_in", "checked_at": "2026-12-26T05:30:00Z"},
+        {"machine": "other", "launcher": "claude", "state": "failing", "checked_at": "2026-12-26T05:30:00Z", "kind": "auth"}
+      ],
+      "want": {"returning": false, "reconnect": false, "update_row": false, "update_failed": false, "chips": [], "launchers_failing": 2, "concern": "pending"}
+    },
+    {
+      "name": "the update failed and its version is the server's",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}, "deploy_error": "The new version did not start, so the old one was kept.", "can_deploy": true},
+      "metrics": {"machine_id": "studio", "online": true, "points": [], "latest": {"t": 1798264770, "cpu": 12, "load": 2, "mem_used": 8589934592, "mem_total": 34359738368, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000}},
+      "want": {"returning": false, "reconnect": false, "update_row": true, "update_failed": true, "chips": [], "launchers_failing": 0, "concern": "warning"}
+    },
+    {
+      "name": "the update failed and its version still differs",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}, "deploy_error": "The new version did not start, so the old one was kept.", "node_mismatch": true, "can_deploy": true},
+      "metrics": {"machine_id": "studio", "online": true, "points": [], "latest": {"t": 1798264770, "cpu": 12, "load": 2, "mem_used": 8589934592, "mem_total": 34359738368, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000}},
+      "want": {"returning": false, "reconnect": false, "update_row": true, "update_failed": true, "chips": [], "launchers_failing": 0, "concern": "warning"}
+    },
+    {
+      "name": "the update failed and can't be tried from here",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}, "deploy_error": "The new version did not start, so the old one was kept.", "can_deploy": false, "deploy_reason": "Update Persona Link on that computer first."},
+      "metrics": {"machine_id": "studio", "online": true, "points": [], "latest": {"t": 1798264770, "cpu": 12, "load": 2, "mem_used": 8589934592, "mem_total": 34359738368, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000}},
+      "needs_you": 1,
+      "want": {"returning": false, "reconnect": false, "update_row": true, "update_failed": true, "chips": [], "launchers_failing": 0, "concern": "warning"}
+    },
+    {
+      "name": "an update is tried again",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}, "deploying": true, "deploy_phase": "transferring", "can_deploy": true},
+      "metrics": {"machine_id": "studio", "online": true, "points": [], "latest": {"t": 1798264770, "cpu": 12, "load": 2, "mem_used": 8589934592, "mem_total": 34359738368, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000}},
+      "want": {"returning": false, "reconnect": false, "update_row": true, "update_failed": false, "chips": [], "launchers_failing": 0, "concern": "mismatch"}
+    },
+    {
+      "name": "an update has a stage and no more",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}, "deploy_phase": "waiting_idle", "can_deploy": true},
+      "metrics": {"machine_id": "studio", "online": true, "points": [], "latest": {"t": 1798264770, "cpu": 12, "load": 2, "mem_used": 8589934592, "mem_total": 34359738368, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000}},
+      "want": {"returning": false, "reconnect": false, "update_row": true, "update_failed": false, "chips": [], "launchers_failing": 0, "concern": "mismatch"}
+    },
+    {
+      "name": "two of its launchers fail",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}},
+      "metrics": {"machine_id": "studio", "online": true, "points": [], "latest": {"t": 1798264770, "cpu": 12, "load": 2, "mem_used": 8589934592, "mem_total": 34359738368, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000}},
+      "launchers": [
+        {"machine": "studio", "launcher": "claude", "state": "failing", "checked_at": "2026-12-26T05:30:00Z", "kind": "auth", "error": "401"},
+        {"machine": "studio", "launcher": "codex", "state": "failing", "checked_at": "2026-12-26T05:30:00Z", "kind": "cli_outdated"},
+        {"machine": "studio", "launcher": "trae", "state": "ok", "checked_at": "2026-12-26T05:30:00Z"},
+        {"machine": "studio", "launcher": "grok", "state": "not_logged_in", "checked_at": "2026-12-26T05:30:00Z"},
+        {"machine": "other", "launcher": "claude", "state": "failing", "checked_at": "2026-12-26T05:30:00Z", "kind": "auth"}
+      ],
+      "want": {"returning": false, "reconnect": false, "update_row": false, "update_failed": false, "chips": ["launcher"], "launchers_failing": 2, "concern": "warning"}
+    },
+    {
+      "name": "one of its launchers is blocked, one is being repaired",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}},
+      "metrics": {"machine_id": "studio", "online": true, "points": [], "latest": {"t": 1798264770, "cpu": 12, "load": 2, "mem_used": 8589934592, "mem_total": 34359738368, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000}},
+      "needs_you": 1,
+      "launchers": [
+        {"machine": "studio", "launcher": "claude", "state": "blocked", "checked_at": "2026-12-26T05:30:00Z", "blocked_reason": "no repair agent"},
+        {"machine": "studio", "launcher": "codex", "state": "repairing", "checked_at": "2026-12-26T05:30:00Z"}
+      ],
+      "want": {"returning": false, "reconnect": false, "update_row": false, "update_failed": false, "chips": ["launcher"], "launchers_failing": 1, "concern": "warning"}
+    },
+    {
+      "name": "a launcher failed too long ago to count",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}},
+      "metrics": {"machine_id": "studio", "online": true, "points": [], "latest": {"t": 1798264770, "cpu": 12, "load": 2, "mem_used": 8589934592, "mem_total": 34359738368, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000}},
+      "launchers": [
+        {"machine": "studio", "launcher": "claude", "state": "failing", "checked_at": "2026-12-25T23:59:00Z"},
+        {"machine": "studio", "launcher": "codex", "state": "failing", "checked_at": "0001-01-01T00:00:00Z"}
+      ],
+      "want": {"returning": false, "reconnect": false, "update_row": false, "update_failed": false, "chips": [], "launchers_failing": 0, "concern": null}
+    },
+    {
+      "name": "a launcher failed just within the hours that count",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}},
+      "metrics": {"machine_id": "studio", "online": true, "points": [], "latest": {"t": 1798264770, "cpu": 12, "load": 2, "mem_used": 8589934592, "mem_total": 34359738368, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000}},
+      "launchers": [
+        {"machine": "studio", "launcher": "claude", "state": "failing", "checked_at": "2026-12-26T00:01:00Z"}
+      ],
+      "want": {"returning": false, "reconnect": false, "update_row": false, "update_failed": false, "chips": ["launcher"], "launchers_failing": 1, "concern": "warning"}
+    },
+    {
+      "name": "a usage limit counts until it resets",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}},
+      "metrics": {"machine_id": "studio", "online": true, "points": [], "latest": {"t": 1798264770, "cpu": 12, "load": 2, "mem_used": 8589934592, "mem_total": 34359738368, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000}},
+      "launchers": [
+        {"machine": "studio", "launcher": "claude", "state": "failing", "checked_at": "2026-12-25T20:00:00Z", "kind": "usage_limit", "resets_at": "2026-12-26T08:00:00Z"},
+        {"machine": "studio", "launcher": "codex", "state": "failing", "checked_at": "2026-12-26T05:00:00Z", "kind": "usage_limit", "resets_at": "2026-12-26T05:45:00Z"}
+      ],
+      "want": {"returning": false, "reconnect": false, "update_row": false, "update_failed": false, "chips": ["launcher"], "launchers_failing": 1, "concern": "warning"}
+    },
+    {
+      "name": "a usage limit counts until its models' last reset",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}},
+      "metrics": {"machine_id": "studio", "online": true, "points": [], "latest": {"t": 1798264770, "cpu": 12, "load": 2, "mem_used": 8589934592, "mem_total": 34359738368, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000}},
+      "launchers": [
+        {"machine": "studio", "launcher": "claude", "state": "failing", "checked_at": "2026-12-25T20:00:00Z", "kind": "usage_limit", "limit_resets": {"opus": "2026-12-26T05:00:00Z", "sonnet": "2026-12-26T09:00:00Z"}},
+        {"machine": "studio", "launcher": "codex", "state": "failing", "checked_at": "2026-12-25T20:00:00Z", "kind": "usage_limit", "limit_resets": {"gpt": "2026-12-26T05:00:00Z"}}
+      ],
+      "want": {"returning": false, "reconnect": false, "update_row": false, "update_failed": false, "chips": ["launcher"], "launchers_failing": 1, "concern": "warning"}
+    },
+    {
+      "name": "a usage limit's reset is too far off to be true",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}},
+      "metrics": {"machine_id": "studio", "online": true, "points": [], "latest": {"t": 1798264770, "cpu": 12, "load": 2, "mem_used": 8589934592, "mem_total": 34359738368, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000}},
+      "launchers": [
+        {"machine": "studio", "launcher": "claude", "state": "failing", "checked_at": "2026-12-25T20:00:00Z", "kind": "usage_limit", "resets_at": "2027-03-01T00:00:00Z"}
+      ],
+      "want": {"returning": false, "reconnect": false, "update_row": false, "update_failed": false, "chips": [], "launchers_failing": 0, "concern": null}
+    },
+    {
+      "name": "an agy quota counts for as long as it is recorded",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}},
+      "metrics": {"machine_id": "studio", "online": true, "points": [], "latest": {"t": 1798264770, "cpu": 12, "load": 2, "mem_used": 8589934592, "mem_total": 34359738368, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000}},
+      "launchers": [
+        {"machine": "studio", "launcher": "agy", "state": "failing", "checked_at": "2026-12-24T20:00:00Z", "kind": "usage_limit", "agent": "agy"}
+      ],
+      "want": {"returning": false, "reconnect": false, "update_row": false, "update_failed": false, "chips": ["launcher"], "launchers_failing": 1, "concern": "warning"}
+    },
+    {
+      "name": "a launcher fails on a computer that is offline",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": false, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}, "error": "ssh: connect to host studio port 22: Connection refused"},
+      "launchers": [
+        {"machine": "studio", "launcher": "claude", "state": "failing", "checked_at": "2026-12-26T05:30:00Z", "kind": "auth", "error": "401"},
+        {"machine": "studio", "launcher": "codex", "state": "failing", "checked_at": "2026-12-26T05:30:00Z", "kind": "cli_outdated"},
+        {"machine": "studio", "launcher": "trae", "state": "ok", "checked_at": "2026-12-26T05:30:00Z"},
+        {"machine": "studio", "launcher": "grok", "state": "not_logged_in", "checked_at": "2026-12-26T05:30:00Z"},
+        {"machine": "other", "launcher": "claude", "state": "failing", "checked_at": "2026-12-26T05:30:00Z", "kind": "auth"}
+      ],
+      "want": {"returning": false, "reconnect": true, "update_row": false, "update_failed": false, "chips": ["launcher"], "launchers_failing": 2, "concern": "offline"}
+    },
+    {
+      "name": "its CPU is too high",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}},
+      "metrics": {"machine_id": "studio", "online": true, "points": [], "latest": {"t": 1798264770, "cpu": 95, "load": 2, "mem_used": 8589934592, "mem_total": 34359738368, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000}},
+      "want": {"returning": false, "reconnect": false, "update_row": false, "update_failed": false, "chips": ["cpu"], "launchers_failing": 0, "concern": "critical"}
+    },
+    {
+      "name": "its CPU is too high and its launchers fail",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}},
+      "metrics": {"machine_id": "studio", "online": true, "points": [], "latest": {"t": 1798264770, "cpu": 95, "load": 2, "mem_used": 8589934592, "mem_total": 34359738368, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000}},
+      "launchers": [
+        {"machine": "studio", "launcher": "claude", "state": "failing", "checked_at": "2026-12-26T05:30:00Z", "kind": "auth", "error": "401"},
+        {"machine": "studio", "launcher": "codex", "state": "failing", "checked_at": "2026-12-26T05:30:00Z", "kind": "cli_outdated"},
+        {"machine": "studio", "launcher": "trae", "state": "ok", "checked_at": "2026-12-26T05:30:00Z"},
+        {"machine": "studio", "launcher": "grok", "state": "not_logged_in", "checked_at": "2026-12-26T05:30:00Z"},
+        {"machine": "other", "launcher": "claude", "state": "failing", "checked_at": "2026-12-26T05:30:00Z", "kind": "auth"}
+      ],
+      "want": {"returning": false, "reconnect": false, "update_row": false, "update_failed": false, "chips": ["cpu", "launcher"], "launchers_failing": 2, "concern": "critical"}
+    },
+    {
+      "name": "it is online and its values stopped at 95% CPU",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}},
+      "metrics": {"machine_id": "studio", "online": false, "points": [], "latest": {"t": 1798264770, "cpu": 95, "load": 2, "mem_used": 8589934592, "mem_total": 34359738368, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000}},
+      "want": {"returning": false, "reconnect": false, "update_row": false, "update_failed": false, "chips": [], "launchers_failing": 0, "concern": null}
+    },
+    {
+      "name": "it is online and its values stopped with a disk full",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}},
+      "metrics": {"machine_id": "studio", "online": false, "points": [], "latest": {"t": 1798264770, "cpu": 12, "load": 2, "mem_used": 8589934592, "mem_total": 34359738368, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000, "problems": [{"kind": "disk", "severity": "critical", "used": 1072668082176, "limit": 1073741824000, "mount": "/"}]}},
+      "want": {"returning": false, "reconnect": false, "update_row": false, "update_failed": false, "chips": [], "launchers_failing": 0, "concern": null}
+    },
+    {
+      "name": "its values stopped and its launchers fail",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}},
+      "metrics": {"machine_id": "studio", "online": false, "points": [], "latest": {"t": 1798264770, "cpu": 95, "load": 2, "mem_used": 8589934592, "mem_total": 34359738368, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000}},
+      "launchers": [
+        {"machine": "studio", "launcher": "claude", "state": "failing", "checked_at": "2026-12-26T05:30:00Z", "kind": "auth", "error": "401"},
+        {"machine": "studio", "launcher": "codex", "state": "failing", "checked_at": "2026-12-26T05:30:00Z", "kind": "cli_outdated"},
+        {"machine": "studio", "launcher": "trae", "state": "ok", "checked_at": "2026-12-26T05:30:00Z"},
+        {"machine": "studio", "launcher": "grok", "state": "not_logged_in", "checked_at": "2026-12-26T05:30:00Z"},
+        {"machine": "other", "launcher": "claude", "state": "failing", "checked_at": "2026-12-26T05:30:00Z", "kind": "auth"}
+      ],
+      "want": {"returning": false, "reconnect": false, "update_row": false, "update_failed": false, "chips": ["launcher"], "launchers_failing": 2, "concern": "warning"}
+    },
+    {
+      "name": "it is online and has sent no value lately",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}},
+      "metrics": {"machine_id": "studio", "online": true, "points": []},
+      "want": {"returning": false, "reconnect": false, "update_row": false, "update_failed": false, "chips": [], "launchers_failing": 0, "concern": null}
+    },
+    {
+      "name": "an Agent there waits for the owner",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}},
+      "metrics": {"machine_id": "studio", "online": true, "points": [], "latest": {"t": 1798264770, "cpu": 12, "load": 2, "mem_used": 8589934592, "mem_total": 34359738368, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000}},
+      "needs_you": 1,
+      "want": {"returning": false, "reconnect": false, "update_row": false, "update_failed": false, "chips": [], "launchers_failing": 0, "concern": "needs_you"}
+    },
+    {
+      "name": "its version differs",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}, "node_mismatch": true, "can_deploy": true},
+      "metrics": {"machine_id": "studio", "online": true, "points": [], "latest": {"t": 1798264770, "cpu": 12, "load": 2, "mem_used": 8589934592, "mem_total": 34359738368, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000}},
+      "want": {"returning": false, "reconnect": false, "update_row": true, "update_failed": false, "chips": [], "launchers_failing": 0, "concern": "mismatch"}
+    },
+    {
+      "name": "nothing is wrong with it",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}},
+      "metrics": {"machine_id": "studio", "online": true, "points": [], "latest": {"t": 1798264770, "cpu": 12, "load": 2, "mem_used": 8589934592, "mem_total": 34359738368, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000}},
+      "want": {"returning": false, "reconnect": false, "update_row": false, "update_failed": false, "chips": [], "launchers_failing": 0, "concern": null}
+    }
+  ],
+  "order": {
+    "hub": [
+      "nothing is wrong with it",
+      "it is online and its values stopped at 95% CPU",
+      "its version differs",
+      "an Agent there waits for the owner",
+      "two of its launchers fail",
+      "the update failed and its version is the server's",
+      "its CPU is too high",
+      "an update restarts it",
+      "it is offline",
+      "it waits to be confirmed"
+    ],
+    "page": [
+      "it waits to be confirmed",
+      "an update restarts it",
+      "it is offline",
+      "its CPU is too high",
+      "two of its launchers fail",
+      "the update failed and its version is the server's",
+      "an Agent there waits for the owner",
+      "its version differs",
+      "nothing is wrong with it",
+      "it is online and its values stopped at 95% CPU"
+    ]
+  }
+}

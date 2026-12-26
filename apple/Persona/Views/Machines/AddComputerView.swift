@@ -146,7 +146,8 @@ enum AddComputerText {
     /// The card's lines for a computer that is not online: a known error code in words, a pending one's request, the hub's
     /// error read in plain words (why, then what to do) with the raw error under it, else the raw error itself.
     static func machineLines(_ m: Machine) -> (line: String, detail: String?)? {
-        if m.linkSwitchRunning { return nil } // the switch's own card explains this expected disconnect (#10671)
+        // the switch's own card (#10671), or the update's row, explains this expected disconnect
+        if m.linkSwitchRunning || m.disconnectExpected { return nil }
         if let p = machineProblem(m.errorCode) { return (p, nil) }
         if m.isPending { return m.online ? (String(localized: "A computer wants to join. Confirm whether it's yours."), nil) : nil }
         if let reason = NodeHealth.offlineReason(m) { return (reason, m.error) }

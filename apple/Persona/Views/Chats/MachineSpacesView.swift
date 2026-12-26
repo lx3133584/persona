@@ -80,7 +80,7 @@ struct MachineSpacesView: View {
             VStack(alignment: .leading, spacing: Theme.Space.xs) {
                 HStack(spacing: Theme.Space.sm) {
                     Circle().fill(m.online ? Theme.positive : Color.secondary).scaledFrame(width: Theme.Size.dotS, height: Theme.Size.dotS)
-                    Text(m.online ? String(localized: "Online") : String(localized: "Offline [Machine Entity be1b4f]")).font(Theme.Font.secondaryStrong)
+                    Text(m.online ? String(localized: "Online") : m.awayWord).font(Theme.Font.secondaryStrong)
                     if let h = m.hostname, !h.isEmpty { Text(h).font(Theme.Font.code).foregroundStyle(.secondary).lineLimit(1) }
                 }
                 // Two counts, two plural rules: localize each piece, join with a neutral separator.

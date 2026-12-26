@@ -3370,7 +3370,9 @@ private struct AssistantProfileFooter: View {
         // Behind another section (the Mac keeps the page): the machine as it is now, not each push's heartbeat.
         let machine = model.machine(model.hubRef(machineID), inFront: inFront)
         let online = machine?.online ?? false
-        let state = online ? String(localized: "Online") : String(localized: "Offline [Machine Entity be1b4f]")
+        // Reconnecting, not Offline, while an update restarts it, as on its card.
+        let returning = machine?.disconnectExpected == true
+        let state = online ? String(localized: "Online") : machine?.awayWord ?? String(localized: "Offline [Machine Entity be1b4f]")
         return VStack(spacing: 0) {
             Divider()
             HStack(spacing: Theme.Space.m) {
@@ -3385,7 +3387,8 @@ private struct AssistantProfileFooter: View {
                             HStack(spacing: Theme.Space.xs) {
                                 Circle().fill(online ? Theme.positive : Color.secondary.opacity(0.5))
                                     .scaledFrame(width: Theme.Size.dotXS, height: Theme.Size.dotXS)
-                                Text(online ? String(localized: "Online · \(machine?.name ?? machineID)") : String(localized: "Offline · \(machine?.name ?? machineID)")).lineLimit(1)
+                                Text(online ? String(localized: "Online · \(machine?.name ?? machineID)")
+                                    : returning ? "\(state) · \(machine?.name ?? machineID)" : String(localized: "Offline · \(machine?.name ?? machineID)")).lineLimit(1)
                             }
                             .font(Theme.Font.label)
                             .foregroundStyle(.secondary)

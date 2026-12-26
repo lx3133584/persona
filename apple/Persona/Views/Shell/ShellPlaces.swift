@@ -54,6 +54,18 @@ struct ShellPlaces {
         saved = [:]
     }
 
+    /// The Inbox's stack with `item`, opened from outside the list (a link, a notification, a Needs-you line), in front:
+    /// the list is right under it, so Back closes the item onto the list, as for an item opened from its row.
+    /// `listPushed`: the list is itself a page of the stack (the iPhone's, over the conversation or over More's cards);
+    /// otherwise it is the stack's root (Inbox's own tab, the page beside a sidebar, a pinned page), and one pushed as well
+    /// would be a second Inbox to go back through.
+    static func inbox(showing item: InboxItem, listPushed: Bool) -> NavigationPath {
+        var path = NavigationPath()
+        if listPushed { path.append(ShellRoute.inbox) }
+        path.append(item)
+        return path
+    }
+
     /// Whether a path is kept for `page` (tests, the probe).
     func keeps(_ page: ShellPage) -> Bool { saved[page] != nil }
 }

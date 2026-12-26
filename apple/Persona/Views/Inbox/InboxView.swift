@@ -128,6 +128,8 @@ struct InboxPage: View {
     @Binding var path: NavigationPath
     @ObservedObject var accountState: InboxAccountState
     var embedded = false
+    /// This page is itself on `path` (`ShellRoute.inbox`), not the root of the stack: what replaces the path keeps it.
+    var pushed = false
     @StoredValue("inbox.source") private var storedSource = ""
     @StoredValue("inbox.kind") private var storedKind = ""     // "" all, agent, dm, mention, group, mail
     @StoredValue("inbox.folder") private var storedFolder = "" // "" all folders, "/" unfiled, or a folder path
@@ -1274,7 +1276,7 @@ struct InboxPage: View {
         switch found {
         case .found(let item)?:
             land(on: item)
-            path = NavigationPath([item])
+            path = ShellPlaces.inbox(showing: item, listPushed: pushed)
         case .gone?:
             model.toast = Toast(String(localized: "This item is no longer in the Inbox"), style: .error)
         case .unread?:

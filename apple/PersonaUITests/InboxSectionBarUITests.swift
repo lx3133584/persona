@@ -4,7 +4,8 @@ import XCTest
 /// alone; a choice shows its own section with its title as a heading that keeps its action and doesn't fold; the choice
 /// stays across an item opened and closed; All is the stacked page, folding as before; Done shows its history with Jump
 /// To and no grouping; a search shows All and clearing it brings the choice back; the Inbox entered again opens on Needs
-/// You; an item opened from outside closes onto the list; a landed-on choice comes wholly into view at the largest text.
+/// You; an item opened from outside (a line over the composer, a link) closes onto the list; a landed-on choice comes
+/// wholly into view at the largest text.
 /// Against scripts/mock/mock_hub.py with MOCK_MANAGERS=0 (one assistant, so the FYI group chat 「周末徒步群」 is in its
 /// Inbox; `testAnItemOpenedFromOutsideClosesOntoTheList` also MOCK_MACHINES_KEEP=none):
 ///   PORT=<port> MOCK_MANAGERS=0 python3 scripts/mock/mock_hub.py
@@ -16,6 +17,7 @@ final class InboxSectionBarUITests: XCTestCase {
     /// A Needs You row and an FYI row of the mock's Inbox.
     private static let needsYou = "韩梅梅"
     private static let fyi = "周末徒步群"
+    private static let fyiID = "lark:f3:300"
 
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -184,6 +186,25 @@ final class InboxSectionBarUITests: XCTestCase {
         XCTAssertTrue(line.waitForExistence(timeout: 10), "Back from the Inbox did not return to the conversation:\n\(app.debugDescription)")
     }
 
+    /// A link to an item closes onto the list as well, on the item's choice, in every layout: the Inbox is under the item
+    /// once, a page of the iPhone's stack in the Tab Bar and Separate layouts, the root in the Sidebar layout and on the
+    /// iPad, where a list pushed as well would be a second Inbox to go back through.
+    @MainActor func testAnItemOpenedByALinkClosesOntoTheList() throws {
+        for layout in ["tabs", "separate", "sidebar"] {
+            launch(["-app.navigation", layout], onInbox: false)
+            app.open(URL(string: "persona://open/inbox/" + Self.fyiID)!)
+            XCTAssertTrue(app.buttons["inbox.detail.more"].firstMatch.waitForExistence(timeout: 20), "\(layout): the link did not open the item")
+            back()
+            XCTAssertTrue(choice("fyi").waitForExistence(timeout: 10), "\(layout): Back did not show the Inbox:\n\(app.debugDescription)")
+            XCTAssertTrue(wait(5) { self.choice("fyi").isSelected }, "\(layout): the list is not on the item's choice (FYI)")
+            XCTAssertTrue(row(Self.fyi).waitForExistence(timeout: 5), "\(layout): the item's row is not listed")
+            shot("link-closed-" + layout)
+            if layout == "sidebar" {
+                XCTAssertFalse(app.navigationBars.buttons["BackButton"].firstMatch.exists, "a second Inbox is under the list")
+            }
+        }
+    }
+
     /// Choices that don't fit (the largest text) scroll with a fade at the cut edge, and the choice the list lands on comes
     /// wholly into view, clear of that fade; the last one, tapped, wholly too (docs/assistant/inbox.md "Section bar").
     @MainActor func testAChosenChoiceComesWhollyIntoViewAtTheLargestText() throws {
@@ -247,6 +268,14 @@ final class InboxSectionBarUITests: XCTestCase {
     @MainActor private func back() {
         let system = app.navigationBars.buttons.matching(identifier: "BackButton").allElementsBoundByIndex.first(where: \.isHittable)
         if let system { system.tap(); return }
+        // iOS 18 gives Back no identifier: the unnamed button at the leading edge of the open item's bar. On an iPad the
+        // drag below starts on the sidebar, not on the item.
+        if app.buttons["inbox.detail.more"].firstMatch.exists {
+            for bar in app.navigationBars.allElementsBoundByIndex {
+                let leading = bar.buttons.allElementsBoundByIndex.first { $0.identifier.isEmpty && $0.frame.minX < bar.frame.minX + 60 && $0.isHittable }
+                if let leading { leading.tap(); return }
+            }
+        }
         let window = app.windows.firstMatch
         window.coordinate(withNormalizedOffset: CGVector(dx: 0.0, dy: 0.5))
             .press(forDuration: 0.1, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)),

@@ -1241,10 +1241,12 @@ cases in `spec/fixtures/inbox/bar.json`, `bar_landing.json` and `bar_search.json
   English titles in title case. The filtered and no-match states stay as in "Nothing open" below.
 - **Opening an item from outside the Inbox** (a link, ⌘K, a Needs-you line) lands the list on the item's choice: Done for a done
   item, Collapsed for a collapsed one (until #21821 All with Collapsed unfolded; its time group opens too). Beside the item on a wide screen its row is in sight
-  and marked; on a phone, closing the item shows the list there, so a link lands where the item lives. **Opening one from inside**
+  and marked; on a phone, closing the item shows the list there, so a link lands where the item lives. The list is under the
+  item once: pushed below it where the Inbox is a page of the iPhone's stack (Tab Bar, Separate, More), the stack's own root
+  in the Sidebar layout, on the iPad and for a pinned Inbox (`ShellPlaces.inbox`). **Opening one from inside**
   (another item's chain or relations) moves a list shown beside the item the same way and leaves a list that isn't shown alone;
   Back or closing returns it to the choice it had. A list that already shows the item (All, or the item's own choice) does not move.
-  No notification opens an Inbox item today; one that does is an outside opening.
+  A notification whose link names an Inbox item is an outside opening.
 - **When the choices don't fit** (a phone at large text, Japanese, a narrow list column), the strip scrolls sideways with a fade at
   the cut edge, and choosing one, or landing on it, scrolls it fully into view; the web keeps All pinned whole beside the grouping
   menu. The Inbox opens on Needs you, the first choice, so its count starts in sight.

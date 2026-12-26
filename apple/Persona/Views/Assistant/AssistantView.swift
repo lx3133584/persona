@@ -937,15 +937,12 @@ struct AssistantView: View {
         #if os(iOS)
         if embedded, let unified {
             traceRoot(.inbox, unified.select(.page(ShellRoute.inbox), path: navPath))
-            navPath.wrappedValue = NavigationPath([item])
+            navPath.wrappedValue = ShellPlaces.inbox(showing: item, listPushed: false)
             return
         }
         #endif
         _ = places.enter(.inbox, from: navPath.wrappedValue)
-        var path = NavigationPath()
-        path.append(ShellRoute.inbox)
-        path.append(item)
-        navPath.wrappedValue = path
+        navPath.wrappedValue = ShellPlaces.inbox(showing: item, listPushed: true)
     }
 
     /// Whether To-dos is the place in front, whatever is pushed on it: the Sidebar layout's root, else the place this

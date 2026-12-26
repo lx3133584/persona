@@ -695,13 +695,15 @@ struct ShellDestinations: ViewModifier {
         }
     }
 
-    private func place(_ route: ShellRoute) -> some View { Self.place(route, path: $path, accounts: accounts) }
+    private func place(_ route: ShellRoute) -> some View { Self.place(route, path: $path, accounts: accounts, pushed: true) }
 
-    /// A place's page: pushed here, or drawn as the Sidebar layout's root (#8359, `AssistantView.sidebarRootPage`).
-    @ViewBuilder static func place(_ route: ShellRoute, path: Binding<NavigationPath>, accounts: InboxAccountState) -> some View {
+    /// A place's page: `pushed` here, or drawn as a stack's root (beside a sidebar, #8359,
+    /// `AssistantView.sidebarRootPage`; a pinned page's, `PinnedPlace`).
+    @ViewBuilder static func place(_ route: ShellRoute, path: Binding<NavigationPath>, accounts: InboxAccountState,
+                                   pushed: Bool = false) -> some View {
         switch route {
         case .overview: OverviewView(onNavigate: { OverviewNavigation.perform($0, path: path) })
-        case .inbox: InboxPage(path: path, accountState: accounts, embedded: true)
+        case .inbox: InboxPage(path: path, accountState: accounts, embedded: true, pushed: pushed)
         case .todos:
             #if os(iOS)
             TodosPlacePage(openDetail: { (route: TodoDetailRoute) in path.wrappedValue.append(route) }) // V1 (#10465), else TodosView

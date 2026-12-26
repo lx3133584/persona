@@ -131,6 +131,22 @@ struct InboxBackNavigationTests {
         #expect(restored == path, "the inbox's saved path must include its item and InboxChatRoute")
     }
 
+    /// An item opened from outside the list closes onto it: over the pushed list where the Inbox is a page of the stack,
+    /// alone where the Inbox is the root (a second list there would be one more Back).
+    @Test func anItemOpenedFromOutsideHasOneListUnderIt() throws {
+        let item = try item(manager: "m2")
+        var pushed = ShellPlaces.inbox(showing: item, listPushed: true)
+        var tapped = NavigationPath([ShellRoute.inbox])
+        tapped.append(item)
+        #expect(pushed == tapped, "the same stack as an item opened from its row")
+        pushed.removeLast()
+        #expect(pushed == NavigationPath([ShellRoute.inbox]), "Back shows the list, not the conversation")
+
+        var root = ShellPlaces.inbox(showing: item, listPushed: false)
+        root.removeLast()
+        #expect(root.isEmpty, "Back shows the root, which is the list")
+    }
+
     @Test func newAgentCompletionPushesTheAgentRecordedByStarted() throws {
         try keepingDefaults {
             let app = AppModel(), item = try item(manager: "m2")

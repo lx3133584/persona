@@ -60,6 +60,14 @@ const prLink = () => host.querySelector<HTMLAnchorElement>("[data-pr-link=todo_h
 const press = () => act(() => closeButton().click());
 
 describe("a delivery held for the owner's OK in Needs you", () => {
+  it("says the hub's status at the end of its title line, and what of it needs the owner under it", () => {
+    todo = { ...todo, task_phase: "needs_you" };
+    render();
+    const row = host.querySelector<HTMLElement>("[data-waiting-task], [data-needs-row]") ?? host;
+    expect(row.textContent).toContain(t("tasks-core.phase_needs_you"));
+    expect(row.textContent).toContain(`${t("assistant-tasks.delivery_ok")} · Approve the release`);
+  });
+
   it("says what it is and offers Open task, the pull request and Mark done", () => {
     render();
     expect(host.textContent).toContain(t("assistant-tasks.delivery_ok"));

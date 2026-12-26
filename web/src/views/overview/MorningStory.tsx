@@ -9,6 +9,7 @@ import type { Todo } from "../../lib/todos";
 import { href, onLinkClick, type Route } from "../../lib/router";
 import { showOnlyTodos } from "../../lib/todo-only";
 import { todoLook } from "../../lib/todo-wait-reason";
+import { todoStatusCue, todoStatusLook } from "../../features/tasks/status";
 import { cx } from "../../ui/atoms";
 import { Icon, type IconName } from "../../ui/icons";
 import { clock, Quiet, Rule } from "./MorningParts";
@@ -55,7 +56,7 @@ function DueWord({ row }: { row: FollowRow }) {
   return <span className={cx("shrink-0 text-label font-semibold whitespace-nowrap", row.due === "overdue" ? "text-red" : row.due === "today" ? "text-attention" : "text-ink-2")}>{word}</span>;
 }
 
-/** What to follow up: the to-do, where it stands (the To-dos page's words; with what tells it from another of the same
+/** What to follow up: the to-do, where it stands (the Tasks page's words; with what tells it from another of the same
  *  title), and when it is due. The overdue ones it has no place for (overdue for more than a week, or more than three):
  *  one line says how many and opens just them on the To-dos page, to be done, moved or deleted together. */
 export function FollowUps({ rows, moreOverdue = [], showFollowAll = true }: { rows: FollowRow[]; moreOverdue?: readonly Todo[]; showFollowAll?: boolean }) {
@@ -75,8 +76,8 @@ export function FollowUps({ rows, moreOverdue = [], showFollowAll = true }: { ro
             <div className="min-w-0 flex-1">
               <Line to={{ name: "todos", id: r.todo.id }} className="block truncate text-card-title font-medium text-ink">{r.todo.title}</Line>
               <p className="truncate text-tree-row text-ink-3">
-                {todoLook(r.todo, r.status, r.wait, r.status).label}
-                {(r.hint || r.madeOn) && ` · ${r.hint ?? t("overview-morning.made_on", { date: formatDate(r.madeOn!, { month: "short", day: "numeric" }) })}`}
+                {[todoStatusLook(r.todo, () => todoLook(r.todo, r.status, r.wait, r.status)).label, todoStatusCue(r.todo, r.status, r.wait),
+                  r.hint ?? (r.madeOn && t("overview-morning.made_on", { date: formatDate(r.madeOn, { month: "short", day: "numeric" }) }))].filter(Boolean).join(" · ")}
               </p>
             </div>
             <DueWord row={r} />

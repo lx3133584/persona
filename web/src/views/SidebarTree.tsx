@@ -36,7 +36,7 @@ import { contextMenuProps } from "../ui/context-menu";
 import type { MenuAt } from "../ui/menu-model";
 import type { TermSpace } from "../lib/terminals";
 import { LocateGeneration, useFolded } from "../lib/use-folded";
-import { stateCount, stateName, type WaitReason } from "../lib/state-labels";
+import { stateCount, stateName, waitName, type WaitReason } from "../lib/state-labels";
 import { neverConnected } from "../lib/computer-reads";
 import { type GoFn, GroupCount, holdsRow, type NodeMenuFn, type RegFn, rowKey, type RowMenuFn, Section, SidebarGroup } from "./SidebarParts";
 import { InGroupFill, SessionRow, ShellRow, UnreadTally, unreadShown } from "./shell/navigation/SidebarRows";
@@ -64,7 +64,7 @@ const TREE_TONE: Record<TreeState, string> = { needs_you: "text-status-needs-ink
  *  attention when it waits on the owner, the neutral one otherwise. */
 const TreeStateText = memo(function TreeStateText({ state, label, wait }: { state: TreeState; label?: string; wait?: WaitReason }) {
   const tone = wait ? (wait === "owner" ? TREE_TONE.needs_you : TREE_TONE.waiting) : TREE_TONE[state];
-  return <span className={cx("shrink-0 text-[11px] font-semibold whitespace-nowrap", tone)} data-tree-state={wait}>{label ?? treeStateLabel(state)}</span>;
+  return <span className={cx("shrink-0 text-[11px] font-semibold whitespace-nowrap", tone)} title={wait && waitName(wait)} data-tree-state={wait}>{label ?? treeStateLabel(state)}</span>;
 });
 
 // The tree's rows are memoized, and a push hands them the nodes it did not change as the same objects (shareTree), so
@@ -247,7 +247,7 @@ export const TreeTodoRows = memo(function TreeTodoRows({ td, top, alignDirection
   const state = td.taskState ? (
     <DirectionStateText state={td.taskState} waitKind={td.wait} />
   ) : td.status === "usage_limit" ? (
-    <span className="shrink-0 text-[11px] font-semibold whitespace-nowrap text-orange">{t("lib-usage-limit.short")}</span>
+    <span title={t("lib-usage-limit.short")} className="shrink-0 text-[11px] font-semibold whitespace-nowrap text-orange">{td.statusLabel ?? t("lib-usage-limit.short")}</span>
   ) : (
     <TreeStateText state={td.state} label={td.statusLabel} wait={td.wait} />
   );

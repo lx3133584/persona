@@ -68,8 +68,9 @@ export function ConversationTasksPanel({ sid, manager, onClose }: { sid: string;
             {rows.map((todo) => {
               const status = statusOf(todo, lookup, plans);
               const session = mostUrgentAgent(todo, lookup)?.session;
-              const summary = todo.wait != null ? todo.wait.reason : reportText(todo.supervision, false) || progressOf(session)?.text || todo.start_error;
               const look = taskStateLook(todo, status, lookup);
+              const said = todo.wait != null ? todo.wait.reason : reportText(todo.supervision, false) || progressOf(session)?.text || todo.start_error;
+              const summary = [look.cue, said].filter(Boolean).join(" · ");
               return <li key={todo.id}>
                 <TaskRowFrame
                   data-conversation-task={todo.id}

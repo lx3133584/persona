@@ -3,6 +3,7 @@
 // applies server-provided `default_bind` smart defaults, and explains the tiered delivery route.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { bindInboxEntityToTask, linkInboxItemsToTask, listTasks, rebindInboxItemTaskLink } from "../../features/tasks/api";
+import { taskStatusLabel } from "../../features/tasks/status";
 import { parseCoreTaskPhase, type TaskSummary } from "../../features/tasks/types";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
@@ -21,11 +22,6 @@ import {
 } from "./inbox-task-link";
 
 type LinkMode = "static" | "entity";
-
-function taskPhaseLabel(phase: string): string {
-  const parsed = parseCoreTaskPhase(phase);
-  return typeof parsed === "string" ? t(`tasks-core.phase_${parsed}`) : t("tasks-core.phase_unknown");
-}
 
 function taskPhaseDotClass(phase: string): string {
   const parsed = parseCoreTaskPhase(phase);
@@ -378,7 +374,7 @@ export function InboxLinkTaskDialog({
                       <span className="block truncate text-meta font-medium text-ink">{task.title}</span>
                       <span className="mt-0.5 flex items-center gap-1.5 text-submeta text-ink-3">
                         <span className={cx("size-1.5 shrink-0 rounded-full", taskPhaseDotClass(task.phase))} />
-                        <span>{taskPhaseLabel(task.phase)}</span>
+                        <span>{taskStatusLabel(task)}</span>
                       </span>
                     </span>
                     {statusPill}

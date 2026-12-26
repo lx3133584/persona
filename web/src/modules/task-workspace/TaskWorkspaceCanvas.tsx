@@ -3,7 +3,7 @@
 // Houses the 5 governance tabs (Overview | Decisions | Conflicts | Merge train | Organize) in a
 // breathable top tab bar and automatically scopes every tab to the selected direction.
 import { useCallback, useEffect, useId, useMemo, useState, type ReactNode } from "react";
-import { getCachedTaskDetail, type TaskSummary } from "../../features/tasks";
+import { getCachedTaskDetail, taskStatusLabel, type TaskSummary } from "../../features/tasks";
 import { t } from "../../i18n";
 import { parseTodoBoardSectionKey, type TodoBoardProjection } from "../../lib/todo-board-wire";
 import { Button, cx, IconButton, PageLoading } from "../../ui/atoms";
@@ -623,6 +623,8 @@ export function TaskWorkspaceCanvas({
                       const summary = taskById.get(id);
                       const cached = getCachedTaskDetail(manager, id)?.detail.task;
                       const hydrated = hydratedTitles[id];
+                      // its status is the task's own; the group it is filed in stands in until the task is read
+                      const task = summary ?? cached;
                       const title = summary?.title || cached?.title || hydrated?.title || resolveTitle(id);
                       const taskManager = summary?.manager || cached?.manager || hydrated?.manager || manager;
                       const updatedAt = summary?.updated_at || cached?.updated_at || hydrated?.updated_at;
@@ -652,7 +654,7 @@ export function TaskWorkspaceCanvas({
                             </Tag>
                           )}
                           <span className="shrink-0 text-submeta text-ink-3 whitespace-nowrap">
-                            {bucketLabel(bucketKey)}
+                            {task ? taskStatusLabel(task) : bucketLabel(bucketKey)}
                           </span>
                           {updatedAt && <When at={updatedAt} className="shrink-0 text-submeta text-ink-3" />}
                           <Icon name="chevronRight" size={12} className="shrink-0 text-ink-3" />

@@ -7,6 +7,7 @@ import { loadRoutedItem, unsentReplies, useInbox } from "../../lib/inbox";
 import { MANAGER_HEADER, sameManager } from "../../lib/manager-choice";
 import { useStore } from "../../lib/store";
 import { statusWord, type WaitReason } from "../../lib/todo-wait-reason";
+import { taskStatusLabel, todoStatusCue, todoTaskStatus } from "../../features/tasks/status";
 import { uuid } from "../../lib/format";
 import { Button, IconButton, Menu, toast, useMenu } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -172,6 +173,7 @@ export default function MessageDraft({ item, tasks, onOpenChat }: { item: FeedIt
     }
   };
   const status = now?.status;
+  const hub = todoTaskStatus(todo);
   const offered = item.body?.card;
   // Asking about the draft (as about a decision) quotes the message whole, the draft as edited here and its task; the
   // draft keeps waiting. A card from a hub before `original` has only the message's beginning, and the quote says so; one
@@ -233,7 +235,7 @@ export default function MessageDraft({ item, tasks, onOpenChat }: { item: FeedIt
         <button type="button" onClick={() => openTask(todo.id)} className="flex items-center gap-2 rounded-control bg-field px-3 py-2 text-left text-tree-row hover:bg-hover">
           <TaskMark status={status} />
           <span className="font-semibold">{todo.title}</span>
-          <span className="min-w-0 flex-1 truncate text-ink-2">{progressOf(now?.lead)?.text || statusWord(status, now?.wait)}</span>
+          <span className="min-w-0 flex-1 truncate text-ink-2">{progressOf(now?.lead)?.text || (hub ? [taskStatusLabel(hub), todoStatusCue(todo, status, now?.wait)].filter(Boolean).join(" · ") : statusWord(status, now?.wait))}</span>
           <Icon name="chevronRight" size={13} className="text-ink-3" />
         </button>
       )}

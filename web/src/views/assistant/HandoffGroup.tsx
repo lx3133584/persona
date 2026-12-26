@@ -3,6 +3,7 @@ import { useRpgRoleIcons } from "../../ui/RpgRoleIcon";
 // Loaded with task feed entries, keeping the grouping and its copy off the cold first screen.
 import { Fragment, memo, useContext, useEffect, useId, useMemo, useState } from "react";
 import { feedItemManager, field, itemPlan, useFeed, type FeedItem, type PlanTask, type TaskPlan } from "../../lib/feed";
+import { taskStatusLabel, todoTaskStatus } from "../../features/tasks/status";
 import { interruption, isCancelled, isSupersededFailedStart, todoStatus, type Todo, type TodoAgent } from "../../lib/todos";
 import { supersededFailedStarts, supersededFailedStartTargets, workTitleKey, type SupersededTarget } from "../../lib/todo-triage";
 import { stateOf } from "../../lib/format";
@@ -741,9 +742,10 @@ function FeedHandoffsBatch({ groupKey, items, plans }: { groupKey: string; items
             legacyElapsedMs: legacyElapsed(legacy.firstSeenAt, item.at),
           },
         }) === "gone";
+        const hub = todoTaskStatus(todo);
         out.push({
           key: id, todo: todo?.id, title: todo?.title ?? "", wake: "active", manager,
-          taskStatus: todo && todoStatus(todo, lookup), ended: !todo && legacy.deleted, checking: checking || undefined,
+          taskStatus: todo && todoStatus(todo, lookup), taskWord: hub && taskStatusLabel(hub), ended: !todo && legacy.deleted, checking: checking || undefined,
           missingTodoId: todo ? undefined : id, todoWriteSeq: item.todo_write_seq,
         });
         continue;

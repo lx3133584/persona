@@ -12,14 +12,15 @@ its question was put off with Later.
 
 - `active`: the Agents still there, each with its `state`, in the order they were linked, which is the web's. The app puts the
   ones that wait for the owner first; the rest keep this order.
-- `ended`: those of `active` whose session was archived (its row in `sessions` says so) or that the hub no longer has. The web
-  has no row of either and keeps them where they are, as `unknown`; the app asks for them by id and lists them with the past ones.
-- `past`: the ones let go of, stopped, or (on a closed task) not at work any more.
+- `ended`: those whose session was archived (its row in `sessions` says so) or that the hub no longer has. Neither client has a
+  row of them: both ask the hub by id (`web/src/views/tasks/ended-agents.ts`, `LinkedAgentRows.swift`) and list them with the
+  past ones. An Agent with no row that is not here was not read, or the read failed: it stays in `active`, as `unknown`.
+- `past`: the ones let go of, stopped, ended, or (on a closed task) not at work any more.
 - `first`: the one the web's Open goes to.
 - `hand_over`: whether a client that may write offers Hand to Agent: on an open task with no Agent still there, or once the hub
   says that nobody is on it (`idle.reason` `stopped`) and none works or waits for the owner (`attended`,
-  `web/src/views/tasks/task-linked-agents.ts`; `TaskLinkedAgents.attended`). So an Agent that stopped on a model error, was
-  archived or is gone does not stand in the way. The web has Open in its place while somebody is on the task.
+  `web/src/views/tasks/task-linked-agents.ts`; `TaskLinkedAgents.attended`). So an Agent that stopped on a model error does not
+  stand in the way then, and one that ended never does. The web has Open in its place while somebody is on the task.
 
 `later`: each case has what the Tasks API sends of the task's question, and `shows`: whether the page says it was put off. The
 hub decides when a Later is over, by leaving `decision_later` out; a client does not compare the time.

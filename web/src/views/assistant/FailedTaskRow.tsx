@@ -10,6 +10,7 @@ import { startFailureRowLine } from "../../lib/start-failure";
 import { planTaskOf, retryLauncher, retryOnLauncher, startFailureCodeLine } from "../../lib/start-retry";
 import { useStore } from "../../lib/store";
 import type { Todo } from "../../lib/todos";
+import { taskStatusLabel, todoTaskStatus } from "../../features/tasks/status";
 import { toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
 import { whyNotStarted } from "./Handoff";
@@ -38,12 +39,13 @@ export function FailedTaskRow({ rowKey, todo, countsOpenAttr, hideTitle = false 
   const retrying = useRetrying(todo.id);
   const why = useFeed((s) => whyNotStarted(todo, s.plans));
   const { task, instead } = useFailedStart(todo);
+  const hub = todoTaskStatus(todo);
   return (
     <div data-needs-row={rowKey} {...countsOpenAttr} data-failed-task={todo.id} className="flex flex-col gap-1.5 rounded-control bg-danger-wash px-3 py-2 text-sm">
       {!hideTitle && <div className="flex min-w-0 items-center gap-2">
         <Icon name="info" className="shrink-0 text-red" />
         <button type="button" onClick={() => openTask(todo.id)} className="min-w-0 flex-1 truncate text-left hover:underline">{todo.title}</button>
-        <span className="shrink-0 text-xs text-ink">{waitsLabel(todo, "failed")}</span>
+        <span className="shrink-0 text-xs text-ink">{hub ? taskStatusLabel(hub) : waitsLabel(todo, "failed")}</span>
       </div>}
       {/* in plain words, by its code first (#10365); the hub's raw error is the task's details' (#8237) */}
       {why && <div className={`truncate text-xs text-ink${hideTitle ? "" : " pl-6"}`}>{startFailureCodeLine(task) ?? startFailureRowLine(why)}</div>}

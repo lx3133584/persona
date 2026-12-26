@@ -24,6 +24,7 @@ import {
 import type { Machine, Session } from "../../lib/types";
 import { boardRowStatus, boardSectionToTriageSection } from "./board-row-status";
 import { repoGatePRLook } from "./repo-gate";
+import { todoStatusLook } from "./status";
 
 function sidebarNodeState({ section, needs_you_count, active_count }: TodoBoardSidebarNode): TreeState {
   if (section === "needs_you" || needs_you_count > 0) return "needs_you";
@@ -109,7 +110,9 @@ export function consumeBoardSidebarTree(
     const status = boardRowStatus(row, boardSectionToTriageSection(node.section)) ?? todoStatus(row, lookup);
     const wait = waitOf(row, status, lookup);
     const state = sidebarNodeState(node);
-    const statusLabel = todoLook(row, status, wait, status, now, repoGatePRLook).label;
+    // the task's own status, but for one with a folded subtask that needs the owner: its line says so for the branch
+    const own = () => todoLook(row, status, wait, status, now, repoGatePRLook);
+    const statusLabel = (node.needs_you_count > 0 ? own() : todoStatusLook(todo, own)).label;
 
     const allChildIds = [...(node.child_ids ?? []), ...(node.surfaced_child_ids ?? [])];
     const total = Math.max(allChildIds.length, node.folded_count + (node.surfaced_child_ids?.length ?? 0));

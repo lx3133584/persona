@@ -2323,8 +2323,13 @@ page. The URL stays the task's. Both views draw it through the shared `TaskDetai
   toggle that would fold it. With the detail folded, the conversation's header names the task above its title
   (**Task name ›**, which brings the detail back) and takes the tree's toggle before the detail's.
 - **A task with no Agent** keeps the pane, so the layout does not move from task to task: its subtasks with their
-  Agents' states (a row selects that subtask in the tree), else **No Agent is working on this task yet** with the
-  detail's own **Hand to agent**.
+  Agents' states (a row selects that subtask in the tree), else **No Agent is working on this task yet**. **Hand to
+  Agent** is in the detail's header; while the header does not show it (the detail folded away), it is here instead, so
+  the page has one.
+- **An Agent that ended.** An archived session, or one the hub no longer has, has no row among the page's sessions, like
+  one not read yet. The open task's page asks the hub for each such Agent by its id (`views/tasks/ended-agents.ts`, as the
+  app does); one the hub has no row of goes to the past sessions, and with nobody else on the task the header offers
+  **Hand to Agent** instead of **Open**, whatever the task's status is. A lookup that fails says nothing: the Agent stays.
 - **Width and room.** A handle between the detail and the conversation resizes the conversation (the tree's
   `TreePaneSplitter`: drag, arrow keys, double-click resets). Its width and both folds are kept in this browser
   (`persona.tasksSessionWidth`, `persona.tasksDetailFolded`, `persona.tasksSessionFolded`, like the tree's

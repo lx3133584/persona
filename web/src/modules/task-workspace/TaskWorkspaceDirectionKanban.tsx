@@ -17,7 +17,7 @@
 // preserving full subtree move semantics) and flattens its direct active subtasks into standalone cards
 // (keeping deeper grandchildren converged inside their parent card). Never shown in single-direction mode.
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { createTask, getCachedTaskDetail, type TaskCreateRetry, type TaskSummary } from "../../features/tasks";
+import { createTask, getCachedTaskDetail, taskStatusLabel, type TaskCreateRetry, type TaskSummary } from "../../features/tasks";
 import { t } from "../../i18n";
 import { errorText } from "../../lib/api";
 import { composing } from "../../lib/send-history";
@@ -97,6 +97,8 @@ export interface DirectionKanbanCardModel {
   childProgress?: { done: number; total: number; needsYou: number };
   activeSubtasks: DirectionKanbanSubtaskModel[];
   hasPendingDecision: boolean;
+  /** The task's status in words, as the Tasks page says it; absent until the task is read: its group stands in. */
+  statusLabel?: string;
   waitReason: string;
   repoLabel?: string;
   /** Real direction ID (`""` for Uncategorized). */
@@ -436,6 +438,7 @@ export function buildDirectionKanbanColumns({
       const hydrated = hydratedTitles[id];
       const serverDirId = sidebarTask?.direction?.id ?? directionByTask.get(id)?.id ?? "";
       const childSummary = entry.child_summary;
+      const task = summary ?? cached;
 
       placeCard({
         id,
@@ -455,6 +458,7 @@ export function buildDirectionKanbanColumns({
             : undefined,
         activeSubtasks: [],
         hasPendingDecision: sidebarTask?.hasPendingDecision ?? pendingDecisionSet.has(id),
+        statusLabel: task && taskStatusLabel(task),
         waitReason: taskWaitReason(summary, hydrated),
         repoLabel: sidebarTask?.repos?.[0]?.label,
         directionId: serverDirId,
@@ -1135,7 +1139,7 @@ export function TaskWorkspaceDirectionKanban({
                     </div>
                   ) : (
                     col.cards.map((card) => {
-                      const phaseName = bucketLabel(card.bucket);
+                      const phaseName = card.statusLabel ?? bucketLabel(card.bucket);
                       const isSelectedInDrawer = drawerTask?.id === card.id;
                       const isDragging = draggingId === card.id;
                       const isSubtasksExpanded = Boolean(expandedSubtasks[card.id]);

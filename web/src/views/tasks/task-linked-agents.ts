@@ -20,9 +20,10 @@ export const agentRefOf = (agent: Pick<TodoAgent, "machine_id" | "session_id">):
 /**
  * A linked session stays in the active list while it is still there (working, needs you, unread or seen), in link
  * order, so a row never moves when its turn ends or the user reads it; the state is its pill. Released sessions,
- * stopped ones, and (on a done task) everything not running go to past sessions.
+ * stopped ones, and (on a done task) everything not running go to past sessions, and so do the `ended` ones (their refs,
+ * ended-agents.ts): archived, or gone from the hub.
  */
-export function splitLinkedAgents(agents: readonly TodoAgent[] | undefined, doneAt: string | null | undefined, lookup: Lookup): LinkedAgents {
+export function splitLinkedAgents(agents: readonly TodoAgent[] | undefined, doneAt: string | null | undefined, lookup: Lookup, ended?: ReadonlySet<string>): LinkedAgents {
   const active: LinkedAgents["activeAgents"] = [];
   const history: LinkedAgents["historyAgents"] = [];
   for (const ag of agents ?? []) {
@@ -36,7 +37,7 @@ export function splitLinkedAgents(agents: readonly TodoAgent[] | undefined, done
       const running = st === "working" || st === "needs_you";
       if (st === "offline" || (doneAt && !running)) history.push({ agent: ag, pillLabel: stateName(st) });
       else active.push({ agent: ag, state: st });
-    } else if (doneAt) {
+    } else if (doneAt || ended?.has(agentRefOf(ag))) {
       history.push({ agent: ag, pillLabel: t("tasks-core.agent_ended") });
     } else {
       active.push({ agent: ag, state: "unknown" });
@@ -48,8 +49,8 @@ export function splitLinkedAgents(agents: readonly TodoAgent[] | undefined, done
 /**
  * Whether somebody is on the task, so that its page has Open and not Hand to Agent. `idle` is why the hub says the task is
  * idle: once it says that nobody works on it (`stopped`), an Agent whose row here cannot tell that it is gone (one that ended
- * on a model error, one archived or that the hub no longer has, which reads as unknown) does not count; one at work, or
- * waiting for the owner, does. The app's `TaskLinkedAgents.attended`.
+ * on a model error, one not read) does not count; one at work, or waiting for the owner, does. One that ended is among the
+ * past ones, whatever the hub says of the task. The app's `TaskLinkedAgents.attended`.
  */
 export function attended({ activeAgents }: LinkedAgents, idle: string | undefined): boolean {
   return activeAgents.some(({ state }) => idle !== "stopped" || state === "working" || state === "needs_you");

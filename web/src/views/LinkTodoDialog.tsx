@@ -26,6 +26,7 @@ import { Button, cx, Dialog, toast, useNow } from "../ui/atoms";
 import { Icon } from "../ui/icons";
 import { SearchField } from "../ui/SearchField";
 import { t } from "../i18n";
+import { todoStatusCue, todoStatusLook } from "../features/tasks/status";
 import { useTodoSearchNotes } from "../features/tasks/todo-reads";
 
 /** From this many open to-dos the list gets a search field: its box shows five two-line rows whole (and a peek of the
@@ -489,9 +490,10 @@ function TodoChoicesView({ todos, currentTodoId, busy, resetKey, sessions, proje
           {shown.map((todo) => {
             const isCurrent = todo.id === currentTodoId;
             const status = todoStatus(todo, lookup);
-            // a waiting one's word says what it waits on, attention only on the owner (#11090)
-            const look = todoLook(todo, status, waitOf(todo, status, lookup));
-            const where = [todo.project ? project(todo.project) : "", ago(todo.updated_at, now, "narrow")].filter(Boolean);
+            // the hub's status; from an older hub a waiting one's word says what it waits on, attention only on the owner (#11090)
+            const wait = waitOf(todo, status, lookup);
+            const look = todoStatusLook(todo, () => todoLook(todo, status, wait));
+            const where = [todoStatusCue(todo, status, wait), todo.project ? project(todo.project) : "", ago(todo.updated_at, now, "narrow")].filter(Boolean);
             return (
               <button
                 key={todo.id}

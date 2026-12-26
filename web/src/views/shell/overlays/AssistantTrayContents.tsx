@@ -36,6 +36,7 @@ import {
 } from "../../../lib/todo-lookup";
 import { readTrayContents, subscribeTrayContents, trayContentFailed } from "../../../lib/tray-contents";
 import { heldDelivery, openAsk, personalVerificationAsk } from "../../../lib/todos";
+import { taskStatusLabel, todoTaskStatus } from "../../../features/tasks/status";
 import { latestReview, reviewState } from "../../../lib/supervision";
 import { acceptanceRecheckText } from "../../assistant/acceptance-recheck";
 import { useCachedDirectionNames } from "../../../lib/direction-names";
@@ -52,7 +53,7 @@ import { StatusMark } from "../../../ui/StatusMark";
 import { cardLine } from "../../chat/dock";
 import { TaskActivityDetail } from "../../assistant/TaskActivityDetail";
 import type { AssistantTray } from "../../assistant/Tasks";
-import { AssistantReviewRow, FinishedTasks, isDecision, NeedsYouBody, OpenEntry, openWaitingSession, ParkedTasks, ProgressTaskRow, waitingSessionTitle, waitsLabel, WrapUpTasks } from "../../assistant/TaskRows";
+import { AssistantReviewRow, FinishedTasks, isDecision, NeedsYouBody, OpenEntry, openWaitingSession, ParkedTasks, ProgressTaskRow, waitingSessionTitle, waitsCue, waitsLabel, WrapUpTasks } from "../../assistant/TaskRows";
 import { DisclosureChevron } from "../../../ui/Disclosure";
 import { DisclosureBody, DisclosureHeader } from "../../../ui/DisclosureSection";
 import { conversationTitle } from "../../assistant/conversations";
@@ -84,14 +85,17 @@ function foldedRow(item: NeedsYouItem, calmVerify = false): { title: string; lin
   // open-task button), so it has no folded form. The calm To verify tray keeps its folded note + one-click Pass.
   if (!calmVerify && reviewState(item.todo) === "user_check" && !personalVerificationAsk(item.todo)) return undefined;
   const ask = openAsk(item.todo);
+  // the hub's status for the task at the end, as every tray says it; from a hub before `task_phase`, the row's own word
+  const hub = todoTaskStatus(item.todo), word = hub && taskStatusLabel(hub);
   // a decision held for the briefing says so folded too (#5803): why it did not ring
   if (isDecision(item.todo)) {
     const review = latestReview(item.todo.supervision);
-    return { title: item.todo.title, line: ask?.verdict || review?.reason || review?.note, kicker: ask?.for_briefing === true ? t("todos.ask_held") : stateName("needs_you") };
+    return { title: item.todo.title, line: ask?.verdict || review?.reason || review?.note, kicker: ask?.for_briefing === true ? t("todos.ask_held") : word ?? stateName("needs_you") };
   }
-  if (reviewState(item.todo) === "user_check") return { title: item.todo.title, line: acceptanceRecheckText(item.todo.supervision) || ask?.verdict || item.todo.supervision?.reviews?.at(-1)?.note, kicker: t(item.todo.supervision?.acceptance_recheck ? "assistant-brief.recheck_waiting" : "assistant-tasks.review_user_check") };
-  if (ask) return { title: item.todo.title, line: ask.verdict, kicker: ask.for_briefing === true ? t("todos.ask_held") : stateName("needs_you") };
-  return { title: item.todo.title, kicker: waitsLabel(item.todo, item.status), danger: item.status === "failed" || item.status === "interrupted" };
+  if (reviewState(item.todo) === "user_check") return { title: item.todo.title, line: acceptanceRecheckText(item.todo.supervision) || ask?.verdict || item.todo.supervision?.reviews?.at(-1)?.note, kicker: word ?? t(item.todo.supervision?.acceptance_recheck ? "assistant-brief.recheck_waiting" : "assistant-tasks.review_user_check") };
+  if (ask) return { title: item.todo.title, line: ask.verdict, kicker: ask.for_briefing === true ? t("todos.ask_held") : word ?? stateName("needs_you") };
+  // what of it needs the owner is under the title then
+  return { title: item.todo.title, line: word && waitsCue(item.todo, item.status, word), kicker: word ?? waitsLabel(item.todo, item.status), danger: item.status === "failed" || item.status === "interrupted" };
 }
 
 /** The next of `deadline`'s turns after `now` (an hour before it, a minute before it, the deadline), where the time line

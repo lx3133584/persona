@@ -91,13 +91,10 @@ describe.each(["zh-Hans", "en", "ja"] as const)("the web's trays in %s (spec/fix
   it.each(closed.map((c) => [c.name, c] as const))("Finished: %s", async (_name, c) => {
     await serve([c.todo], c.sessions ?? []);
     await draw("finished", [c.todo]);
-    // the Finished tray has its own Japanese word for a cancelled task
-    const ended = c.status.phase === "cancelled" ? t("assistant-tasks.review_cancelled") : pageWord(c);
-    if (lang !== "ja") expect(ended).toBe(pageWord(c));
-    expect(word(c.todo.id)).toBe(ended);
-    // not opened yet, its own word is Just finished; how it ended is the chip's
+    expect(word(c.todo.id)).toBe(pageWord(c));
+    // not opened yet it says the same; no chip repeats how it ended
     await draw("finished", [c.todo], { fresh: true });
-    expect(chip(c.todo.id)).toBe(t("assistant-tasks.todo_chip", { state: ended }));
+    expect([word(c.todo.id), chip(c.todo.id)]).toEqual([pageWord(c), undefined]);
   });
 
   it("says a subtask's status under its opened parent and in the side panel", async () => {

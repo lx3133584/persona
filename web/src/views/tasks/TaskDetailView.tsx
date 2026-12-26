@@ -121,6 +121,7 @@ import { TaskStartFailureCard } from "./TaskStartFailureCard";
 import { saysQueuedWait, useQueuedWaitReads } from "./queued-wait";
 import { TaskPipelineUpgradeItem } from "./tasks-detail-toolbar-actions";
 import { TasksRailToggle, TasksSessionToggle } from "./TasksRailToggle";
+import { useEndedAgents } from "./ended-agents";
 import { agentRefOf, attended, paneAgentOf, paneDotState, primaryActiveAgent as primaryOf, splitLinkedAgents } from "./task-linked-agents";
 import { TaskPanes, TaskSessionPane } from "./TaskSessionPane";
 import { setTaskSessionFolded, showTaskAgent, useShownTaskAgentRef, type TaskPaneLayout } from "./tasks-session-layout";
@@ -1460,9 +1461,10 @@ export function TaskDetailView({
   };
 
   // A linked session stays in the active list while it is still there, in link order (task-linked-agents.ts).
+  const endedAgents = useEndedAgents(task?.agents, Boolean(task?.done_at), agentLookup);
   const linkedAgents = useMemo(
-    () => splitLinkedAgents(task?.agents, task?.done_at, agentLookup),
-    [task?.agents, task?.done_at, agentLookup],
+    () => splitLinkedAgents(task?.agents, task?.done_at, agentLookup, endedAgents),
+    [task?.agents, task?.done_at, agentLookup, endedAgents],
   );
   const { activeAgents, historyAgents } = linkedAgents;
   // The header's Open goes to the session that most needs a look, not just the first one linked. Once nobody is on the task,
@@ -1762,7 +1764,8 @@ export function TaskDetailView({
             detailId={detailPaneId}
             railCollapsed={railCollapsed}
             onToggleRail={onToggleRail}
-            onHandOver={offersHandOver ? () => setHandingOver(true) : undefined}
+            // one Hand to Agent on the page: here only while the detail's header does not show it
+            onHandOver={offersHandOver && !(panes.detail && detailPlacement.pinnedHeader.includes(TASKS_HANDOFF)) ? () => setHandingOver(true) : undefined}
             onOpenTask={handleSlotOpenTask}
           />
         }

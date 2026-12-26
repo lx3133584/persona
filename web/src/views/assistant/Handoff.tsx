@@ -96,6 +96,8 @@ export interface Handoff {
   /** Covering to-do title, when known. */
   coveredTodoTitle?: string;
   taskStatus?: TodoStatus;
+  /** The hub's status for that task in the Tasks page's words, worked out off the first screen (HandoffGroup.tsx). */
+  taskWord?: string;
 }
 
 /** cindy's short id: the first 8 and last 4 characters ("83639512…7ed0"). Only in the card's tooltip: the Assistant's
@@ -209,7 +211,7 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
   let sub: React.ReactNode = null;
   let finished = false;
   if (carriedOver) {
-    word = todoItem && handoff.taskStatus ? todoStatusLabel(todoItem, handoff.taskStatus) : handoff.ended ? t("assistant-tasks.handoff_gone") : undefined;
+    word = todoItem && handoff.taskStatus ? handoff.taskWord ?? todoStatusLabel(todoItem, handoff.taskStatus) : handoff.ended ? t("assistant-tasks.handoff_gone") : undefined;
     wordState = handoff.taskStatus;
   } else if (agent) {
     const time = active ?? t("assistant-tasks.handoff_not_active");
@@ -219,9 +221,10 @@ export function HandoffCard({ handoff, row, carriedOver }: { handoff: Handoff; r
       wordTone = "font-medium text-red";
       sub = <span data-handoff-interrupted className="min-w-0 truncate text-red">{cut.reason}</span>;
     } else if (closed && todoItem) {
-      // a closed task says how it closed (Accepted, Cancelled…), as its row in the task list does, whatever its Agent does now
+      // a closed task says how it closed (Done, Cancelled), by the hub's word as its row in the task list does, whatever its
+      // Agent does now
       mark = doneMark;
-      word = todoStatusLabel(todoItem, "done");
+      word = todoItem.task_phase === "done" ? stateName("done") : todoStatusLabel(todoItem, "done");
       wordState = "done";
       finished = true;
       sub = <span className="min-w-0 truncate">{time}</span>;

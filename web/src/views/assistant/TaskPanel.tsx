@@ -212,10 +212,15 @@ export function TaskPanel({ todoId, manager, agent, onClose }: { todoId: string;
     todosById: new Map(todos.map((td) => [td.id, td])),
   });
   const effectiveStatus = supersededInfo ? "done" : st.status;
-  const head = hasStepAction ? todoStatusLabel(todo, "needs_you") :
+  // the hub's status for the task, as the Tasks page and the trays say it, then what it leaves out; from a hub before
+  // `task_phase`, what the task's Agents are at
+  const hub = todoTaskStatus(todo);
+  const cue = hub && !supersededInfo && !hasStepAction
+    ? st.supervisorLabel ?? agentRowCue(agentRowKey({ live: false, status: st.status, lead, todo: true, starting }), hub.phase, st.wait) : undefined;
+  const head = hub ? taskStatusLabel(hub) : hasStepAction ? todoStatusLabel(todo, "needs_you") :
     effectiveStatus === "usage_limit" && usageLimitLabel(shown ?? lead) ? "" : starting ? t("assistant-tasks.status_starting") :
       st.supervisorLabel ?? (st.wait ? statusWord(effectiveStatus, st.wait) : todoStatusLabel(todo, effectiveStatus));
-  const subtitle = [head, chosen ? place({ ...todo, agents: [chosen] }, shown ?? lead) : place(todo, shown ?? lead)].filter(Boolean).join(" · ");
+  const subtitle = [head, cue !== head && cue, chosen ? place({ ...todo, agents: [chosen] }, shown ?? lead) : place(todo, shown ?? lead)].filter(Boolean).join(" · ");
   const page: Route | undefined = target && { name: "session", mid: target.mid, sid: target.sid };
   const hasSubtasks = derivedNav && (subtasks.length > 0 || (todo.child_summary?.total ?? 0) > 0);
   const taskItems: MenuItem[] = [

@@ -7,6 +7,7 @@ import { openTask } from "../../lib/handoff";
 import { latestTaskConclusion, projectedWaitingReason } from "../../lib/needs-you-summary";
 import { plainMarkdown } from "../../lib/plain-markdown";
 import { putTodo, refreshTodos } from "../../lib/store";
+import { taskStatusLabel, todoTaskStatus } from "../../features/tasks/status";
 import { heldDelivery, interruption, updateTodo, type Todo, type TodoStatus, updateTodoReply } from "../../lib/todos";
 import { sayStillRunning } from "../../lib/still-running";
 import { cx, toast } from "../../ui/atoms";
@@ -14,7 +15,7 @@ import { Icon } from "../../ui/icons";
 import { progressOf, useTaskNow } from "./Tasks";
 import { latestReview } from "../../lib/supervision";
 import { TaskSourceLabel } from "./TaskSourceLabel";
-import { OpenEntry, retryTaskNow, ROW_ACTIONS, useRetrying, waitsLabel } from "./TaskRows";
+import { OpenEntry, retryTaskNow, ROW_ACTIONS, useRetrying, waitsCue, waitsLabel } from "./TaskRows";
 import { TaskWaitInfo } from "./TaskWaitInfo";
 
 /** A task in Needs you that only waits (#8237): cut off by the model service, with why and Continue (its receipt card's
@@ -47,17 +48,22 @@ export default function WaitingTaskRow({ rowKey, todo, status, countsOpenAttr, h
   // reason covers stopped-unfinished and an external run waiting on the owner; without it the ledger conclusion
   // still says what happened (#26204).
   const summary = !cutOff && (todo.view?.section === "needs_you" || todo.view?.section === "can_wait" || stopped);
-  const line = cutOff ? cut?.reason
+  const why = cutOff ? cut?.reason
     : approval ? hold.gate
       : todo.supervision?.state === "pending_review" ? (summaryFeed && plainMarkdown(summaryFeed)) || progressOf(task?.lead)?.text
         : summary ? projectedReason || conclusion || progressOf(task?.lead)?.text
           : undefined;
-  const conclusionLine = summary && conclusion && conclusion !== line ? conclusion : "";
+  const conclusionLine = summary && conclusion && conclusion !== why ? conclusion : "";
   const reviewNote = summary && review?.note?.trim() && review.note.trim() !== conclusion ? review.note.trim() : "";
-  const stoppedHint = summary && !line && !conclusionLine && !reviewNote ? t("assistant-tasks.stopped_unfinished_hint") : "";
-  const label = cut?.invalid ? t("lib-api-errors.invalid_label")
+  const stoppedHint = summary && !why && !conclusionLine && !reviewNote ? t("assistant-tasks.stopped_unfinished_hint") : "";
+  const own = cut?.invalid ? t("lib-api-errors.invalid_label")
     : approval ? t("assistant-tasks.delivery_ok") // its own words: no permission card waits (#13191)
-      : waitsLabel(todo, status, task?.status === status ? task.wait : undefined);
+      : undefined;
+  const wait = task?.status === status ? task.wait : undefined;
+  // the hub's status for the task at the end of its title line; then what of it needs the owner starts the line under it
+  const hub = todoTaskStatus(todo);
+  const label = hub ? taskStatusLabel(hub) : own ?? waitsLabel(todo, status, wait);
+  const line = [hub && !hideTitle && (own ?? waitsCue(todo, status, label, wait)), why].filter(Boolean).join(" · ");
   const rawPr = todo.pr_url ?? receiptPr;
   const prUrl = safeWebURL(rawPr);
   const prNumber = prUrl ? /\/(?:pull|pulls|merge_requests)\/(\d+)(?:\/|$)/i.exec(new URL(prUrl).pathname)?.[1] : undefined;

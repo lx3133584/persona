@@ -262,10 +262,24 @@ describe("a task whose Agent is gone", () => {
 });
 
 describe("a task with no Agent", () => {
-  it("keeps the session pane, saying nobody works on it, with the detail's own hand-off", async () => {
+  const handOvers = () => [...host.querySelectorAll("button")].filter((b) => b.textContent === t("tasks-core.action_hand_over"));
+
+  it("keeps the session pane, saying nobody works on it, and has one Hand to Agent, in the detail's header", async () => {
     await render({});
     expect(q("tasks-session-pane")).not.toBeNull();
     expect(q("tasks-session-no-agent")?.textContent).toContain(t("tasks-core.session_pane_empty"));
+    expect(handOvers().map((b) => b.dataset.testid)).toEqual(["task-hand-over"]);
+    act(() => handOvers()[0].click());
+    await flush();
+    expect(q("handover-dialog")?.textContent).toBe("todo_p");
+  });
+
+  it("has it in the session pane while the detail is folded away", async () => {
+    localStorage.setItem(TASKS_DETAIL_FOLDED_KEY, "1");
+    resetTaskPanesForTest();
+    await render({});
+    expect(detailPane().hidden).toBe(true);
+    expect(handOvers().filter((b) => !b.closest("[hidden]")).map((b) => b.dataset.testid)).toEqual(["tasks-session-hand-over"]);
     act(() => q<HTMLButtonElement>("tasks-session-hand-over")!.click());
     await flush();
     expect(q("handover-dialog")?.textContent).toBe("todo_p");

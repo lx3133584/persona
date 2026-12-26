@@ -15,6 +15,7 @@ import {
   parseCoreTaskPhase,
   taskManagerID,
   taskPhaseTone,
+  taskStatusLabel,
   type TaskCreateRetry,
   type TaskSummary,
 } from "../../features/tasks";
@@ -56,15 +57,15 @@ interface SubtaskRowData {
   manager?: string;
   title: string;
   phase?: string;
+  idle?: TaskSummary["idle"];
   updatedAt?: string;
   terminal: boolean;
 }
 
-function subtaskPhaseLabel(phase?: string): string {
-  if (!phase) return "";
-  const parsed = parseCoreTaskPhase(phase);
-  if (typeof parsed === "string") return t(`tasks-core.phase_${parsed}`);
-  return "";
+/** A subtask's status in the Tasks page's words; nothing for one not read yet, or of a phase this build does not know. */
+function subtaskStatusLabel({ phase, idle }: SubtaskRowData): string {
+  const parsed = phase ? parseCoreTaskPhase(phase) : undefined;
+  return typeof parsed === "string" ? taskStatusLabel({ phase: parsed, idle }) : "";
 }
 
 export function TaskWorkspaceDetailContext({
@@ -209,6 +210,7 @@ export function TaskWorkspaceDetailContext({
           manager: item.manager || manager,
           title: item.title?.trim() || item.id,
           phase: item.phase,
+          idle: item.idle,
           updatedAt: item.updated_at,
           terminal,
         };
@@ -222,7 +224,7 @@ export function TaskWorkspaceDetailContext({
       for (const cid of childIds) {
         const cachedSummary = scopedCached.get(cid);
         const cachedDetail = getCachedTaskDetail(manager, cid)?.detail.task;
-        const phase = cachedSummary?.phase ?? cachedDetail?.phase;
+        const { phase, idle } = cachedSummary ?? cachedDetail ?? {};
         const terminal = Boolean(phase && isTerminalTaskPhase(phase));
         if (!terminal && phase && parseCoreTaskPhase(phase) === "needs_you") needsYou++;
         const row: SubtaskRowData = {
@@ -230,6 +232,7 @@ export function TaskWorkspaceDetailContext({
           manager: cachedSummary?.manager || cachedDetail?.manager || manager,
           title: resolveTaskTitle(cid),
           phase,
+          idle,
           updatedAt: cachedSummary?.updated_at ?? cachedDetail?.updated_at,
           terminal,
         };
@@ -468,7 +471,7 @@ export function TaskWorkspaceDetailContext({
   const renderSubtaskRow = (child: SubtaskRowData) => {
     const parsed = child.phase ? parseCoreTaskPhase(child.phase) : undefined;
     const tone = child.phase ? taskPhaseTone(child.phase) : "muted";
-    const statusText = !child.terminal ? subtaskPhaseLabel(child.phase) : "";
+    const statusText = !child.terminal ? subtaskStatusLabel(child) : "";
     return (
       <button
         key={child.id}
@@ -684,7 +687,7 @@ function Subtask({ child, manager, onOpen }: {
         <Icon name={child.terminal ? (child.phase === "cancelled" ? "x" : "check") : "clock"} size={16}
           className={child.phase === "done" ? "text-green" : "text-accent-ink"} />
         <span>{child.title}</span>
-        <span className="text-meta text-ink-2">{subtaskPhaseLabel(child.phase)}</span>
+        <span className="text-meta text-ink-2">{subtaskStatusLabel(child)}</span>
       </button>
       {(url || link) && <div className="task-child-link">
         {url ? <a href={url} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 text-accent-ink hover:underline">

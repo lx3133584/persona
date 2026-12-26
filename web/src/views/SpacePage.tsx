@@ -19,6 +19,7 @@ import { usePublicUIPlacements } from "../lib/ui-placements-client";
 import { retryAgentList, useFullAgentSessions } from "../lib/sessions";
 import { makeSessionLookup, todoStatus, unlinkSpaceFromTodo, type TodoTone } from "../lib/todos";
 import { todoLook, waitOf } from "../lib/todo-wait-reason";
+import { todoStatusCue, todoStatusLook } from "../features/tasks/status";
 import type { Session } from "../lib/types";
 import { shortPath } from "../lib/format";
 import { Button, cx, EASE, IconButton, Loading, toast } from "../ui/atoms";
@@ -305,13 +306,16 @@ export function SpacePage({ mid, space: routeName, workspaceId, onToggleSidebar 
                   {linked.map((x) => {
                     const to: Route = { name: "todos", id: x.id };
                     const status = x.todo ? todoStatus(x.todo, lookup) : undefined;
-                    // a waiting one's word says what it waits on, attention only on the owner (#11090)
-                    const look = x.todo && status ? todoLook(x.todo, status, waitOf(x.todo, status, lookup), status) : undefined;
+                    // the hub's status; from an older hub a waiting one's word says what it waits on, attention only on the owner (#11090)
+                    const { todo } = x;
+                    const wait = todo && status && waitOf(todo, status, lookup);
+                    const look = todo && status ? todoStatusLook(todo, () => todoLook(todo, status, wait, status)) : undefined;
+                    const cue = todo && status && todoStatusCue(todo, status, wait);
                     return (
                       <a key={x.id} href={href(to)} onClick={(e) => onLinkClick(e, to)} className="group flex items-center gap-3 px-4 py-2.5 transition-colors hover:bg-hover">
                         <Icon name="todo" size={14} className="shrink-0 text-ink-3" />
                         <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-ink">{x.title}</span>
-                        <span className="shrink-0 text-[11.5px] whitespace-nowrap text-ink-3">{x.via === "space" ? t("space-page.todo_via_space") : t("space-page.todo_via_agent")}</span>
+                        <span className="shrink-0 text-[11.5px] whitespace-nowrap text-ink-3">{cue && `${cue} · `}{x.via === "space" ? t("space-page.todo_via_space") : t("space-page.todo_via_agent")}</span>
                         {x.todo?.kind === "concern" && <Tag><span data-testid="todo-concern">{t("todos.concern")}</span></Tag>}
                         {look && (
                           <span className={cx("inline-flex h-5 shrink-0 items-center whitespace-nowrap rounded-full px-1.5 text-[11px] font-medium", TONE[look.tone])}>{look.label}</span>

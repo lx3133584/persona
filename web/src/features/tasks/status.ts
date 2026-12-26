@@ -2,10 +2,11 @@
 // is idle, so work an Agent already did does not read "not started". An older hub sends no `idle`: the phase alone, as
 // before.
 import { t } from "../../i18n";
-import { stateName } from "../../lib/state-labels";
+import { stateName, type WaitReason } from "../../lib/state-labels";
 import { parseCoreTaskIdleReason, parseCoreTaskPhase, type CoreTaskIdleReason } from "../../lib/task-core-wire";
 import { parseTaskWaitKind, type CoreTaskWait } from "../../lib/task-wait-wire";
-import type { Todo } from "../../lib/todos";
+import { statusWord } from "../../lib/todo-wait-reason";
+import type { Todo, TodoStatus, TodoTone } from "../../lib/todos";
 import type { TaskSummary } from "./types";
 
 /** What the status words read of a task. */
@@ -21,6 +22,27 @@ export function todoTaskStatus(todo: Pick<Todo, "task_phase" | "task_idle"> | un
 /** The colour of the status's words in the trays' rows: Needs-you blue, red for a start that failed. */
 export function taskStatusTone({ phase, idle }: TaskStatus): string {
   return phase === "needs_you" ? "text-status-needs-ink" : phase === "idle" && idle?.reason === "start_failed" ? "text-red" : "text-ink-2";
+}
+
+/** The status's words and tone for the lists that draw both as lib/todo-wait-reason.ts todoLook gives them (a space's to-dos,
+ *  the to-do picker, Overview's follow-ups, the sidebar's By to-do rows); `own` is the list's own, for a hub before
+ *  `task_phase`. */
+export function todoStatusLook(todo: Todo, own: () => { label: string; tone: TodoTone }): { label: string; tone: TodoTone } {
+  const hub = todoTaskStatus(todo);
+  if (!hub) return own();
+  const { phase, idle } = hub;
+  const tone = phase === "needs_you" ? "attention" : phase === "working" ? "amber" : idle?.reason === "start_failed" ? "red"
+    : phase === "done" || phase === "cancelled" ? "off" : "idle";
+  return { label: taskStatusLabel(hub), tone };
+}
+
+/** What the hub's status leaves out of a to-do's Agent, for the line beside it in those lists: a usage limit, a turn cut off,
+ *  what a wait is for. Nothing from an older hub, whose lists say it in their own word. */
+export function todoStatusCue(todo: Todo, status: TodoStatus, wait: WaitReason | undefined): string | undefined {
+  const hub = todoTaskStatus(todo);
+  const says = status === "usage_limit" || status === "interrupted" || status === "failed" || (wait && wait !== "owner" && wait !== "unknown");
+  const word = hub && says ? statusWord(status, wait) : undefined;
+  return word === (hub && taskStatusLabel(hub)) ? undefined : word;
 }
 
 /** The words for each reason: the shared state names where one exists (lib/state-labels.ts), the plain idle phase for

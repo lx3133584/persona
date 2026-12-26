@@ -479,17 +479,14 @@
           "archived": true
         }
       ],
-      "active": [
-        {
-          "session_id": "a-draft",
-          "state": "unknown"
-        }
-      ],
+      "active": [],
       "ended": [
         "a-draft"
       ],
-      "past": [],
-      "first": "a-draft",
+      "past": [
+        "a-draft"
+      ],
+      "first": null,
       "hand_over": true
     },
     {
@@ -509,17 +506,14 @@
         ]
       },
       "sessions": [],
-      "active": [
-        {
-          "session_id": "a-draft",
-          "state": "unknown"
-        }
-      ],
+      "active": [],
       "ended": [
         "a-draft"
       ],
-      "past": [],
-      "first": "a-draft",
+      "past": [
+        "a-draft"
+      ],
+      "first": null,
       "hand_over": true
     },
     {
@@ -612,16 +606,14 @@
         {
           "session_id": "a-draft",
           "state": "idle"
-        },
-        {
-          "session_id": "a-check",
-          "state": "unknown"
         }
       ],
       "ended": [
         "a-check"
       ],
-      "past": [],
+      "past": [
+        "a-check"
+      ],
       "first": "a-draft",
       "hand_over": true
     },
@@ -759,10 +751,6 @@
       ],
       "active": [
         {
-          "session_id": "a-draft",
-          "state": "unknown"
-        },
-        {
           "session_id": "a-check",
           "state": "needs_you"
         }
@@ -770,7 +758,223 @@
       "ended": [
         "a-draft"
       ],
-      "past": [],
+      "past": [
+        "a-draft"
+      ],
+      "first": "a-check",
+      "hand_over": false
+    },
+    {
+      "name": "its only Agent was archived, and the hub says that its work is finished",
+      "task": {
+        "phase": "idle",
+        "idle": {
+          "reason": "finished"
+        },
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          }
+        ]
+      },
+      "sessions": [
+        {
+          "machine_id": "mac",
+          "session_id": "a-draft",
+          "title": "a-draft",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "offline",
+          "state": "offline",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "idle",
+            "reason": {
+              "kind": "not_running"
+            },
+            "rank": 42
+          },
+          "archived": true
+        }
+      ],
+      "active": [],
+      "ended": [
+        "a-draft"
+      ],
+      "past": [
+        "a-draft"
+      ],
+      "first": null,
+      "hand_over": true
+    },
+    {
+      "name": "its only Agent was archived, and the hub says that the task waits",
+      "task": {
+        "phase": "waiting",
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          }
+        ]
+      },
+      "sessions": [
+        {
+          "machine_id": "mac",
+          "session_id": "a-draft",
+          "title": "a-draft",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "offline",
+          "state": "offline",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "idle",
+            "reason": {
+              "kind": "not_running"
+            },
+            "rank": 42
+          },
+          "archived": true
+        }
+      ],
+      "active": [],
+      "ended": [
+        "a-draft"
+      ],
+      "past": [
+        "a-draft"
+      ],
+      "first": null,
+      "hand_over": true
+    },
+    {
+      "name": "the hub no longer has its only Agent, and says that the task needs the owner",
+      "task": {
+        "phase": "needs_you",
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          }
+        ]
+      },
+      "sessions": [],
+      "active": [],
+      "ended": [
+        "a-draft"
+      ],
+      "past": [
+        "a-draft"
+      ],
+      "first": null,
+      "hand_over": true
+    },
+    {
+      "name": "the hub no longer has its only Agent, whose computer is offline",
+      "task": {
+        "phase": "idle",
+        "idle": {
+          "reason": "computer_offline"
+        },
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          }
+        ]
+      },
+      "sessions": [],
+      "active": [],
+      "ended": [
+        "a-draft"
+      ],
+      "past": [
+        "a-draft"
+      ],
+      "first": null,
+      "hand_over": true
+    },
+    {
+      "name": "one was archived and one is at rest, seen",
+      "task": {
+        "phase": "idle",
+        "idle": {
+          "reason": "finished"
+        },
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "a-check",
+            "title": "Check the links",
+            "linked_at": "2026-12-25T09:00:00Z"
+          }
+        ]
+      },
+      "sessions": [
+        {
+          "machine_id": "mac",
+          "session_id": "a-draft",
+          "title": "a-draft",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "offline",
+          "state": "offline",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "idle",
+            "reason": {
+              "kind": "not_running"
+            },
+            "rank": 42
+          },
+          "archived": true
+        },
+        {
+          "machine_id": "mac",
+          "session_id": "a-check",
+          "title": "a-check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "idle",
+          "state": "idle",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "idle",
+            "reason": {
+              "kind": "seen"
+            },
+            "rank": 40
+          }
+        }
+      ],
+      "active": [
+        {
+          "session_id": "a-check",
+          "state": "idle"
+        }
+      ],
+      "ended": [
+        "a-draft"
+      ],
+      "past": [
+        "a-draft"
+      ],
       "first": "a-check",
       "hand_over": false
     },

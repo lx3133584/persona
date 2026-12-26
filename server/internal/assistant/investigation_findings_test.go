@@ -1017,14 +1017,10 @@ func TestInvestigationFindingsClosedFollowUpAllowsOwnerPassAndSupervisorAccept(t
 		}
 	}
 
-	markStalePersisted := func(t *testing.T, s *Service, todoID string) {
+	mutateSup := func(t *testing.T, s *Service, todoID string, fn func(*Supervision)) {
 		t.Helper()
-		if _, _, err := s.updateSupervision(ctx, todoID, func(v *Supervision) bool {
-			v.Investigation.Stale = true
-			return true
-		}); err != nil {
-			t.Fatal(err)
-		}
+		_, _, err := s.updateSupervision(ctx, todoID, func(v *Supervision) bool { fn(v); return true })
+		failSupervisionIf(t, err != nil, "%v", err)
 	}
 
 	t.Run("confirmed_user_check_survives_working_turn_and_closed_followup_allows_owner_pass", func(t *testing.T) {
@@ -1055,9 +1051,9 @@ func TestInvestigationFindingsClosedFollowUpAllowsOwnerPassAndSupervisorAccept(t
 	t.Run("supervisor_accept_succeeds_after_followup_closed", func(t *testing.T) {
 		s, todo, follow, _, _ := setupInvestigationWithFollowUp(t, investigateLogs)
 		closeFollowUpByOwnerPass(t, s, follow.ID)
-		if _, err := reviewErr(s, todo.ID, map[string]any{"verdict": reviewAccepted, "note": "Follow-up completed."}); err != nil {
-			t.Fatalf("supervisor accept after follow-up closed failed: %v", err)
-		}
+		mutateSup(t, s, todo.ID, func(v *Supervision) { v.State = reviewPending }) // no longer out to the owner
+		_, err := reviewErr(s, todo.ID, map[string]any{"verdict": reviewAccepted, "note": "Follow-up completed."})
+		failSupervisionIf(t, err != nil, "supervisor accept after follow-up closed failed: %v", err)
 		closed := todoNow(s, todo.ID)
 		if closed.DoneAt == nil || closed.Supervision.State != reviewAccepted {
 			t.Fatalf("investigation task did not close on supervisor accept: done_at=%v state=%q", closed.DoneAt, closed.Supervision.State)
@@ -1069,7 +1065,7 @@ func TestInvestigationFindingsClosedFollowUpAllowsOwnerPassAndSupervisorAccept(t
 			t.Run("stale_recovery_"+mode+"_then_"+closeBy, func(t *testing.T) {
 				s, todo, follow, r, ask := setupInvestigationWithFollowUp(t, investigateLogs)
 				closeFollowUpByOwnerPass(t, s, follow.ID)
-				markStalePersisted(t, s, todo.ID)
+				mutateSup(t, s, todo.ID, func(v *Supervision) { v.Investigation.Stale = true })
 
 				// While stale, direct close / Pass remains blocked until supervisor confirms findings.
 				if rec := findingHTTPPass(s, todo.ID, ask); rec.Code != http.StatusUnprocessableEntity {
@@ -1094,9 +1090,9 @@ func TestInvestigationFindingsClosedFollowUpAllowsOwnerPassAndSupervisorAccept(t
 						t.Fatalf("HTTP owner Pass after %s recovery = %d %s, want 200", mode, rec.Code, rec.Body.String())
 					}
 				} else {
-					if _, err := reviewErr(s, todo.ID, map[string]any{"verdict": reviewAccepted, "note": "Follow-up verified.", "checks": completeReviewChecks(todoNow(s, todo.ID))}); err != nil {
-						t.Fatalf("supervisor accept after %s recovery failed: %v", mode, err)
-					}
+					mutateSup(t, s, todo.ID, func(v *Supervision) { v.State = reviewPending }) // no longer out to the owner
+					_, err := reviewErr(s, todo.ID, map[string]any{"verdict": reviewAccepted, "note": "Follow-up verified.", "checks": completeReviewChecks(todoNow(s, todo.ID))})
+					failSupervisionIf(t, err != nil, "supervisor accept after %s recovery failed: %v", mode, err)
 				}
 				closed := todoNow(s, todo.ID)
 				if closed.DoneAt == nil || closed.Supervision.State != reviewAccepted {
@@ -1483,9 +1479,11 @@ func TestInvestigationConfirmedStaleDeadWorkerUnblocksPassCloseDeleteAndFailsClo
 					t.Fatalf("Delete failed: %d %s", rec.Code, rec.Body.String())
 				}
 			case "supervisor_accept":
-				if _, err := reviewErr(fx.s, fx.primary.ID, map[string]any{"verdict": reviewAccepted, "note": "Verified."}); err != nil {
-					t.Fatalf("supervisor accept failed: %v", err)
-				}
+				fx.s.accept.mu.Lock()
+				delete(fx.s.accept.asks, fx.primary.ID) // its verification is no longer out to the owner
+				fx.s.accept.mu.Unlock()
+				_, err := reviewErr(fx.s, fx.primary.ID, map[string]any{"verdict": reviewAccepted, "note": "Verified."})
+				failSupervisionIf(t, err != nil, "supervisor accept failed: %v", err)
 			}
 			if probed.Load() == 0 {
 				t.Fatalf("expected worker liveness probe for %s", op)

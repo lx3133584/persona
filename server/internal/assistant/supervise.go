@@ -693,6 +693,7 @@ func (s *Service) updateSupervision(ctx context.Context, id string, change func(
 type taskReviewClose struct {
 	reason        string
 	accepted      bool
+	withdrawn     bool // withdraw_needs_user
 	exempt        taskCloseExempt
 	ownerDelivery *ownerResultDelivery
 	closed        bool

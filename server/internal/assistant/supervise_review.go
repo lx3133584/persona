@@ -623,6 +623,9 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 				return "", err
 			}
 		}
+		if err := s.ownerWaitErrorAfter(t, withdraw); err != nil && !a.UserCheck {
+			return "", err
+		}
 		if a.Outcome != outcomeCannot {
 			if delivery, err = s.qualifyDelivery(ctx, t); err != nil {
 				return "", err
@@ -795,7 +798,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		if verdict == reviewCancelled {
 			reason = "取消：" + cmp.Or(clip(oneLine(note), 80), "不做了")
 		}
-		closing = &taskReviewClose{reason: reason, accepted: verdict == reviewAccepted, exempt: exempt, ownerDelivery: ownerDelivery, expected: delivery.guard(db.TodoReviewGuard{Run: run})}
+		closing = &taskReviewClose{reason: reason, accepted: verdict == reviewAccepted, withdrawn: withdraw, exempt: exempt, ownerDelivery: ownerDelivery, expected: delivery.guard(db.TodoReviewGuard{Run: run})}
 	}
 	if a.OwnerCancelDecisionID != "" {
 		if err := s.recordFollowUpAbandonment(ctx, self, t, strings.TrimSpace(a.OwnerCancelDecisionID)); err != nil {
@@ -1850,6 +1853,10 @@ func (s *Service) reviewDoneTodoLocked(ctx context.Context, id string, close *ta
 	}
 	if t, ok := s.todoNow(id); ok && t.isConcern() {
 		return nil, nil, nil // only its report closes a concern (concerns.go)
+	} else if ok && close.accepted && !ownerPass {
+		if err := s.ownerWaitErrorAfter(t, close.withdrawn); err != nil {
+			return nil, nil, err
+		}
 	}
 	now := time.Now().UTC()
 	var row db.TodoRow

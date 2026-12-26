@@ -488,9 +488,9 @@ func TestTaskReviewSupersedesNeedsUserCleanlyAcrossVerdicts(t *testing.T) {
 		{
 			name: "accepted",
 			args: map[string]any{
-				"verdict": "accepted",
-				"reason":  "Collaborator merged PR #42 and verified all checks",
-				"note":    "PR #42 merged externally; task complete",
+				"verdict": "accepted", "withdraw_needs_user": true,
+				"reason": "Collaborator merged PR #42 and verified all checks",
+				"note":   "PR #42 merged externally; task complete",
 			},
 			wantState:  reviewAccepted,
 			wantClosed: true,

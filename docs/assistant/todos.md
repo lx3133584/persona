@@ -2633,6 +2633,28 @@ task leader instead escalates the decision to its supervising conversation with 
 Complete or Pass in the app. Declining a completion request (the `todo_complete` tool's card) keeps a supervisor from
 accepting the same stretch of work before an Agent starts a new turn.
 
+**A to-do that waits for the owner stays open.** Whoever handles an open to-do, a conversation or a task leader, cannot
+close it with `todo_complete` or `task_review` (`accepted`, `outcome: "cannot"` included) while it waits for the owner:
+its `waiting_kind` is `owner_decision` or `owner_action`, or a card that asks them is unanswered (a `needs_user`
+decision, a `user_check` verification, an `ask_user` question for the owner that is bound to the to-do). The refusal
+says what it waits for and how that ends:
+
+- The owner answers. An answer on a card ends the wait. One given in a chat is recorded with `task_decided`, or, for a
+  marked wait, by clearing `waiting_kind` with `todo_update`.
+- The question is taken back, with `card_withdraw`, by sending a verification back as `rework`, or by clearing
+  `waiting_kind`. `accepted` with `withdraw_needs_user: true` takes back the `needs_user` decision, or the question the
+  ledger waits on, and closes the to-do; a marked wait or another open question still holds it.
+- The work is dropped (`cancelled`).
+- The owner presses Done or Pass in an app, which is never refused for this.
+
+The check runs again as the close is written, under the to-do writer (`ownerWaitCloseError`,
+`assistant/supervise_accept_guard.go`; the wording is in `assistant/ownerwait`). A "Please verify" that a deployment
+raised by itself does not hold the to-do: its card stays answerable after the close. Neither does a Pass the owner gave
+on a delivery that changed since: that waits for the supervisor to check it again.
+
+A wait the hub's judge recorded from an Agent's own words ends when the Agent, after a new assignment and its
+supervisor's follow-up, reports the work done, unless a card still asks the owner (#37829).
+
 **The owner's close while an Agent still runs** (#25811; the owner chose it on 12-08, replacing #15416's permission card
 in the main chat and its 45-second wait). Pressing Done (`PATCH /todos|tasks/{id}` with `done: true`) or Pass
 (`POST …/{id}/accept`) in an app is the owner's confirmation: the task closes at once, whatever its Agent runs.

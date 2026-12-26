@@ -347,9 +347,9 @@ func TestSupervisedTaskRound(t *testing.T) {
 	if v := todoNow(s, todo.ID).Supervision; v.State != reviewNeedsUser || v.Round != maxReworkRounds || len(sentToAgent(f)) != maxReworkRounds {
 		t.Fatalf("after the third: %+v, sent %d", v, len(sentToAgent(f)))
 	}
-	if res := review("accepted", "用户看过截图，可以", completeReviewChecks(todoNow(s, todo.ID))...); !strings.Contains(res, "accepted and closed") {
-		t.Fatalf("accepted: %s", res)
-	}
+	_, withdrawn := s.runTool(ctx, "server", "conv1", "card_withdraw", json.RawMessage(`{"card":"`+todo.ID+"@"+askOf(s, todo.ID).AskedAt.UTC().Format(time.RFC3339Nano)+`","reason":"用户看过截图，可以"}`))
+	accepted := review("accepted", "用户看过截图，可以", completeReviewChecks(todoNow(s, todo.ID))...)
+	failSupervisionIf(t, withdrawn != nil || !strings.Contains(accepted, "accepted and closed"), "accepted: %s %v", accepted, withdrawn)
 	done := todoNow(s, todo.ID)
 	if done.DoneAt == nil || done.DoneBy != db.DoneByReview || done.DoneReason != "用户看过截图，可以" || done.Supervision.State != reviewAccepted ||
 		len(done.Supervision.Reviews) != maxReworkRounds+2 {

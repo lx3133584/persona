@@ -881,6 +881,9 @@ func (s *Service) toolTodoDone(ctx context.Context, machine, self, name string, 
 		if err := s.taskCloseActivityError(ctx, t, now); err != nil {
 			return "", s.taskCloseToolError(ctx, err, taskCloseGuideComplete)
 		}
+		if err := s.ownerWaitCloseError(t); err != nil {
+			return "", err
+		}
 		needsConfirm = s.todoCompleteNeedsConfirm(ctx, t, self)
 		var decide *db.TodoDecisionRow
 		askerClose, questionCard, decide, err = askround.PlanFromHost(ctx, askerCloseHost{s: s}, machine, self, t.ID)
@@ -913,7 +916,7 @@ func (s *Service) toolTodoDone(ctx context.Context, machine, self, name string, 
 		// claim given back) and this stays its root adapter.
 		note, claimed, finishErr := askround.FinishAskerClose(ctx, askerCloseHost{s: s}, t.ID, t.Title, askerDecide,
 			func(ectx context.Context) (bool, error) {
-				edited, err := s.editTodoWithCloseActivity(ectx, t.ID, db.TodoEdit{Done: &complete}, complete)
+				edited, err := s.editTodoChecked(ectx, t.ID, db.TodoEdit{Done: &complete}, complete, todoBlockerBindings{}, s.ownerWaitCloseError)
 				if err == nil {
 					out = edited
 				}
@@ -925,7 +928,7 @@ func (s *Service) toolTodoDone(ctx context.Context, machine, self, name string, 
 		}
 		askerNote, err = note, finishErr
 	} else {
-		out, err = s.editTodoWithCloseActivity(ctx, t.ID, db.TodoEdit{Done: &complete}, complete)
+		out, err = s.editTodoChecked(ctx, t.ID, db.TodoEdit{Done: &complete}, complete, todoBlockerBindings{}, s.ownerWaitCloseError)
 	}
 	if err != nil {
 		return "", fmt.Errorf("the change could not be saved, nothing changed: %w", s.taskCloseToolError(ctx, err, taskCloseGuideComplete))

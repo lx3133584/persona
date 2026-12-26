@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/reviewgate"
+	"github.com/nwverse/persona/server/internal/assistant/supervisepure"
 	"github.com/nwverse/persona/server/internal/conversationlog/logread"
 	"github.com/nwverse/persona/server/internal/conversationlog/logwire"
 	"github.com/nwverse/persona/server/internal/db"
@@ -633,7 +634,7 @@ func (s *Service) ownerResultRoundReply(ctx context.Context, machine, conversati
 		return "", true
 	}
 	roundItems := accumulated[wakeIdx:]
-	if !ownerResultItemsSafe(roundItems, true) {
+	if !supervisepure.RoundItemsSafe(roundItems, true) {
 		return "", true
 	}
 	replyID, _ = transcript.AssistantReplyDelivery(roundItems, after, conversation, turn)
@@ -706,58 +707,10 @@ func ownerResultPageIntegrityOK(page historyPage, meta *historyPageMeta) bool {
 	return !page.Partial || meta != nil && meta.observed && !meta.coveragePartial && meta.payloadIncomplete
 }
 
-// ownerResultItemsSafe verifies every incomplete item in items is a truncated payload that
-// cannot affect reply, round, or turn-boundary classification.
-func ownerResultItemsSafe(items []proto.Item, checkSupervisionTools bool) bool {
-	var uses map[string]proto.Item
-	if checkSupervisionTools {
-		uses = make(map[string]proto.Item)
-		for _, it := range items {
-			if it.Kind == proto.KindToolUse && it.ToolUseID != "" {
-				uses[it.ToolUseID] = it
-			}
-		}
-	}
-	for _, it := range items {
-		if it.Stored == nil || it.Stored.Complete {
-			continue
-		}
-		if !ownerResultIncompleteItemSafe(it, uses, checkSupervisionTools) {
-			return false
-		}
-	}
-	return true
-}
-
 // ownerResultPageUsable checks payload safety independently of page coverage: truncated
 // items can affect reply, round, or turn-boundary classification even when Partial is false.
 func ownerResultPageUsable(page historyPage, meta *historyPageMeta, checkSupervisionTools bool) bool {
-	return ownerResultPageIntegrityOK(page, meta) && ownerResultItemsSafe(page.Items, checkSupervisionTools)
-}
-
-func ownerResultIncompleteItemSafe(it proto.Item, uses map[string]proto.Item, checkSupervisionTools bool) bool {
-	if it.Wake || it.SupervisionUser || it.Injected != nil || it.Fold != nil {
-		return false
-	}
-	switch it.Kind {
-	case proto.KindToolResult:
-		if !checkSupervisionTools || it.ToolUseID == "" {
-			return true
-		}
-		use, ok := uses[it.ToolUseID]
-		return ok && !transcript.ToolUseMayAffectSupervision(use)
-	case proto.KindToolUse:
-		if !checkSupervisionTools {
-			return true
-		}
-		return !transcript.ToolUseMayAffectSupervision(it)
-	case proto.KindThinking:
-		return true
-	case proto.KindImage, proto.KindVisualization:
-		return it.FullSize == 0 && it.Stored != nil && it.Stored.SourceBytes <= logwire.MaxItemBytes
-	default:
-		return false
-	}
+	return ownerResultPageIntegrityOK(page, meta) && supervisepure.RoundItemsSafe(page.Items, checkSupervisionTools)
 }
 
 func (d *ownerResultDelivery) messageID() string {

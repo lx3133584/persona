@@ -2,9 +2,10 @@ package taskapp
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/nwverse/persona/server/internal/assistant/supervisepure"
 )
 
 const (
@@ -31,7 +32,7 @@ func ParseReviewParkUntil(raw string, now time.Time) (time.Time, error) {
 		return now.Add(ParkDefault).UTC(), nil
 	}
 	var at time.Time
-	if d, ok := parkDuration(raw); ok {
+	if d, ok := supervisepure.ParkDuration(raw); ok {
 		at = now.Add(d)
 	} else if t, err := time.Parse(time.RFC3339, raw); err == nil {
 		at = t
@@ -42,28 +43,6 @@ func ParseReviewParkUntil(raw string, now time.Time) (time.Time, error) {
 		return time.Time{}, fmt.Errorf("until %q: must be between 1 minute and 14 days from now", raw)
 	}
 	return at.UTC(), nil
-}
-
-// parkDuration reads a duration that may count days ("3d", "2d12h"), which time.ParseDuration does not.
-func parkDuration(raw string) (time.Duration, bool) {
-	days, rest, hasDays := strings.Cut(raw, "d")
-	if !hasDays {
-		d, err := time.ParseDuration(raw)
-		return d, err == nil
-	}
-	n, err := strconv.Atoi(days)
-	if err != nil || n < 0 || n > 365 {
-		return 0, false
-	}
-	d := time.Duration(n) * 24 * time.Hour
-	if rest != "" {
-		more, err := time.ParseDuration(rest)
-		if err != nil || more < 0 {
-			return 0, false
-		}
-		d += more
-	}
-	return d, true
 }
 
 // ReparkError refuses parking task id again after it was parked parks times in a row with no agent turn in between.

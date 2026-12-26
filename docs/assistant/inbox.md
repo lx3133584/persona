@@ -1243,7 +1243,9 @@ cases in `spec/fixtures/inbox/bar.json`, `bar_landing.json` and `bar_search.json
   item, Collapsed for a collapsed one (until #21821 All with Collapsed unfolded; its time group opens too). Beside the item on a wide screen its row is in sight
   and marked; on a phone, closing the item shows the list there, so a link lands where the item lives. The list is under the
   item once: pushed below it where the Inbox is a page of the iPhone's stack (Tab Bar, Separate, More), the stack's own root
-  in the Sidebar layout, on the iPad and for a pinned Inbox (`ShellPlaces.inbox`). **Opening one from inside**
+  in the Sidebar layout, on the iPad and for a pinned Inbox (`ShellPlaces.inbox`). The Assistant page opens it, over the
+  Inbox of its own stack, whichever Inbox was in front (More's, a pinned one) and whatever it kept open: a list that took
+  the link itself pushed the item on a tab being left. **Opening one from inside**
   (another item's chain or relations) moves a list shown beside the item the same way and leaves a list that isn't shown alone;
   Back or closing returns it to the choice it had. A list that already shows the item (All, or the item's own choice) does not move.
   A notification whose link names an Inbox item is an outside opening.

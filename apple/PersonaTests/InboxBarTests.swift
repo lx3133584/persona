@@ -179,4 +179,16 @@ struct InboxBarTests {
         landing.broughtBack()
         #expect(landing.shown?.key == b.key)
     }
+
+    @Test func anItemOpenedFromOutsideIsToldEveryTime() {
+        let landing = InboxBarLanding()
+        let a = item("a", tier: "fyi")
+        landing.appeared(a)
+        #expect(landing.opened == nil, "its row or a chain link opened it: a list that is up keeps its choice")
+        landing.open(a)
+        let first = landing.opened
+        #expect(first?.item.key == a.key && landing.shown?.key == a.key)
+        landing.open(a)
+        #expect(landing.opened != first, "the same item linked again")
+    }
 }

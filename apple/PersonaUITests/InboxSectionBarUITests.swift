@@ -4,8 +4,8 @@ import XCTest
 /// alone; a choice shows its own section with its title as a heading that keeps its action and doesn't fold; the choice
 /// stays across an item opened and closed; All is the stacked page, folding as before; Done shows its history with Jump
 /// To and no grouping; a search shows All and clearing it brings the choice back; the Inbox entered again opens on Needs
-/// You; an item opened from outside (a line over the composer, a link) closes onto the list; a landed-on choice comes
-/// wholly into view at the largest text.
+/// You; an item opened from outside (a line over the composer, a link) closes onto the list, and a link opens its item
+/// wherever the Inbox is; a landed-on choice comes wholly into view at the largest text.
 /// Against scripts/mock/mock_hub.py with MOCK_MANAGERS=0 (one assistant, so the FYI group chat 「周末徒步群」 is in its
 /// Inbox; `testAnItemOpenedFromOutsideClosesOntoTheList` also MOCK_MACHINES_KEEP=none):
 ///   PORT=<port> MOCK_MANAGERS=0 python3 scripts/mock/mock_hub.py
@@ -17,6 +17,7 @@ final class InboxSectionBarUITests: XCTestCase {
     /// A Needs You row and an FYI row of the mock's Inbox.
     private static let needsYou = "韩梅梅"
     private static let fyi = "周末徒步群"
+    private static let needsYouID = "lark:f1:100"
     private static let fyiID = "lark:f3:300"
 
     override func setUpWithError() throws {
@@ -192,7 +193,7 @@ final class InboxSectionBarUITests: XCTestCase {
     @MainActor func testAnItemOpenedByALinkClosesOntoTheList() throws {
         for layout in ["tabs", "separate", "sidebar"] {
             launch(["-app.navigation", layout], onInbox: false)
-            app.open(URL(string: "persona://open/inbox/" + Self.fyiID)!)
+            open("inbox/" + Self.fyiID)
             XCTAssertTrue(app.buttons["inbox.detail.more"].firstMatch.waitForExistence(timeout: 20), "\(layout): the link did not open the item")
             back()
             XCTAssertTrue(choice("fyi").waitForExistence(timeout: 10), "\(layout): Back did not show the Inbox:\n\(app.debugDescription)")
@@ -204,6 +205,56 @@ final class InboxSectionBarUITests: XCTestCase {
             }
         }
     }
+
+    /// A link opens its item wherever the Inbox is at that moment, and Back shows the list on the item's choice: an item of
+    /// its own open and another page in front, and from Agents before the Assistant page is built (every layout); on a
+    /// phone's Tab Bar also with the Inbox opened from More, and pinned to the bar and in front (where the app quit). The
+    /// pinned case is last: the mock keeps the pin.
+    @MainActor func testALinkOpensItsItemWhereverTheInboxIs() throws {
+        let phone = { self.app.windows.firstMatch.frame.width <= 600 }
+        for layout in ["separate", "sidebar", "tabs"] {
+            launch(["-app.navigation", layout], onInbox: false)
+            open("inbox")
+            XCTAssertTrue(choice("fyi").waitForExistence(timeout: 15), "\(layout): no Inbox:\n\(app.debugDescription)")
+            tap(choice("fyi"))
+            row(Self.fyi).tapCenter()
+            XCTAssertTrue(app.buttons["inbox.detail.more"].firstMatch.waitForExistence(timeout: 15), "\(layout): the row did not open")
+            open("machines")
+            XCTAssertTrue(app.buttons["inbox.detail.more"].firstMatch.waitForNonExistence(timeout: 10), "\(layout): Machines did not open")
+            expectLinkOpens(Self.needsYouID, title: Self.needsYou, choice: "action", "kept-" + layout)
+            // From Agents, before the Assistant page was ever built.
+            launch(["-app.navigation", layout, "-newAssistant", "NO", "-tab", "dev"], onInbox: false)
+            expectLinkOpens(Self.fyiID, title: Self.fyi, choice: "fyi", "agents-" + layout)
+        }
+        guard phone() else { return }
+
+        launch(["-app.navigation", "tabs"], onInbox: false)
+        app.systemTab(XCUIApplication.moreTabNames).tap()
+        XCTAssertTrue(element("more-card-inbox").waitForExistence(timeout: 10), "More has no cards:\n\(app.debugDescription)")
+        let card = element("more-card-inbox").label
+        element("more-card-inbox").tap()
+        XCTAssertTrue(choice("fyi").waitForExistence(timeout: 10), "More did not open the Inbox")
+        expectLinkOpens(Self.fyiID, title: Self.fyi, choice: "fyi", "more")
+
+        launch(["-app.navigation", "tabs", "-shell.tabs.pins", "(inbox)"], onInbox: false)
+        let pin = app.systemTab(titled: card)
+        XCTAssertTrue(pin.waitForExistence(timeout: 10), "the Inbox is not pinned:\n\(app.debugDescription)")
+        pin.tap()
+        XCTAssertTrue(choice("fyi").waitForExistence(timeout: 10), "the pin did not show the Inbox")
+        expectLinkOpens(Self.fyiID, title: Self.fyi, choice: "fyi", "pinned")
+    }
+
+    /// The link to `id` opens the item titled `title`, and Back shows the list on `choice`.
+    @MainActor private func expectLinkOpens(_ id: String, title: String, choice want: String, _ name: String) {
+        open("inbox/" + id)
+        XCTAssertTrue(app.navigationBars[title].firstMatch.waitForExistence(timeout: 20), "\(name): the link did not open its item:\n\(app.debugDescription)")
+        back()
+        XCTAssertTrue(choice(want).waitForExistence(timeout: 10), "\(name): Back did not show the Inbox:\n\(app.debugDescription)")
+        XCTAssertTrue(wait(5) { self.choice(want).isSelected }, "\(name): the list is not on the item's choice")
+        shot("link-" + name)
+    }
+
+    @MainActor private func open(_ page: String) { app.open(URL(string: "persona://open/" + page)!) }
 
     /// Choices that don't fit (the largest text) scroll with a fade at the cut edge, and the choice the list lands on comes
     /// wholly into view, clear of that fade; the last one, tapped, wholly too (docs/assistant/inbox.md "Section bar").

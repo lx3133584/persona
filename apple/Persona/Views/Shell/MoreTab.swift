@@ -19,6 +19,7 @@ struct MoreTab: View {
                 .toolbarVisibility(.hidden, for: .navigationBar)
                 .modifier(ShellDestinations(path: $path, enabled: true))
         }
+        .environment(\.besideAssistant, true)
         .onChange(of: path.count, initial: true) { _, depth in shell?.moreDepth = depth }
         // Choosing More again, while a page it opened is in front, goes back to the cards (`ShellState.showMore`).
         .onChange(of: shell?.moreBackToRoot ?? 0) { _, _ in path = NavigationPath() }

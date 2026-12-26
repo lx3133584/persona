@@ -647,7 +647,7 @@ final class AppModel {
         false
         #endif
     }
-    /// An Inbox item a link asked to open (`HubPage.inboxItem`): the Inbox pushes it and clears this.
+    /// An Inbox item a link asked to open (`HubPage.inboxItem`): `InboxStore.openLinkedItem` opens it and clears this.
     var inboxToOpen: InboxOpenRequest?
     /// The Inbox's History tab asked for (`openInboxHistory`): the Inbox shows it and clears this.
     var inboxHistory: InboxHistoryRequest?

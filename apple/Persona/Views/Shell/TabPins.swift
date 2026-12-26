@@ -75,6 +75,7 @@ struct PinnedPlace: View {
                 .modifier(ShellPlaceRoot())
                 .modifier(ShellDestinations(path: $path, enabled: true))
         }
+        .environment(\.besideAssistant, true)
         .onChange(of: path.count, initial: true) { _, depth in shell?.pinDepth = depth }
         // Choosing the pin again while a page it opened is in front goes back to its root, as More does.
         .onChange(of: shell?.pinBackToRoot ?? 0) { _, _ in path = NavigationPath() }

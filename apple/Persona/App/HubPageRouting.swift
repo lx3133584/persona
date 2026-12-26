@@ -438,7 +438,7 @@ struct InboxHistoryRequest: Equatable {
     var token = UUID() // asked twice, shown twice
 }
 
-/// An Inbox item a link asked to open (`/inbox/<id>`): the Inbox pushes it once it is listed.
+/// An Inbox item a link asked to open (`/inbox/<id>`): opened once it is found (`InboxStore.openLinkedItem`).
 struct InboxOpenRequest: Equatable {
     var id: String
     var manager: String?

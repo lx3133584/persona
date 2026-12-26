@@ -125,6 +125,7 @@ struct InboxPage: View {
     @Environment(AppModel.self) private var model
     @Environment(\.shell) private var shell
     @Environment(\.pushInboxChat) private var pushChat
+    @Environment(\.besideAssistant) private var besideAssistant
     @Binding var path: NavigationPath
     @ObservedObject var accountState: InboxAccountState
     var embedded = false
@@ -340,9 +341,14 @@ struct InboxPage: View {
                 // action, its tab on visionOS): Needs You, as every entry opens, so a choice left on FYI or Done
                 // can't hide new requests.
                 // The list too, unless History is what was asked for (`openInboxHistory`).
-                .onChange(of: model.inboxEntries) {
-                    bar.enter(query)
-                    history = model.inboxHistory != nil
+                .onChange(of: Arrival(entries: model.inboxEntries, opened: InboxBarLanding.shared.opened)) { old, new in
+                    if new.entries != old.entries {
+                        bar.enter(query)
+                        history = model.inboxHistory != nil
+                    }
+                    // An item opened over this list from outside it: the list is on the item's choice, not on Needs You.
+                    // Not asked of `path`: compared with the item's stack, the Sidebar layout's root list stayed on Needs You.
+                    if new.opened != old.opened, !besideAssistant, let item = new.opened?.item { land(on: item) }
                 }
                 .stackSegment()
                 // History asked for (a link to the former Notifications page, #22964): shown, at the record named.
@@ -372,8 +378,15 @@ struct InboxPage: View {
                 // A plugin enabled or set up since: its sources' items open as it draws them.
                 .task(id: extensionSource) { await InboxItemSlots.shared.reload(for: extensionSource) }
                 .task(id: "\(model.assistantSwitches)/\(model.hubFeatures.contains("inbox_source_labels"))") { await loadSourceOptions() }
-                // A link to one item (`/inbox/<id>`, #9926, HubPage.inboxItem): it opens, listed or not.
-                .task(id: model.inboxToOpen) { await openLinkedItem() }
+                // A link to one item (`/inbox/<id>`, #9926, HubPage.inboxItem): it opens, listed or not. Embedded, the
+                // Assistant page opens it (`AssistantView.openLinkedInboxItem`).
+                .task(id: embedded ? nil : model.inboxToOpen) {
+                    guard !embedded else { return }
+                    await store.openLinkedItem(in: model) { item in
+                        land(on: item)
+                        path = ShellPlaces.inbox(showing: item, listPushed: pushed)
+                    }
+                }
                 .task {
                     store.reload()
                     await loadAccounts()
@@ -1266,25 +1279,11 @@ struct InboxPage: View {
         bar.pick(choice)
     }
 
-    /// Opens the item a link asked for, as a tap on its row does; one the list does not hold is read from the hub, and the
-    /// user is told when that brings none.
-    private func openLinkedItem() async {
-        guard let request = model.inboxToOpen else { return }
-        let found = await store.linkedItem(request, in: model)
-        guard !Task.isCancelled else { return }
-        model.inboxToOpen = nil
-        switch found {
-        case .found(let item)?:
-            land(on: item)
-            path = ShellPlaces.inbox(showing: item, listPushed: pushed)
-        case .gone?:
-            model.toast = Toast(String(localized: "This item is no longer in the Inbox"), style: .error)
-        case .unread?:
-            model.toast = Toast(String(localized: "Couldn’t open this Inbox item"), style: .error, action: Toast.Action(title: String(localized: "Try Again")) {
-                model.inboxToOpen = InboxOpenRequest(id: request.id, manager: request.manager)
-            })
-        case nil: break
-        }
+    /// What brings the list back while its page stays up: the Inbox entered again, or an item opened over it from outside.
+    /// One value, so both in one update are taken in order.
+    private struct Arrival: Equatable {
+        let entries: Int
+        let opened: InboxBarLanding.Opened?
     }
 
     /// Where an item opened from outside the list puts it (docs/assistant/inbox.md "Section bar"): the item's choice.

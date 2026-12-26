@@ -205,12 +205,28 @@ nonisolated struct InboxBarState: Equatable, Sendable {
 /// The item page in front over the Inbox's stack, so a list put beneath it (an item opened from outside the Inbox, a
 /// place's kept path brought back, #6599) opens on that item's choice and closing the item lands where the item is
 /// (docs/assistant/inbox.md "Section bar"). Only the list's first appearance reads it: pages pushed from the list itself
-/// (its rows, an item's chain) leave the choice as it was. Not observed: nothing draws it.
-@MainActor final class InboxBarLanding {
+/// (its rows, an item's chain) leave the choice as it was. The Assistant page's list, when it is up already, follows
+/// `opened`, the one part that is observed.
+@MainActor @Observable final class InboxBarLanding {
     static let shared = InboxBarLanding()
-    private(set) var shown: InboxItem?
+    @ObservationIgnored private(set) var shown: InboxItem?
     /// The item last in front, kept after its page goes: a place left with it open brings it back on top.
-    private var last: InboxItem?
+    @ObservationIgnored private var last: InboxItem?
+    /// The item last opened from outside the list.
+    private(set) var opened: Opened?
+
+    /// `serial` makes the same item opened again count.
+    struct Opened: Equatable {
+        let item: InboxItem
+        let serial: Int
+    }
+
+    /// `item` opened from outside the list (a link, a Needs-you line): in front before the list beneath first appears,
+    /// whichever of the two appears first, and told to a list that is up already.
+    func open(_ item: InboxItem) {
+        appeared(item)
+        opened = Opened(item: item, serial: (opened?.serial ?? 0) + 1)
+    }
 
     func appeared(_ item: InboxItem) {
         shown = item

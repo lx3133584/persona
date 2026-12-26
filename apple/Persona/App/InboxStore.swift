@@ -255,6 +255,28 @@ final class InboxStore {
         }
     }
 
+    /// Opens the item a link asked for (`AppModel.inboxToOpen`) with `open`, and tells the user when there is none to open.
+    /// One view of an app does it, the one whose stack the route to the Inbox leads to (`AssistantView`; Inbox's own tab
+    /// where there is one).
+    func openLinkedItem(in model: AppModel, open: (InboxItem) -> Void) async {
+        guard let request = model.inboxToOpen else { return }
+        let found = await linkedItem(request, in: model)
+        // Another link may have come meanwhile, before this task was told to stop: that one is opened, not this.
+        guard !Task.isCancelled, model.inboxToOpen == request else { return }
+        model.inboxToOpen = nil
+        switch found {
+        case .found(let item)?: open(item)
+        case .gone?:
+            model.toast = Toast(String(localized: "This item is no longer in the Inbox"), style: .error)
+        case .unread?:
+            model.toast = Toast(String(localized: "Couldn’t open this Inbox item"), style: .error, action: Toast.Action(title: String(localized: "Try Again")) {
+                model.selectedTab = .mail
+                model.inboxToOpen = InboxOpenRequest(id: request.id, manager: request.manager)
+            })
+        case nil: break
+        }
+    }
+
     /// The item of a link among `items`, as the web finds it (`routedItem`, web/src/views/inbox/Inbox.tsx; both replay
     /// spec/fixtures/inbox/linked_item.json): its id of its manager. A link that names no manager opens the default's copy,
     /// else the one manager's that has it.

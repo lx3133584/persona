@@ -84,6 +84,44 @@ import Testing
         #expect(store.history.isEmpty)
     }
 
+    /// The link is taken once: its item handed over, or the user told there is none, and nothing left to open again.
+    @Test func aLinkIsOpenedOnceOrTheUserIsTold() async throws {
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/inbox/m2") { _ in throw APIError(status: 404, message: "No") }
+        let store = InboxStore(saved: .init(items: [try item(.init(id: "m1"))], cursor: nil, hub: nil), cacheFolder: nil)
+        let app = try makeApp(hub)
+        var opened: [String] = []
+        await store.openLinkedItem(in: app) { opened.append($0.id) }
+        #expect(opened.isEmpty, "no link, nothing to open")
+
+        app.inboxToOpen = InboxOpenRequest(id: "m1")
+        await store.openLinkedItem(in: app) { opened.append($0.id) }
+        #expect(opened == ["m1"] && app.inboxToOpen == nil && app.toast == nil)
+
+        app.inboxToOpen = InboxOpenRequest(id: "m2")
+        await store.openLinkedItem(in: app) { opened.append($0.id) }
+        #expect(opened == ["m1"] && app.inboxToOpen == nil && app.toast != nil)
+    }
+
+    /// A second link while the hub is asked about the first: the first neither opens nor takes the second's place.
+    @Test func aLaterLinkWins() async throws {
+        let hub = FakeHub()
+        let store = InboxStore(saved: .init(items: [try item(.init(id: "m2"))], cursor: nil, hub: nil), cacheFolder: nil)
+        let app = try makeApp(hub)
+        let later = InboxOpenRequest(id: "m2")
+        let answer = json(.init(id: "m1"), done: true)
+        hub.on("GET", "/api/v1/inbox/m1") { _ in
+            app.inboxToOpen = later
+            return Data(answer.utf8)
+        }
+        var opened: [String] = []
+        app.inboxToOpen = InboxOpenRequest(id: "m1")
+        await store.openLinkedItem(in: app) { opened.append($0.id) }
+        #expect(opened.isEmpty && app.inboxToOpen == later)
+        await store.openLinkedItem(in: app) { opened.append($0.id) }
+        #expect(opened == ["m2"] && app.inboxToOpen == nil)
+    }
+
     private func json(_ ref: Fixture.Ref, done: Bool = false) -> String {
         let manager = ref.manager.map { #","manager":"\#($0)""# } ?? ""
         let doneAt = done ? #","done_at":"2026-11-01T10:00:00Z""# : ""

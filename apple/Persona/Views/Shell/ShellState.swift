@@ -317,6 +317,9 @@ extension EnvironmentValues {
     @Entry var inHorizontalShellPager = false
     /// The switch's pill follows the strip's position (only in `ShellMovingBar`).
     @Entry var shellPillFollowsStrip = false
+    /// This stack is a tab's beside the Assistant page (More's, a pinned page's): an item opened from outside goes over
+    /// the Assistant page's Inbox, and a list here keeps its choice (`InboxBarLanding.opened`).
+    @Entry var besideAssistant = false
 }
 
 #if DEBUG

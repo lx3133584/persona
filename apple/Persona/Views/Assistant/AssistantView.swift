@@ -67,6 +67,8 @@ struct AssistantView: View {
     #endif
     /// The last shell request shown (`ShellState.request`'s serial).
     @State private var handledRequest = 0
+    /// Reading the Inbox item a link asked for (`openLinkedInboxItem`).
+    @State private var linkedInboxItem: Task<Void, Never>?
     /// The leader conversation a direction's page was just opened over from the sidebar (#11516): its becoming current
     /// is not the user leaving the page, which is already over it.
     @State private var directionLanding: SessionKey?
@@ -526,6 +528,10 @@ struct AssistantView: View {
                 handledRequest = serial
                 show(request?.page)
             }
+            // After the request above, which a link to an Inbox item makes too: the Inbox is in front by then.
+            .onChange(of: model.inboxToOpen, initial: true) { openLinkedInboxItem() }
+            // The layout swapped (a fold, a narrower window) while the hub was asked: the new tree asks and opens it.
+            .onChange(of: leaving) { _, left in if left { linkedInboxItem?.cancel() } }
             .onChange(of: sidebarDirectionAgent, initial: true) { _, key in
                 guard let key else { return }
                 shell?.sidebarDirectionAgent = nil
@@ -536,8 +542,9 @@ struct AssistantView: View {
             }
             .onChange(of: atRoot, initial: true) { _, root in
                 shell?.chatAtRoot = root
-                // Back out of a place by the user: it starts at its root next time.
-                if root { places.backedOut() }
+                // Back out of a place by the user: it starts at its root next time. Asked again: as this page is first
+                // built, `root` is from before the request above opened its place.
+                if root, atRoot { places.backedOut() }
             }
             // Opening a conversation from the profile (a run, a follow-up) shows it: back to the root. So does Ask Persona
             // from the knowledge base, even when its conversation is the one already open.
@@ -924,7 +931,21 @@ struct AssistantView: View {
         if let shell, shell.drawer.isOut { shell.drawer.closeDeferred() }
     }
 
-    /// An Inbox item opened from outside the Inbox (a Needs-you line over the composer): pushed over the Inbox, the list
+    /// The item a link asked for (`/inbox/<id>`, #9926), over the Inbox the link was routed to (`show(.inbox)`). Opened
+    /// here and not by an Inbox list, as it was: more than one list can be up (More's, a pinned page's), and the one that
+    /// took the link put the item on its own stack while its tab was being left; a list under an item it kept is not up
+    /// at all, and the link waited for Back. The user gone elsewhere while the hub was asked stays there.
+    private func openLinkedInboxItem() {
+        linkedInboxItem?.cancel()
+        guard placesByValue, !leaving, model.inboxToOpen != nil else { return }
+        linkedInboxItem = Task {
+            await InboxStore.shared.openLinkedItem(in: model) { item in
+                if activeFoldPlace == .inbox { openFromOutside(item) }
+            }
+        }
+    }
+
+    /// An Inbox item opened from outside the Inbox (a link, a Needs-you line over the composer): pushed over the Inbox, the list
     /// landed on the item's choice, so closing the item shows the list where the item lives (#9053, docs/assistant/inbox.md
     /// "Section bar"). What the Inbox kept open gives way to it. A page without places pushes the item alone, as before.
     private func openFromOutside(_ item: InboxItem) {
@@ -932,8 +953,7 @@ struct AssistantView: View {
         if model.returnToStartIfHidden(.inbox) { return }
         #endif
         guard placesByValue else { return navPath.wrappedValue.append(item) }
-        // the item in front before the list beneath first appears, whichever of the two appears first
-        InboxBarLanding.shared.appeared(item)
+        InboxBarLanding.shared.open(item)
         #if os(iOS)
         if embedded, let unified {
             traceRoot(.inbox, unified.select(.page(ShellRoute.inbox), path: navPath))

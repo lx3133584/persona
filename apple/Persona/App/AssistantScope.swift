@@ -98,7 +98,7 @@ nonisolated enum AssistantBadges {
         let own = sessions.filter { $0.group == group }
         let bySession = Dictionary(own.map { ($0.key, $0) }) { first, _ in first }
         func session(_ key: SessionKey) -> Session? { bySession[key] ?? known(key) }
-        let rows = AgentsNeedsYou.rows(cards: interactions.filter { $0.group == group }, waiting: AgentsNeedsYou.waiting(Array(bySession.values)))
+        let rows = AgentsNeedsYou.rows(cards: interactions.filter { $0.group == group }, waiting: AgentsNeedsYou.waiting(Array(bySession.values)), session: session)
         return Dictionary(grouping: rows) { roster.owner($0.cards.first?.manager ?? session($0.key)?.manager) }.compactMapValues { rows in
             let waiting = Own(agents: AgentsNeedsYou.count(rows, session: session) { place($0, session($0)) },
                               persona: CountsViewCount(n: rows.count { place($0.key, session($0.key)) == .assistant }))

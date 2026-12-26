@@ -40,8 +40,8 @@ struct AssistantScopeTests {
         return s
     }
 
-    private func card(_ id: String, on machine: String, session: String, manager: String?, group: String = "") throws -> Interaction {
-        let stamp = manager.map { #","manager":"\#($0)""# } ?? ""
+    private func card(_ id: String, on machine: String, session: String, manager: String?, under parent: String? = nil, group: String = "") throws -> Interaction {
+        let stamp = (manager.map { #","manager":"\#($0)""# } ?? "") + (parent.map { #","folded_under":"\#($0)""# } ?? "")
         var ix = try JSON.decoder.decode(Interaction.self, from: Data(
             #"{"id":"\#(id)","machine_id":"\#(machine)","session_id":"\#(session)","kind":"permission"\#(stamp)}"#.utf8))
         ix.group = group
@@ -170,6 +170,37 @@ struct AssistantScopeTests {
         model.managerRosters[""] = Self.one
         model.relistAssistant()
         #expect(model.badges == TabBadges(assistant: 1, agents: 3), "one assistant: all of them, as before")
+    }
+
+    /// The hub gives no number: a child session's card is its parent's here too, whatever the parent's own state says, and
+    /// the parent's mute settles it (spec/fixtures/needs-you has the rows). The tabs, the avatar and the switcher read these.
+    @Test func aChildsCardCountsByTheAgentItIsFoldedUnder() throws {
+        let model = try model()
+        let pins = try #require(model.pinsStore(""))
+        let kept = pins.mutes // the store is the app's own: left as it was
+        defer { pins.mutes = kept }
+        func mute(_ sessions: [String]) {
+            var mutes = Pins()
+            mutes.sessions = sessions
+            pins.mutes = mutes
+            model.countBadges()
+        }
+        let parent = try session("lead", on: "server", manager: "assistant", state: "working")
+        model.applySessions([parent.machineRef: [parent]])
+        model.replaceInteractions("", [try card("x1", on: "server", session: "one", manager: "assistant", under: "lead"),
+                                       try card("x2", on: "server", session: "two", manager: "assistant", under: "lead")])
+        mute([])
+        #expect(model.agentsWaiting == 1 && model.ownWaiting()["assistant"]?.agents.n == 1, "two children ask: one Agent waits")
+        mute(["server/lead"])
+        #expect(model.agentsWaiting == 0 && model.ownWaiting().isEmpty, "the Agent is muted: its children's cards count nowhere")
+
+        // The lists have a child and not its parent: the child's row stays under the Needs You filter while its card counts.
+        var child = try session("one", on: "server", manager: "assistant", state: "needs_you")
+        child.foldedUnder = "lead"
+        model.applySessions([parent.machineRef: [child]])
+        #expect(model.agentsWaiting == 0 && model.uncountedWaitingAgents() == [child.key])
+        mute([])
+        #expect(model.agentsWaiting == 1 && model.uncountedWaitingAgents().isEmpty)
     }
 
     @Test func anApprovalDisplayCopyCountsAndAnnouncesOnlyOnce() throws {

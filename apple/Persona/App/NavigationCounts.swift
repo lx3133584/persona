@@ -316,7 +316,7 @@ extension AppModel {
         let waiting = AgentsNeedsYou.waiting(waitingRows(sessions.filter { has($0.manager, $0.group) }, reading: session))
         let read = Dictionary(waiting.map { ($0.key, $0) }) { first, _ in first }
         func row(_ key: SessionKey) -> Session? { read[key] ?? session(key) }
-        return AgentsNeedsYou.count(AgentsNeedsYou.rows(cards: cards, waiting: waiting), session: row) { countedPlace($0, row($0)) }
+        return AgentsNeedsYou.count(AgentsNeedsYou.rows(cards: cards, waiting: waiting, session: row), session: row) { countedPlace($0, row($0)) }
     }
 
     /// The sessions of `group` the app counts by itself: every assistant's in Needs You where they were read
@@ -331,9 +331,10 @@ extension AppModel {
     func uncountedWaitingAgents() -> Set<SessionKey> {
         let waiting = AgentsNeedsYou.waiting(allSessions.filter { $0.view == nil && $0.countedState == .needsYou })
         guard !waiting.isEmpty else { return [] }
-        let counted = AgentsNeedsYou.rows(cards: aggregatePendingInteractions, waiting: waiting)
+        let counted = AgentsNeedsYou.rows(cards: aggregatePendingInteractions, waiting: waiting, session: latest)
             .filter { AgentsNeedsYou.counts($0, session: latest, place: agentPlace) }
-        return Set(waiting.map(\.key)).subtracting(counted.map(\.key))
+        // A child the lists have without its parent is counted by its card, under the parent's key.
+        return Set(waiting.map(\.key)).subtracting(counted.map(\.key)).subtracting(counted.flatMap(\.cards).map(\.sessionKey))
     }
 
     /// What this app counts itself at each assistant of the hub-level group's hub, by manager id: only while the hub or

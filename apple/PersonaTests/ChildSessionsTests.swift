@@ -105,6 +105,14 @@ import Testing
         #expect(needsRows.map(\.key) == [parent.key, orphanSubagent.key])
         #expect(needsRows.first?.cards.map(\.id) == ["ix-remote"])
         #expect(needsRows.last?.cards.map(\.id) == ["ix-orphan"])
+
+        // The list of the child's own computer has the child and not its parent: its card is the parent's all the same,
+        // and the child is no second row beside it.
+        let childOnly = try childRow("remote-child", under: "parent", state: "needs_you", machine: "box-b", extra: ["folded_under_machine_id": "box-a"])
+        let there = AgentsNeedsYou.waiting([childOnly])
+        #expect(there.map(\.key) == [childOnly.key])
+        #expect(AgentsNeedsYou.rows(cards: [remoteAsk], waiting: there, session: { $0 == parent.key ? parent : nil }).map(\.key) == [parent.key])
+        #expect(AgentsNeedsYou.rows(cards: [], waiting: there).map(\.key) == [childOnly.key], "with no card read, the child is what the list has")
     }
 
     /// A runtime's subagent that names its parent stays for the list to nest under the parent (#14502); one the hub

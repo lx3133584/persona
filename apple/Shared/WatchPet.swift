@@ -49,7 +49,8 @@ nonisolated enum WatchPet {
         var open: Set<SessionKey> = []
         let waitingKeys = Set(sessions.filter { $0.agentView.phase == .needsYou }.map(\.key))
         for ix in interactions {
-            // A folded child's or side's card belongs to its parent row when that parent is waiting (`AgentsNeedsYou.rows`).
+            // A folded child's or side's card belongs to its parent row, here only when that parent is waiting (the Agents
+            // tab goes by the parent either way, `AgentsNeedsYou.host`).
             let home = SessionKey(group: ix.group, machineID: ix.machineID, sessionID: ix.requestHome)
             let key = home != ix.sessionKey && waitingKeys.contains(home) ? home : ix.sessionKey
             if ix.supervisorHeld {

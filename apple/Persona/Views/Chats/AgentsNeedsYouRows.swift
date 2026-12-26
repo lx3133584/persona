@@ -30,19 +30,31 @@ nonisolated extension AgentsNeedsYou {
         }
     }
 
+    /// The Agent whose row a card is under, as the hub hosts it (fleetcount's `hostOf`): the one the hub folds the asking
+    /// child under (same machine or another; `folded_under` names the topmost already, docs/protocol/protocol.md "Session
+    /// hierarchy"), whether or not that one's own state says it waits, so its mute settles the card; the child has no row
+    /// to mute it from. A parent the Agents list does not show (one of Persona's conversations, a directory-hidden
+    /// session) holds no card: the child is a row of its own, as one the hub folded nowhere is.
+    static func host(_ ix: Interaction, session: (SessionKey) -> Session?) -> SessionKey {
+        let home = ix.requestHomeKey
+        guard home != ix.sessionKey, let parent = session(home), parent.assistant || parent.hiddenByDirectory == true else { return home }
+        return ix.sessionKey
+    }
+
     /// The rows for `cards` (pending, oldest first, as `AppModel.pendingInteractions` gives them) and `waiting` (the
-    /// sessions whose state needs the user, card or not), both already narrowed to what the caller shows.
-    static func rows(cards: [Interaction], waiting: [Session]) -> [Row] {
+    /// sessions whose state needs the user, card or not), both already narrowed to what the caller shows. `session` is
+    /// the lookup for a card's parent (`host`).
+    static func rows(cards: [Interaction], waiting: [Session], session: (SessionKey) -> Session? = { _ in nil }) -> [Row] {
         var rows: [Row] = []
         var at: [SessionKey: Int] = [:]
-        let waitingKeys = Set(waiting.map(\.key))
         // The sessions a card its task's supervisor holds sits under: no row of their own unless a card not held is.
         var held: Set<SessionKey> = []
+        // The children whose cards sit under their parent: none is a row beside it, in a list that has the child and not
+        // the parent (one computer's, with the parent on another).
+        var hosted: Set<SessionKey> = []
         for ix in cards {
-            // A folded child's card counts under its parent (same-machine or cross-machine), once, and only when that
-            // parent is a row here. Orphan subagent cards stay visible in Needs You under their own key.
-            let home = ix.requestHomeKey
-            let key = home != ix.sessionKey && waitingKeys.contains(home) ? home : ix.sessionKey
+            let key = host(ix, session: session)
+            if key != ix.sessionKey { hosted.insert(ix.sessionKey) }
             if ix.supervisorHeld {
                 if !ix.isSessionless { held.insert(key) }
                 continue
@@ -58,7 +70,7 @@ nonisolated extension AgentsNeedsYou {
                 rows.append(Row(key: key, cards: [ix], since: ix.createdAt))
             }
         }
-        for s in waiting where at[s.key] == nil && !held.contains(s.key) {
+        for s in waiting where at[s.key] == nil && !held.contains(s.key) && !hosted.contains(s.key) {
             at[s.key] = rows.count
             rows.append(Row(key: s.key, cards: [], since: s.stateSince ?? s.updatedAt))
         }

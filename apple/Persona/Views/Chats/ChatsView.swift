@@ -1355,7 +1355,8 @@ private struct AgentsList: View {
         let waiting = AgentsNeedsYou.rows(
             cards: AgentsNeedsYou.cards(feed.following ? feed.interactions : model.scopedInteractions, session: { cardSession($0) ?? session($0) },
                                         machine: machineFilter, hub: model.isMultiHub ? hubFilter : nil),
-            waiting: AgentsNeedsYou.waiting(base)) // a folded child's card sits under its parent; a subtask the hub did not fold stays its own row
+            waiting: AgentsNeedsYou.waiting(base), // a folded child's card sits under its parent; a subtask the hub did not fold stays its own row
+            session: { cardSession($0) ?? session($0) })
             .filter { AgentsNeedsYou.counts($0, session: { cardSession($0) ?? session($0) }, place: model.agentPlace) }
         let _ = (lookup.needsYou = waiting.count)
         let needsYou = quick == .all || quick == .needsYou ? waiting : []

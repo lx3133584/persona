@@ -56,7 +56,7 @@ struct HomeWidgetTests {
             let byKey = Dictionary(sessions.map { ($0.key, $0) }, uniquingKeysWith: { a, _ in a })
             let pending = i.interactions.sorted { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
                 .filter { own[$0.sessionKey]?.hiddenByDirectory != true }
-            let rows = AgentsNeedsYou.rows(cards: pending, waiting: AgentsNeedsYou.waiting(sessions))
+            let rows = AgentsNeedsYou.rows(cards: pending, waiting: AgentsNeedsYou.waiting(sessions), session: { own[$0] })
             let agents = HomeAgents.build(
                 needsYou: rows, sessions: sessions,
                 place: { TabBadges.place($0, session: byKey[$0], quiet: i.quiet.contains(AppModel.pinKey(session: $0)), mutes: i.mutes) },

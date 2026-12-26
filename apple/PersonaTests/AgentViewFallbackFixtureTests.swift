@@ -55,7 +55,7 @@ final class AgentViewFallbackFixtureTests: XCTestCase {
             let listed = SideFold.fold(i.sessions, groups: [""]).listed
             let pending = i.interactions.sorted { ($0.createdAt ?? .distantPast) < ($1.createdAt ?? .distantPast) }
             let waiting = AgentsNeedsYou.waiting(listed)
-            let rows = AgentsNeedsYou.rows(cards: AgentsNeedsYou.cards(pending, session: { byKey[$0] }), waiting: waiting)
+            let rows = AgentsNeedsYou.rows(cards: AgentsNeedsYou.cards(pending, session: { byKey[$0] }), waiting: waiting, session: { byKey[$0] })
             func place(_ key: SessionKey) -> TabBadges.Place {
                 TabBadges.place(key, session: byKey[key], quiet: i.quiet.contains(AppModel.pinKey(session: key)), mutes: i.mutes)
             }

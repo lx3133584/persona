@@ -147,7 +147,7 @@ final class AgentsNeedsYouFixtureTests: XCTestCase {
             let shown = ChildSessions.fold(SideFold.fold(i.sessions.filter { $0.hiddenByDirectory != true }, groups: [""]).listed)
             XCTAssertEqual(waiting.map(\.key), shown.filter { !$0.assistant && AgentFilter.needsYou.matches($0) }.map(\.key),
                            "\(c.name): the Needs You filter's sessions")
-            let rows = AgentsNeedsYou.rows(cards: AgentsNeedsYou.cards(pending, session: { byKey[$0] }), waiting: waiting)
+            let rows = AgentsNeedsYou.rows(cards: AgentsNeedsYou.cards(pending, session: { byKey[$0] }), waiting: waiting, session: { byKey[$0] })
             let waitingRows = rows.map { Row(id: $0.id, cards: $0.cards.map(\.id)) }
             XCTAssertEqual(waitingRows, want.rows, c.name)
             // As countBadges counts it: every pending card but a directory-hidden session's (`directoryVisibleInteractions`;
@@ -156,7 +156,7 @@ final class AgentsNeedsYouFixtureTests: XCTestCase {
                 TabBadges.place(key, session: byKey[key], quiet: i.quiet.contains(AppModel.pinKey(session: key)), mutes: i.mutes)
             }
             let visible = pending.filter { byKey[$0.sessionKey]?.hiddenByDirectory != true }
-            let counted = AgentsNeedsYou.rows(cards: visible, waiting: waiting)
+            let counted = AgentsNeedsYou.rows(cards: visible, waiting: waiting, session: { byKey[$0] })
             // The rows `AgentsNeedsYou.badge` counts.
             let badgeRows = counted.filter { place($0.key) == .agents }.map { Row(id: $0.id, cards: $0.cards.map(\.id)) }
             let badge = AgentsNeedsYou.badge(counted, place: place)
@@ -209,7 +209,7 @@ final class AgentsNeedsYouFixtureTests: XCTestCase {
             XCTAssertEqual(list.filterCounts[.needsYou] ?? 0, c.expected.needsYou, "\(c.name): the filter's number")
 
             let rows = AgentsNeedsYou.rows(cards: AgentsNeedsYou.cards(c.input.interactions, session: { byKey[$0] }),
-                                           waiting: AgentsNeedsYou.waiting(sessions))
+                                           waiting: AgentsNeedsYou.waiting(sessions), session: { byKey[$0] })
             let section = rows.filter { AgentsNeedsYou.counts($0, session: { byKey[$0] }, place: place) }
             XCTAssertEqual(section.map { id($0.key) }.sorted(), c.expected.agents.sorted(), "\(c.name): the section")
             XCTAssertEqual(AgentsNeedsYou.badge(rows, session: { byKey[$0] }, place: place), c.expected.needsYou, "\(c.name): the badge")

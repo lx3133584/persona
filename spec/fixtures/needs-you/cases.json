@@ -727,6 +727,344 @@
       ]
     },
     {
+      "name": "a_muted_agents_childs_card_is_a_row_but_not_on_the_badge",
+      "description": "Two muted agents, one by itself and one by its space, each with a child that asks while the parent's own row says it is idle and no children rollup came with it. The child has no row to mute it from: its card goes under the parent first, and the parent's mute settles it. Two rows, none counted.",
+      "input": {
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "lead",
+            "title": "Clear the old logs",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "worker",
+            "title": "Delete logs past three months",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "updated_at": "2026-11-10T08:05:00Z",
+            "state_since": "2026-11-10T08:05:00Z",
+            "folded_under": "lead"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "ops",
+            "title": "Nightly checks",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "updated_at": "2026-11-10T08:01:00Z",
+            "state_since": "2026-11-10T08:01:00Z",
+            "space_name": "weather"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "probe",
+            "title": "Probe the backup",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "updated_at": "2026-11-10T08:06:00Z",
+            "state_since": "2026-11-10T08:06:00Z",
+            "folded_under": "ops"
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-worker",
+            "machine_id": "studio",
+            "session_id": "worker",
+            "kind": "permission",
+            "created_at": "2026-11-10T08:05:00Z",
+            "tool_name": "Bash",
+            "summary": "rm -r logs/2026-07",
+            "folded_under": "lead"
+          },
+          {
+            "id": "ix-probe",
+            "machine_id": "studio",
+            "session_id": "probe",
+            "kind": "permission",
+            "created_at": "2026-11-10T08:06:00Z",
+            "tool_name": "Bash",
+            "summary": "restic check",
+            "folded_under": "ops"
+          }
+        ],
+        "mutes": {
+          "sessions": [
+            "studio/lead"
+          ],
+          "spaces": [
+            "studio/weather"
+          ],
+          "allowed": []
+        },
+        "quiet": []
+      },
+      "expected": {
+        "rows": [
+          {
+            "id": "agent:studio/lead",
+            "cards": [
+              "ix-worker"
+            ]
+          },
+          {
+            "id": "agent:studio/ops",
+            "cards": [
+              "ix-probe"
+            ]
+          }
+        ],
+        "badge_rows": [],
+        "badge": 0,
+        "header": 0
+      },
+      "source": [
+        "server/internal/assistant/fleetcount/tally.go hostOf",
+        "web/src/lib/manager-attention.ts waitingRows",
+        "apple/Persona/Views/Chats/AgentsNeedsYouRows.swift AgentsNeedsYou.host"
+      ]
+    },
+    {
+      "name": "childrens_cards_count_once_under_an_agent_that_does_not_wait",
+      "description": "Two children of an agent that is not muted ask while its own row says it is working and no children rollup came with it. Both cards sit under the parent, oldest first: one agent waiting, counted once.",
+      "input": {
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "lead",
+            "title": "Release notes",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "worker",
+            "title": "Check the changelog",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "updated_at": "2026-11-10T08:05:00Z",
+            "state_since": "2026-11-10T08:05:00Z",
+            "folded_under": "lead"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "second",
+            "title": "Check the links",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "updated_at": "2026-11-10T08:07:00Z",
+            "state_since": "2026-11-10T08:07:00Z",
+            "folded_under": "lead"
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-second",
+            "machine_id": "studio",
+            "session_id": "second",
+            "kind": "permission",
+            "created_at": "2026-11-10T08:07:00Z",
+            "tool_name": "Bash",
+            "summary": "npm run links",
+            "folded_under": "lead"
+          },
+          {
+            "id": "ix-worker",
+            "machine_id": "studio",
+            "session_id": "worker",
+            "kind": "permission",
+            "created_at": "2026-11-10T08:05:00Z",
+            "tool_name": "Bash",
+            "summary": "npm test",
+            "folded_under": "lead"
+          }
+        ],
+        "mutes": {
+          "sessions": [],
+          "spaces": [],
+          "allowed": []
+        },
+        "quiet": []
+      },
+      "expected": {
+        "rows": [
+          {
+            "id": "agent:studio/lead",
+            "cards": [
+              "ix-worker",
+              "ix-second"
+            ]
+          }
+        ],
+        "badge_rows": [
+          {
+            "id": "agent:studio/lead",
+            "cards": [
+              "ix-worker",
+              "ix-second"
+            ]
+          }
+        ],
+        "badge": 1,
+        "header": 1
+      },
+      "source": [
+        "server/internal/assistant/fleetcount/tally.go hostOf",
+        "web/src/lib/manager-attention.ts waitingRows",
+        "apple/Persona/Views/Chats/AgentsNeedsYouRows.swift AgentsNeedsYou.host"
+      ]
+    },
+    {
+      "name": "a_childs_own_mute_does_not_settle_its_card",
+      "description": "A mute kept for a session from before it was folded under another agent, which is not muted: the card is the parent's, and it counts.",
+      "input": {
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "lead",
+            "title": "Release notes",
+            "cwd": "/home/user/project",
+            "state": "working",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "worker",
+            "title": "Check the changelog",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "updated_at": "2026-11-10T08:05:00Z",
+            "state_since": "2026-11-10T08:05:00Z",
+            "folded_under": "lead"
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-worker",
+            "machine_id": "studio",
+            "session_id": "worker",
+            "kind": "permission",
+            "created_at": "2026-11-10T08:05:00Z",
+            "tool_name": "Bash",
+            "summary": "npm test",
+            "folded_under": "lead"
+          }
+        ],
+        "mutes": {
+          "sessions": [
+            "studio/worker"
+          ],
+          "spaces": [],
+          "allowed": []
+        },
+        "quiet": []
+      },
+      "expected": {
+        "rows": [
+          {
+            "id": "agent:studio/lead",
+            "cards": [
+              "ix-worker"
+            ]
+          }
+        ],
+        "badge_rows": [
+          {
+            "id": "agent:studio/lead",
+            "cards": [
+              "ix-worker"
+            ]
+          }
+        ],
+        "badge": 1,
+        "header": 1
+      },
+      "source": [
+        "server/internal/assistant/fleetcount/tally.go hostOf",
+        "web/src/lib/manager-attention.ts waitingRows",
+        "apple/Persona/Views/Chats/AgentsNeedsYouRows.swift AgentsNeedsYou.host"
+      ]
+    },
+    {
+      "name": "a_persona_conversations_childs_card_is_a_row_of_its_own",
+      "description": "A child folded under one of the assistant's conversations asks. The Agents list does not show the conversation, so it holds no row for the card: the child is a row of its own, and it counts.",
+      "input": {
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "main",
+            "title": "Persona",
+            "cwd": "/home/user/project",
+            "state": "idle",
+            "updated_at": "2026-11-10T08:00:00Z",
+            "state_since": "2026-11-10T08:00:00Z",
+            "assistant": true
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "worker",
+            "title": "Check the changelog",
+            "cwd": "/home/user/project",
+            "state": "needs_you",
+            "updated_at": "2026-11-10T08:05:00Z",
+            "state_since": "2026-11-10T08:05:00Z",
+            "folded_under": "main"
+          }
+        ],
+        "interactions": [
+          {
+            "id": "ix-worker",
+            "machine_id": "studio",
+            "session_id": "worker",
+            "kind": "permission",
+            "created_at": "2026-11-10T08:05:00Z",
+            "tool_name": "Bash",
+            "summary": "npm test",
+            "folded_under": "main"
+          }
+        ],
+        "mutes": {
+          "sessions": [],
+          "spaces": [],
+          "allowed": []
+        },
+        "quiet": []
+      },
+      "expected": {
+        "rows": [
+          {
+            "id": "agent:studio/worker",
+            "cards": [
+              "ix-worker"
+            ]
+          }
+        ],
+        "badge_rows": [
+          {
+            "id": "agent:studio/worker",
+            "cards": [
+              "ix-worker"
+            ]
+          }
+        ],
+        "badge": 1,
+        "header": 1
+      },
+      "source": [
+        "server/internal/assistant/fleetcount/tally.go hostOf",
+        "web/src/lib/manager-attention.ts waitingRows",
+        "apple/Persona/Views/Chats/AgentsNeedsYouRows.swift AgentsNeedsYou.host"
+      ]
+    },
+    {
       "name": "a_side_counts_under_its_parent",
       "description": "A side session (folded_as side: a desktop app's side chat or /btw question) asks while its parent is idle: the side is no row of its own; its card sits under the parent's row, which waits through the sides it holds. One row, counted once.",
       "input": {

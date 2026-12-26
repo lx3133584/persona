@@ -176,6 +176,7 @@ public struct TaskRow<Leading: View, Trailing: View, Detail: View>: View {
     var trailing: Trailing
     var detail: Detail
     var titleLeading: AnyView?
+    var underTitle: AnyView?
     @Environment(\.buiTheme) private var theme
 
     /// - Parameter action: what a tap does (toggle the detail, open a page); `nil` leaves the row inert, for a
@@ -216,6 +217,13 @@ public struct TaskRow<Leading: View, Trailing: View, Detail: View>: View {
     public func titleLeading<V: View>(_ content: (() -> V)?) -> Self {
         guard let content else { return self }
         return titleLeading(content)
+    }
+
+    /// A line of its own between the title and the subtitle (the task's tags); `nil` leaves the row as it was.
+    public func underTitle<V: View>(_ content: (() -> V)?) -> Self {
+        var row = self
+        row.underTitle = content.map { AnyView($0()) }
+        return row
     }
 
     private var oneLine: Bool { (task.subtitle ?? "").isEmpty && (task.footnote ?? "").isEmpty }
@@ -291,6 +299,7 @@ public struct TaskRow<Leading: View, Trailing: View, Detail: View>: View {
                             .fixedSize()
                     }
                 }
+                if let underTitle { underTitle }
                 if let subtitle = task.subtitle, !subtitle.isEmpty {
                     Text(subtitle)
                         .buiFont(.detail)

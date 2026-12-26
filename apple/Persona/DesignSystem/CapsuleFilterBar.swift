@@ -11,10 +11,12 @@ struct CapsuleFilterItemData: Identifiable {
     /// The count drawn as a `CountBadge` of this look (zero hides it, 99+ caps it, and the spoken name says "Title, n"),
     /// as the Inbox's section bar draws it (#9053); nil keeps the plain number the Agents filters show.
     var countLook: CountBadge.Look? = nil
+    /// The widest its name is drawn, for names the owner makes up: a longer one is cut there. Nil draws every name whole.
+    var nameLimit: CGFloat? = nil
 }
 
 /// One list-control surface: choices scroll, while its trailing menu stays in reach. Every choice shows its whole name,
-/// at every text size and in every language (#9121); a strip that does not fit scrolls, and an edge with more past it
+/// at every text size and in every language (#9121), unless it sets a `nameLimit`; a strip that does not fit scrolls, and an edge with more past it
 /// fades (`.edgeFade()`).
 struct CapsuleFilterBar<Trailing: View>: View {
     var items: [CapsuleFilterItemData]
@@ -232,6 +234,22 @@ private struct CapsuleStripScroll: ViewModifier {
     }
 }
 
+/// One view at its ideal size, or offered `limit` when it is wider than that.
+private struct UpToWidth: Layout {
+    var limit: CGFloat?
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let view = subviews.first else { return .zero }
+        let ideal = view.sizeThatFits(.unspecified)
+        guard let limit, ideal.width > limit else { return ideal }
+        return view.sizeThatFits(ProposedViewSize(width: limit, height: nil))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
 /// One choice: its dot or mark, its whole name on one line and its count. Its width is the name's, whether it is chosen or not.
 struct CapsuleFilterItem: View {
     var item: CapsuleFilterItemData
@@ -254,9 +272,7 @@ struct CapsuleFilterItem: View {
                 } else if let symbol = item.symbol {
                     ThemedIcon(symbol).font(Theme.Font.label).foregroundStyle(selected ? ink : .secondary)
                 }
-                Text(item.title)
-                    .lineLimit(1)
-                    .fixedSize()
+                UpToWidth(limit: item.nameLimit) { Text(item.title).lineLimit(1) }
                 if let count = item.count {
                     if let look = item.countLook {
                         CountBadge(count: count, look: look)

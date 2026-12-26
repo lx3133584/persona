@@ -79,9 +79,11 @@ enum AssistantScheduleText {
         return date.formatted(.dateTime.month().day())
     }
 
-    /// "Every 30 min" / "Every 2 hr" / "Every 1 hr 30 min".
+    /// "Every 30 min" / "Every 2 hr" / "Every 1 hr 30 min" / "Every Day" / "Every 2 days", as the web says it (`everyLabel`).
     static func every(_ minutes: Int) -> String {
         if minutes < 60 { return String(localized: "Every \(minutes) minutes") }
+        let days = minutes / 1440
+        if minutes % 1440 == 0 { return days == 1 ? String(localized: "Every Day") : String(localized: "Every \(days) days") }
         let hours = minutes / 60, rest = minutes % 60
         return rest == 0 ? String(localized: "Every \(hours) hours") : String(localized: "Every \(hours) hr \(rest) min")
     }
@@ -89,10 +91,33 @@ enum AssistantScheduleText {
     /// The intervals the editor offers.
     static let intervals = [5, 10, 15, 20, 30, 45, 60, 90, 120, 180, 240, 360, 480, 720, 1440]
 
-    /// Its title, or the first line of the prompt for a follow-up without one.
+    /// Its title, else the first line of its prompt with something on it, else what kind of task it is: the web's rule
+    /// (`taskTitle`, web/src/lib/routines.ts), replayed on both by spec/fixtures/schedule-list.
     static func title(_ r: APIClient.ScheduledTask) -> String {
-        if !r.title.isEmpty { return r.title }
-        return r.prompt.split(whereSeparator: \.isNewline).first.map(String.init) ?? r.prompt
+        let named = r.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !named.isEmpty { return named }
+        let words = r.promptSelections ? withoutSelections(r.prompt) : r.prompt
+        // by scalar: a "\r\n" is one Character
+        for scalars in words.unicodeScalars.split(separator: "\n") {
+            let line = String(scalars).trimmingCharacters(in: .whitespacesAndNewlines)
+            if !line.isEmpty { return line }
+        }
+        return r.repeats == .once ? String(localized: "Scheduled follow-up [Scheduled Task]") : String(localized: "Scheduled task [Scheduled Task]")
+    }
+
+    /// A prompt without the skills and files picked for it, which come before its words as context blocks; a blank line ends
+    /// them (the web's `splitSkillDraft`, the hub's `promptcontent.Split`). Any other block is the owner's own text.
+    private static func withoutSelections(_ prompt: String) -> String {
+        let text = prompt as NSString
+        var end = 0
+        for block in HubNaming.findLeadingContextBlocks(prompt).blocks {
+            let gap = text.substring(with: NSRange(location: end, length: block.start - end)).unicodeScalars
+            guard gap.allSatisfy({ " \t\r\n\u{0C}".unicodeScalars.contains($0) }), end == 0 || gap.count(where: { $0 == "\n" }) < 2 else { break }
+            func has(_ attribute: String) -> Bool { block.attributes.contains(attribute) }
+            guard has(#" kind="skill-instructions""#) || (has(#" kind="skill""#) && has(#" ref=""#)) || (has(#" kind="file""#) && has(#" path=""#)) else { break }
+            end = block.end
+        }
+        return text.substring(from: end)
     }
 
     /// The rule in words; a one-off says where it runs.
@@ -105,12 +130,25 @@ enum AssistantScheduleText {
     static func next(_ r: APIClient.ScheduledTask, countdown: Bool = true) -> String? {
         guard r.enabled else { return String(localized: "Off [Git Hub Thread Models 6744b4]") }
         if let skipped = r.skipNextAt { return willSkip(skipped) }
-        guard let next = r.comingRun else { return r.until.map(ends) }
+        guard let next = r.comingRun else { return end(r) }
         let m = moment(next)
         return countdown ? String(localized: "Next \(m) · \(until(next))") : String(localized: "Next \(m) [Session Panes 0881ca]")
     }
 
-    static func ends(_ date: Date) -> String { let m = moment(date); return String(localized: "Until \(m) [Scheduled Task]") }
+    /// A row's lines about when it runs: when a repeating task ends, whatever comes before that, then the next run, or what is
+    /// said in its place (`next`).
+    static func runLines(_ r: APIClient.ScheduledTask, countdown: Bool = true) -> [String] {
+        let next = next(r, countdown: countdown), end = end(r)
+        return [end == next ? nil : end, next].compactMap { $0 }
+    }
+
+    /// When it ends; nil for a one-off, or with no end set.
+    static func end(_ r: APIClient.ScheduledTask) -> String? { r.repeats == .once ? nil : r.until.map(ends) }
+
+    static func ends(_ date: Date) -> String { let m = endMoment(date); return String(localized: "Until \(m) [Scheduled Task]") }
+
+    /// An end is often past, on a task it turned off: "Yesterday 18:00", which `moment`, for runs to come, writes as a date.
+    static func endMoment(_ date: Date) -> String { let day = day(date), time = hm(date); return String(localized: "\(day) \(time)") }
 
     static func willSkip(_ date: Date) -> String { let m = moment(date); return String(localized: "Will skip \(m)") }
 
@@ -290,6 +328,10 @@ struct AssistantRoutinesView: View {
                 } header: {
                     Text("Up Next")
                 }
+            }
+            if !page.tags.isEmpty {
+                Section { AssistantTaskTagBar(page: page) }
+                    .listSectionSpacing(.compact)
             }
             if !repeating.isEmpty {
                 Section {
@@ -473,16 +515,19 @@ struct AssistantTaskRow: View {
     }
 
     /// The BeautifulUI style: its task capsule. Its mark (red when it runs with Allow Everything), the title over the rule in
-    /// words, the next run, what it runs with and the last run under that, its switch; a tap opens the editor, as the
+    /// words and its end, the next run, what it runs with and the last run under that, its switch; a tap opens the editor, as the
     /// plain row does.
     private var capsule: some View {
         let t = task
         let with = AssistantScheduleText.runsWith(t)
-        let notes = [AssistantScheduleText.next(t, countdown: false),
-                     with?.text, AssistantScheduleText.lastRun(t, latestRun: latestRun)?.text,
-                     t.createdBy == "assistant" && t.repeats != .once ? String(localized: "By Persona") : nil].compactMap { $0 }
+        let lines = AssistantScheduleText.runLines(t, countdown: false)
+        // The end goes with the rule, which has two lines: the next run keeps the start of the one under it.
+        let rule = ([AssistantScheduleText.ruleLine(t)] + lines.dropLast()).joined(separator: " · ")
+        let notes = Array(lines.suffix(1))
+            + [with?.text, AssistantScheduleText.lastRun(t, latestRun: latestRun)?.text,
+               t.createdBy == "assistant" && t.repeats != .once ? String(localized: "By Persona") : nil].compactMap { $0 }
         return TaskRow(TaskItem(id: t.id, title: AssistantScheduleText.title(t),
-                                subtitle: AssistantScheduleText.ruleLine(t),
+                                subtitle: rule,
                                 footnote: notes.joined(separator: " · "), status: .pending(step: 0)),
                        accessory: .disclosure, subtitleLines: 2,
                        action: {
@@ -497,6 +542,7 @@ struct AssistantTaskRow: View {
         } detail: {
             EmptyView()
         }
+        .underTitle(t.tags.isEmpty ? nil : { AssistantTaskTagLine(tags: t.tags) })
         .opacity(t.enabled ? 1 : 0.75)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("task-\(t.id)")
@@ -521,12 +567,13 @@ struct AssistantTaskRow: View {
                             .fixedSize()
                     }
                 }
+                if !t.tags.isEmpty { AssistantTaskTagLine(tags: t.tags) }
                 Text(AssistantScheduleText.rule(t))
                     .font(Theme.Font.secondary)
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
-                if let next = AssistantScheduleText.next(t) {
-                    Text(next)
+                ForEach(AssistantScheduleText.runLines(t), id: \.self) { line in
+                    Text(line)
                         .font(Theme.Font.label)
                         .foregroundStyle(.secondary)
                         .monospacedDigit()
@@ -582,6 +629,74 @@ struct AssistantTaskRow: View {
     }
 }
 
+/// The tags the tasks have, over the list: the chosen one keeps only its tasks (`AssistantRoutinesModel.activeTag`). A long
+/// one is cut on its chip; the task's page shows all of it.
+private struct AssistantTaskTagBar: View {
+    var page: AssistantRoutinesModel
+
+    var body: some View {
+        CapsuleFilterBar(
+            items: [CapsuleFilterItemData(id: "", title: String(localized: "All"))]
+                + page.tags.map { CapsuleFilterItemData(id: $0, title: $0, nameLimit: Theme.FilterCapsule.nameLimit) },
+            selection: page.activeTag,
+            choose: { tag in
+                Haptics.tap()
+                withAnimation(Theme.Motion.standard) { page.tag = tag }
+            },
+            scrollID: "routines.tags",
+            itemIDPrefix: "routines.tag.",
+            revealsSelection: true,
+            showsTrailing: false
+        ) {
+            EmptyView()
+        }
+        .listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets())
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Filter by tag")
+    }
+}
+
+/// A task's tags on one line of its row: as many as fit whole, then how many more there are, which its page lists. A first
+/// tag longer than the line is cut.
+private struct AssistantTaskTagLine: View {
+    var tags: [String]
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            if tags.count > 4 { line(5) }
+            if tags.count > 3 { line(4) }
+            if tags.count > 2 { line(3) }
+            if tags.count > 1 { line(2) }
+            line(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(spoken)
+    }
+
+    private var spoken: String {
+        let all = tags.joined(separator: String(localized: ", "))
+        return String(localized: "Tags: \(all) [Scheduled Task]")
+    }
+
+    /// Written out, not a `ForEach`: when a row's tags change, SwiftUI can measure these candidates off the main thread, where
+    /// it would call the `ForEach`'s closure, which is the main actor's, and the app would stop.
+    private func line(_ shown: Int) -> some View {
+        let more = tags.count - shown
+        return MeasuredOnce {
+            HStack(spacing: Theme.Space.xs) {
+                Chip(text: tags[0], shrinks: shown == 1)
+                if shown > 1 { Chip(text: tags[1]) }
+                if shown > 2 { Chip(text: tags[2]) }
+                if shown > 3 { Chip(text: tags[3]) }
+                if shown > 4 { Chip(text: tags[4]) }
+                if more > 0 { Chip(text: String(localized: "+\(more)")) }
+            }
+        }
+    }
+}
+
 /// Starting points for the + menu.
 struct AssistantRoutineTemplate: Identifiable {
     var routine: APIClient.ScheduledTask
@@ -617,15 +732,31 @@ struct AssistantRoutineTemplate: Identifiable {
 /// Settings); a new one comes up as a sheet with Cancel / Add, so trying a template and backing out doesn't create
 /// anything.
 struct AssistantTaskEditor: View {
-    /// Pure editor state for repeat/push default transitions and save preparation.
+    /// Pure editor state for repeat/push default transitions, the tags being written and save preparation.
     struct EditorState {
         var draft: APIClient.ScheduledTask
         /// What the hub has; nil until a new task is first saved.
         var saved: APIClient.ScheduledTask?
         let creating: Bool
         var pushTouched = false
+        /// A tag being written. Its field keeps its place and the keyboard while the ones around it come and go.
+        struct TagField: Identifiable {
+            var id = UUID()
+            var text: String
+            /// As the hub counts it.
+            var length: Int { text.trimmingCharacters(in: .whitespacesAndNewlines).unicodeScalars.count }
+            /// More than the hub takes in one tag.
+            var tooLong: Bool { length > APIClient.ScheduledTask.maxTagLength }
+        }
+        /// The tags as they are written, one field each, empty ones too; `draft` has them as the hub keeps them.
+        private(set) var tagFields: [TagField] {
+            didSet { draft.tags = APIClient.ScheduledTask.tags(typed: tagFields.map(\.text)) }
+        }
+        /// The hub would refuse them: too many, or one too long.
+        var tagsRefused: Bool { draft.tags.count > APIClient.ScheduledTask.maxTags || tagFields.contains(where: \.tooLong) }
 
         init(task: APIClient.ScheduledTask) {
+            tagFields = task.tags.map { TagField(text: $0) }
             draft = task
             saved = task.id.isEmpty ? nil : task
             creating = task.id.isEmpty
@@ -650,6 +781,40 @@ struct AssistantTaskEditor: View {
             }
         }
 
+        /// A field for one more tag; returns its id, to take the keyboard.
+        mutating func addTag() -> UUID {
+            let field = TagField(text: "")
+            tagFields.append(field)
+            return field.id
+        }
+
+        mutating func writeTag(_ id: UUID, _ text: String) {
+            guard let i = tagFields.firstIndex(where: { $0.id == id }) else { return }
+            tagFields[i].text = text
+        }
+
+        /// A line break, typed or pasted, ends a tag: each line after it gets a field of its own (one tag a line, as on the
+        /// web). Returns the field to write on in, nil when nothing was written before the break.
+        mutating func breakTag(_ id: UUID) -> UUID? {
+            guard let i = tagFields.firstIndex(where: { $0.id == id }) else { return nil }
+            let lines = tagFields[i].text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).map(String.init)
+            guard lines.contains(where: { !$0.allSatisfy(\.isWhitespace) }) else {
+                tagFields[i].text = ""
+                return nil
+            }
+            tagFields.replaceSubrange(i...i, with: [TagField(id: id, text: lines[0])] + lines.dropFirst().map { TagField(text: $0) })
+            return tagFields[i + lines.count - 1].id
+        }
+
+        mutating func removeTags(_ gone: (TagField) -> Bool) { tagFields.removeAll(where: gone) }
+
+        /// The hub's answer to a save. Tags another device changed since the page opened come with it: they are taken over
+        /// unless they were changed here too, or the next save would put the old ones back.
+        mutating func took(_ answer: APIClient.ScheduledTask) {
+            if draft.tags == saved?.tags, draft.tags != answer.tags { tagFields = answer.tags.map { TagField(text: $0) } }
+            saved = answer
+        }
+
         /// Explicitly choosing Push When Done sticks across repeat switches; Only Its Alerts clears Continue in Original Chat.
         mutating func setPush(_ new: String) {
             pushTouched = true
@@ -665,6 +830,7 @@ struct AssistantTaskEditor: View {
             t.weekdays.sort()
             if t.repeats != .cron { t.cron = "" }
             t.includesPush = saved == nil || (t.push ?? "") != (saved?.push ?? "")
+            t.sendsTags = t.tags != (saved?.tags ?? [])
             return t
         }
     }
@@ -680,6 +846,8 @@ struct AssistantTaskEditor: View {
     @State private var runs: [APIClient.ScheduleRun] = []
     /// The kind whose Remove under Starts Without Asking is on its way (#8045).
     @State private var ungranting: String?
+    /// The tag that has the keyboard.
+    @FocusState private var writingTag: UUID?
     #if os(iOS) && canImport(PersonaNavigationSchedules)
     @State private var cronEditor = CronScheduleEditorModel()
     #endif
@@ -720,6 +888,7 @@ struct AssistantTaskEditor: View {
     private var isValid: Bool {
         let titled = draft.repeats == .once || !draft.title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         let hasPrompt = !draft.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        guard !editor.tagsRefused else { return false }
         #if os(iOS) && canImport(PersonaNavigationSchedules)
         let cronOK = cronEditor.canSave(isCronRepeat: draft.repeats == .cron, canAuthor: canAuthorCron, currentAPI: scopedAPI)
         return titled && hasPrompt && cronOK
@@ -765,6 +934,7 @@ struct AssistantTaskEditor: View {
             } footer: {
                 Text("Write it as you would in a chat: what to look at and how to report. It can use schedule_followup to set up one-time follow-ups, like 10 minutes before a meeting.")
             }
+            tagsSection
             runsWithSection
             if let grant = saved?.startGrant, !grant.kinds.isEmpty { startGrantSection(grant) }
             if showsPush { pushSection }
@@ -790,7 +960,7 @@ struct AssistantTaskEditor: View {
             }
         }
         .themedPage()
-        .navigationTitle(creating ? String(localized: "New Scheduled Task") : (draft.title.isEmpty ? String(localized: "Scheduled Tasks") : draft.title))
+        .navigationTitle(creating ? String(localized: "New Scheduled Task") : AssistantScheduleText.title(draft))
         .navigationBarTitleDisplayMode(.inline)
         .sheetCancel(unsaved: !Self.same(opened, draft), when: creating) { dismiss() }
         .toolbar {
@@ -1057,6 +1227,72 @@ struct AssistantTaskEditor: View {
         }
     }
 
+    /// What the owner files the task under, one field a tag: Return starts the next one, the mark at its end or a swipe takes
+    /// it away. The list filters by them (`AssistantTaskTagBar`).
+    private var tagsSection: some View {
+        Section {
+            ForEach(editor.tagFields) { field in tagRow(field) }
+                .onDelete { gone in
+                    let ids = Set(gone.map { editor.tagFields[$0].id })
+                    editor.removeTags { ids.contains($0.id) }
+                }
+            if draft.tags.count < APIClient.ScheduledTask.maxTags {
+                Button {
+                    Haptics.tap()
+                    write(withAnimation(Theme.Motion.standard) { editor.addTag() })
+                } label: {
+                    Label("Add Tag", systemImage: Theme.Icon.add).lineLimit(1)
+                }
+                .accessibilityIdentifier("task-tag-add")
+            }
+        } header: {
+            Text("Tags")
+        } footer: {
+            let limits = Text("Up to \(APIClient.ScheduledTask.maxTags) tags, \(APIClient.ScheduledTask.maxTagLength) characters each.")
+            if editor.tagsRefused { limits.foregroundStyle(Theme.danger) } else { limits }
+        }
+    }
+
+    private func tagRow(_ field: EditorState.TagField) -> some View {
+        HStack(spacing: Theme.Space.s) {
+            VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                TextField(String(localized: "Tag Name"), text: tagText(field.id), axis: .vertical)
+                    .focused($writingTag, equals: field.id)
+                    .submitLabel(.next)
+                    .onChange(of: field.text) { _, text in
+                        guard text.contains(where: \.isNewline) else { return }
+                        write(editor.breakTag(field.id))
+                    }
+                    .accessibilityIdentifier("task-tag")
+                if field.tooLong { // said here: the keyboard covers the footer
+                    Text(verbatim: "\(field.length)/\(APIClient.ScheduledTask.maxTagLength)")
+                        .font(Theme.Font.caption)
+                        .foregroundStyle(Theme.danger)
+                        .monospacedDigit()
+                }
+            }
+            Button {
+                Haptics.tap()
+                withAnimation(Theme.Motion.standard) { editor.removeTags { $0.id == field.id } }
+            } label: {
+                ThemedIcon(Theme.Icon.clear)
+                    .foregroundStyle(.tertiary)
+                    .tapTargetOutset(.all)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Remove tag “\(field.text)”")
+        }
+    }
+
+    private func tagText(_ id: UUID) -> Binding<String> {
+        Binding { editor.tagFields.first { $0.id == id }?.text ?? "" } set: { editor.writeTag(id, $0) }
+    }
+
+    /// Hands the keyboard to a tag's field, once the field is there; nil puts it away.
+    private func write(_ id: UUID?) {
+        Task { writingTag = id }
+    }
+
     @ViewBuilder private var whenSection: some View {
         Section {
             Group {
@@ -1101,6 +1337,10 @@ struct AssistantTaskEditor: View {
                     Text(text).font(Theme.Font.secondary).foregroundStyle(.secondary)
                 }
                 #endif
+            }
+            if draft.repeats != .once, let until = draft.until { // set on the web or in a chat
+                LabeledContent("End Time [Scheduled Task]") { Text(AssistantScheduleText.endMoment(until)).monospacedDigit() }
+                    .accessibilityIdentifier("task-end")
             }
             if let scheduled, let target = scheduled.skipTarget {
                 let action = AssistantScheduleText.skipAction(target)
@@ -1240,7 +1480,7 @@ struct AssistantTaskEditor: View {
     static func same(_ a: APIClient.ScheduledTask, _ b: APIClient.ScheduledTask) -> Bool {
         a.title == b.title && a.prompt == b.prompt && a.sessionID == b.sessionID
             && a.launcher == b.launcher && a.permissionMode == b.permissionMode && a.effort == b.effort
-            && (a.push ?? "") == (b.push ?? "") && (a.inbox ?? "") == (b.inbox ?? "") && sameRule(a, b)
+            && (a.push ?? "") == (b.push ?? "") && (a.inbox ?? "") == (b.inbox ?? "") && a.tags == b.tags && sameRule(a, b)
     }
 
     /// Whether both run at the same times: on or off, and the fields of the rule they follow.
@@ -1259,7 +1499,9 @@ struct AssistantTaskEditor: View {
         guard isValid else {
             if leaving {
                 let message: String
-                if draft.repeats == .cron {
+                if editor.tagsRefused {
+                    message = String(localized: "A task takes up to \(APIClient.ScheduledTask.maxTags) tags of \(APIClient.ScheduledTask.maxTagLength) characters each; your changes weren't saved")
+                } else if draft.repeats == .cron {
                     message = String(localized: "Check the Cron schedule before leaving; your changes weren't saved")
                 } else if draft.repeats == .once {
                     message = String(localized: "A prompt is required; your changes weren't saved")
@@ -1272,7 +1514,7 @@ struct AssistantTaskEditor: View {
         }
         let t = editor.taskForSave()
         guard let s = await save(t) else { return nil }
-        editor.saved = s
+        editor.took(s)
         if !leaving { editor.draft.id = s.id }
         return s
     }

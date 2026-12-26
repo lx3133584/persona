@@ -23,7 +23,7 @@
 | [extension-page-uploads](#extension-page-uploads) | `P2` | `feature` | `experiment` | `experiment` | `gap` |
 | [extension-side-panel](#extension-side-panel) | `P2` | `feature` | `experiment` | `experiment` | `gap` |
 | [scheduled-run-outcomes](#scheduled-run-outcomes) | `P1` | `sync-fix` | `experiment` | `experiment` | `experiment` |
-| [scheduled-task-tags](#scheduled-task-tags) | `P2` | `feature` | `experiment` | `experiment` | `gap` |
+| [scheduled-task-tags](#scheduled-task-tags) | `P2` | `feature` | `experiment` | `experiment` | `experiment` |
 | [progressive-context-inspector](#progressive-context-inspector) | `P2` | `feature` | `gap` | `experiment` | `gap` |
 | [persona-chat-total](#persona-chat-total) | `P2` | `feature` | `experiment` | `experiment` | `gap` |
 | [subscription-quota-account-label](#subscription-quota-account-label) | `P2` | `feature` | `experiment` | `experiment` | `gap` |
@@ -171,11 +171,11 @@
 4. **Client status**:
    - **Server** (`experiment`): Normalizes and persists tags; HTTP filtering and MCP/CLI writes supported.
    - **Web** (`experiment`): Existing pills and tokens, tag filter and editor with en, zh-Hans and ja strings.
-   - **iOS** (`gap`): Native decoding, editing, badges and filters not implemented; no native build validation.
-5. **Exit bar**: Verify and ship server, Web and HarmonyOS. Implement and verify tag controls on iOS and Android.
+   - **iOS** (`experiment`): Tag filter, badges on a row and one field a tag on the task's page; sends tags only when they were changed there.
+5. **Exit bar**: Verify and ship server, Web, iOS and HarmonyOS. Implement and verify tag controls on Android.
 6. **Evidence**:
    - Issues: [#28758](https://github.com/nwverse/persona/issues/28758)
-   - Paths: `server/internal/assistant/schedule/schedule_tags.go`, `server/internal/toolcli/schedule_tags.go`, `web/src/views/assistant/Routines.tsx`, `web/src/views/assistant/TaskEditor.tsx`, `docs/protocol/protocol.md`
+   - Paths: `server/internal/assistant/schedule/schedule_tags.go`, `server/internal/toolcli/schedule_tags.go`, `web/src/views/assistant/Routines.tsx`, `web/src/views/assistant/TaskEditor.tsx`, `apple/Persona/Views/Settings/AssistantProactiveViews.swift`, `spec/fixtures/schedule-list/cases.json`, `docs/protocol/protocol.md`
 
 ### progressive-context-inspector
 

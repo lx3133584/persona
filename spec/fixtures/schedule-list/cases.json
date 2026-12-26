@@ -1,0 +1,987 @@
+{
+  "titles": [
+    {
+      "name": "its title, trimmed",
+      "task": {
+        "id": "task-1",
+        "title": "  早报 ",
+        "prompt": "看看今天的会",
+        "repeat": "daily",
+        "time": "09:00",
+        "enabled": true
+      },
+      "says": "早报"
+    },
+    {
+      "name": "no title: the first line of the prompt",
+      "task": {
+        "id": "task-1",
+        "title": "",
+        "prompt": "看看今天的会\n再列出待办",
+        "repeat": "daily",
+        "time": "09:00",
+        "enabled": true
+      },
+      "says": "看看今天的会"
+    },
+    {
+      "name": "a title of spaces is no title",
+      "task": {
+        "id": "task-1",
+        "title": "   ",
+        "prompt": "看看今天的会",
+        "repeat": "daily",
+        "time": "09:00",
+        "enabled": true
+      },
+      "says": "看看今天的会"
+    },
+    {
+      "name": "blank lines before the words, and spaces around them",
+      "task": {
+        "id": "task-1",
+        "title": "",
+        "prompt": "\n   \n  看看今天的会  \n再列出待办",
+        "repeat": "daily",
+        "time": "09:00",
+        "enabled": true
+      },
+      "says": "看看今天的会"
+    },
+    {
+      "name": "Windows line breaks",
+      "task": {
+        "id": "task-1",
+        "title": "",
+        "prompt": "\r\n看看今天的会\r\n再列出待办",
+        "repeat": "daily",
+        "time": "09:00",
+        "enabled": true
+      },
+      "says": "看看今天的会"
+    },
+    {
+      "name": "a picked skill is not words of the prompt",
+      "task": {
+        "id": "task-1",
+        "title": "",
+        "prompt": "<persona-context kind=\"skill\" title=\"weekly-report\" url=\"\" ref=\"sk_1\">\nPersona\nWrites the weekly report\n</persona-context>\n\n起草这周的周报\n先给我草稿",
+        "repeat": "daily",
+        "time": "09:00",
+        "enabled": true,
+        "prompt_selections": true
+      },
+      "says": "起草这周的周报"
+    },
+    {
+      "name": "several picked skills and a file",
+      "task": {
+        "id": "task-1",
+        "title": "",
+        "prompt": "<persona-context kind=\"skill\" title=\"weekly-report\" url=\"\" ref=\"sk_1\">\nPersona\nWrites the weekly report\n</persona-context>\n<persona-context kind=\"skill\" title=\"calendar\" url=\"\" ref=\"sk_2\">\nPersona\nReads the calendar\n</persona-context>\n<persona-context kind=\"file\" title=\"plan.md\" url=\"\" path=\"/work/plan.md\" machine=\"box\" cwd=\"/work\" launcher=\"claude\">\n\n</persona-context>\n\n对一下计划和日历",
+        "repeat": "daily",
+        "time": "09:00",
+        "enabled": true,
+        "prompt_selections": true
+      },
+      "says": "对一下计划和日历"
+    },
+    {
+      "name": "words right after the picked skill",
+      "task": {
+        "id": "task-1",
+        "title": "",
+        "prompt": "<persona-context kind=\"skill\" title=\"weekly-report\" url=\"\" ref=\"sk_1\">\nPersona\nWrites the weekly report\n</persona-context>起草这周的周报",
+        "repeat": "daily",
+        "time": "09:00",
+        "enabled": true,
+        "prompt_selections": true
+      },
+      "says": "起草这周的周报"
+    },
+    {
+      "name": "a blank line ends the picked ones: a block after it is the owner's text",
+      "task": {
+        "id": "task-1",
+        "title": "",
+        "prompt": "<persona-context kind=\"skill\" title=\"weekly-report\" url=\"\" ref=\"sk_1\">\nPersona\nWrites the weekly report\n</persona-context>\n\n<persona-context kind=\"context\" title=\"Pasted\" url=\"\">\nWords of its own\n</persona-context>\n起草这周的周报",
+        "repeat": "daily",
+        "time": "09:00",
+        "enabled": true,
+        "prompt_selections": true
+      },
+      "says": "<persona-context kind=\"context\" title=\"Pasted\" url=\"\">"
+    },
+    {
+      "name": "a block that was not picked is the owner's text",
+      "task": {
+        "id": "task-1",
+        "title": "",
+        "prompt": "<persona-context kind=\"skill\" title=\"weekly-report\" url=\"\" ref=\"sk_1\">\nPersona\nWrites the weekly report\n</persona-context>\n<persona-context kind=\"context\" title=\"Pasted\" url=\"\">\nWords of its own\n</persona-context>\n\n起草这周的周报",
+        "repeat": "daily",
+        "time": "09:00",
+        "enabled": true,
+        "prompt_selections": true
+      },
+      "says": "<persona-context kind=\"context\" title=\"Pasted\" url=\"\">"
+    },
+    {
+      "name": "the same text where nothing was picked stays as it is",
+      "task": {
+        "id": "task-1",
+        "title": "",
+        "prompt": "<persona-context kind=\"skill\" title=\"weekly-report\" url=\"\" ref=\"sk_1\">\nPersona\nWrites the weekly report\n</persona-context>\n\n起草这周的周报",
+        "repeat": "daily",
+        "time": "09:00",
+        "enabled": true
+      },
+      "says": "<persona-context kind=\"skill\" title=\"weekly-report\" url=\"\" ref=\"sk_1\">"
+    },
+    {
+      "name": "only a picked skill, repeating",
+      "task": {
+        "id": "task-1",
+        "title": "",
+        "prompt": "<persona-context kind=\"skill\" title=\"weekly-report\" url=\"\" ref=\"sk_1\">\nPersona\nWrites the weekly report\n</persona-context>",
+        "repeat": "daily",
+        "time": "09:00",
+        "enabled": true,
+        "prompt_selections": true
+      },
+      "says": "定时任务"
+    },
+    {
+      "name": "only a picked skill, once",
+      "task": {
+        "id": "task-1",
+        "title": "",
+        "prompt": "<persona-context kind=\"skill\" title=\"weekly-report\" url=\"\" ref=\"sk_1\">\nPersona\nWrites the weekly report\n</persona-context>",
+        "repeat": "once",
+        "time": "09:00",
+        "enabled": true,
+        "prompt_selections": true,
+        "at": "2099-01-02T01:00:00Z"
+      },
+      "says": "定时跟进"
+    },
+    {
+      "name": "nothing written, once",
+      "task": {
+        "id": "task-1",
+        "title": "",
+        "prompt": " \n ",
+        "repeat": "once",
+        "time": "09:00",
+        "enabled": true,
+        "at": "2099-01-02T01:00:00Z"
+      },
+      "says": "定时跟进"
+    }
+  ],
+  "intervals": [
+    {
+      "every_minutes": 5,
+      "says": "每 5 分钟"
+    },
+    {
+      "every_minutes": 30,
+      "says": "每 30 分钟"
+    },
+    {
+      "every_minutes": 60,
+      "says": "每 1 小时"
+    },
+    {
+      "every_minutes": 90,
+      "says": "每 1 小时 30 分钟"
+    },
+    {
+      "every_minutes": 120,
+      "says": "每 2 小时"
+    },
+    {
+      "every_minutes": 720,
+      "says": "每 12 小时"
+    },
+    {
+      "every_minutes": 1439,
+      "says": "每 23 小时 59 分钟"
+    },
+    {
+      "every_minutes": 1440,
+      "says": "每天"
+    },
+    {
+      "every_minutes": 1500,
+      "says": "每 25 小时"
+    },
+    {
+      "every_minutes": 2880,
+      "says": "每 2 天"
+    },
+    {
+      "every_minutes": 4320,
+      "says": "每 3 天"
+    },
+    {
+      "every_minutes": 10080,
+      "says": "每 7 天"
+    }
+  ],
+  "rows": [
+    {
+      "name": "an end after the next run: both are said",
+      "task": {
+        "id": "task-1",
+        "title": "整点巡检",
+        "prompt": "看看线上",
+        "repeat": "interval",
+        "every_minutes": 60,
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00Z",
+        "until": "2099-02-03T10:00:00Z"
+      },
+      "says": [
+        "until",
+        "next"
+      ]
+    },
+    {
+      "name": "a daily task with an end",
+      "task": {
+        "id": "task-1",
+        "title": "整点巡检",
+        "prompt": "看看线上",
+        "repeat": "daily",
+        "every_minutes": 60,
+        "enabled": true,
+        "time": "09:00",
+        "next_run": "2099-01-02T09:00:00Z",
+        "until": "2099-02-03T10:00:00Z"
+      },
+      "says": [
+        "until",
+        "next"
+      ]
+    },
+    {
+      "name": "a cron task with an end",
+      "task": {
+        "id": "task-1",
+        "title": "整点巡检",
+        "prompt": "看看线上",
+        "repeat": "cron",
+        "every_minutes": 60,
+        "enabled": true,
+        "cron": "0 9 * * *",
+        "next_run": "2099-01-02T09:00:00Z",
+        "next_runs": [
+          "2099-01-02T09:00:00Z"
+        ],
+        "until": "2099-02-03T10:00:00Z"
+      },
+      "says": [
+        "until",
+        "next"
+      ]
+    },
+    {
+      "name": "it ends before another run: said once",
+      "task": {
+        "id": "task-1",
+        "title": "整点巡检",
+        "prompt": "看看线上",
+        "repeat": "interval",
+        "every_minutes": 60,
+        "enabled": true,
+        "next_run": "0001-01-01T00:00:00Z",
+        "until": "2099-02-03T10:00:00Z"
+      },
+      "says": [
+        "until"
+      ]
+    },
+    {
+      "name": "switched off, with an end",
+      "task": {
+        "id": "task-1",
+        "title": "整点巡检",
+        "prompt": "看看线上",
+        "repeat": "interval",
+        "every_minutes": 60,
+        "enabled": false,
+        "next_run": "0001-01-01T00:00:00Z",
+        "until": "2099-02-03T10:00:00Z"
+      },
+      "says": [
+        "until",
+        "off"
+      ]
+    },
+    {
+      "name": "its next run is to be skipped, with an end",
+      "task": {
+        "id": "task-1",
+        "title": "整点巡检",
+        "prompt": "看看线上",
+        "repeat": "interval",
+        "every_minutes": 60,
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00Z",
+        "skip_next_at": "2099-01-02T09:00:00Z",
+        "skip_next_token": "t1",
+        "can_skip_next": true,
+        "until": "2099-02-03T10:00:00Z"
+      },
+      "says": [
+        "until",
+        "will_skip"
+      ]
+    },
+    {
+      "name": "no end",
+      "task": {
+        "id": "task-1",
+        "title": "整点巡检",
+        "prompt": "看看线上",
+        "repeat": "interval",
+        "every_minutes": 60,
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00Z",
+        "until": "0001-01-01T00:00:00Z"
+      },
+      "says": [
+        "next"
+      ]
+    },
+    {
+      "name": "a hub that leaves the end out",
+      "task": {
+        "id": "task-1",
+        "title": "整点巡检",
+        "prompt": "看看线上",
+        "repeat": "interval",
+        "every_minutes": 60,
+        "enabled": true,
+        "next_run": "2099-01-02T09:00:00Z"
+      },
+      "says": [
+        "next"
+      ]
+    },
+    {
+      "name": "switched off, no end",
+      "task": {
+        "id": "task-1",
+        "title": "整点巡检",
+        "prompt": "看看线上",
+        "repeat": "interval",
+        "every_minutes": 60,
+        "enabled": false,
+        "next_run": "0001-01-01T00:00:00Z",
+        "until": "0001-01-01T00:00:00Z"
+      },
+      "says": [
+        "off"
+      ]
+    },
+    {
+      "name": "a one-off has no end",
+      "task": {
+        "id": "task-1",
+        "title": "整点巡检",
+        "prompt": "看看线上",
+        "repeat": "once",
+        "every_minutes": 60,
+        "enabled": true,
+        "at": "2099-01-02T09:00:00Z",
+        "next_run": "2099-01-02T09:00:00Z",
+        "until": "2099-02-03T10:00:00Z"
+      },
+      "says": [
+        "next"
+      ]
+    }
+  ],
+  "ends": [
+    {
+      "days": -1,
+      "says": "截止 昨天 18:00"
+    },
+    {
+      "days": 0,
+      "says": "截止 今天 18:00"
+    },
+    {
+      "days": 1,
+      "says": "截止 明天 18:00"
+    }
+  ],
+  "filters": [
+    {
+      "name": "all of them, with every tag once in the list's order",
+      "tasks": [
+        {
+          "id": "a",
+          "title": "a",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "09:00",
+          "enabled": true,
+          "tags": [
+            "工作",
+            "早报"
+          ]
+        },
+        {
+          "id": "b",
+          "title": "b",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "09:00",
+          "enabled": true,
+          "tags": [
+            "家里"
+          ]
+        },
+        {
+          "id": "c",
+          "title": "c",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "09:00",
+          "enabled": true,
+          "tags": []
+        },
+        {
+          "id": "d",
+          "title": "d",
+          "prompt": "x",
+          "repeat": "once",
+          "time": "09:00",
+          "enabled": true,
+          "tags": [
+            "工作"
+          ],
+          "at": "2099-01-02T01:00:00Z"
+        },
+        {
+          "id": "e",
+          "title": "e",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "09:00",
+          "enabled": true
+        }
+      ],
+      "choose": "",
+      "offers": [
+        "工作",
+        "早报",
+        "家里"
+      ],
+      "active": "",
+      "lists": [
+        "a",
+        "b",
+        "c",
+        "e",
+        "d"
+      ]
+    },
+    {
+      "name": "one tag keeps its tasks, the repeating ones and the one-offs",
+      "tasks": [
+        {
+          "id": "a",
+          "title": "a",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "09:00",
+          "enabled": true,
+          "tags": [
+            "工作",
+            "早报"
+          ]
+        },
+        {
+          "id": "b",
+          "title": "b",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "09:00",
+          "enabled": true,
+          "tags": [
+            "家里"
+          ]
+        },
+        {
+          "id": "c",
+          "title": "c",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "09:00",
+          "enabled": true,
+          "tags": []
+        },
+        {
+          "id": "d",
+          "title": "d",
+          "prompt": "x",
+          "repeat": "once",
+          "time": "09:00",
+          "enabled": true,
+          "tags": [
+            "工作"
+          ],
+          "at": "2099-01-02T01:00:00Z"
+        },
+        {
+          "id": "e",
+          "title": "e",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "09:00",
+          "enabled": true
+        }
+      ],
+      "choose": "工作",
+      "offers": [
+        "工作",
+        "早报",
+        "家里"
+      ],
+      "active": "工作",
+      "lists": [
+        "a",
+        "d"
+      ]
+    },
+    {
+      "name": "a tag on a second place",
+      "tasks": [
+        {
+          "id": "a",
+          "title": "a",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "09:00",
+          "enabled": true,
+          "tags": [
+            "工作",
+            "早报"
+          ]
+        },
+        {
+          "id": "b",
+          "title": "b",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "09:00",
+          "enabled": true,
+          "tags": [
+            "家里"
+          ]
+        },
+        {
+          "id": "c",
+          "title": "c",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "09:00",
+          "enabled": true,
+          "tags": []
+        },
+        {
+          "id": "d",
+          "title": "d",
+          "prompt": "x",
+          "repeat": "once",
+          "time": "09:00",
+          "enabled": true,
+          "tags": [
+            "工作"
+          ],
+          "at": "2099-01-02T01:00:00Z"
+        },
+        {
+          "id": "e",
+          "title": "e",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "09:00",
+          "enabled": true
+        }
+      ],
+      "choose": "早报",
+      "offers": [
+        "工作",
+        "早报",
+        "家里"
+      ],
+      "active": "早报",
+      "lists": [
+        "a"
+      ]
+    },
+    {
+      "name": "a tag no task has any more shows them all",
+      "tasks": [
+        {
+          "id": "a",
+          "title": "a",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "09:00",
+          "enabled": true,
+          "tags": [
+            "工作",
+            "早报"
+          ]
+        },
+        {
+          "id": "b",
+          "title": "b",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "09:00",
+          "enabled": true,
+          "tags": [
+            "家里"
+          ]
+        },
+        {
+          "id": "c",
+          "title": "c",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "09:00",
+          "enabled": true,
+          "tags": []
+        },
+        {
+          "id": "d",
+          "title": "d",
+          "prompt": "x",
+          "repeat": "once",
+          "time": "09:00",
+          "enabled": true,
+          "tags": [
+            "工作"
+          ],
+          "at": "2099-01-02T01:00:00Z"
+        },
+        {
+          "id": "e",
+          "title": "e",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "09:00",
+          "enabled": true
+        }
+      ],
+      "choose": "旧的",
+      "offers": [
+        "工作",
+        "早报",
+        "家里"
+      ],
+      "active": "",
+      "lists": [
+        "a",
+        "b",
+        "c",
+        "e",
+        "d"
+      ]
+    },
+    {
+      "name": "upper and lower case are two tags",
+      "tasks": [
+        {
+          "id": "a",
+          "title": "a",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "09:00",
+          "enabled": true,
+          "tags": [
+            "Work"
+          ]
+        },
+        {
+          "id": "b",
+          "title": "b",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "09:00",
+          "enabled": true,
+          "tags": [
+            "work"
+          ]
+        }
+      ],
+      "choose": "work",
+      "offers": [
+        "Work",
+        "work"
+      ],
+      "active": "work",
+      "lists": [
+        "b"
+      ]
+    },
+    {
+      "name": "no tags, nothing to filter by",
+      "tasks": [
+        {
+          "id": "a",
+          "title": "a",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "09:00",
+          "enabled": true,
+          "tags": []
+        },
+        {
+          "id": "b",
+          "title": "b",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "09:00",
+          "enabled": true
+        }
+      ],
+      "choose": "",
+      "offers": [],
+      "active": "",
+      "lists": [
+        "a",
+        "b"
+      ]
+    }
+  ],
+  "writes": [
+    {
+      "name": "only something else is changed",
+      "saved": [
+        "工作",
+        "早报"
+      ],
+      "typed": null,
+      "keeps": [
+        "工作",
+        "早报"
+      ],
+      "refused": null
+    },
+    {
+      "name": "the first tags",
+      "saved": [],
+      "typed": [
+        "工作",
+        "早报"
+      ],
+      "keeps": [
+        "工作",
+        "早报"
+      ],
+      "refused": null
+    },
+    {
+      "name": "one more",
+      "saved": [
+        "工作"
+      ],
+      "typed": [
+        "工作",
+        "早报"
+      ],
+      "keeps": [
+        "工作",
+        "早报"
+      ],
+      "refused": null
+    },
+    {
+      "name": "one is changed in place",
+      "saved": [
+        "工作",
+        "早报"
+      ],
+      "typed": [
+        "上班",
+        "早报"
+      ],
+      "keeps": [
+        "上班",
+        "早报"
+      ],
+      "refused": null
+    },
+    {
+      "name": "one is taken away",
+      "saved": [
+        "工作",
+        "早报"
+      ],
+      "typed": [
+        "早报"
+      ],
+      "keeps": [
+        "早报"
+      ],
+      "refused": null
+    },
+    {
+      "name": "all are taken away",
+      "saved": [
+        "工作"
+      ],
+      "typed": [],
+      "keeps": [],
+      "refused": null
+    },
+    {
+      "name": "spaces, empty lines and repeats are dropped",
+      "saved": [
+        "工作"
+      ],
+      "typed": [
+        "  早报 ",
+        "",
+        "工作",
+        "早报",
+        "   "
+      ],
+      "keeps": [
+        "早报",
+        "工作"
+      ],
+      "refused": null
+    },
+    {
+      "name": "another order",
+      "saved": [
+        "工作",
+        "早报"
+      ],
+      "typed": [
+        "早报",
+        "工作"
+      ],
+      "keeps": [
+        "早报",
+        "工作"
+      ],
+      "refused": null
+    },
+    {
+      "name": "sixteen, counted without the empty and repeated ones",
+      "saved": [],
+      "typed": [
+        "t0",
+        "t1",
+        "t2",
+        "t3",
+        "t4",
+        "t5",
+        "t6",
+        "t7",
+        "t8",
+        "t9",
+        "t10",
+        "t11",
+        "t12",
+        "t13",
+        "t14",
+        "t15",
+        "",
+        "t1"
+      ],
+      "keeps": [
+        "t0",
+        "t1",
+        "t2",
+        "t3",
+        "t4",
+        "t5",
+        "t6",
+        "t7",
+        "t8",
+        "t9",
+        "t10",
+        "t11",
+        "t12",
+        "t13",
+        "t14",
+        "t15"
+      ],
+      "refused": null
+    },
+    {
+      "name": "seventeen are too many",
+      "saved": [
+        "工作"
+      ],
+      "typed": [
+        "t0",
+        "t1",
+        "t2",
+        "t3",
+        "t4",
+        "t5",
+        "t6",
+        "t7",
+        "t8",
+        "t9",
+        "t10",
+        "t11",
+        "t12",
+        "t13",
+        "t14",
+        "t15",
+        "t16"
+      ],
+      "keeps": [
+        "工作"
+      ],
+      "refused": "too_many"
+    },
+    {
+      "name": "sixty-four characters fit",
+      "saved": [],
+      "typed": [
+        "巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡"
+      ],
+      "keeps": [
+        "巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡"
+      ],
+      "refused": null
+    },
+    {
+      "name": "sixty-four emoji fit: Unicode code points are counted",
+      "saved": [],
+      "typed": [
+        "🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟"
+      ],
+      "keeps": [
+        "🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟🐟"
+      ],
+      "refused": null
+    },
+    {
+      "name": "sixty-five characters are too long",
+      "saved": [
+        "工作"
+      ],
+      "typed": [
+        "巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡巡检"
+      ],
+      "keeps": [
+        "工作"
+      ],
+      "refused": "too_long"
+    }
+  ]
+}

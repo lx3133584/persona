@@ -34,6 +34,8 @@ struct AssistantDeps {
     private(set) var error: String?
     /// A skip or its cancel is on its way: the next one waits for it.
     private(set) var changingSkip = false
+    /// The tag chosen above the list; "" is All.
+    var tag = ""
     @ObservationIgnored private let deps: Deps
     @ObservationIgnored private var centralModels: Bool?
     /// The hub's client as the page first read with it (it names the current assistant then, `APIClient.showing`): what
@@ -50,10 +52,23 @@ struct AssistantDeps {
 
     init(deps: Deps = .live) { self.deps = deps }
 
-    /// Every day / every N minutes, in the hub's order.
-    var repeating: [Item] { tasks.filter { $0.repeats != .once } }
+    /// Every tag the tasks have, in the order they come in the list: what it can be filtered by.
+    var tags: [String] {
+        var seen: Set<String> = []
+        return tasks.flatMap(\.tags).filter { seen.insert($0).inserted }
+    }
+    /// The tag the list is filtered by: the chosen one while a task still has it, else "" for all of them.
+    var activeTag: String { tasks.contains { $0.tags.contains(tag) } ? tag : "" }
+    private var listed: [Item] {
+        let active = activeTag
+        return active.isEmpty ? tasks : tasks.filter { $0.tags.contains(active) }
+    }
+
+    /// Every day / every N minutes, in the hub's order; only those with `activeTag`, as `oneOff`. Up Next and Recent Runs
+    /// stay whole, as on the web.
+    var repeating: [Item] { listed.filter { $0.repeats != .once } }
     /// One-offs, soonest first.
-    var oneOff: [Item] { tasks.filter { $0.repeats == .once }.sorted { ($0.at ?? .distantFuture) < ($1.at ?? .distantFuture) } }
+    var oneOff: [Item] { listed.filter { $0.repeats == .once }.sorted { ($0.at ?? .distantFuture) < ($1.at ?? .distantFuture) } }
 
     var upcoming: [AssistantUpcoming] { Array(AssistantUpcoming.merge(tasks).prefix(4)) }
 
@@ -102,6 +117,7 @@ struct AssistantDeps {
         loaded = false
         error = nil
         centralModels = nil
+        tag = ""
         await load()
     }
 
@@ -114,6 +130,7 @@ struct AssistantDeps {
         if let i = existingIndex {
             var optimistic = t
             optimistic.includesPush = true
+            optimistic.sendsTags = false
             withAnimation(Theme.Motion.standard) { tasks[i] = optimistic }
         }
         do {

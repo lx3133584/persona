@@ -111,7 +111,7 @@ The `schedule_routine` and `schedule_followup` MCP tools accept the same optiona
 The existing CLI, from an OS-verified assistant process, can set or replace it with repeatable flags (normal manager consent still applies):
 `personad tool schedule_routine '{"id":"task_example"}' --tag work --tag daily`.
 Flags override a JSON `tags` field; `--tag=` clears tags, and omitting flags preserves the JSON payload.
-Native client editing, badges and filters remain gaps tracked in issue #28758 and the cross-client inventory.
+The iPhone, iPad and Mac apps show, filter by and edit tags too, and send `tags` only when they were changed there (`docs/apple/ios.md`).
 
 ## Authentication
 

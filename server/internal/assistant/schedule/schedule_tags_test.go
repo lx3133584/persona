@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"slices"
 	"strconv"
@@ -38,6 +39,47 @@ func TestTaskTagsNormalization(t *testing.T) {
 			got, err := normalizeTaskTags(tc.in)
 			if (err != nil) != tc.invalid || !reflect.DeepEqual(got, tc.want) {
 				t.Fatalf("got %v, %v; want %v (invalid %v)", got, err, tc.want, tc.invalid)
+			}
+		})
+	}
+}
+
+// The cases the web and the Apple apps replay (spec/fixtures/schedule-list): what each write leaves a task's tags as.
+func TestTaskTagsWritesFixture(t *testing.T) {
+	data, err := os.ReadFile("../../../../spec/fixtures/schedule-list/cases.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fixture struct {
+		Writes []struct {
+			Name    string   `json:"name"`
+			Saved   []string `json:"saved"`
+			Typed   []string `json:"typed"`
+			Keeps   []string `json:"keeps"`
+			Refused string   `json:"refused"`
+		} `json:"writes"`
+	}
+	if err := json.Unmarshal(data, &fixture); err != nil {
+		t.Fatal(err)
+	}
+	if len(fixture.Writes) < 13 {
+		t.Fatalf("only %d writes", len(fixture.Writes))
+	}
+	refusals := map[string]string{"too_long": "assistant-schedule.tag_too_long", "too_many": "assistant-schedule.too_many_tags"}
+	for _, tc := range fixture.Writes {
+		t.Run(tc.Name, func(t *testing.T) {
+			if tc.Typed == nil { // left out of the body: the saved ones stay
+				tc.Typed = tc.Saved
+			}
+			got, err := normalizeTaskTags(tc.Typed)
+			if tc.Refused != "" {
+				if want := i18n.Err(refusals[tc.Refused]); err == nil || err.Error() != want.Error() {
+					t.Fatalf("got %v, %v; want %v", got, err, want)
+				}
+				return
+			}
+			if err != nil || !slices.Equal(got, tc.Keeps) {
+				t.Fatalf("got %v, %v; want %v", got, err, tc.Keeps)
 			}
 		})
 	}

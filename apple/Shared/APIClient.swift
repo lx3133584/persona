@@ -2931,6 +2931,13 @@ nonisolated struct APIClient: Sendable {
         var id: String
         var title: String
         var prompt: String
+        /// Read-only: `prompt` opens with the skills and files picked for it on the web, which are not words of it.
+        var promptSelections = false
+        /// What the owner files it under, as the hub keeps them (`Self.tags(typed:)`).
+        var tags: [String] = []
+        /// Whether `encode(to:)` writes `tags`: only for a change the owner made here. The hub keeps a task's tags when they
+        /// are left out, while a list read before another device changed them would put the old ones back.
+        var sendsTags = false
         var repeats: Repeat
         var at: Date?             // once: when; interval: the next run
         var time: String          // daily: "HH:MM" in the phone's time zone
@@ -2982,7 +2989,8 @@ nonisolated struct APIClient: Sendable {
         /// on one of its runs' cards; the editor shows it and removes kinds (`revokeStartGrant`), and never sends it.
         var startGrant: StartGrant?
         enum CodingKeys: String, CodingKey {
-            case id, title, prompt, at, time, weekdays, enabled, launcher, effort, push, inbox, startGrant = "start_grant"
+            case id, title, prompt, tags, at, time, weekdays, enabled, launcher, effort, push, inbox, startGrant = "start_grant"
+            case promptSelections = "prompt_selections"
             case repeats = "repeat", everyMinutes = "every_minutes", machineID = "machine_id", sessionID = "session_id"
             case permissionMode = "permission_mode", createdBy = "created_by"
             case lastRun = "last_run", lastSessionID = "last_session_id", nextRun = "next_run"
@@ -3009,6 +3017,15 @@ nonisolated struct APIClient: Sendable {
         /// When it runs next; nil when the hub says it has none (Go's zero time), as when it ends first. `at` stands in only
         /// for a `next_run` that was not sent, since an interval's may be a run past its end (as on the web, `nextRun`).
         var comingRun: Date? { nextRunStamp == nil ? nextRun ?? at : nextRun }
+        /// The hub's limits: more tags than that, or one longer (in Unicode code points), is refused.
+        static let maxTags = 16, maxTagLength = 64
+        /// Tags as the hub keeps what was typed: trimmed, without the empty ones, each once in the order written.
+        static func tags(typed: [String]) -> [String] {
+            typed.reduce(into: []) { out, tag in
+                let tag = tag.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !tag.isEmpty, !out.contains(tag) { out.append(tag) }
+            }
+        }
         /// Push When Done is Only Its Alerts: a run's answer is not pushed, only what it sends with notify_user.
         var pushesOnlyAsked: Bool { push == Self.pushAsked }
         static let pushAsked = "asked"
@@ -3053,6 +3070,8 @@ nonisolated struct APIClient: Sendable {
             id = try c.decode(String.self, forKey: .id)
             title = try c.decodeIfPresent(String.self, forKey: .title) ?? ""
             prompt = try c.decode(String.self, forKey: .prompt)
+            promptSelections = (try? c.decodeIfPresent(Bool.self, forKey: .promptSelections)) == true
+            tags = ((try? c.decodeIfPresent([String].self, forKey: .tags)) ?? nil) ?? []
             repeats = text(.repeats).flatMap(Repeat.init(rawValue:)) ?? .once
             at = date(.at)
             time = text(.time) ?? "09:00"
@@ -3080,6 +3099,7 @@ nonisolated struct APIClient: Sendable {
         func encode(to e: Encoder) throws { // only what the user edits; "" = the default
             var c = e.container(keyedBy: CodingKeys.self)
             try c.encode(id, forKey: .id); try c.encode(title, forKey: .title); try c.encode(prompt, forKey: .prompt)
+            if sendsTags { try c.encode(tags, forKey: .tags) }
             try c.encode(repeats, forKey: .repeats)
             // An interval's next run is the hub's own: left out it stays, while a time cut to the second would be taken for
             // another start, and a skip marked on that run would be gone.

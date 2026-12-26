@@ -20693,6 +20693,29 @@
         }
       }
     },
+    "A task takes up to %lld tags of %lld characters each; your changes weren't saved": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A task takes up to %1$lld tags of %2$lld characters each; your changes weren't saved"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タグは最大%1$lld個、各%2$lld文字までです。変更は保存されていません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "标签最多 %1$lld 个、每个最多 %2$lld 个字符，这次的修改没有保存"
+          }
+        }
+      }
+    },
     "A title and prompt are required; your changes weren't saved": {
       "localizations": {
         "en": {
@@ -23943,6 +23966,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "加一条"
+          }
+        }
+      }
+    },
+    "Add Tag": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Tag"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タグを追加"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加标签"
           }
         }
       }
@@ -90615,6 +90661,29 @@
         }
       }
     },
+    "End Time [Scheduled Task]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "End Time"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "終了時刻"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "截止时间"
+          }
+        }
+      }
+    },
     "End [Meeting Elsewhere]": {
       "localizations": {
         "en": {
@@ -92737,6 +92806,41 @@
           "stringUnit": {
             "state": "translated",
             "value": "每 %1$@：还没写要做的事"
+          }
+        }
+      }
+    },
+    "Every %lld days": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Every %1$lld day"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Every %1$lld days"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$lld日ごと"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每 %1$lld 天"
           }
         }
       }
@@ -136572,6 +136676,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "定时检查"
+          }
+        }
+      }
+    },
+    "Scheduled follow-up [Scheduled Task]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scheduled follow-up"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定期フォローアップ"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定时跟进"
           }
         }
       }
@@ -192842,6 +192969,29 @@
         }
       }
     },
+    "Remove tag “%@”": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove tag “%1$@”"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タグ「%1$@」を削除"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移除标签「%1$@」"
+          }
+        }
+      }
+    },
     "Remove the link between “%@” and “%@”?": {
       "extractionState": "manual",
       "localizations": {
@@ -205132,6 +205282,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "定时跟进中"
+          }
+        }
+      }
+    },
+    "Scheduled task [Scheduled Task]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scheduled task"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定期タスク"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "定时任务"
           }
         }
       }
@@ -228801,6 +228974,52 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Tag Name": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tag Name"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タグ名"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "标签名称"
+          }
+        }
+      }
+    },
+    "Tags: %@ [Scheduled Task]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tags: %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "タグ：%1$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "标签：%1$@"
+          }
+        }
+      }
     },
     "Tags": {
       "localizations": {
@@ -268069,6 +268288,29 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Up to %lld tags, %lld characters each.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Up to %1$lld tags, %2$lld characters each."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最大%1$lld個、各%2$lld文字まで。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最多 %1$lld 个，每个最多 %2$lld 个字符。"
+          }
+        }
+      }
     },
     "Up to %lld videos at a time": {
       "localizations": {

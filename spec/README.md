@@ -29,6 +29,7 @@ spec/
     reply-language/   the language of a reply the hub sends (text_lang) and whether each app offers Translate under it
     dashboards/       Dashboards watch pages (#13020): how the manager draws a watch, when its alert rule trips and pushes
     schedule-skip/    when a scheduled task's next run can be skipped or a skip taken back, what its row and page say, also when it ends before another run, what today and a Cron preview still list, what a save sends for the next run and what a tap sends and tells the owner, checked by the web and iOS
+    schedule-list/    what a scheduled task is called, how its interval and its end are said, which tasks a tag keeps on the list, checked by the web and iOS, and the tags a save leaves, checked by the hub too
     graph-layout/     an extension graph's layout, reading order and folds, checked by the web, iOS, Android and the hub
     input-clip/       the whole-input bound after the hub and runtime SDK's two string passes
     attention/        Persona Link's "Needs you" summary against the web badge

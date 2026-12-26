@@ -3313,6 +3313,24 @@ rule is still the hub's; an unsaved change of the time or the repeat takes it aw
 
 `ScheduleSkipFixtureTests` replays `spec/fixtures/schedule-skip`, the cases the web replays.
 
+## Scheduled task tags, names and end times
+
+- **Filter**: when any task has a tag, a `CapsuleFilterBar` over Scheduled Tasks and One-Time Follow-ups offers All and
+  every tag (`AssistantRoutinesModel.tags`, `activeTag`). Up Next above it and Recent Runs below stay whole. A tag wider
+  than `Theme.FilterCapsule.nameLimit` is cut on its chip; VoiceOver says all of it.
+- **Row**: the tags under the title, as many as fit one line whole, then "+N" (`AssistantTaskTagLine`). VoiceOver says all.
+- **The task's page**, Tags: one field a tag. Return starts the next one, a paste of several lines makes several, and the
+  mark at a field's end or a swipe removes it (`AssistantTaskEditor.EditorState.tagFields`). The hub takes 16, of 64 code
+  points each: at 16 **Add Tag** goes away, and a longer one says its length in red under it and is not saved.
+- **Saving**: `tags` go only when they were changed on this page (`ScheduledTask.sendsTags`). The hub keeps a task's tags
+  when they are left out, so a switch, or a save of anything else, never puts back tags changed on another device since.
+- **Name**: a task without a title goes by the first line of its prompt with something on it, without the skills and files
+  picked for it on the web (`AssistantScheduleText.title`), on its page too.
+- **End time**: a repeating task's end is on its row before the next run (`runLines`), and under **When** on its page. It is
+  set on the web or in a chat, not on the phone.
+
+`ScheduleListFixtureTests` replays `spec/fixtures/schedule-list`, the cases the web replays.
+
 ## Watching for you (#21594)
 
 The web's "Watching for you" (`docs/web/web.md`, #22482) on iPhone and iPad: **Assistant Profile › On Its Own ›

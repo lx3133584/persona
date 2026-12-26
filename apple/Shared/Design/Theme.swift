@@ -944,6 +944,8 @@ nonisolated enum Theme {
     /// The Agents' owner-requested single capsule: filter choices and a fixed grouping menu.
     enum FilterCapsule {
         static let separatorHeight: CGFloat = 22
+        /// The widest a name the owner made up is drawn on its chip (a task's tag): the ones beside it stay in sight.
+        static let nameLimit: CGFloat = 180
         static var selection: Color { Theme.accent.opacity(0.12) }
     }
 

@@ -17,6 +17,7 @@ import {
   supportsHostSets,
 } from "../../lib/engines";
 import { applyMachine } from "../../lib/store";
+import { disconnectExpected } from "../../lib/machine-connection-state";
 import type { Machine } from "../../lib/types";
 import { Button, cx, EASE, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -175,7 +176,7 @@ function SingleEngineSection({ machine, heading }: { machine: Machine; heading: 
           </div>
         )}
       </div>
-      <p className="mt-2 px-1 text-submeta leading-relaxed text-ink-3">{engineFooter(selected, machine.online)}</p>
+      <p className="mt-2 px-1 text-submeta leading-relaxed text-ink-3">{engineFooter(selected, machine.online, disconnectExpected(machine))}</p>
       <OrcaChatStarts machine={machine} />
     </section>
   );

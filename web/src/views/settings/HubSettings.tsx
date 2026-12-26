@@ -15,6 +15,7 @@ import {
   latestWarning, recordTitle, recordTone, runningChannelOf, shouldAutoCheckAfterSourceSwitch, startLatestHubUpdate, updateFinished,
   updateGuidance, updateView, updateWorking, type UpdateGuidance,
 } from "../../lib/hub-update-settings";
+import { awayWord } from "../../lib/machine-connection-state";
 import { machineDeployment } from "../../lib/machine-deploy";
 import { managerOf, multiManager, useRoster } from "../../lib/managers";
 import { navigate } from "../../lib/router";
@@ -1003,7 +1004,7 @@ function Nodes({ development }: { development: boolean }) {
           : m.deploy_source === "local_build" ? t("settings-hubsettings.local_build") : "";
         const detail = [owner && t("settings-hubsettings.managed_by", { name: owner.name }), source].filter(Boolean).join(" · ");
         const reason = !deployment.busy && m.can_deploy !== true && m.deploy_reason !== m.deploy_error ? m.deploy_reason : undefined;
-        const offline = !m.online && t("settings-hubsettings.offline");
+        const offline = !m.online && awayWord(m, t("settings-hubsettings.offline"));
         const version = m.node_version || offline || t("settings-hubsettings.unknown");
         const badge = deployment.busy ? <Pill tone="accent">{deployment.label}</Pill>
           : m.node_mismatch ? <Pill tone="orange">{t("settings-hubsettings.version_differs")}</Pill>

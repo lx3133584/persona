@@ -3,6 +3,7 @@
 // PUT /api/v1/machines/{mid}/engine, also while the machine is offline (applied when it connects).
 import { t } from "../i18n";
 import { ENGINE_NAMES, engineName } from "./engine-names";
+import { awayLine, type ConnectionState } from "./machine-connection-state";
 import type { DetectedEngine, Machine } from "./types";
 
 export { engineName };
@@ -24,7 +25,7 @@ export const KNOWN_ENGINES: { id: string; name: string; detail: string }[] = DET
 
 const known = (id: string) => KNOWN_ENGINES.find((e) => e.id === id);
 
-type EngineMachine = Pick<Machine, "engine" | "engines" | "online">;
+type EngineMachine = Pick<Machine, "engine" | "engines"> & ConnectionState;
 
 /** The machine's engine: herdr when it was never chosen (an engine is always picked; nothing is guessed from detection). */
 export function currentEngine(m: Pick<Machine, "engine">): string {
@@ -69,7 +70,7 @@ export function orcaStopped(m: Pick<Machine, "online" | "engine" | "engine_hosts
 /** What the node found of the engine: "Available" (with its version), "Installed, not running", an incompatible version
  * with the node's note, "Not detected"; nothing to say while offline. */
 export function detectionText(id: string, m: EngineMachine): string {
-  if (!m.online) return t("lib-engines.detection_offline");
+  if (!m.online) return awayLine(m, t("lib-engines.detection_offline"));
   const found = m.engines?.find((e) => e.id === id);
   if (!found) return t("lib-engines.detection_none");
   const state = engineState(found);
@@ -81,8 +82,10 @@ export function detectionText(id: string, m: EngineMachine): string {
   return found.version ? t("lib-engines.detection_available_version", { version: found.version }) : t("lib-engines.detection_available");
 }
 
-/** The line under the list: what the choice decides, and when it applies. */
-export function engineFooter(selected: string, online: boolean): string {
+/** The line under the list: what the choice decides, and when it applies. `returning`: it is offline and comes back by
+ *  itself (disconnectExpected). */
+export function engineFooter(selected: string, online: boolean, returning = false): string {
+  if (!online && returning) return t("lib-engines.footer_returning", { text: t(selected === "herdr-both" ? "lib-engines.footer_both" : "lib-engines.footer_single") });
   if (selected === "herdr-both")
     return online ? t("lib-engines.footer_both") : t("lib-engines.footer_both_offline");
   return online ? t("lib-engines.footer_single") : t("lib-engines.footer_one_offline");
@@ -160,10 +163,10 @@ export function hostsName(c: HostChoice, m?: Pick<Machine, "engines">): string {
   return c.hosts.length ? c.hosts.map((id) => engineName(id, m)).join(" + ") : t("lib-engines.none");
 }
 
-export function hostsFooter(c: HostChoice, online: boolean): string {
+export function hostsFooter(c: HostChoice, online: boolean, returning = false): string {
   const key = c.hosts.length === 0 ? "footer_set_empty" : c.hosts.length === 1 ? "footer_set_single" : "footer_set_several";
   const text = t(`lib-engines.${key}`, { engine: engineName(c.default) });
-  return online ? text : t("lib-engines.footer_set_offline", { text });
+  return online ? text : t(returning ? "lib-engines.footer_returning" : "lib-engines.footer_set_offline", { text });
 }
 
 /** "Also open in X": the other hosts a session is live in, by name; "" when none. */

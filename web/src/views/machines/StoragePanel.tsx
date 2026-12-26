@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { api, ApiError, enc, errorText, isAbort, pastHub } from "../../lib/api";
 import { bytesBin, percent } from "../../lib/machine-detail";
+import { awayLine } from "../../lib/machine-connection-state";
 import type { Machine } from "../../lib/types";
 import { MachineTool, type MachineToolProps } from "./MachinePicker";
 import { Button, cx, Dialog, Loading } from "../../ui/atoms";
@@ -475,7 +476,7 @@ function Storage({ machine, focus }: { machine?: Machine; focus?: StorageFocus }
         {mountsError && (
           <p role="alert" className="flex items-start gap-2 rounded-control bg-red-tint px-3 py-2 text-meta text-red" data-testid="storage-mounts-error">
             <Icon name="warning" size={14} className="mt-0.5 shrink-0" />
-            <span>{mountsError.text}</span>
+            <span>{mountsError.kind === "offline" ? awayLine(machine, mountsError.text) : mountsError.text}</span>
           </p>
         )}
 

@@ -4,6 +4,8 @@
 import { useEffect, useState } from "react";
 import { t } from "../../i18n";
 import { ApiError, errorText } from "../../lib/api";
+import { awayWord } from "../../lib/machine-connection-state";
+import { useStore } from "../../lib/store";
 import {
   executionDiscovered, saveExecutionDiscovered,
   type DiscoveredSourceKind, type DiscoveredToolsResponse, type DiscoveredToolView,
@@ -38,6 +40,7 @@ export function DiscoveredToolsCard() {
   const [error, setError] = useState("");
   const [missing, setMissing] = useState(false);
   const [busyKey, setBusyKey] = useState<string | null>(null);
+  const machines = useStore((s) => s.machines);
 
   useEffect(() => {
     let live = true;
@@ -111,7 +114,7 @@ export function DiscoveredToolsCard() {
             )}
             <span className="flex-1" />
             <Pill tone={machine.online ? "green" : "orange"} size="sm">
-              {machine.online ? t("execution.discovered_online") : t("execution.discovered_offline")}
+              {machine.online ? t("execution.discovered_online") : awayWord(machines.find((m) => m.id === machine.machine), t("execution.discovered_offline"))}
             </Pill>
           </div>
           {machine.tools.map((tool) => {

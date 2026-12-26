@@ -11,6 +11,7 @@ const view: FullView = {
   rendererFellBack: false,
   status: "live",
   note: "",
+  away: false,
   cols: 80,
   rows: 24,
   control: "active",
@@ -42,6 +43,8 @@ vi.mock("./full-registry", () => ({
 }));
 
 import { t } from "../../../i18n";
+import { getState } from "../../../lib/store";
+import type { Machine } from "../../../lib/types";
 import { FullTerminal } from "./FullTerminal";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -86,4 +89,23 @@ describe("Full view's gear", () => {
     act(() => gear!.click());
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
+});
+
+describe("Full view after its computer went away", () => {
+  const live = { ...view };
+  afterEach(() => {
+    Object.assign(view, live);
+    getState().machines = [];
+  });
+  const said = (machine: Partial<Machine>, ended: Partial<FullView>) => {
+    getState().machines = [{ id: "m1", name: "Studio", online: false, ...machine }];
+    Object.assign(view, { status: "closed", control: "off", ...ended });
+    act(() => root.render(<FullTerminal mid="m1" sid="s1" cwd="" slot={slot} live delay={0} onFallback={() => {}} onFailed={() => {}} />));
+    return [...host.querySelectorAll('[role="status"]')].map((e) => e.querySelector("span")?.textContent).join();
+  };
+  const gone = { note: t("terminal-full.end_offline"), away: true };
+
+  it("waits for one an update restarts", () => expect(said({ deploy_phase: "restarting" }, gone)).toBe("等待重连"));
+  it("says offline once the hub gave the update up", () => expect(said({ deploy_phase: undefined, deploy_error: "It did not come back" }, gone)).toBe("电脑离线"));
+  it("keeps any other reason", () => expect(said({ deploy_phase: "restarting" }, { note: "Too many terminals", away: false })).toBe("Too many terminals"));
 });

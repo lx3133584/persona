@@ -8,6 +8,7 @@ import { api, ApiError, enc } from "./api";
 import { executionProviderId } from "./execution-id";
 import { modelName } from "./launcher-models";
 import type { LauncherHealthRecord } from "./machine-alerts";
+import { withManager } from "./manager-choice";
 import type { PanelProvider } from "./model-panel";
 import type { ModelPick, Session } from "./types";
 export { EXECUTION_PROVIDER_PREFIX, executionProviderId, isExecutionProviderId, parseExecutionProviderId } from "./execution-id";
@@ -396,13 +397,14 @@ export const detachExecutionChannelExtension = (name: string, revision?: number)
   );
 };
 
-/** GET /execution/health (?machine=&channel=&state=): channel × computer health records. */
-export const executionHealth = (params?: { machine?: string; channel?: string; state?: string }) => {
+/** GET /execution/health (?machine=&channel=&state=): channel × computer health records, of `manager`'s computers (none:
+ *  the default's). */
+export const executionHealth = (params?: { machine?: string; channel?: string; state?: string; manager?: string }) => {
   const query: Record<string, string> = {};
   if (params?.machine) query.machine = params.machine;
   if (params?.channel) query.channel = params.channel;
   if (params?.state) query.state = params.state;
-  return api<{ records?: LauncherHealthRecord[] }>("/execution/health", Object.keys(query).length ? { query } : {});
+  return api<{ records?: LauncherHealthRecord[] }>(withManager("/execution/health", params?.manager), Object.keys(query).length ? { query } : {});
 };
 
 /** POST /execution/health/check (?machine=&channel=): trigger an immediate channel × computer health probe. */

@@ -32,6 +32,7 @@ import {
   type Resolution,
 } from "../../lib/home-terminal";
 import { tabTerminals } from "../../lib/home-tabs";
+import { returningIn } from "../../lib/machine-connection-state";
 import { machineWithHub } from "../../lib/mesh";
 import { onNodeChanged, setKnownTree } from "../../lib/node-palette";
 import { openPanel } from "../../lib/panel";
@@ -491,7 +492,7 @@ function State({ r, waited, out, computer, name, machines, listing, onRetryOpen,
     case "unknown":
       return <Empty icon="machine" title={t("terminal-shellpage.unknown_title")} detail={t("terminal-shellpage.unknown_detail")} action={toMachines} />;
     case "offline":
-      return <Empty icon="machine" title={t("terminal-shellpage.offline_title", { computer })} detail={t("terminal-shellpage.offline_detail")} />;
+      return <Empty icon="machine" title={returningIn(machines, r.mid) ? `${computer} · ${t("machines.returning")}` : t("terminal-shellpage.offline_title", { computer })} detail={t("terminal-shellpage.offline_detail")} />;
     case "loading":
       return waiting(t("terminal-shellpage.opening", { computer }), onReload);
     case "error":

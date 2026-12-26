@@ -7,6 +7,7 @@
 // In the Machines page's lazy chunk; its styles are fleet.css.
 import { useMemo, useState } from "react";
 import { formatNumber, t } from "../../i18n";
+import { awayWord } from "../../lib/machine-connection-state";
 import { level, memPercent, percent, type DetailPoint, type Level } from "../../lib/machine-detail";
 import { useMachineResources, type MachineResource, type PlacementRecommendation } from "../../lib/machine-resources";
 import type { Machine, MachineMetrics } from "../../lib/types";
@@ -48,12 +49,13 @@ function fromHub(r: MachineResource): Row {
 }
 
 function fromSample(m: Machine, x?: MachineMetrics): Row {
-  const l = x?.latest;
+  // a node that stopped sending values is still online: its last ones are not what it does now
+  const l = x?.online === false ? undefined : x?.latest;
   const cores = x?.system?.cores ?? m.system?.cores;
   return {
     id: m.id,
     name: m.name,
-    online: m.online && x?.online !== false,
+    online: m.online,
     cpu: l?.cpu,
     mem: memPercent(l?.mem_used, l?.mem_total ?? x?.system?.memory ?? m.system?.memory),
     perCore: l?.load !== undefined && cores ? l.load / cores : undefined,
@@ -213,7 +215,7 @@ export function FleetOverview({ machines, metrics, onMachine }: { machines: Mach
                     </span>
                   </>
                 ) : (
-                  <span role="cell" className="fl-offline">{t("machines.res_offline")}</span>
+                  <span role="cell" className="fl-offline">{awayWord(machines.find((m) => m.id === r.id), t("machines.res_offline"))}</span>
                 )}
               </button>
             );

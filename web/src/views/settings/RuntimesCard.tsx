@@ -3,7 +3,9 @@
 // user's computers have it, online or not. Read only: a runtime comes with a computer's install, not from here.
 import { t } from "../../i18n";
 import { runtimeLabel, runtimeReadiness, type ExecutionCatalog } from "../../lib/execution";
+import { returningIn } from "../../lib/machine-connection-state";
 import { effortTitle } from "../../lib/session-actions";
+import { useStore } from "../../lib/store";
 import { Loading, Pill } from "../../ui/atoms";
 import { useExecutionCatalog } from "../execution/hooks";
 import { Group, SettingsHint } from "./SettingsParts";
@@ -20,6 +22,7 @@ export const protocolLabel = (p: string) => PROTOCOL_NAMES[p] ?? p;
 
 export function RuntimesCard({ catalog: controlled }: { catalog?: ExecutionCatalog | null }) {
   const { catalog, loading, error, missing } = useExecutionCatalog(undefined, true, controlled);
+  const machines = useStore((s) => s.machines);
   // an older hub has no catalog: the card is not there
   if (missing) return null;
   if (!catalog && !loading && error) return <Group title={t("execution.runtimes_title")} anchor="runtimes"><SettingsHint alert>{error}</SettingsHint></Group>;
@@ -54,7 +57,7 @@ export function RuntimesCard({ catalog: controlled }: { catalog?: ExecutionCatal
               <div className="flex flex-wrap gap-1">
                 {[...ready.online, ...ready.offline].map((m) => (
                   <Pill key={m.machine} tone={m.online ? undefined : "orange"} size="sm">
-                    {m.online ? (m.name || m.machine) : t("execution.machine_offline", { machine: m.name || m.machine })}
+                    {m.online ? (m.name || m.machine) : returningIn(machines, m.machine) ? `${m.name || m.machine} · ${t("machines.returning")}` : t("execution.machine_offline", { machine: m.name || m.machine })}
                   </Pill>
                 ))}
               </div>

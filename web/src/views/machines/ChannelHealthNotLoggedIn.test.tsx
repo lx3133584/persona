@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { initI18n, t } from "../../i18n";
 import { isLauncherNotLoggedIn, launcherBlock } from "../../lib/launcher-health";
 import { LAUNCHER_HEALTH_STALE_MS, launcherFailing, launcherNotLoggedIn, machineAlerts, type LauncherHealthRecord } from "../../lib/machine-alerts";
+import { resetRoster, setRoster } from "../../lib/managers";
 import type { Machine } from "../../lib/types";
 import { LauncherSection } from "./AlertLauncher";
 
@@ -44,6 +45,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   document.body.innerHTML = "";
+  resetRoster();
   vi.unstubAllGlobals();
 });
 
@@ -166,5 +168,23 @@ describe("not_logged_in neutral state", () => {
     const section = host.querySelector('[data-testid="machine-channel-health"]')!;
     expect(section.querySelector('[data-channel-health="native:claude"]')).toBeNull();
     expect(section.querySelector('[data-channel-health="native:agy"]')?.getAttribute("data-state")).toBe("not_logged_in");
+  });
+
+  it("asks the computer's own assistant for its channels' health", async () => {
+    fake.machines = [{ id: "worker", name: "Worker", online: true, os: "linux", manager: "work" } as Machine];
+    setRoster({ default: "assistant", managers: [{ id: "assistant", name: "Home", online: true }, { id: "work", name: "Work", online: true }] });
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => {
+      const url = new URL(String(input), "http://x");
+      if (url.pathname === "/api/v1/execution/health") asked.push(url.search);
+      const own = url.searchParams.get("manager") === "work";
+      return Promise.resolve(url.pathname.endsWith("/launchers") ? json({ launchers: [{ name: "claude", agent: "claude" }] })
+        : json({ records: own ? [{ machine: "worker", launcher: "claude", channel: "native:claude", channel_kind: "native", state: "not_logged_in", kind: "not_logged_in", checked_at: new Date().toISOString() }] : [] }));
+    }));
+    await act(async () => root.render(<MachineDetail subview="management" mid="worker" onToggleSidebar={() => {}} />));
+    await flush();
+    expect(asked.length).toBeGreaterThan(0);
+    expect(asked.every((q) => new URLSearchParams(q).get("manager") === "work")).toBe(true);
+    expect(host.querySelector('[data-channel-health="native:claude"]')?.getAttribute("data-state")).toBe("not_logged_in");
   });
 });

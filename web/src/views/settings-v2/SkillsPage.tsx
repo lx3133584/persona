@@ -11,6 +11,7 @@ import { api, credentialOwner, errorText, isAbort, subscribeCredentialOwner } fr
 import { runsAssistant } from "../../lib/assistant-chat";
 import { canonicalLauncher } from "../../lib/assistant-models";
 import { machineLaunchers } from "../../lib/launcher-models";
+import { awayLine } from "../../lib/machine-connection-state";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
 import { providerTitle } from "../../lib/provider-names";
 import type { MentionSkill, SkillCatalog } from "../../lib/skill-mentions";
@@ -900,7 +901,7 @@ function CliCapabilitiesCard({
           <SettingsHint>{t("settings-v2.skills_cli_no_machine")}</SettingsHint>
         ) : machineOffline ? (
           <RowFailed
-            text={t("settings-v2.skills_cli_offline", { machine: machineName })}
+            text={awayLine(machine, t("settings-v2.skills_cli_offline", { machine: machineName }))}
             retry={t("settings-skills.retry")}
             onRetry={loadInfo}
           />

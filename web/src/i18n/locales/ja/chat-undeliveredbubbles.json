@@ -6,6 +6,7 @@
   "held_waiting": "{computer} が戻ったら送信します",
   "held_failed": "未送信",
   "held_placeholder": "{computer} はオフラインです。戻ったら送信します。",
+  "held_placeholder_returning": "{computer} は再接続待ちです。戻ったら送信します。",
   "time_left": "残り {seconds} 秒",
   "resend": "再送",
   "ignore": "無視",

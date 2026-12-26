@@ -16,6 +16,7 @@ import {
   type HostChoice,
 } from "../../lib/engines";
 import { applyMachine } from "../../lib/store";
+import { disconnectExpected } from "../../lib/machine-connection-state";
 import type { Machine } from "../../lib/types";
 import { Button, cx, EASE, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -184,7 +185,7 @@ export function EngineHostsSection({ machine, heading }: { machine: Machine; hea
           {t("lib-engines.sets_unsupported")}
         </p>
       )}
-      <p className="mt-2 px-1 text-submeta leading-relaxed text-ink-3">{hostsFooter(choice, machine.online)}</p>
+      <p className="mt-2 px-1 text-submeta leading-relaxed text-ink-3">{hostsFooter(choice, machine.online, disconnectExpected(machine))}</p>
       <OrcaChatStarts machine={machine} />
     </section>
   );

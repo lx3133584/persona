@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { api, ApiError, enc, errorText, isAbort, pastHub } from "../../lib/api";
 import { ago } from "../../lib/format";
+import { awayLine } from "../../lib/machine-connection-state";
 import type { Machine } from "../../lib/types";
 import { MachineTool, type MachineToolProps } from "./MachinePicker";
 import { Button, cx, EASE, Spinner } from "../../ui/atoms";
@@ -302,7 +303,7 @@ function Toolchain({ activeMachine }: { activeMachine?: Machine }) {
 
       {!activeMachine?.online ? (
         <section className="rounded-card bg-surface px-4 py-4 shadow-card">
-          <p className="text-meta text-ink-3">{t("machines-toolchain.offline")}</p>
+          <p className="text-meta text-ink-3">{awayLine(activeMachine, t("machines-toolchain.offline"))}</p>
         </section>
       ) : activeState.kind === "loading" ? (
         <section className="rounded-card bg-surface px-4 py-5 shadow-card">

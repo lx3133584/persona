@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { formatDate, t } from "../../i18n";
 import { api, enc, errorText } from "../../lib/api";
 import { channelLabel } from "../../lib/execution";
+import { otherManager, withManager } from "../../lib/manager-choice";
 import { blockReason } from "../../lib/launcher-health";
 import { launcherBlockedReason, launcherErrorText, launcherFailing, launcherNotLoggedIn, type LauncherHealthRecord } from "../../lib/machine-alerts";
 import { providerTitle } from "../../lib/provider-names";
@@ -59,7 +60,7 @@ export function LauncherSection({ machine, records, onRecords, onReload }: { mac
   const testAgain = async (launcher: string) => {
     setChecking(launcher);
     try {
-      const r = await api<{ records?: LauncherHealthRecord[] }>(`/launchers/health/check?machine=${enc(machine.id)}&launcher=${enc(launcher)}`, { method: "POST", timeout: 180_000 });
+      const r = await api<{ records?: LauncherHealthRecord[] }>(withManager(`/launchers/health/check?machine=${enc(machine.id)}&launcher=${enc(launcher)}`, machine.manager), { method: "POST", timeout: 180_000 });
       const got = (r.records ?? []).filter((x) => x.launcher === launcher);
       onRecords(got);
       // No record for it (#14534): the one shown may be gone or newer on the hub, so the sheet shows what it holds now.
@@ -160,7 +161,7 @@ export function LauncherSection({ machine, records, onRecords, onReload }: { mac
         ))}
         <p className="mt-2 text-submeta text-ink-3">{t("machines-alerts.launcher_switch_note")}</p>
         <div className="mt-1.5">
-          <Button size="sm" tone="quiet" icon="sliders" onClick={() => navigate(settingsHref("models", null, false, null, "providers"))}>
+          <Button size="sm" tone="quiet" icon="sliders" onClick={() => navigate(settingsHref("models", null, false, otherManager(machine.manager), "providers"))}>
             {t("machines-alerts.launcher_settings")}
           </Button>
         </div>

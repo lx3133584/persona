@@ -22,6 +22,7 @@
   "footer_set_single": "Only sessions in {engine} are shown.",
   "footer_set_empty": "No terminal engine is enabled: only transcripts and sessions from other sources are shown, and none can be started from the web.",
   "footer_set_offline": "The machine is offline; the choice applies once it connects. {text}",
+  "footer_returning": "The machine is reconnecting; the choice applies once it connects. {text}",
   "default": "Default",
   "make_default": "Make default",
   "sets_unsupported": "Persona on this computer is too old and uses the default engine only; the checked ones apply after updating it.",

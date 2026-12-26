@@ -8,6 +8,7 @@
   "back_to_list": "Back to machines",
   "refresh_10s": "Refreshes every 10 s",
   "refresh_1m": "Refreshes every minute",
+  "metrics_stopped": "This computer is online but is not sending monitoring data.",
   "online": "Online",
   "offline": "Offline",
   "belongs_to_hub": "On Persona server “{hub}”",

@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { flipSpaceMute, flipSpacePin } from "../lib/agent-actions";
 import { isSpaceMuted, unreadOf } from "../lib/agent-filter";
 import { errorText } from "../lib/api";
+import { awayLine } from "../lib/machine-connection-state";
 import { machineWithHub } from "../lib/mesh";
 import { openNewAgent } from "../lib/new-agent";
 import { isSpacePinned } from "../lib/pins";
@@ -227,7 +228,7 @@ export function SpacePage({ mid, space: routeName, workspaceId, onToggleSidebar 
               </div>
               {cwd && <p className="mt-0.5 truncate font-mono text-[11.5px] text-ink-3" title={cwd}>{shortPath(cwd)}</p>}
               {counts && <p className="mt-1 truncate text-[12px] text-ink-2">{counts}</p>}
-              {!online && <p className="mt-1 text-[12px] text-ink-3">{t("space-page.machine_offline")}</p>}
+              {!online && <p className="mt-1 text-[12px] text-ink-3">{awayLine(m, t("space-page.machine_offline"))}</p>}
             </div>
           </section>
 
@@ -250,7 +251,7 @@ export function SpacePage({ mid, space: routeName, workspaceId, onToggleSidebar 
               }
             />
             {view.live.length === 0 ? (
-              <p className="rounded-card bg-surface px-4 py-3 text-[12.5px] text-ink-3 shadow-card">{online ? t("space-page.no_agents") : t("space-page.machine_offline")}</p>
+              <p className="rounded-card bg-surface px-4 py-3 text-[12.5px] text-ink-3 shadow-card">{online ? t("space-page.no_agents") : awayLine(m, t("space-page.machine_offline"))}</p>
             ) : (
               <div className="divide-y divide-line overflow-hidden rounded-card bg-surface shadow-card" style={{ animation: `fade-up 420ms ${EASE} 50ms both` }}>
                 {view.live.map((s) => <AgentRow key={s.session_id} s={s} />)}

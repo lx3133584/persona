@@ -6,6 +6,7 @@
   "held_waiting": "Will send when {computer} is back",
   "held_failed": "Not sent",
   "held_placeholder": "{computer} is offline. Sends when it's back.",
+  "held_placeholder_returning": "{computer} is reconnecting. Sends when it's back.",
   "time_left": "{seconds}s left",
   "resend": "Resend",
   "ignore": "Ignore",

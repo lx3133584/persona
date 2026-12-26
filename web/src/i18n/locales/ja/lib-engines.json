@@ -22,6 +22,7 @@
   "footer_set_single": "{engine} のセッションのみ表示します。",
   "footer_set_empty": "ターミナルエンジンが有効になっていません。会話履歴と他のソースのセッションのみ表示し、Web から新規作成できません。",
   "footer_set_offline": "マシンはオフラインです。接続後に反映されます。{text}",
+  "footer_returning": "マシンの再接続を待っています。接続後に反映されます。{text}",
   "default": "既定",
   "make_default": "既定にする",
   "sets_unsupported": "このコンピューターの Persona は古いため既定のエンジンのみ使います。更新するとチェックした内容が反映されます。",

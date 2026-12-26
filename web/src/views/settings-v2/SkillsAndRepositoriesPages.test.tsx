@@ -28,7 +28,7 @@ vi.mock("../../ui/atoms", async (original) => ({
   toast: vi.fn(),
 }));
 
-import { initI18n } from "../../i18n";
+import { initI18n, t } from "../../i18n";
 import { loadPages } from "../../lib/lazy-page";
 import { MANAGER_HEADER, setRosterDefault } from "../../lib/manager-choice";
 import { resetSavedPrompts } from "../../lib/saved-prompts";
@@ -950,6 +950,17 @@ describe("Settings v2 SkillsPage", () => {
       }),
     );
     expect(host.querySelector('[data-cli-skill="frontend-motion"]')).not.toBeNull();
+  });
+
+  it("waits for a computer an update restarts, instead of calling it offline", async () => {
+    Object.assign(getState(), { loaded: true, machines: [{ id: "mac-studio", name: "Mac Studio", online: false, deploy_phase: "restarting" }] });
+    installHubFetch({ onAssistant: (_, manager) => json({ manager: manager ?? "assistant", machine_id: "mac-studio", launcher: "agy", cwd: "/workspace/persona" }) });
+    history.replaceState(null, "", "/settings?tab=skills");
+    await act(async () => root.render(<Suspense fallback={null}><SettingsV2Shell onToggleSidebar={() => {}} /></Suspense>));
+    await flush();
+    const text = host.querySelector('[data-settings-group="cli-skills"]')!.textContent!;
+    expect(text).toContain(t("machines.waiting_node"));
+    expect(text).not.toContain("offline");
   });
 
   it("rediscovers launchers when clicking Refresh after a transient launcher-list failure", async () => {

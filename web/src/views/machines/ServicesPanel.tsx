@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { api, ApiError, enc, errorText, isAbort, pastHub } from "../../lib/api";
+import { awayLine } from "../../lib/machine-connection-state";
 import type { Machine } from "../../lib/types";
 import { MachineTool, type MachineToolProps } from "./MachinePicker";
 import { Button, copyText, cx, Dialog, Loading, Spinner, toast } from "../../ui/atoms";
@@ -379,7 +380,7 @@ function Services({ activeMachine }: { activeMachine?: Machine }) {
       <div className="overflow-hidden rounded-card bg-surface shadow-card">
         {!online ? (
           <p className="px-4 py-4 text-meta text-ink-3" role="status">
-            {t("machines-services.offline")}
+            {awayLine(activeMachine, t("machines-services.offline"))}
           </p>
         ) : load.kind === "loading" ? (
           <div className="px-4 py-4">

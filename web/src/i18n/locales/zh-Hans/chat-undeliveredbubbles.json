@@ -6,6 +6,7 @@
   "held_waiting": "待 {computer} 上线后自动发送",
   "held_failed": "未发送",
   "held_placeholder": "{computer} 当前离线，重新上线后将自动发送。",
+  "held_placeholder_returning": "{computer} 正在重新连接，连上后将自动发送。",
   "time_left": "剩余 {seconds} 秒",
   "resend": "重新发送",
   "ignore": "忽略",

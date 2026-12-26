@@ -62,6 +62,8 @@ export interface FullView extends TerminalRendererState {
   status: FullStatus;
   /** Why the view is not live (the reason the computer or the hub gave, in words). */
   note: string;
+  /** Its computer went away since it was last live: the page says whether that one is offline or comes back by itself. */
+  away: boolean;
   cols: number;
   rows: number;
   /** "active" while keys can go in (the key bar's switch for being enabled). */
@@ -176,6 +178,7 @@ export class FullFeed {
       rendererFellBack: false,
       status: "connecting",
       note: "",
+      away: false,
       cols: 0,
       rows: 0,
       control: "off",
@@ -603,7 +606,7 @@ export class FullFeed {
   private goLive(cols: number, rows: number) {
     if (this.view.status === "live") return;
     this.everLive = true;
-    this.patch({ status: "live", note: "", control: "active", cols: cols || this.view.cols, rows: rows || this.view.rows });
+    this.patch({ status: "live", note: "", away: false, control: "active", cols: cols || this.view.cols, rows: rows || this.view.rows });
     this.term?.focus();
     this.hint();
     this.syncFocus(); // the page moved on while the client started
@@ -628,7 +631,7 @@ export class FullFeed {
     this.ack?.dispose();
     this.ack = null;
     this.term?.write(dimLine(note));
-    this.patch({ status, note, control: "off", failedToStart: !this.everLive && end.code !== "offline" });
+    this.patch({ status, note, away: end.code === "offline", control: "off", failedToStart: !this.everLive && end.code !== "offline" });
   };
 
   /** Said once in this browser: this surface shares herdr's layout with every other client. */

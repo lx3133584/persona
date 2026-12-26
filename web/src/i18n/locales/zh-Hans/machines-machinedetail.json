@@ -8,6 +8,7 @@
   "back_to_list": "返回机器列表",
   "refresh_10s": "每 10 秒刷新",
   "refresh_1m": "每分钟刷新",
+  "metrics_stopped": "这台电脑在线，但目前没有上报监控数据。",
   "online": "在线",
   "offline": "离线",
   "belongs_to_hub": "属于 Persona 服务器「{hub}」",

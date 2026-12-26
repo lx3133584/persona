@@ -2046,6 +2046,15 @@ describe("a message to an Agent whose computer is away", () => {
       expect(captured.composer?.placeholder).toBe(expectedPlaceholder);
     }, { timeout: 5000, interval: 20 });
     expect(captured.composer?.disabled).toBe(false);
+    // an update restarts it: the box waits for it as its card does, and says offline again once the hub gives it up
+    const said = async () => { await shown(); await act(async () => { await vi.dynamicImportSettled(); }); await flush(); return captured.composer?.placeholder; };
+    captured.machines = [{ ...laptop, deploy_phase: "restarting" }];
+    const waiting = await said();
+    expect(waiting).toContain("Synthetic laptop");
+    expect(waiting).toContain("重新连接");
+    expect(waiting).not.toContain("离线");
+    captured.machines = [{ ...laptop, deploy_error: "The computer did not come back" }];
+    expect(await said()).toBe(expectedPlaceholder);
     // back online, in the same open chat: the box says what it said before
     captured.machines = [{ ...laptop, online: true }];
     await shown();

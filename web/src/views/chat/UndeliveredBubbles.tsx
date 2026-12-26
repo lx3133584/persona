@@ -117,7 +117,8 @@ function waitDetail(m: UndeliveredMessage, work: KeptWork | undefined, now: numb
 }
 
 /** What an Agent's message box says while its computer is away, on a hub that holds the messages sent meanwhile. */
-export const heldPlaceholder = (computer: string): string => t("chat-undeliveredbubbles.held_placeholder", { computer });
+export const heldPlaceholder = (computer: string, returning = false): string =>
+  t(returning ? "chat-undeliveredbubbles.held_placeholder_returning" : "chat-undeliveredbubbles.held_placeholder", { computer });
 
 export function UndeliveredBubble({ mid, sid, m, compacting, work }: { mid: string; sid: string; m: UndeliveredMessage; compacting?: boolean; work?: KeptWork }) {
   const [busy, run] = useOnce();

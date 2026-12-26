@@ -41,6 +41,7 @@ import {
 import { alertLabel, launcherFailing, launcherHealthStale, launcherNotLoggedIn, loadDefinition, machineAlerts, perCoreLabel, type LauncherHealthRecord } from "../../lib/machine-alerts";
 import { channelLabel, executionHealth } from "../../lib/execution";
 import { hubLabel, routeText } from "../../lib/mesh";
+import { awayLine, awayWord } from "../../lib/machine-connection-state";
 import { machineDeployment } from "../../lib/machine-deploy";
 import { isPending, machineErrorText } from "../../lib/add-computer";
 import { classifyConnection } from "../../lib/node-health";
@@ -165,6 +166,7 @@ export function MachineDetail({ mid, subview = "work", mode, onToggleSidebar }: 
   const sessions = useMemo(() => full.sessions.filter((s) => s.machine_id === mid), [full.sessions, mid]);
   const m = machines.find((x) => x.id === mid);
   const online = m?.online ?? false;
+  const owner = m?.manager;
   const deployment = m ? machineDeployment(m) : null;
   const expectedDisconnect = deployment?.expectedDisconnect ?? false;
 
@@ -224,7 +226,7 @@ export function MachineDetail({ mid, subview = "work", mode, onToggleSidebar }: 
       clearInterval(timer);
       document.removeEventListener("visibilitychange", vis);
     };
-  }, [mid, range, readMetrics]);
+  }, [mid, range, readMetrics, online]); // again as it comes back: its last read says it sent nothing
 
   // Launchers & channel health: an offline computer has none to list; again once it comes online.
   useEffect(() => {
@@ -237,13 +239,13 @@ export function MachineDetail({ mid, subview = "work", mode, onToggleSidebar }: 
     api<{ launchers: MachineLauncher[] }>(`/machines/${enc(mid)}/launchers`)
       .then((r) => !dead && (setLaunchers(r.launchers ?? []), setLauncherError("")))
       .catch((e) => !dead && setLauncherError(errorText(e)));
-    executionHealth({ machine: mid })
+    executionHealth({ machine: mid, manager: owner })
       .then((r) => !dead && setChannelHealth(r.records ?? []))
       .catch(() => !dead && setChannelHealth([]));
     return () => {
       dead = true;
     };
-  }, [mid, online, management]);
+  }, [mid, online, management, owner]);
 
   // Asks the hub to reconnect, then watches the machine list (up to 15 s) for it to come online.
   const reconnect = async () => {
@@ -362,7 +364,7 @@ export function MachineDetail({ mid, subview = "work", mode, onToggleSidebar }: 
                 <h2 className="truncate text-[15px] font-semibold text-ink">{m.name}</h2>
                 <span className={cx("inline-flex h-5 items-center gap-1 whitespace-nowrap rounded-full px-1.5 text-[11px] font-medium", online ? "bg-green-tint text-green" : "bg-field text-ink-3")}>
                   <span className={cx("size-1.5 rounded-full", online ? "bg-green" : "bg-ink-3")} />
-                  {online ? t("machines-machinedetail.online") : t("machines-machinedetail.offline")}
+                  {online ? t("machines-machinedetail.online") : awayWord(m, t("machines-machinedetail.offline"))}
                 </span>
                 {hub && (
                   <span className="inline-flex h-5 items-center gap-1 whitespace-nowrap rounded-full bg-inset px-1.5 text-[11px] font-medium text-ink-2 shadow-hairline" title={t("machines-machinedetail.belongs_to_hub", { hub })}>
@@ -436,7 +438,7 @@ export function MachineDetail({ mid, subview = "work", mode, onToggleSidebar }: 
           <Heading title="Agent" count={online && full.loaded ? agentCount : undefined} />
           {groups.length === 0 ? (
             <p className="rounded-card bg-surface px-4 py-3 text-tree-row text-ink-3 shadow-card" data-agents={online ? (full.loaded ? "yes" : full.error ? "failed" : "loading") : undefined}>
-              {!online ? t("machines-machinedetail.agents_offline") : full.loaded ? t("machines-machinedetail.no_agents") : full.error ? t("machines-machinedetail.agents_failed_detail") : t("machines-machinedetail.agents_loading")}
+              {!online ? awayLine(m, t("machines-machinedetail.agents_offline")) : full.loaded ? t("machines-machinedetail.no_agents") : full.error ? t("machines-machinedetail.agents_failed_detail") : t("machines-machinedetail.agents_loading")}
             </p>
           ) : (
             <div className="flex flex-col gap-2.5">
@@ -489,7 +491,7 @@ export function MachineDetail({ mid, subview = "work", mode, onToggleSidebar }: 
               </div>;
             })}
             {(!online || discoveryFailed || catalog.failedMachines === undefined || !otherWorkspaces.length) &&
-              <p className="px-4 py-3 text-sm text-ink-3">{!online ? t("space-page.machine_offline") : discoveryFailed ? t("machines-machinedetail.workspaces_failed")
+              <p className="px-4 py-3 text-sm text-ink-3">{!online ? awayLine(m, t("space-page.machine_offline")) : discoveryFailed ? t("machines-machinedetail.workspaces_failed")
                 : catalog.failedMachines === undefined ? t("machines-machinedetail.workspaces_loading") : t("machines-machinedetail.no_other_workspaces")}</p>}
           </div>
         </section>}
@@ -592,10 +594,10 @@ export function MachineDetail({ mid, subview = "work", mode, onToggleSidebar }: 
           <CloudSection mid={mid} machineName={m.name} heading={(title, right) => <Heading title={title} right={right} />} />
         </Suspense>
 
-        {m.computer && <ComputerSection mid={mid} computer={m.computer} online={online} manager={m.manager} />}
-        {m.browser && <BrowserSection mid={mid} browser={m.browser} online={online} />}
+        {m.computer && <ComputerSection mid={mid} computer={m.computer} online={online} returning={expectedDisconnect} manager={m.manager} />}
+        {m.browser && <BrowserSection mid={mid} browser={m.browser} online={online} returning={expectedDisconnect} />}
         {m.desktop && <DesktopSection mid={mid} desktop={m.desktop} online={online} screenModule={standaloneOn(SCREEN_PAGE)} />}
-        {m.iphone && <IPhoneSection mid={mid} iphone={m.iphone} online={online} mac={osFamily(m) === "macos"} />}
+        {m.iphone && <IPhoneSection mid={mid} iphone={m.iphone} online={online} returning={expectedDisconnect} mac={osFamily(m) === "macos"} />}
 
         {/* channel health (channel × computer) */}
         {(() => {
@@ -673,7 +675,7 @@ export function MachineDetail({ mid, subview = "work", mode, onToggleSidebar }: 
           </div>
           <div className="overflow-hidden rounded-card bg-surface shadow-card">
             {!online ? (
-              <p className="px-4 py-3 text-tree-row text-ink-3">{t("machines-machinedetail.launchers_offline")}</p>
+              <p className="px-4 py-3 text-tree-row text-ink-3">{awayLine(m, t("machines-machinedetail.launchers_offline"))}</p>
             ) : launcherError && !launchers ? (
               <p className="px-4 py-3 text-tree-row text-red">{t("machines-machinedetail.launchers_failed", { error: launcherError })}</p>
             ) : !launchers ? (
@@ -794,8 +796,11 @@ function Monitor({
   machine?: { id: string; name: string };
 }) {
   const { metrics } = data;
-  const live = online ? (metrics.latest ?? undefined) : undefined;
-  const perCore = coresNow(metrics.latest, online);
+  // connected, but its node stopped sending values: the last ones are history, not now (machineAlerts' rule)
+  const stopped = online && metrics.online === false;
+  const sending = online && !stopped;
+  const live = sending ? (metrics.latest ?? undefined) : undefined;
+  const perCore = coresNow(metrics.latest, sending);
   const current = live && (
     <>
       <NowTiles s={live} cores={system?.cores} machine={machine} />
@@ -811,7 +816,7 @@ function Monitor({
         {perCore && <CoreBars cores={perCore} />}
         <div className={cx("flex flex-col items-center gap-2.5 rounded-card bg-surface px-4 py-7 text-center shadow-card transition-opacity duration-200", data.range !== range && "opacity-60")}>
           <p className="text-tree-row text-ink-2">
-            {online ? t("machines-machinedetail.just_started") : t("machines-machinedetail.offline_range", { range: RANGES[data.range].label })}
+            {sending ? t("machines-machinedetail.just_started") : stopped ? t("machines-machinedetail.metrics_stopped") : t("machines-machinedetail.offline_range", { range: RANGES[data.range].label })}
           </p>
           {!online && data.range !== "24h" && (
             <Button tone="secondary" onClick={() => onRange("24h")}>
@@ -825,6 +830,7 @@ function Monitor({
   return (
     <>
       {current}
+      {stopped && <p role="status" className="mb-3 rounded-card bg-surface px-4 py-3 text-tree-row text-ink-2 shadow-card">{t("machines-machinedetail.metrics_stopped")}</p>}
       <Charts data={data} range={range} live={live} system={system} />
       {perCore && <CoreBars cores={perCore} />}
     </>

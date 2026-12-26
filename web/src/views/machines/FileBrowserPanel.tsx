@@ -20,6 +20,7 @@ import { FILE_CHMOD_FEATURE, PermissionsDialog } from "../session/files/Permissi
 import { dragHasFiles, SelectionBar, useFileOps, type OpTarget } from "../session/files/FileOps";
 import { FilesPanel } from "../session/FilesPanel";
 import { navigate } from "../../lib/router";
+import { awayLine } from "../../lib/machine-connection-state";
 import type { Machine } from "../../lib/types";
 import { MachineTool, type MachineToolProps } from "./MachinePicker";
 import { Button, cx, IconButton, Loading, Menu } from "../../ui/atoms";
@@ -1099,7 +1100,7 @@ function FileBrowser({ machine, path, file, routed }: { machine?: Machine } & Di
 
         {!machine?.online ? (
           <p className="mt-3 rounded-control bg-field px-3 py-2 text-xs text-ink-2">
-            {t("machines-files.machine_offline")}
+            {awayLine(machine, t("machines-files.machine_offline"))}
           </p>
         ) : (
           <>

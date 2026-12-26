@@ -13,7 +13,7 @@ import { BrowserLogins } from "./BrowserLogins";
 import { useMachineExtensionControl } from "./useMachineExtensionControl";
 import { t } from "../../i18n";
 
-export function BrowserSection({ mid, browser, online }: { mid: string; browser: MachineBrowser; online: boolean }) {
+export function BrowserSection({ mid, browser, online, returning }: { mid: string; browser: MachineBrowser; online: boolean; returning?: boolean }) {
   const { shown, enabled, saving, acting, checking, toggle, postAction, recheck } = useMachineExtensionControl({
     mid,
     resource: "browser",
@@ -55,7 +55,7 @@ export function BrowserSection({ mid, browser, online }: { mid: string; browser:
           </div>
           {v.kind !== "off" && (
             <div className="flex flex-col items-start gap-2.5 border-t border-line px-4 py-3">
-              {v.kind === "offline" && <Line text={t("machines-browsersection.offline")} />}
+              {v.kind === "offline" && <Line text={returning ? t("machines.waiting_node") : t("machines-browsersection.offline")} />}
               {v.kind === "installing" && (
                 <>
                   <p className="flex items-center gap-2 text-tree-row text-ink-2" role="status">

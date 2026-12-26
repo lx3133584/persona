@@ -48,7 +48,7 @@ function DayLine({ points, alarm }: { points: number[]; alarm: boolean }) {
 
 export function Computers({ machines, offlineText }: { machines: Machine[]; offlineText: (m: Machine) => string }) {
   const { metrics } = useMachineMetrics();
-  const latest = useMemo(() => new Map((metrics ?? []).map((m) => [m.machine_id, m.latest])), [metrics]);
+  const latest = useMemo(() => new Map((metrics ?? []).map((m) => [m.machine_id, m.online === false ? undefined : m.latest])), [metrics]);
   const online = machines.filter((m) => m.online);
   // one 24 h read per online computer, shared by the fleet line chart and each row's DayLine
   const day = useFleetCpu(online.map((m) => m.id));

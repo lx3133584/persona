@@ -8,6 +8,7 @@
   "back_to_list": "マシン一覧に戻る",
   "refresh_10s": "10秒ごとに更新",
   "refresh_1m": "1分ごとに更新",
+  "metrics_stopped": "このコンピューターはオンラインですが、監視データを送信していません。",
   "online": "オンライン",
   "offline": "オフライン",
   "belongs_to_hub": "Persona サーバー「{hub}」に所属",

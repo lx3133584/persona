@@ -137,6 +137,7 @@ describe("engine choice (iOS EngineSelectionModel)", () => {
   it("explains the choice, offline included, and a failed save", () => {
     expect(engineFooter("herdr", true)).toBe("仅显示所选引擎中的会话。");
     expect(engineFooter("orca", false)).toBe("机器当前离线，设置将在重新连接后生效。仅显示所选引擎中的会话。");
+    expect(engineFooter("orca", false, true)).toBe("这台电脑正在重新连接，设置将在连上后生效。仅显示所选引擎中的会话。");
     expect(engineFooter("herdr-both", true)).toContain("从网页端新建的会话仍会在 herdr 中启动");
     expect(engineFooter("herdr-both", false)).toBe("机器当前离线，设置将在重新连接后生效。将同时显示两个引擎中的会话。");
     expect(engineSaveError("暂时无法保存")).toBe("保存失败：暂时无法保存");

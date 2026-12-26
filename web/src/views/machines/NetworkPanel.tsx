@@ -4,6 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { t } from "../../i18n";
 import { api, ApiError, enc, errorText, isAbort, pastHub } from "../../lib/api";
 import { ago } from "../../lib/format";
+import { awayLine } from "../../lib/machine-connection-state";
 import type { Machine } from "../../lib/types";
 import { MachineTool, type MachineToolProps } from "./MachinePicker";
 import { Button, cx, EASE, Spinner } from "../../ui/atoms";
@@ -177,7 +178,7 @@ function Network({ machine }: { machine?: Machine }) {
         {/* Body status or summary strip */}
         {!online ? (
           <p className="border-t border-line px-4 py-3 text-meta text-ink-3" role="status">
-            {t("machines-network.offline")}
+            {awayLine(machine, t("machines-network.offline"))}
           </p>
         ) : load.kind === "loading" ? (
           <p className="flex items-center gap-2 border-t border-line px-4 py-3 text-meta text-ink-2" role="status">

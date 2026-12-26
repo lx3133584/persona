@@ -16,6 +16,7 @@ import { filterQuery, PAGE_SIZE, SessionList, type ListChangeHint, type ListFilt
 import { openNewAgent } from "../../lib/new-agent";
 import { getState, onHubEvent, useStore } from "../../lib/store";
 import { SectionList } from "../../lib/section-list";
+import { awayWord } from "../../lib/machine-connection-state";
 import { selectSidebarMachines } from "../../lib/sidebar-machines";
 import { computerSections, groupMachines, holdsPlace, JUST_FINISHED_KEY, type ComputerSection, type GroupDimension, type SessionGroup, type SessionPlace } from "../../lib/session-groups";
 import { onShownHint } from "../../lib/shown-hints";
@@ -259,7 +260,7 @@ function ComputerGroup<T>({ section, first, machine, ...p }: SectionProps<T> & {
   const onExcluded = useCallback((key: string, n: number) => setExcluded((was) => (was[key] ?? 0) === n ? was : { ...was, [key]: n }), []);
   const left = section.groups.reduce((n, g) => n + (excluded[g.key] ?? 0), 0);
   const count = Math.max(0, section.count - left);
-  const state = online ? t("sidebar.online") : machine && neverConnected(machine) ? t("sidebar.not_connected_yet") : t("sidebar.offline");
+  const state = online ? t("sidebar.online") : machine && neverConnected(machine) ? t("sidebar.not_connected_yet") : awayWord(machine, t("sidebar.offline"));
   return (
     <div data-session-computer={section.machine} data-group-open={!folded}>
       <SidebarGroup className={first ? "mt-1" : "mt-3"} heading={

@@ -1,6 +1,6 @@
 import { t } from "../i18n";
 import type { Machine } from "./types";
-import { disconnectExpected, supportsDeployment } from "./machine-connection-state";
+import { awayLine, disconnectExpected, supportsDeployment } from "./machine-connection-state";
 export { disconnectExpected, linkSwitchRunning } from "./machine-connection-state";
 
 const PHASES = {
@@ -28,7 +28,7 @@ export function machineDeployment(m: Machine) {
       : linked
         ? t("lib-machine-deploy.reason_linked")
         : t("lib-machine-deploy.reason_unsupported"))
-    : !canDeploy ? t("lib-machine-deploy.reason_offline") : "";
+    : !canDeploy ? awayLine(m, t("lib-machine-deploy.reason_offline")) : "";
   return {
     visible: !!(m.node_mismatch || busy || m.deploy_error || (m.legacy_runners ?? 0) > 0),
     busy,

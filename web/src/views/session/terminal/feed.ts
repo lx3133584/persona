@@ -18,6 +18,7 @@ import { api, errorText, isAbort, sessionPath } from "../../../lib/api";
 import { openLink } from "../../../lib/links";
 import { appSocketReady, getSession, getState, onAppSocket, onHubEvent, send } from "../../../lib/store";
 import { sessionEngineName } from "../../../lib/engine-names";
+import { awayLine } from "../../../lib/machine-connection-state";
 import { passesToApp } from "../../../lib/shortcuts";
 import {
   ANSWER_LIMIT_MS,
@@ -740,11 +741,11 @@ export class TerminalFeed {
     return sessionEngineName(getSession(this.mid, this.sid), this.machine(), this.sid.startsWith("pane:") ? this.sid.slice(5) : undefined);
   }
 
-  /** Why the terminal hasn't come: its computer is offline, or isn't answering. */
+  /** Why the terminal hasn't come: its computer is offline or restarts, or isn't answering. */
   private notAnswering() {
     const m = this.machine();
     if (!m) return t("lib-terminal.not_answered_yet");
-    return m.online ? t("lib-terminal.not_answering", { name: m.name }) : t("lib-terminal.offline", { name: m.name });
+    return m.online ? t("lib-terminal.not_answering", { name: m.name }) : awayLine(m, t("lib-terminal.offline", { name: m.name }));
   }
 
   private onHello = () => {

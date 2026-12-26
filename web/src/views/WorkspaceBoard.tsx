@@ -15,6 +15,7 @@ import type { Machine, Session } from "../lib/types";
 import { Button, cx, Dialog, IconButton, Loading, Menu, StatePill, toast, type MenuItem } from "../ui/atoms";
 import { Icon } from "../ui/icons";
 import { t } from "../i18n";
+import { awayWord } from "../lib/machine-connection-state";
 import { useKnownDefault } from "../lib/manager-choice";
 import { BulkControls, useBoardSelection } from "./workspace-board/BulkControls";
 import { lazyPage } from "../lib/lazy-page";
@@ -433,7 +434,7 @@ export const WorkspaceCard = memo(function WorkspaceCard({ card, machine, worksp
   card: BoardCard; machine?: Machine; workspace?: Workspace; sessions: readonly Session[]; disabled?: boolean; drag?: boolean; selecting?: boolean; checked?: boolean; onCheck?: (card: BoardCard) => void;
   onOpen: (card: BoardCard) => void; onMenu: (anchor: HTMLElement, card: BoardCard) => void; onDragStart?: (e: React.DragEvent, card: BoardCard) => void; onDragEnd?: () => void;
 }) {
-  const availability = machine?.online === false || workspace?.online === false ? t("workspaceboard.machine_offline") : workspace?.available === false ? t("workspaceboard.space_unavailable") : !workspace ? t("workspaceboard.space_not_found") : "";
+  const availability = machine?.online === false || workspace?.online === false ? awayWord(machine, t("workspaceboard.machine_offline")) : workspace?.available === false ? t("workspaceboard.space_unavailable") : !workspace ? t("workspaceboard.space_not_found") : "";
   return <article draggable={drag && !disabled && !selecting} onDragStart={onDragStart && ((e) => onDragStart(e, card))} onDragEnd={onDragEnd} className={cx("rounded-card bg-surface p-3 shadow-card", selecting && checked && "ring-2 ring-accent")} data-card-id={card.id}>
     <div className="flex items-start gap-2">{selecting && <label className="flex size-11 shrink-0 cursor-pointer items-center justify-center rounded-control hover:bg-hover"><input type="checkbox" aria-label={t("workspaceboard.select_card", { card: card.title })} className="size-4 accent-accent" checked={checked} disabled={disabled} onChange={() => onCheck?.(card)} /></label>}{/* host-protected open/select card primary surface */}<button type="button" className="min-w-0 flex-1 text-left" disabled={selecting && disabled} onClick={() => selecting ? onCheck?.(card) : onOpen(card)}><span className="flex items-center gap-1.5">{card.pinned && <Icon name="pin" size={12} className="shrink-0 text-accent" />}<span className="truncate text-sm font-semibold text-ink" title={card.title}>{card.title}</span></span><span className="mt-2 block truncate font-mono text-xs text-ink-3" title={card.cwd}>{card.cwd}</span></button>{!selecting && (
       /* host-protected card overflow trigger */
@@ -450,7 +451,7 @@ function WorkspaceDetail({ card, column, machine, sessions, readonly, activity, 
     if (kind === "files") navigate({ name: "machine", mid: card.machine_id, subview: "files", path: card.cwd });
     else openPanel({ kind, mid: card.machine_id, sid: sessions[0]?.session_id ?? "", cwd: card.cwd });
   };
-  return <Dialog open title={card.title} onClose={onClose}><div className="space-y-4"><p className="text-xs text-ink-3">{[column, card.archived && t("workspaceboard.archived"), machine?.name || card.machine_id, machine?.online === false && t("workspaceboard.offline")].filter(Boolean).join(" · ")}</p><p className="break-all rounded-control bg-inset p-3 font-mono text-xs text-ink-2">{card.cwd}</p>{card.branch && <p className="text-xs text-ink-2">{t("workspaceboard.branch", { branch: card.branch })}</p>}
+  return <Dialog open title={card.title} onClose={onClose}><div className="space-y-4"><p className="text-xs text-ink-3">{[column, card.archived && t("workspaceboard.archived"), machine?.name || card.machine_id, machine?.online === false && awayWord(machine, t("workspaceboard.offline"))].filter(Boolean).join(" · ")}</p><p className="break-all rounded-control bg-inset p-3 font-mono text-xs text-ink-2">{card.cwd}</p>{card.branch && <p className="text-xs text-ink-2">{t("workspaceboard.branch", { branch: card.branch })}</p>}
     <div className="flex flex-wrap gap-2">
       {/* host-protected open workspace files */}
       <Button icon="folder" disabled={!machine?.online} onClick={() => open("files")}>{t("workspaceboard.files")}</Button>

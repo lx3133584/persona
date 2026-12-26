@@ -222,12 +222,13 @@ function Headline({ greeting, date, done, meetings, follow, failed, needs }: { g
   );
 }
 
-/** An offline computer's line (#4038): waiting to be confirmed, the hub's error_code in our words, a planned restart,
- *  then the plain reason from the error text (#3633); else the raw error or "Offline". */
+/** An offline computer's line (#4038): waiting to be confirmed, a planned restart (the hub names the closed link
+ *  meanwhile), the hub's error_code in our words, then the plain reason from the error text (#3633); else the raw error
+ *  or "Offline". */
 export function offlineLine(m: Machine): string {
   if (isPending(m)) return t("machines.never_connected");
+  if (disconnectExpected(m)) return t("machines.waiting_node");
   const coded = machineErrorText(m.error_code);
   if (coded) return coded;
-  if (disconnectExpected(m)) return t("machines.waiting_node");
   return classifyConnection(m)?.title ?? (m.error || t("home.offline"));
 }

@@ -6,6 +6,8 @@
 import { useCallback, useEffect, useLayoutEffect, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../../../i18n";
+import { returningIn } from "../../../lib/machine-connection-state";
+import { useStore } from "../../../lib/store";
 import { shouldRefocus, terminalMenu, type TerminalMenuKey } from "../../../lib/terminal-details";
 import { FIND_CLOSED, findReducer, isFindShortcut, queryFromSelection } from "../../../lib/terminal-search";
 import { STATUS_LABEL, canReconnect, type FullStatus } from "../../../lib/terminal-mode";
@@ -130,6 +132,8 @@ export function FullTerminal({
 
   const status = v?.status ?? "connecting";
   const driving = status === "live";
+  const returning = useStore((s) => returningIn(s.machines, mid));
+  const note = v?.away && returning ? t("machines.returning") : v?.note || STATUS_LABEL[status];
   const failed = v?.failedToStart ? v.note || STATUS_LABEL[status] : "";
   useEffect(() => {
     if (failed && live) onFailed(failed);
@@ -212,7 +216,7 @@ export function FullTerminal({
         title={
           status === "live"
             ? [t("terminal-full.live_hint"), grid].filter(Boolean).join("\n")
-            : v?.note || STATUS_LABEL[status]
+            : note
         }
         className="hidden shrink-0 items-center gap-1.5 whitespace-nowrap text-[11.5px] text-ink-3 @md:inline-flex"
       >
@@ -302,7 +306,7 @@ export function FullTerminal({
           <div className="absolute inset-x-0 bottom-4 z-10 flex justify-center px-3" style={{ animation: "fade-up 180ms ease-out both" }}>
             <div role="status" className="flex max-w-full items-center gap-2 rounded-card bg-surface py-1.5 pr-1.5 pl-2.5 text-[12px] text-ink-2 shadow-raised">
               <Icon name="info" size={13} className="shrink-0 text-ink-3" />
-              <span className="min-w-0 flex-1 truncate">{v.note || STATUS_LABEL[status]}</span>
+              <span className="min-w-0 flex-1 truncate">{note}</span>
               {canReconnect(status) ? (
                 <Button tone="primary" onClick={() => feed?.reconnect()}>
                   {t("terminal-full.reconnect")}

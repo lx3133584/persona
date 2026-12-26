@@ -2,6 +2,7 @@ import { useState } from "react";
 import { t } from "../../i18n";
 import { bytes, when, whenExact } from "../../lib/format";
 import { isMeaningfulTime } from "../../lib/times";
+import { awayWord } from "../../lib/machine-connection-state";
 import type { Machine } from "../../lib/types";
 import { Button, cx, Dialog, Pill } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -448,6 +449,7 @@ export function RepoMirrorSection({
                 const interval = normalizeMirrorInterval(
                   record?.sync_interval_minutes || defaultPolicy?.sync_interval_minutes,
                 );
+                const computer = machines.find((m) => m.id === entry.id);
                 const hasCacheOrRecord = Boolean(record) || Boolean(live?.exists);
                 const isPrewarm = !record || !record.enabled || (!lastSyncedAt && !live?.exists);
 
@@ -461,11 +463,11 @@ export function RepoMirrorSection({
                       <div className="flex min-w-0 flex-wrap items-center gap-1.5">
                         <span className="truncate text-meta font-medium text-ink">{entry.name}</span>
                         <Pill tone={status.tone} data-mirror-status={status.kind}>
-                          {t(`settings-repositories.mirror_status_${status.kind}`)}
+                          {status.kind === "offline" ? awayWord(computer, t("settings-repositories.mirror_status_offline")) : t(`settings-repositories.mirror_status_${status.kind}`)}
                         </Pill>
                         {status.alsoOffline && (
                           <Pill data-mirror-offline-badge="">
-                            {t("settings-repositories.mirror_status_offline")}
+                            {awayWord(computer, t("settings-repositories.mirror_status_offline"))}
                           </Pill>
                         )}
                       </div>

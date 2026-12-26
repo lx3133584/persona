@@ -5,6 +5,7 @@
 import { t } from "../i18n";
 import { isPending, neverConnected } from "./add-computer";
 import { agentId, agentName } from "./agent-kind";
+import { disconnectExpected } from "./machine-connection-state";
 import { bytesBin, connectionText, type DetailMachine } from "./machine-detail";
 import { alertTitle, machineAlerts, readings, worst, type MachineAlert, type Severity } from "./machine-alerts";
 import { toolName, type DiagnosisTool, type ToolsState } from "./machine-diagnosis";
@@ -12,7 +13,7 @@ import { routeText } from "./mesh";
 import { providerTitle } from "./provider-names";
 import type { Launcher, Machine, MachineMetrics } from "./types";
 
-export type MachinePresence = "online" | "offline" | "pending" | "not_connected";
+export type MachinePresence = "online" | "offline" | "returning" | "pending" | "not_connected";
 
 export interface RuntimeGroup {
   /** agentId of the runtime ("claude", "codex"). */
@@ -45,7 +46,7 @@ export interface CapabilityRow {
 export function presenceOf(m: Machine): MachinePresence {
   if (isPending(m)) return "pending";
   if (neverConnected(m)) return "not_connected";
-  return m.online ? "online" : "offline";
+  return m.online ? "online" : disconnectExpected(m) ? "returning" : "offline";
 }
 
 /** "macos", "linux", "windows": the OS family, from the system's facts or the machine's `os`. */
@@ -84,7 +85,8 @@ export function capabilityRow({ machine: m, machines, metrics, launcherIssues = 
   const d = m as DetailMachine;
   const sys = { ...(d.system ?? {}), ...(metrics?.system ?? {}) } as NonNullable<DetailMachine["system"]>;
   const alerts = machineAlerts({ machine: m, metrics, launchers: launcherIssues });
-  const latest = metrics?.latest;
+  // a node that stopped sending values: its last ones are not what it has now (machineAlerts' rule)
+  const latest = metrics?.online === false ? undefined : metrics?.latest;
   const diskFree = latest?.disk_total && latest.disk_used !== undefined ? Math.max(0, latest.disk_total - latest.disk_used) : undefined;
   const presence = presenceOf(m);
   return {
@@ -170,7 +172,7 @@ export function rankTargets(source: Machine, candidates: readonly TargetCandidat
       const critical = alerts.find((a) => a.severity === "critical");
       let eligible = true;
       let reason: string;
-      if (presence === "offline") {
+      if (presence === "offline" || presence === "returning") {
         eligible = false;
         reason = t("lib-machine-capabilities.target_offline");
       } else if (presence === "pending" || presence === "not_connected") {

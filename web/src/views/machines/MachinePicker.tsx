@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { t } from "../../i18n";
+import { awayWord } from "../../lib/machine-connection-state";
 import type { Machine } from "../../lib/types";
 import { fieldClass } from "../assistant/parts";
 
@@ -44,7 +45,7 @@ function MachinePicker({ machine, choices, select }: {
   choices: readonly Machine[];
   select: (mid: string) => void;
 }) {
-  const status = t(machine.online ? "machines.online" : "machines.offline");
+  const status = machine.online ? t("machines.online") : awayWord(machine, t("machines.offline"));
   if (choices.length === 1) {
     return (
       <span data-testid="machine-chip" className="inline-flex max-w-full items-center gap-2 rounded-full bg-field px-3 py-1 text-label text-ink-2">

@@ -14,7 +14,7 @@ import { t } from "../../i18n";
 import { AllowedComputerApps } from "./AllowedComputerApps";
 import { useMachineExtensionControl } from "./useMachineExtensionControl";
 
-export function ComputerSection({ mid, computer, online, manager }: { mid: string; computer: MachineComputer; online: boolean; manager?: string }) {
+export function ComputerSection({ mid, computer, online, returning, manager }: { mid: string; computer: MachineComputer; online: boolean; returning?: boolean; manager?: string }) {
   const [confirmInstall, setConfirmInstall] = useState(false);
   const { shown, enabled, saving, acting, toggle, postAction } = useMachineExtensionControl({
     mid,
@@ -55,7 +55,7 @@ export function ComputerSection({ mid, computer, online, manager }: { mid: strin
         </div>
         {v.kind !== "off" && (
           <div className="flex flex-col items-start gap-2.5 border-t border-line px-4 py-3">
-            {v.kind === "offline" && <Line text={t("machines-computersection.offline")} />}
+            {v.kind === "offline" && <Line text={returning ? t("machines.waiting_node") : t("machines-computersection.offline")} />}
             {v.kind === "running" && (
               <>
                 <p className="flex items-center gap-2 text-tree-row text-ink-2" role="status">

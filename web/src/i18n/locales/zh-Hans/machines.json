@@ -7,6 +7,7 @@
   "refresh_interval": "每 {seconds} 秒刷新",
   "online": "在线",
   "offline": "离线",
+  "returning": "等待重连",
   "reconnect": "重新连接",
   "memory": "内存",
   "waiting_node": "等待这台电脑重新连接",

@@ -113,7 +113,7 @@ export function MachineCapabilities({ machines, metrics, launcherIssues, onAlert
 
 function Row({ row: r, heads, onAlert }: { row: CapabilityRow; heads: string[]; onAlert: (mid: string, kind: AlertKind) => void }) {
   const detail = { name: "machine" as const, mid: r.id };
-  const presence = r.presence === "online" ? t("machines-capabilities.online") : r.presence === "pending" ? t("machines-capabilities.pending") : r.presence === "not_connected" ? t("machines-capabilities.not_connected") : t("machines-capabilities.offline");
+  const presence = r.presence === "online" ? t("machines-capabilities.online") : r.presence === "pending" ? t("machines-capabilities.pending") : r.presence === "not_connected" ? t("machines-capabilities.not_connected") : r.presence === "returning" ? t("machines.returning") : t("machines-capabilities.offline");
   const resources = [r.cores ? t("machines-capabilities.cores", { count: r.cores }) : "", r.memory ? bytesBin(r.memory).replace(/\.00 /, " ") : ""].filter(Boolean).join(" · ");
   return (
     <div role="row" data-row={r.id} className={cx("grid gap-x-3 gap-y-2 rounded-card bg-surface px-4 py-3 shadow-card @min-[66rem]:rounded-none @min-[66rem]:shadow-none", COLS)}>

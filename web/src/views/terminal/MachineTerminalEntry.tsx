@@ -5,6 +5,7 @@ import type { MachineTerminalTarget } from "../../lib/machine-terminal";
 import { navigate } from "../../lib/router";
 import type { Listing } from "../../lib/terminal-panes";
 import { terminalId } from "../../lib/terminals";
+import { awayWord } from "../../lib/machine-connection-state";
 import type { Machine } from "../../lib/types";
 import { sameDirectory } from "../../lib/workspace-directory";
 import { Button, Loading } from "../../ui/atoms";
@@ -57,7 +58,7 @@ export function MachineTerminalEntry({ target, machine, listing, canCreateSpace,
       <h1 className="text-base font-semibold">{t("terminal-terminalpage.terminals")}</h1>
       <p className="font-medium text-ink">{machine?.name ?? mid}</p>
       {cwd && <p className="break-all text-sm text-ink-2">{cwd}</p>}
-      {!machine?.online ? <p>{t("terminal-terminalpage.offline")}</p>
+      {!machine?.online ? <p>{awayWord(machine, t("terminal-terminalpage.offline"))}</p>
         : listing?.error ? <div role="alert">{listing.error} <Button onClick={retry}>{t("terminal-terminalpage.retry")}</Button></div>
         : !listing?.data || id ? <Loading />
         : at ? <Button tone="primary" icon="plus" busy={pending} onClick={() => void start()}>{t("terminal-terminalpage.new_terminal")}</Button>

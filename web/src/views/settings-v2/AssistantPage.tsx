@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { t } from "../../i18n";
 import { api, credentialOwner, errorText, isAbort, subscribeCredentialOwner } from "../../lib/api";
 import { mainRuntimeDetails, type MainExecution } from "../../lib/main-runtime";
+import { awayWord } from "../../lib/machine-connection-state";
 import { MANAGER_HEADER } from "../../lib/manager-choice";
 import { useStore } from "../../lib/store";
 import { Button, Loading } from "../../ui/atoms";
@@ -128,7 +129,7 @@ function AssistantPageInner({
         </div>
         {machine && (
           <Pill tone={machine.online ? "green" : undefined}>
-            {machine.online ? t("settings-assistantsettings.online") : t("settings-assistantsettings.offline")}
+            {machine.online ? t("settings-assistantsettings.online") : awayWord(machine, t("settings-assistantsettings.offline"))}
           </Pill>
         )}
       </div>

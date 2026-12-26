@@ -52,6 +52,7 @@ import { echoed, taggedSeen, type Sent } from "../../../lib/echo";
 import { AGENT_MESSAGE_HOLD_FEATURE, isKept, keptBubble, settledReply, showKept, shownUndelivered, type KeptReply } from "../../../lib/undelivered";
 import { lazyPage } from "../../../lib/lazy-page";
 import { acceptOutgoing, askQueued, discardOutbox, FAILED_RETENTION_MS, followHeld, forgetOutgoing, heldBack, inSendOrder, keepFailed, keepHeld, keepOutgoing, linesBefore, noteWritten, outboxKey, outboxMessage, outboxSent, outboxWhileLoading, placeFailed, pruneOutboxBefore, registerOutboxRecheck, relayNotice, restoreOutbox, retryCompactionWaiters, retryOutbox, SENT_GRACE_MS, sentGrace, settleOutbox, type DeliveryReply } from "../../../lib/outbox";
+import { returningIn } from "../../../lib/machine-connection-state";
 import { effectiveRequestedModel } from "../../../lib/model-change";
 import { apiOp } from "../../../lib/ops";
 import { beginMessageSend, markMessageQueued, observeMessageItems, resumeMessageHandoff, settleMessageEcho, settleMessageWithdrawn, useMessageFeedback } from "../../../lib/message-send";
@@ -727,10 +728,11 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // An Agent's computer away, on a hub that holds what is sent meanwhile (#10661): the box stays open and says the
   // messages go once it is back, in words from the held bubbles' chunk, off the first screen (UndeliveredBubbles).
   const computerAway = useStore((s) => !assistant && hubHas(s.features, AGENT_MESSAGE_HOLD_FEATURE) && s.machines.find((m) => m.id === mid)?.online === false);
+  const computerReturning = useStore((s) => computerAway && returningIn(s.machines, mid));
   const [awayLine, setAwayLine] = useState("");
   useEffect(() => {
-    if (computerAway) void import("../../chat/UndeliveredBubbles").then((m) => setAwayLine(m.heldPlaceholder(machineName)), () => {});
-  }, [computerAway, machineName]);
+    if (computerAway) void import("../../chat/UndeliveredBubbles").then((m) => setAwayLine(m.heldPlaceholder(machineName, computerReturning)), () => {});
+  }, [computerAway, computerReturning, machineName]);
   // A Codex opened with no first message (lib/codex-waiting.ts): once its thread comes (the message went in from here
   // or its terminal) the row goes and the thread's comes in the same pane, and this page follows it there.
   const waitsFirst = waitsForFirstMessage(session);
@@ -6725,6 +6727,9 @@ export const Header = memo(function Header({
   const assistantMachine = useStore((s) => (assistant ? s.assistant?.machine_id : undefined));
   const switchedMachine = Boolean(assistant && session && isSwitchedMachine(session, assistantMachine) && machineName);
   const switchedMachineOffline = useStore((s) => Boolean(switchedMachine && session && s.machines.find((m) => m.id === executionMachineId(session))?.online === false));
+  const switchedMachineReturning = useStore((s) => Boolean(switchedMachineOffline && session && returningIn(s.machines, executionMachineId(session))));
+  const runningOn = switchedMachineReturning ? `${t("chat-chatview.running_on_computer", { computer: machineName })} · ${t("machines.returning")}`
+    : t(switchedMachineOffline ? "chat-chatview.running_on_computer_offline" : "chat-chatview.running_on_computer", { computer: machineName });
   const titleClass = "min-w-0 text-[14px] font-medium text-ink";
   const sideLabel = sides ? [t("chat-chatview.side_sessions_count", { count: sides.count }), sides.needs ? t("chat-chatview.side_sessions_needs_you") : ""].filter(Boolean).join(" · ") : "";
 
@@ -6777,8 +6782,8 @@ export const Header = memo(function Header({
         {!editing && switchedMachine && session && (
           <span
             data-assistant-execution-machine={session.execution_machine_id}
-            title={t(switchedMachineOffline ? "chat-chatview.running_on_computer_offline" : "chat-chatview.running_on_computer", { computer: machineName })}
-            aria-label={t(switchedMachineOffline ? "chat-chatview.running_on_computer_offline" : "chat-chatview.running_on_computer", { computer: machineName })}
+            title={runningOn}
+            aria-label={runningOn}
             className={cx(
               "ml-1.5 inline-flex max-w-44 shrink-0 items-center gap-1 rounded-full bg-field px-2 py-0.5 text-label font-medium text-ink-2",
               switchedMachineOffline && "opacity-75",
@@ -6918,10 +6923,12 @@ export const Header = memo(function Header({
 
 /** Before the title (#5421, cindy's AgentDeviceIndicator): the Agent's mark with the signal arc of "on another computer" (an
  *  Agent always runs on one of your computers, never in this page), "Agent runs on {computer}" on hover. While that
- *  computer is offline the mark dims and the hover says it goes on once the computer is back. */
+ *  computer is offline the mark dims and the hover says it goes on once the computer is back, or that it is reconnecting. */
 export function AgentDeviceMark({ session, machineName }: { session: Session; machineName: string }) {
   const offline = useStore((s) => s.machines.find((m) => m.id === executionMachineId(session))?.online === false);
-  const where = t(offline ? "chat-chatview.agent_device_offline" : "chat-chatview.agent_device", { device: machineName });
+  const returning = useStore((s) => offline && returningIn(s.machines, executionMachineId(session)));
+  const where = returning ? `${t("chat-chatview.agent_device", { device: machineName })} · ${t("machines.returning")}`
+    : t(offline ? "chat-chatview.agent_device_offline" : "chat-chatview.agent_device", { device: machineName });
   // the engine's name comes with the avatar's tables (ui/CodingAgentAvatar.tsx avatarParts); until then the Agent's own
   const parts = avatarParts.useModule();
   const engine = parts?.resolveHostingEngine(session) ?? null;

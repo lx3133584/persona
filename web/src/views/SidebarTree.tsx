@@ -37,6 +37,7 @@ import type { MenuAt } from "../ui/menu-model";
 import type { TermSpace } from "../lib/terminals";
 import { LocateGeneration, useFolded } from "../lib/use-folded";
 import { stateCount, stateName, waitName, type WaitReason } from "../lib/state-labels";
+import { awayWord } from "../lib/machine-connection-state";
 import { neverConnected } from "../lib/computer-reads";
 import { type GoFn, GroupCount, holdsRow, type NodeMenuFn, type RegFn, rowKey, type RowMenuFn, Section, SidebarGroup } from "./SidebarParts";
 import { InGroupFill, SessionRow, ShellRow, UnreadTally, unreadShown } from "./shell/navigation/SidebarRows";
@@ -430,11 +431,11 @@ export function RepoMachineSection({ m, flat, machines, reg, hover, activeKey, g
         <button type="button" aria-expanded={!folded} onClick={toggle} className="relative z-10 flex min-h-7 min-w-0 flex-1 items-center gap-1.5 whitespace-nowrap text-left [@media(pointer:coarse)]:min-h-11">
           <span aria-hidden className={cx("size-1.5 shrink-0 rounded-full", online ? "bg-green" : "bg-line-strong")} />
           <span className={cx("min-w-0 truncate text-[12.5px] font-semibold", online ? "text-ink" : "text-ink-3")}>{machineWithHub(m.machine.id, machines)}</span>
-          <span className="sr-only">{online ? t("sidebar.online") : neverConnected(m.machine) ? t("sidebar.not_connected_yet") : t("sidebar.offline")}</span>
+          <span className="sr-only">{online ? t("sidebar.online") : neverConnected(m.machine) ? t("sidebar.not_connected_yet") : awayWord(m.machine, t("sidebar.offline"))}</span>
           <SidebarFoldChevron open={!folded} className="shrink-0 text-ink-3 transition-transform" />
         </button>
         {!online ? (
-          <span className="shrink-0 text-[10.5px] whitespace-nowrap text-ink-3">{neverConnected(m.machine) ? t("sidebar.not_connected_yet") : t("sidebar.offline")}</span>
+          <span className="shrink-0 text-[10.5px] whitespace-nowrap text-ink-3">{neverConnected(m.machine) ? t("sidebar.not_connected_yet") : awayWord(m.machine, t("sidebar.offline"))}</span>
         ) : (
           <SessionTally sessions={m.sessions} folded={folded} />
         )}
@@ -817,10 +818,10 @@ export function MachineSection({ m, shells, bare, ...p }: { m: HerdrMachine; she
         <button type="button" aria-expanded={!folded} onClick={toggle} className="relative z-10 flex min-h-8 min-w-0 flex-1 items-center gap-2 whitespace-nowrap text-left [@media(pointer:coarse)]:min-h-11">
           <span aria-hidden className={cx("flex size-5 shrink-0 items-center justify-center rounded-[6px] bg-hover-2", online ? "text-ink" : "text-ink-3")}><Icon name="machine" size={12} stroke={2} /></span>
           <span className={cx("min-w-0 truncate text-card-title font-semibold", online ? "text-ink" : "text-ink-3")}>{machineWithHub(m.machine.id, p.machines)}</span>
-          <span className="sr-only">{online ? t("sidebar.online") : neverConnected(m.machine) ? t("sidebar.not_connected_yet") : t("sidebar.offline")}</span>
+          <span className="sr-only">{online ? t("sidebar.online") : neverConnected(m.machine) ? t("sidebar.not_connected_yet") : awayWord(m.machine, t("sidebar.offline"))}</span>
         </button>
         {!online ? (
-          <span className="shrink-0 text-[10.5px] whitespace-nowrap text-ink-3">{neverConnected(m.machine) ? t("sidebar.not_connected_yet") : t("sidebar.offline")}</span>
+          <span className="shrink-0 text-[10.5px] whitespace-nowrap text-ink-3">{neverConnected(m.machine) ? t("sidebar.not_connected_yet") : awayWord(m.machine, t("sidebar.offline"))}</span>
         ) : (
           <SessionTally sessions={m.sessions} folded={folded} />
         )}

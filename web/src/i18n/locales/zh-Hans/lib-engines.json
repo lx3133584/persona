@@ -22,6 +22,7 @@
   "footer_set_single": "仅显示 {engine} 中的会话。",
   "footer_set_empty": "未启用任何终端引擎：仅显示对话记录及其他来源的会话，无法从网页端新建会话。",
   "footer_set_offline": "机器当前离线，设置将在重新连接后生效。{text}",
+  "footer_returning": "这台电脑正在重新连接，设置将在连上后生效。{text}",
   "default": "默认",
   "make_default": "设为默认",
   "sets_unsupported": "这台电脑上的 Persona 版本过旧，目前仅支持使用默认引擎；更新后，勾选的引擎设置才会生效。",

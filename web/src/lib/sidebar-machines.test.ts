@@ -32,6 +32,9 @@ describe("the sidebar's machine projection", () => {
     { hub_name: "Renamed hub" },
     { error_code: "never_connected" },
     { trust: "pending" },
+    { deploy_phase: "restarting" },
+    { deploy_error: "The computer did not come back" },
+    { link_switch: { available: true, phase: "connecting" } },
   ])("updates a changed sidebar field: %j", (patch) => {
     const machines = computers();
     const before = selectSidebarMachines({ machines });

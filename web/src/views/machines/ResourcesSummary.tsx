@@ -8,6 +8,7 @@
 // in ResourcesSummary.css (utility classes new to the app would land on every first screen).
 import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { formatNumber, t } from "../../i18n";
+import { awayWord } from "../../lib/machine-connection-state";
 import { level, memPercent, usedOfTotal, type Level } from "../../lib/machine-detail";
 import { useUsageAlertAt } from "../../lib/sidebar-usage";
 import { addTokens, formatTokens, hitRate, totalTokens, type UsageTokens } from "../../lib/tokens";
@@ -330,6 +331,8 @@ interface Exception {
   name: string;
   detail: string;
   level: Level | "offline";
+  /** The state word of one that is not connected: Offline, or Reconnecting while it comes back by itself. */
+  away?: string;
 }
 
 /** The online computers' CPU (each weighted by its cores) and memory (used of total, together), and the computers to
@@ -343,7 +346,7 @@ export function fleetOf(machines: Machine[], metrics?: MachineMetrics[]) {
   const exceptions: Exception[] = [];
   for (const m of machines) {
     if (!m.online) {
-      exceptions.push({ id: m.id, name: m.name, detail: "", level: "offline" });
+      exceptions.push({ id: m.id, name: m.name, detail: "", level: "offline", away: awayWord(m, t("machines.res_offline")) });
       continue;
     }
     const x = metrics?.find((v) => v.machine_id === m.id);
@@ -420,7 +423,7 @@ function ComputersCard({ machines, metrics, onSection, onMachine }: { machines: 
               <span className={e.level === "offline" ? "text-ink-3" : "text-ink"}>{e.name}</span>
               {e.detail && <span className="rs-meta rs-flag-detail">{e.detail}</span>}
               <span className="rs-flag-end" style={{ color: LEVEL_COLOR[e.level] }}>
-                {t(e.level === "offline" ? "machines.res_offline" : e.level === "critical" ? "machines.res_busy" : "machines.res_high")}
+                {e.away ?? t(e.level === "critical" ? "machines.res_busy" : "machines.res_high")}
               </span>
             </button>
           ))}

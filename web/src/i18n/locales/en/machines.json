@@ -7,6 +7,7 @@
   "refresh_interval": "Refreshes every {seconds}s",
   "online": "Online",
   "offline": "Offline",
+  "returning": "Reconnecting",
   "reconnect": "Reconnect",
   "memory": "Memory",
   "waiting_node": "Waiting for this computer to reconnect",

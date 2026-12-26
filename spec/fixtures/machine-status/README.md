@@ -17,5 +17,7 @@ Machines page. The web's rules are the reference (`web/src/lib/machine-alerts.ts
 - An update that never ends: the server gives it up after its wait for the node, clears the stage and sets
   `deploy_error`, so the card is offline with a failed update (`it never came back, and the hub gave the update up`).
   Neither client keeps a time of its own.
-- Run: `web/src/views/Machines.fixture.test.tsx` (the page itself) and `apple/PersonaTests/MachineStatusFixtureTests.swift`.
+- Run: `web/src/views/Machines.fixture.test.tsx` (the page itself), `web/src/views/MachineStatusPlaces.fixture.test.tsx`
+  (`want.returning` in every other place of the web that says a computer's state) and
+  `apple/PersonaTests/MachineStatusFixtureTests.swift`.
 - All data is made up.

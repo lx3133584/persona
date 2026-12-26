@@ -166,6 +166,19 @@ describe("FullFeed and the hub link", () => {
     feed.dispose();
   });
 
+  it("knows its computer went away, until it is live again", async () => {
+    const { feed, id } = await liveFeed();
+    expect(feed.snapshot().away).toBe(false);
+    deliver("herdr_end", { id, code: "offline" });
+    expect(feed.snapshot()).toMatchObject({ status: "closed", away: true });
+    feed.reconnect();
+    deliver("herdr_state", { id: opens().at(-1)!.id, cols: 80, rows: 24 });
+    expect(feed.snapshot()).toMatchObject({ status: "live", away: false });
+    deliver("herdr_end", { id: opens().at(-1)!.id, code: "too_many" });
+    expect(feed.snapshot().away).toBe(false);
+    feed.dispose();
+  });
+
   it("leaves a live view alone while the link stays up, and stops checking once disposed", async () => {
     const { feed } = await liveFeed();
     vi.advanceTimersByTime(5000);

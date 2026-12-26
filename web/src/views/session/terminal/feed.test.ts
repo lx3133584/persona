@@ -2,12 +2,13 @@
 // The side panel's terminal while the hub link drops: the hub forgets who drives, so the page must not go on saying it
 // does (keys would be dropped) until the hub grants it again.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { Machine } from "../../../lib/types";
 
 const hub = vi.hoisted(() => ({
   open: true,
   conn: "online",
   sent: [] as Record<string, unknown>[],
-  machines: [] as { id: string; name: string; online: boolean }[],
+  machines: [] as Pick<Machine, "id" | "name" | "online" | "deploy_phase" | "deploy_error">[],
   features: ["terminal_stream", "terminal_control"],
   socketListeners: new Set<(connected: boolean) => void>(),
   listeners: new Map<string, Set<(msg: Record<string, unknown>) => void>>(),
@@ -355,6 +356,22 @@ describe("the terminal when nothing answers its takeover", () => {
     hub.sent = [];
     feed.retry();
     expect(types()).toEqual(["terminal_unsubscribe", "terminal_subscribe"]);
+  });
+
+  it("waits for a computer an update restarts, and says offline once the hub gives it up", async () => {
+    hub.machines = [{ id: "m1", name: "Mac Studio", online: false, deploy_phase: "restarting" }];
+    feed = new TerminalFeed("m1", "pane:w1:p3");
+    await feed.mount(document.createElement("div"), document.createElement("div"));
+    const refused = () => {
+      for (let i = 0; i < 5; i++) {
+        emit("terminal", { machine_id: "m1", session_id: "pane:w1:p3", error: "m1: offline" });
+        vi.advanceTimersByTime(20_000);
+      }
+      return feed.snapshot().failure;
+    };
+    expect(refused()).toBe(t("machines.waiting_node"));
+    hub.machines = [{ id: "m1", name: "Mac Studio", online: false, deploy_error: "The computer did not come back" }];
+    expect(refused()).toBe(t("lib-terminal.offline", { name: "Mac Studio" }));
   });
 
   it("subscribes again as soon as the computer is back online", async () => {

@@ -21,6 +21,7 @@ import {
   type DoctorUnavailable,
   type FeatureState,
 } from "../../lib/node-health";
+import { awayLine } from "../../lib/machine-connection-state";
 import type { Machine } from "../../lib/types";
 import { Button, cx, Dialog, EASE, Spinner, toast } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -109,7 +110,7 @@ export function NodeHealth({ machine, heading }: { machine: Machine; heading: Re
       {heading}
       <div className="overflow-hidden rounded-card bg-surface shadow-card" style={{ animation: `fade-up 420ms ${EASE} both` }}>
         {!online ? (
-          <p className="px-4 py-3 text-tree-row text-ink-3">{t("node-health.offline")}</p>
+          <p className="px-4 py-3 text-tree-row text-ink-3">{awayLine(machine, t("node-health.offline"))}</p>
         ) : load.kind === "loading" ? (
           <p className="flex items-center gap-2 px-4 py-3 text-tree-row text-ink-2" role="status">
             <Spinner />

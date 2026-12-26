@@ -21,12 +21,13 @@ import { openNewAgent } from "../lib/new-agent";
 import { stateCount } from "../lib/state-labels";
 import { activityOf } from "../lib/format";
 import { hubLabel, routeText } from "../lib/mesh";
+import { awayWord } from "../lib/machine-connection-state";
 import { machineDeployment } from "../lib/machine-deploy";
 import { classifyConnection } from "../lib/node-health";
 import { href, navigate, onLinkClick, useRoute, type Route } from "../lib/router";
-import { hostedManagerAttention, hostedManagersForMachine, offlineManagerOf, useRoster, type Manager } from "../lib/managers";
+import { hostedManagerAttention, hostedManagersForMachine, managerOrder, multiManager, offlineManagerOf, ownerIn, useRoster, type Manager } from "../lib/managers";
 import { useMachineMetrics } from "../lib/machine-metrics";
-import { BUILTIN_MANAGER, chooseManager } from "../lib/manager-choice";
+import { BUILTIN_MANAGER, chooseManager, defaultManager, messageManager, withManager } from "../lib/manager-choice";
 import { offlineHandoffAgents } from "../lib/machine-handoff";
 import { onHubEvent, useStore } from "../lib/store";
 import { usePublicUIPlacements } from "../lib/ui-placements-client";
@@ -157,7 +158,7 @@ export function Machines({ onToggleSidebar }: { onToggleSidebar: () => void }) {
       openUsageMap(mid);
     } else setSheet({ mid, kind });
   }, []);
-  const records = useLauncherHealth();
+  const records = useLauncherHealth(machines, roster);
   const issues = useMemo(() => {
     const by = new Map<string, number>();
     for (const r of records.list) if (launcherFailing(r)) by.set(r.machine, (by.get(r.machine) ?? 0) + 1);
@@ -277,7 +278,7 @@ export function Machines({ onToggleSidebar }: { onToggleSidebar: () => void }) {
               <span className="block truncate font-medium text-ink">{m.name}</span>
               <span className="flex items-center gap-1.5 text-submeta text-ink-2">
                 <span aria-hidden className={cx("size-2 rounded-full", m.online ? "bg-green" : "bg-ink-3")} />
-                {t(m.online ? "machines.online" : "machines.offline")}
+                {m.online ? t("machines.online") : awayWord(m, t("machines.offline"))}
               </span>
               {known === "yes" && !!counts?.needsYou && <span className="block text-submeta text-orange">{stateCount("needs_you", counts.needsYou)}</span>}
               {known === "yes" && !!counts?.working && <span className="block text-submeta text-ink-2">{stateCount("working", counts.working)}</span>}
@@ -547,7 +548,7 @@ const MachineCard = memo(function MachineCard({ m, onlyComputer, index, metrics:
               )}
               <span className={cx("inline-flex h-5 items-center gap-1 rounded-full px-1.5 text-[11px] font-medium", m.online ? "bg-green-tint text-green" : "bg-field text-ink-3")}>
                 <span className={cx("size-1.5 rounded-full", m.online ? "bg-green" : "bg-ink-3")} />
-                {m.online ? t("machines.online") : neverConnected(m) ? t("machines.not_connected_yet") : t("machines.offline")}
+                {m.online ? t("machines.online") : neverConnected(m) ? t("machines.not_connected_yet") : awayWord(m, t("machines.offline"))}
               </span>
               {cloud && (
                 <span title={[cloud.provider_name, cloud.display_name || cloud.instance].filter(Boolean).join(" · ")} data-testid="cloud-badge" data-cloud-state={cloud.state}
@@ -750,33 +751,42 @@ function FleetScroll({ view, children }: { view: MachinesView; children: React.R
 }
 
 /** The launcher health records (GET /api/v1/launchers/health), kept current by the hub's `launcher_health` events and
- *  read again every minute while the page is shown; none from a hub without them. `merge` takes records a check returned,
- *  `reload` reads them all again now. */
-function useLauncherHealth(): { list: LauncherHealthRecord[]; merge: (records: LauncherHealthRecord[]) => void; reload: () => void } {
-  const [list, setList] = useState<LauncherHealthRecord[]>([]);
+ *  read again every minute while the page is shown; none from a hub without them. Each online assistant answers for its
+ *  own computers, as the metrics are read (useMachineMetrics). A computer's records are its own assistant's: one it was
+ *  moved away from may still hold old ones. `merge` takes records a check returned, `reload` reads them all again now. */
+function useLauncherHealth(machines: readonly Machine[], roster: ReturnType<typeof useRoster>): { list: LauncherHealthRecord[]; merge: (records: LauncherHealthRecord[], manager: string | undefined) => void; reload: () => void } {
+  const several = multiManager(roster);
+  // read again at once when an assistant comes or goes
+  const asked = (several ? managerOrder(roster).filter((m) => m.online).map((m) => m.id) : [defaultManager()]).join("\n");
+  const [held, setHeld] = useState<ReadonlyMap<string, readonly LauncherHealthRecord[]>>(() => new Map());
   const loadRef = useRef<() => void>(() => {});
   const reload = useCallback(() => loadRef.current(), []);
-  const merge = useCallback((records: LauncherHealthRecord[]) => {
+  const merge = useCallback((records: LauncherHealthRecord[], manager: string | undefined) => {
     if (!records.length) return;
-    setList((now) => {
-      const next = new Map(now.map((r) => [healthRecordKey(r), r]));
+    const ids = asked.split("\n");
+    const owner = manager && ids.includes(manager) ? manager : ids[0]!;
+    setHeld((now) => {
+      const next = new Map((now.get(owner) ?? []).map((r) => [healthRecordKey(r), r]));
       for (const r of records) next.set(healthRecordKey(r), r);
-      return [...next.values()];
+      return new Map(now).set(owner, [...next.values()]);
     });
-  }, []);
+  }, [asked]);
   useEffect(() => {
     let dead = false;
+    const ids = asked.split("\n");
     const load = () => {
-      api<{ records?: LauncherHealthRecord[] }>("/launchers/health").then(
-        (r) => !dead && setList(r.records ?? []),
-        () => {}, // an older hub has none: no launcher alerts
-      );
+      void Promise.allSettled(ids.map((id) => api<{ records?: LauncherHealthRecord[] }>(withManager("/launchers/health", id)))).then((answers) => {
+        if (dead) return;
+        // One that did not answer, or is away, keeps its last records (an older one has none: no launcher alerts); a new
+        // map each time, so what has run out since is counted again.
+        setHeld((now) => new Map([...now, ...answers.flatMap((a, i) => a.status === "fulfilled" ? [[ids[i]!, a.value.records ?? []] as const] : [])]));
+      });
     };
     loadRef.current = load;
     const stop = visiblePoll(load, 60_000, documentPage);
     const off = onHubEvent("launcher_health", (msg) => {
       const record = (msg as { record?: LauncherHealthRecord }).record;
-      if (record?.machine && (record.channel || record.launcher)) merge([record]);
+      if (record?.machine && (record.channel || record.launcher)) merge([record], messageManager(msg));
     });
     return () => {
       dead = true;
@@ -784,7 +794,12 @@ function useLauncherHealth(): { list: LauncherHealthRecord[]; merge: (records: L
       stop();
       off();
     };
-  }, [merge]);
+  }, [asked, merge]);
+  const list = useMemo(() => {
+    if (!several) return [...(held.get(asked) ?? [])];
+    const owners = new Map(machines.map((m) => [m.id, ownerIn(roster, m.manager)]));
+    return [...held].flatMap(([manager, records]) => records.filter((r) => owners.get(r.machine) === manager));
+  }, [held, asked, machines, several, roster]);
   return { list, merge, reload };
 }
 
@@ -795,7 +810,7 @@ function AlertSheetHost({ sheet, machines, metrics, sessions, known, records, la
   metrics: MachineMetrics[] | null;
   sessions: readonly Session[];
   known: AgentsKnown;
-  records: { list: LauncherHealthRecord[]; merge: (records: LauncherHealthRecord[]) => void; reload: () => void };
+  records: ReturnType<typeof useLauncherHealth>;
   launcherIssues: (mid: string) => number;
   roster: ReturnType<typeof useRoster>;
   onKind: (mid: string, kind: AlertKind) => void;
@@ -826,7 +841,7 @@ function AlertSheetHost({ sheet, machines, metrics, sessions, known, records, la
       onKind={(kind) => m && onKind(m.id, kind)}
       onClose={onClose}
       onReconnect={onReconnect}
-      onRecords={records.merge}
+      onRecords={(rows) => records.merge(rows, m?.manager)}
       onReloadRecords={records.reload}
     />
   );

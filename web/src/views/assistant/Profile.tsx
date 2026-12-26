@@ -2,6 +2,7 @@
 import { lazy, Suspense, useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { api, credentialOwner, subscribeCredentialOwner } from "../../lib/api";
 import { conversationPage } from "../../lib/conversation-page";
+import { awayWord } from "../../lib/machine-connection-state";
 import { stampedHeaders, useChosenManager, useShownManager } from "../../lib/manager-choice";
 import { managerOf, useRoster, type Manager } from "../../lib/managers";
 import { href, navigate, type Route } from "../../lib/router";
@@ -79,7 +80,7 @@ function ProfilePage({ managerId, onToggleSidebar }: { managerId: string; onTogg
   const machineLabel = machine?.name
     ? t("assistant-profile.subtitle", { machine: machine.name })
     : assistant && !assistant.machine_id ? t("assistant-profile.subtitle_no_machine") : t("assistant-profile.reach_machines");
-  const connection = managerOnline && machine ? t(machine.online ? "assistant-profile.online" : "assistant-profile.offline") : null;
+  const connection = managerOnline && machine ? (machine.online ? t("assistant-profile.online") : awayWord(machine, t("assistant-profile.offline"))) : null;
 
   return (
     <div className="flex h-full flex-col">

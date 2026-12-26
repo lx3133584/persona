@@ -14,7 +14,7 @@ import { Switch } from "../settings/SettingsParts";
 import { useMachineExtensionControl } from "./useMachineExtensionControl";
 import { t } from "../../i18n";
 
-export function IPhoneSection({ mid, iphone, online, mac }: { mid: string; iphone: MachineIPhone; online: boolean; mac: boolean }) {
+export function IPhoneSection({ mid, iphone, online, returning, mac }: { mid: string; iphone: MachineIPhone; online: boolean; returning?: boolean; mac: boolean }) {
   // The action whose request is on the way: its row shows it at once, before the hub answers (principle 7).
   const [asked, setAsked] = useState<{ action: IPhoneAction; device?: string } | null>(null);
   const menu = useMenu();
@@ -59,7 +59,7 @@ export function IPhoneSection({ mid, iphone, online, mac }: { mid: string; iphon
         </div>
         {v.kind !== "off" && (
           <div className="flex flex-col items-start gap-2.5 border-t border-line px-4 py-3">
-            {v.kind === "offline" && <Line text={t("lib-iphone.offline")} tone="plain" />}
+            {v.kind === "offline" && <Line text={returning ? t("machines.waiting_node") : t("lib-iphone.offline")} tone="plain" />}
             {v.kind === "installing" && (
               <>
                 <Line text={v.text} tone="work" />

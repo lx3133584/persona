@@ -4,6 +4,7 @@ import { sessionHost } from "../../../lib/agent-groups";
 import { sourceSubtitle, sessionTitle } from "../../../lib/format";
 import { forwardURL } from "../../../lib/forward-block";
 import { newContext } from "../../../lib/links";
+import { awayLine } from "../../../lib/machine-connection-state";
 import { defaultManager } from "../../../lib/manager-choice";
 import { openNewAgent } from "../../../lib/new-agent";
 import { getState, useStore } from "../../../lib/store";
@@ -45,7 +46,7 @@ export default function ReadOnlyAgentLine({ session, onResumed }: { session: Ses
         <Icon name="lock" className="shrink-0 text-ink-3" />
         <p role="status" className="min-w-0 break-words">
           {resuming ? t("chat-readonly-agent.resuming") : reason}
-          {machine?.online === false && <> {t("chat-readonly-agent.computer_offline")}</>}
+          {machine?.online === false && <> {awayLine(machine, t("chat-readonly-agent.computer_offline"))}</>}
         </p>
       </div>
       <div className="flex min-w-0 flex-wrap items-center gap-1.5">

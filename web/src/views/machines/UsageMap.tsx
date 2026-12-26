@@ -12,6 +12,7 @@ import { t } from "../../i18n";
 import { cleanup } from "../../lib/machine-diagnosis";
 import { bytesBin, percent } from "../../lib/machine-detail";
 import { isAbort, errorText } from "../../lib/api";
+import { awayLine } from "../../lib/machine-connection-state";
 import type { Machine } from "../../lib/types";
 import {
   actionable,
@@ -897,7 +898,7 @@ export function UsageMap({ machine, focus, pollMs = 1000 }: { machine: Machine; 
     return (
       <section className="rounded-card bg-surface px-4 py-3.5 shadow-card" data-testid="usage-map">
         <h3 className="text-sm font-medium text-ink">{t("machines-usagemap.title")}</h3>
-        <p className="mt-1 text-meta text-ink-3">{t("machines-usagemap.scan_offline")}</p>
+        <p className="mt-1 text-meta text-ink-3">{awayLine(machine, t("machines-usagemap.scan_offline"))}</p>
       </section>
     );
   }

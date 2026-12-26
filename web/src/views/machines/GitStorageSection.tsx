@@ -5,6 +5,7 @@ import { isAbort } from "../../lib/api";
 import { when, whenExact } from "../../lib/format";
 import { bytesBin } from "../../lib/machine-detail";
 import { isMeaningfulTime } from "../../lib/times";
+import { awayLine } from "../../lib/machine-connection-state";
 import type { Machine } from "../../lib/types";
 import { Button, cx, Dialog, Loading, Pill } from "../../ui/atoms";
 import { Icon } from "../../ui/icons";
@@ -754,7 +755,7 @@ export function GitStorageSection({
         <p className="mt-3 text-meta text-ink-3" data-testid="storage-git-idle">
           {machine.online
             ? t("machines-storage.git_idle")
-            : t("machines-storage.git_idle_offline")}
+            : awayLine(machine, t("machines-storage.git_idle_offline"))}
         </p>
       )}
 

@@ -270,6 +270,7 @@
   "machines.add",
   "machines.empty_title",
   "machines.never_connected",
+  "machines.returning",
   "machines.waiting_node",
   "main-runtime.direction_starting",
   "main-runtime.direction_state",

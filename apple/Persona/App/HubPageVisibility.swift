@@ -154,7 +154,7 @@ extension AppModel {
     @discardableResult func returnToStartIfHidden(_ page: HubNavigationPage?) -> Bool {
         guard let page, hiddenNavigationPages.contains(page) else { return false }
         inboxToOpen = nil
-        linkSheet = nil
+        closeLinkSheet()
         showShellPage(.conversation)
         return true
     }

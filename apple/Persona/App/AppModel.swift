@@ -668,9 +668,14 @@ final class AppModel {
     #endif
     /// A to-do, knowledge entry or computer a link opened where no screen handles links itself (`HubLinkSheet`), over
     /// everything.
-    var linkSheet: HubLinkSheet?
-    /// A root `HubLinkSheet` queued while `shellSettings` is dismissing so UIKit doesn't drop the presentation (#14617).
+    var linkSheet: HubLinkSheet? { didSet { if oldValue == nil { unsavedTodoNotes = [] } } }
+    /// A root `HubLinkSheet` queued while `shellSettings` is dismissing so UIKit doesn't drop the presentation (#14617), or
+    /// until the user closes the page on screen (`linkPageHeld`).
     var pendingLinkSheet: HubLinkSheet?
+    /// A link's Settings, queued the same way until the page on screen closes.
+    @ObservationIgnored var settingsWait = false
+    /// The to-dos whose notes were changed and not saved since the link's page opened (`TodoDetailView`).
+    @ObservationIgnored var unsavedTodoNotes: Set<String> = []
     /// A pairing link from outside the app waiting for the user's Connect (`PairConfirmation`, #9929).
     var pairToConfirm: PairConfirmation?
     /// A refused send's Open Terminal (a dialog holds that session's terminal, #3752): its chat opens the terminal
@@ -2692,6 +2697,7 @@ final class AppModel {
         guard !isDeletedConversation(key) else { return }
         if let manager, !manager.isEmpty { assistantItemManagers[key] = manager }
         shellSettings = false
+        closeLinkSheet()
         selectedTab = .assistant
         selectHub(key.group)
         assistantCurrent = key
@@ -3059,6 +3065,7 @@ final class AppModel {
             openAssistantConversation(key)
         } else {
             shellSettings = false // the shell's Settings sheet would cover the chat (#3818)
+            closeLinkSheet() // and so would a link's page
             #if os(iOS)
             if let shell = tabRouter as? ShellState, shell.drawer.isOpen { shell.drawer.close() } // and so would the drawer
             #endif
@@ -7481,7 +7488,9 @@ final class AppModel {
     /// A shared template link waiting for Settings › Templates' native preview (#17129).
     var pendingNativeTemplate: String?
     /// A shared template link's own presentation, independent of the current conversation and shell (#17129).
-    var templateLink: String?
+    var templateLink: String? { didSet { if oldValue == nil { templateTyped = false } } }
+    /// The templates page a link opened holds text of the user's own.
+    @ObservationIgnored var templateTyped = false
     func openNativeTemplate(_ template: String) {
         shellSettings = false // a sheet too: the template's would wait unseen behind it
         templateLink = template

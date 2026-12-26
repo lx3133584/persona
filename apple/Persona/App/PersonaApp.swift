@@ -56,6 +56,15 @@ struct PersonaApp: App {
                 #if os(iOS)
                 .modifier(WorkspacePresenter())
                 #endif
+                .rootHubLinkSheet($model.linkSheet, onDismiss: model.consumePendingLinkSheet)
+                .sheet(isPresented: Binding(get: { model.templateLink != nil }, set: { if !$0 { model.templateLink = nil } }),
+                       onDismiss: model.consumePendingLinkSheet) {
+                    NavigationStack { NativeTemplatesView() }
+                }
+                // A pairing link from outside the app asks before it pairs (#9929).
+                .pairConfirmation($model.pairToConfirm) { model.pairFromLink($0.link) }
+                // After every sheet above: a sheet takes the environment of where it is attached, and its page reads AppModel
+                // and has links.
                 // A link to one of Persona's pages opens in the app on every screen that has no link handling of its own
                 // (#9926, docs/protocol/deep-links.md); any other link opens as it did.
                 .environment(\.openURL, OpenURLAction { url in
@@ -63,13 +72,6 @@ struct PersonaApp: App {
                     if case .sheet(let page) = opened { model.presentLinkSheet(page) }
                     return .handled
                 })
-                .rootHubLinkSheet($model.linkSheet)
-                .sheet(isPresented: Binding(get: { model.templateLink != nil }, set: { if !$0 { model.templateLink = nil } })) {
-                    NavigationStack { NativeTemplatesView() }
-                }
-                // A pairing link from outside the app asks before it pairs (#9929).
-                .pairConfirmation($model.pairToConfirm) { model.pairFromLink($0.link) }
-                // After every sheet above: a sheet takes the environment of where it is attached, and its page reads AppModel.
                 .environment(model)
                 #if os(iOS)
                 // A redial from the Phone app's Recents (#9290), where SwiftUI hands it over rather than the scene's delegate;

@@ -36,6 +36,7 @@ extension AppModel {
             return false
         }
         extensionOpen = ExtensionSystemOpen(link: link, action: action, values: values)
+        closeLinkSheet()
         return true
     }
 
@@ -135,10 +136,14 @@ extension AppModel {
         }
     }
 
-    /// Presents `page` at the root. One sheet shows at a time, and `page` would wait unseen behind Settings: Settings
-    /// closes first, and its dismissal presents `page` (`consumePendingLinkSheet`).
+    /// Presents `page` at the root, in place of the link's page already there. One sheet shows at a time, and `page` would
+    /// wait unseen behind Settings: Settings closes first, and its dismissal presents `page` (`consumePendingLinkSheet`).
     func presentLinkSheet(_ page: HubLinkSheet) {
-        if shellSettings {
+        settingsWait = false
+        if linkPageHeld, linkSheet != page {
+            pendingLinkSheet = page
+            tellLinkWaits()
+        } else if shellSettings {
             pendingLinkSheet = page
             shellSettings = false
         } else {
@@ -147,11 +152,47 @@ extension AppModel {
         }
     }
 
-    /// Presents any root `HubLinkSheet` queued behind `shellSettings` dismissal.
+    /// Presents any root `HubLinkSheet` queued behind `shellSettings` dismissal, or behind the page the user just closed.
     func consumePendingLinkSheet() {
-        guard !shellSettings, let sheet = pendingLinkSheet else { return }
+        guard !shellSettings, !linkPageHeld else { return }
+        if settingsWait {
+            settingsWait = false
+            shellSettings = true
+            return
+        }
+        guard let sheet = pendingLinkSheet else { return }
         pendingLinkSheet = nil
         linkSheet = sheet
+    }
+
+    /// What opens now is under the link's page, or the templates page, which would cover it: that one closes. One that is
+    /// held stays, and what opened is there when the user closes it.
+    func closeLinkSheet() {
+        pendingLinkSheet = nil // the link tapped last is the one the user waits for
+        settingsWait = linkPageHeld && shellSettings
+        if settingsWait { shellSettings = false } // a sheet too: SwiftUI drops the page, and the text on it, to show it
+        guard !linkPageHeld else { return tellLinkWaits() }
+        linkSheet = nil
+        templateLink = nil
+    }
+
+    /// A link's page is up and closing it now could lose what the user typed: its text is being edited, or a form, an
+    /// alert or another page is open over it.
+    private var linkPageHeld: Bool {
+        (linkSheet != nil && !unsavedTodoNotes.isEmpty) || (templateLink != nil && templateTyped)
+            || ((linkSheet != nil || templateLink != nil) && Self.sheetOverSheet)
+    }
+
+    private func tellLinkWaits() {
+        toast = Toast(String(localized: "The link opens when you close this page"))
+    }
+
+    /// Something is up over the sheet at the app's root (not one going away).
+    private static var sheetOverSheet: Bool {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).contains {
+            guard $0.isKeyWindow, let over = $0.rootViewController?.presentedViewController?.presentedViewController else { return false }
+            return !over.isBeingDismissed
+        }
     }
 }
 

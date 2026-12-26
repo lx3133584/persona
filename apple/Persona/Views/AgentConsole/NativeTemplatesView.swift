@@ -59,6 +59,8 @@ struct NativeTemplatesView: View {
             if input.isEmpty, let value = model.templateLink { input = value }
             if !input.isEmpty { read() }
         }
+        // Text of the user's own keeps the page open when a link opens under it (`closeLinkSheet`).
+        .onChange(of: input) { model.templateTyped = input != model.templateLink }
         .onChange(of: model.pendingNativeTemplate) { _, value in
             guard let value else { return }
             model.pendingNativeTemplate = nil

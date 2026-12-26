@@ -13,19 +13,32 @@ extension View {
 
     /// At the app's root (a link from outside the app, a screen with no handler of its own): a sheet, there is no
     /// stack to push into.
-    func rootHubLinkSheet(_ sheet: Binding<HubLinkSheet?>) -> some View {
-        self.sheet(item: sheet) { page in
+    func rootHubLinkSheet(_ sheet: Binding<HubLinkSheet?>, onDismiss: @escaping () -> Void) -> some View {
+        self.sheet(item: sheet, onDismiss: onDismiss) { page in
             NavigationStack { HubLinkSheetPage(page: page) { sheet.wrappedValue = nil } }
         }
     }
 }
 
 private struct HubLinkSheetPage: View {
+    @Environment(\.detailPushed) private var pushed
     var page: HubLinkSheet
     var close: () -> Void
 
     var body: some View {
-        page.destination.sheetDone(close)
+        let shown = page.destination.sheetDone(close)
+        // A sheet's stack is its own: what a computer's page pushes by value is declared here, and nothing is pushed on the
+        // stack under the sheet. Pushed, the stack it is in has it.
+        if pushed {
+            shown
+        } else {
+            shown
+                .navigationDestination(for: SessionKey.self) { ChatView(key: $0).id($0).environment(\.overviewAsSheet, true) }
+                .navigationDestination(for: HomeTerminalRoute.self) { HomeTerminalView(initialMachine: $0.machine, initialTerminal: $0.terminal) }
+                .navigationDestination(for: TerminalsRoute.self) { TerminalsView(only: $0.machine) }
+                .navigationDestination(for: MachineUsageMapRoute.self) { UsageMapView(route: $0) }
+                .environment(\.splitPush, nil)
+        }
     }
 }
 

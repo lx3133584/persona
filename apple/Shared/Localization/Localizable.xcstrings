@@ -240688,6 +240688,29 @@
         }
       }
     },
+    "The link opens when you close this page": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The link opens when you close this page"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このページを閉じるとリンクが開きます"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "关掉这一页后就会打开链接"
+          }
+        }
+      }
+    },
     "The link stops working. Already downloaded content can't be recalled. This can't be undone. [Agent Sharing]": {
       "extractionState": "manual",
       "localizations": {

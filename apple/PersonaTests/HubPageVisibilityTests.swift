@@ -96,6 +96,14 @@ import Testing
             #expect(app.openOwnLink(url) == .opened)
             #expect(router.request?.page == .conversation)
         }
+        app.linkSheet = .machine(MachineRef(group: "", id: "example"))
+        app.unsavedTodoNotes = ["example"]
+        #expect(app.openHubPage(.inbox, group: "") == .opened)
+        #expect(app.linkSheet != nil, "unsaved text keeps a link's page open over a hidden page too")
+        app.unsavedTodoNotes = []
+        #expect(app.openHubPage(.inbox, group: "") == .opened)
+        #expect(app.linkSheet == nil)
+
         app.pageVisibility.follow(nil)
         #expect(app.openHubPage(.todo(id: "example"), group: "") == .sheet(.todo("example")))
         #expect(app.openHubPage(.inbox, group: "") == .opened)
@@ -120,8 +128,10 @@ import Testing
         #expect(!app.returnToStartIfHidden(.routines))
 
         let inbox = try #require(URL(string: "persona://open/inbox"))
+        app.linkSheet = .todo("example")
         #expect(app.openOwnLink(inbox) == .opened)
         #expect(router.request?.page == .inbox)
+        #expect(app.linkSheet == nil, "a link's page would cover the Inbox")
         let notification = try #require(URL(string: "persona://open/notifications/notice"))
         #expect(app.openOwnLink(notification) == .opened)
         #expect(app.inboxHistory?.focus == "notice")
@@ -130,6 +140,43 @@ import Testing
         await app.refreshPageVisibility()?.value
         #expect(app.returnToStartIfHidden(.inbox))
         #expect(router.request?.page == .conversation)
+    }
+
+    /// Settings is a sheet too, and takes the place of a link's page: over text not saved yet it waits for the user to close
+    /// the page.
+    @Test func settingsWaitsForALinksPageWithUnsavedText() throws {
+        let hub = FakeHub()
+        let registry = HubRegistry(hubs: [paired(hub, group: "")])
+        let (app, router) = try makeApp(hub, read: { .registry(registry) })
+        try #require(app.hub).transportForTests = hub.client.transport
+        let settings = try #require(URL(string: "persona://open/settings?tab=notifications"))
+        app.linkSheet = .todo("example")
+        app.unsavedTodoNotes = ["example"]
+        #expect(app.openOwnLink(settings) == .opened)
+        #expect(app.linkSheet == .todo("example"))
+        #expect(!app.shellSettings)
+        app.linkSheet = nil // the user closes it
+        app.consumePendingLinkSheet()
+        #expect(app.shellSettings)
+        #expect(app.settingsPath.count == 1)
+        app.shellSettings = false
+
+        // The link tapped last is the one that waits.
+        let machine = HubLinkSheet.machine(MachineRef(group: "", id: "example"))
+        app.linkSheet = .todo("example")
+        app.unsavedTodoNotes = ["example"]
+        #expect(app.openOwnLink(settings) == .opened)
+        app.presentLinkSheet(machine)
+        app.linkSheet = nil
+        app.consumePendingLinkSheet()
+        #expect(app.linkSheet == machine)
+        #expect(!app.shellSettings)
+
+        // With nothing to lose, the page closes for it.
+        #expect(app.openOwnLink(settings) == .opened)
+        #expect(app.linkSheet == nil)
+        #expect(app.shellSettings)
+        router.detach(from: app)
     }
 
     @Test func warmLinkRoutesBeforeItsRefreshReturns() async throws {

@@ -874,6 +874,7 @@ struct SessionOverviewPresentation: ViewModifier {
     let ui: SessionOverviewUI
 
     @Environment(\.horizontalSizeClass) private var widthClass
+    @Environment(\.overviewAsSheet) private var asSheet
     @State private var inspectorPath: [SubagentOverview.Target] = []
     /// Held while the iPhone sheet finishes dismissing, then pushed onto the chat's NavigationStack (matching
     /// `SideSessionsPresentation` so SwiftUI never drops a push started mid-dismissal).
@@ -881,7 +882,7 @@ struct SessionOverviewPresentation: ViewModifier {
 
     private var usesInspector: Bool {
         #if os(iOS)
-        UIDevice.current.userInterfaceIdiom == .pad && widthClass == .regular
+        UIDevice.current.userInterfaceIdiom == .pad && widthClass == .regular && !asSheet
         #else
         false
         #endif
@@ -889,7 +890,8 @@ struct SessionOverviewPresentation: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .overviewInspector(isPresented: Binding(get: { on && usesInspector && ui.showOverview },
+            .overviewInspector(attached: !asSheet,
+                               isPresented: Binding(get: { on && usesInspector && ui.showOverview },
                                                     set: { ui.showOverview = $0 })) {
                 SessionOverviewInspectorContent(
                     parent: parent,
@@ -933,6 +935,12 @@ struct SessionOverviewPresentation: ViewModifier {
                 ui.reopenOverviewOnReturn = false
             }
     }
+}
+
+extension EnvironmentValues {
+    /// Set for a chat pushed on a sheet's own stack (`HubLinkSheetPage`): there `.inspector`, attached even while closed,
+    /// makes the stack anew on the iPad and the chat goes as it comes. Its overview is a sheet, as on the iPhone.
+    @Entry var overviewAsSheet = false
 }
 
 private struct SessionOverviewCompactContent: View {
@@ -1043,10 +1051,10 @@ private extension View {
     /// value-based `NavigationStack(path:)` crashes `NavigationColumnState.boundPathChange` when pushing
     /// `ShellRoute` destinations, and iOS `.inspector` adds stack frame overhead. visionOS, iPhone, and Mac always
     /// use the `.sheet` presentation (`usesInspector` is false).
-    @ViewBuilder func overviewInspector<Inspector: View>(isPresented: Binding<Bool>,
+    @ViewBuilder func overviewInspector<Inspector: View>(attached: Bool, isPresented: Binding<Bool>,
                                                          @ViewBuilder content: () -> Inspector) -> some View {
         #if os(iOS)
-        if UIDevice.current.userInterfaceIdiom == .pad {
+        if UIDevice.current.userInterfaceIdiom == .pad, attached {
             inspector(isPresented: isPresented, content: content)
         } else {
             self

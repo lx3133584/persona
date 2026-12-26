@@ -133,6 +133,10 @@ struct TodoDetailView: View {
             if !focused { commitTitle() }
         }
         .onDisappear { commitTitle() }
+        // A link leaves the page open over notes not saved yet (`closeLinkSheet`).
+        .onChange(of: isEditingNotes && editingNotesText != text.notes) { _, unsaved in
+            if unsaved { model.unsavedTodoNotes.insert(todoID) } else { model.unsavedTodoNotes.remove(todoID) }
+        }
         // Opening a Just finished to-do is seeing it (#5707): it is filed under Done, where the list has it on the way
         // back. Nothing is said: the user did not ask for it.
         .task(id: currentTodo != nil) { await seeIfJustFinished() }

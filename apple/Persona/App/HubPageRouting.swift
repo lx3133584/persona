@@ -298,19 +298,25 @@ extension AppModel {
         if hubLevel, returnToStartIfHidden(page.navigationPage) { return .opened }
         #endif
         switch page {
+        // A chat closes the link's page as it opens (`open`), which can be after it is looked up.
         case .agent(let machine, let session, let item):
             openLinkedAgent(linkedSession(group, machine: machine, session: session), item: item)
+            return .opened
         case .conversation(let id, let item, let machine, let manager):
             if let key = linkedConversation(group, id: id, machine: machine) {
                 openLinked(key, item: item)
             } else if !openConversationByID(id, group: group, item: item, machine: machine, manager: manager, elsewhere: elsewhere) {
                 return nil
             }
+            return .opened
         case .todo(let id):
             guard TodosLogic.isOnTodosHub(sessionGroup: group, hubGroup: hub?.group) else { return nil }
             #if os(iOS)
             // To-dos split (#24893): the to-do on its own side, a task on Tasks and a personal one on Personal To-dos
-            if TodosSplit.openTodo(id, model: self) { return .opened }
+            if TodosSplit.openTodo(id, model: self) {
+                closeLinkSheet()
+                return .opened
+            }
             #endif
             return .sheet(.todo(id))
         case .knowledgeEntry(let kind, let id):
@@ -337,6 +343,7 @@ extension AppModel {
             openHubLevel(page)
         #endif
         }
+        closeLinkSheet()
         return .opened
     }
 

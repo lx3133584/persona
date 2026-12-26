@@ -355,7 +355,8 @@
                 "ready",
                 "landed",
                 "verified"
-              ]
+              ],
+              "description": "For work shipped by PR. Omit for direct pushes to the main branch and for ops."
             },
             "user_requested": {
               "type": "boolean",

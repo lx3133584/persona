@@ -32,7 +32,7 @@
     "completion_mode": {
       "type": "string",
       "enum": ["inherit", "draft", "ready", "landed", "verified"],
-      "description": "Omit unless stricter"
+      "description": "Omit unless stricter, and always for direct pushes to the main branch and for ops"
     },
     "done_when": {
       "type": "array",

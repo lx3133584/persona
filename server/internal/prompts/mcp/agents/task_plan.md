@@ -140,7 +140,8 @@ wait_seconds only observes one immediate task dispatch inline ≤50s: completed(
           },
           "completion_mode": {
             "type": "string",
-            "enum": ["inherit", "draft", "ready", "landed", "verified"]
+            "enum": ["inherit", "draft", "ready", "landed", "verified"],
+            "description": "For work shipped by PR. Omit for direct pushes to the main branch and for ops."
           },
           "user_requested": {
             "type": "boolean",

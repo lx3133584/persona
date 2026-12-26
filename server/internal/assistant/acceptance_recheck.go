@@ -1,6 +1,7 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -63,8 +64,7 @@ func deliveryRecheckKey(at time.Time, delivery *reviewDelivery) string {
 		// Pure metadata bumps (e.g. PR title refresh) increment RepoRevision without changing
 		// the substantive delivery. Key on the substantive delivery snapshot when available.
 		if cp.DeliverySnapshot {
-			cp.RepoRevision = nil
-			cp.Stage = nil
+			cp.RepoRevision, cp.Stage = nil, nil
 		}
 		keyDelivery = &cp
 	}
@@ -255,7 +255,7 @@ func (s *Service) requestAcceptanceRecheck(ctx context.Context, id string) error
 		if r.DeliveryRecheck != nil && r.DeliveryRecheck.Key == key {
 			return false
 		}
-		r.DeliveryRecheck = &deliveryRecheck{Key: key, At: time.Now().UTC(), Reason: deliveryChangeReason(r.VerifiedDelivery, current), Delivery: current}
+		r.DeliveryRecheck = &deliveryRecheck{Key: key, At: time.Now().UTC(), Reason: cmp.Or(deliveryChangeReason(r.VerifiedDelivery, current), "delivery"), Delivery: current}
 		return true
 	}, db.TodoSupervisionGuard{Delivery: &proofGuard})
 	if err != nil {

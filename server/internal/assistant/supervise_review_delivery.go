@@ -14,6 +14,7 @@ import (
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lazyre"
+	"github.com/nwverse/persona/server/internal/proto"
 	"slices"
 	"strconv"
 	"strings"
@@ -38,6 +39,7 @@ type reviewDelivery struct {
 	PRHeads          map[string]string                   `json:"pr_heads,omitempty"`
 	OwnerAttestation *assistantwire.TodoOwnerAttestation `json:"owner_attestation,omitempty"`
 	uncheckedPRs     []string                            // observations, stored in TaskReview.DeliveryVerification
+	mainline         []assistantwire.DeliveryCheck       // likewise
 }
 
 func (p *reviewDelivery) guard(g db.TodoReviewGuard) db.TodoReviewGuard {
@@ -68,13 +70,6 @@ func (p *reviewDelivery) checkCompletion(row db.TaskBriefRow, raw json.RawMessag
 	return nil
 }
 
-func observedDeliveryPRHeads(t Todo, prs []string) map[string]string {
-	return taskapp.ObservedDeliveryPRHeads(prs, normalizePRKey, func(pr string) string {
-		f, _ := todoObservedPRState(t, pr)
-		return f.HeadOID
-	})
-}
-
 func (s *Service) deliveryProof(ctx context.Context, t Todo, mode assistantwire.CompletionMode, revision *int64, prs, issues []string) (*reviewDelivery, error) {
 	profile, ok := s.prefs.profile.Reload(ctx, s.store, withProfileDigest, s.logf)
 	if !ok {
@@ -88,11 +83,11 @@ func (s *Service) deliveryProof(ctx context.Context, t Todo, mode assistantwire.
 		DeliverySnapshot: true,
 		DeliveryPRs:      taskapp.DeliverySnapshotKeys(prs, normalizePRKey),
 		DeliveryIssues:   taskapp.DeliverySnapshotKeys(issues, strings.ToLower),
-		PRHeads:          observedDeliveryPRHeads(t, prs),
+		PRHeads:          taskapp.ObservedDeliveryPRHeads(prs, normalizePRKey, func(pr string) string { f, _ := todoObservedPRState(t, pr); return f.HeadOID }),
 	}, nil
 }
 
-func (s *Service) qualifyDelivery(ctx context.Context, t Todo) (*reviewDelivery, error) {
+func (s *Service) qualifyDelivery(ctx context.Context, t Todo, checks ...ReviewCheck) (*reviewDelivery, error) {
 	brief, _ := s.committedBriefOfTodo(t.ID)
 	mode := brief.CompletionModeNow
 	links, issues, excluded, revision, err := s.todoLinkedDeliveryRefs(ctx, t.ID, t.PRURL)
@@ -132,11 +127,13 @@ func (s *Service) qualifyDelivery(ctx context.Context, t Todo) (*reviewDelivery,
 			if !ok || current.PRURL != replacement {
 				return nil, db.ErrTodoDeliveryChanged
 			}
-			return s.qualifyDelivery(ctx, current)
+			return s.qualifyDelivery(ctx, current, checks...)
 		}
 	}
 	if taskapp.RequiresDeliveryPR(mode) && len(prs) == 0 {
-		return nil, fmt.Errorf("task %s requires a delivery PR for %s; bind the actual delivery and retry task_review", t.ID, mode)
+		if proof.mainline, err = s.verifyMainlineDelivery(ctx, t, gate, mode, checks); err != nil {
+			return nil, err
+		}
 	}
 	for _, pr := range prs {
 		if err := s.verifyDeliveryPR(ctx, t.ID, pr, gate, mode); err != nil {
@@ -155,10 +152,13 @@ func (s *Service) qualifyDelivery(ctx context.Context, t Todo) (*reviewDelivery,
 				if current, cleanupErr := s.tryForgetNonPR(ctx, t, err); cleanupErr != nil {
 					return nil, cleanupErr
 				} else if current != nil {
-					return s.qualifyDelivery(ctx, *current)
+					return s.qualifyDelivery(ctx, *current, checks...)
 				}
 			}
-			return nil, s.closedFollowupHint(ctx, t.ID, pr, err)
+			if s.releaseKeys(ctx, t.ID)[repository.CanonicalPR(pr)] { // live-confirmed redundant: say how to demote it
+				err = fmt.Errorf("%v\n%s", err, taskapp.SupersededClosedPRGuidance(t.ID, pr))
+			}
+			return nil, err
 		}
 	}
 	if gate != deliveryGateOff {
@@ -176,6 +176,15 @@ func (s *Service) qualifyDelivery(ctx context.Context, t Todo) (*reviewDelivery,
 		return nil, err
 	}
 	return proof, nil
+}
+
+// verifyMainlineDelivery looks for t's delivery on the default branch where its Agents worked, the latest one first.
+func (s *Service) verifyMainlineDelivery(ctx context.Context, t Todo, gate string, mode assistantwire.CompletionMode, checks []ReviewCheck) ([]assistantwire.DeliveryCheck, error) {
+	var places []proto.Session
+	for _, a := range slices.Backward(t.Agents) {
+		places = append(places, proto.Session{MachineID: a.MachineID, Cwd: cmp.Or(t.Supervision.reportedReviewTarget(a.MachineID, a.SessionID), &reportedReviewTarget{}).Worktree}, proto.Session{MachineID: a.MachineID, Cwd: a.Cwd})
+	}
+	return deliveryverify.VerifyMainlineDelivery(ctx, s.runParkWatchCheck, places, t.ID, gate == deliveryGateLive, mode, checks, cmp.Or(t.Supervision, &Supervision{}).Criteria)
 }
 
 type deliveryLookupError struct {
@@ -268,7 +277,7 @@ func (p *reviewDelivery) withUncheckedPRs(report *assistantwire.DeliveryVerifica
 	if p == nil {
 		return report
 	}
-	return deliveryverify.WithUncheckedPRs(report, p.uncheckedPRs, normalizePRKey, now)
+	return deliveryverify.WithMainline(deliveryverify.WithUncheckedPRs(report, p.uncheckedPRs, normalizePRKey, now), p.mainline, now)
 }
 
 func acceptedDeliveryNotice(lang i18n.Lang, t Todo) string {
@@ -382,14 +391,6 @@ func (s *Service) releaseKeys(ctx context.Context, id string) map[string]bool {
 	}
 	keys, _ := st.DeliveryReleaseKeys(ctx, id, s.deliveryReleaseStatus)
 	return keys
-}
-
-// closedFollowupHint appends the self-service demotion hint only for a live-confirmed redundant PR.
-func (s *Service) closedFollowupHint(ctx context.Context, id, pr string, cause error) error {
-	if !s.releaseKeys(ctx, id)[repository.CanonicalPR(pr)] {
-		return cause
-	}
-	return fmt.Errorf("%v\n%s", cause, taskapp.SupersededClosedPRGuidance(id, pr))
 }
 
 // deliveryReleaseStatus reads one delivery link's state for the release rule.

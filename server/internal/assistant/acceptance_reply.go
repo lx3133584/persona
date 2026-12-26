@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/deliveryverify"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/botcard"
 	"github.com/nwverse/persona/server/internal/db"
@@ -507,7 +508,7 @@ func (s *Service) applyAcceptanceLocked(ctx context.Context, id, card string, as
 		}
 		if ownerCheck && !decideAsk(a) && !a.Conclusion && t.DoneAt == nil {
 			curReview := ownerDeliveryReview(t.Supervision)
-			if curReview == nil || !curReview.At.Equal(reviewAt) || curReview.Cannot || a.Outcome == outcomeCannot || curReview.DeliveryRecheck != nil {
+			if curReview == nil || !curReview.At.Equal(reviewAt) || curReview.Cannot || a.Outcome == outcomeCannot || curReview.DeliveryRecheck != nil || deliveryverify.MainlineChanged(curReview.DeliveryVerification, curReview.At, t.Supervision.Criteria) {
 				b.mu.Unlock()
 				return acceptResult{}, db.ErrTodoDeliveryChanged
 			}

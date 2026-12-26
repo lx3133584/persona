@@ -1,12 +1,14 @@
 package assistant
 
 import (
+	"cmp"
 	"context"
 	"slices"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/acceptgap"
 	"github.com/nwverse/persona/server/internal/assistant/acceptlanding"
+	"github.com/nwverse/persona/server/internal/assistant/deliveryverify"
 	"github.com/nwverse/persona/server/internal/assistant/repository"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
@@ -176,12 +178,14 @@ func (s *Service) acceptLandingGuards(ctx context.Context, t Todo, a taskReviewA
 	cfg := s.settings(ctx)
 	on := func(p *bool) bool { return p != nil && *p }
 	brief, _ := s.committedBriefOfTodo(t.ID)
-	links := make([]string, len(a.Links))
-	for i, l := range a.Links {
-		links[i] = l.URL
+	recorded := cmp.Or(t.Supervision, &Supervision{}).Criteria
+	commits := deliveryverify.MainlineCommits(brief.CompletionModeNow, checks, recorded) // the delivery gate verifies them next
+	links := slices.Clone(commits)
+	for _, l := range a.Links {
+		links = append(links, l.URL)
 	}
 	facts := func(rep string, items []proto.Item, code bool) acceptlanding.ReviewFacts {
-		return acceptlanding.NewReviewFacts(t.ID, brief.Goal, brief.CompletionModeNow).Delivery(t.PRURL, a.Link, links, checks).Review(a.Note, a.Reason, a.DeferredScope, a.FollowUpTodoID).Turn(rep, items, code, ciPRURL.MatchString, repository.OtherReviewLink, clip)
+		return acceptlanding.NewReviewFacts(t.ID, brief.Goal, brief.CompletionModeNow).Delivery(t.PRURL, a.Link, links, checks).Review(a.Note, a.Reason, a.DeferredScope, a.FollowUpTodoID).Turn(rep, items, code, ciPRURL.MatchString, func(u string) bool { return slices.Contains(commits, u) || repository.OtherReviewLink(u) }, clip)
 	}
 	if !readonly && on(cfg.AcceptGoalLandingCheck) {
 		if err := acceptlanding.G1Refusal(facts("", nil, false), true); err != nil {
@@ -192,14 +196,8 @@ func (s *Service) acceptLandingGuards(ctx context.Context, t Todo, a taskReviewA
 	if checkLanding || on(cfg.HandoffRequiresStructure) {
 		rep, items := s.landingReportItems(ctx, t)
 		if checkLanding {
-			criteria := []string{}
-			if t.Supervision != nil {
-				for _, c := range t.Supervision.Criteria {
-					criteria = append(criteria, c.Criterion)
-				}
-			}
 			rp, _, _, _, _ := s.todoLinkedDeliveryRefs(context.Background(), t.ID, t.PRURL)
-			code := acceptlanding.CodeContext(brief.Goal, criteria, t.PRURL, t.PRs, len(rp))
+			code := acceptlanding.CodeContext(brief.Goal, deliveryverify.CriterionTexts(recorded), t.PRURL, t.PRs, len(rp))
 			if err := acceptlanding.G2Refusal(facts(rep, nil, code), true); err != nil {
 				return err
 			}

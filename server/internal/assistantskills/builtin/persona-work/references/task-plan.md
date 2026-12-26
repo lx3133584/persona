@@ -50,7 +50,7 @@ For a new worker, set `read_scopes` on its task only when needed. For example, u
 - `agent_notes`: project or topic note slugs whose full text joins the Agent's first message when the owner has turned on `assistant.agent_notes_dispatch`, within that block's byte budget; with the switch off it adds nothing.
 - Writable tasks need `done_when` (up to 6 checkable results, shared with the Agent; ignored with `continues`). Read-only tasks need `goal`; a writable task's goal defaults to its title.
 - `out_of_bounds`: optional forbidden actions or areas, one per entry (up to 6).
-- `completion_mode` (new task): `inherit` uses the assistant settings, `draft` is a draft artifact, `ready` is ready for review, `landed` is merged or published, `verified` is confirmed live.
+- `completion_mode` (new task; code shipped by PR only, omit for direct pushes to the main branch, ops and research): `inherit` = settings, `draft` draft PR, `ready` PR in review, `landed` merged, `verified` merged and live.
 - `user_requested` is true only when the owner's latest message asked for it. `started_why` saves the reason for a start the owner did not request.
 - `owner_step` is `money`, `outward` (speaking for the owner) or `irreversible` (including deletion). It does not hold the start: the Agent prepares everything, then asks once with exactly what it would buy, send or delete before it takes that step. A send tool's own confirmation card counts as that question. A leader's workers and spawned helpers are told to prepare the step only; the leader asks and takes it. The supervisor passes an Agent's `question` about that step on with `needs_user` and never answers it.
 - `why`: one line on the directory and model choice (and machine only when explicitly pinned).

@@ -1406,7 +1406,7 @@
             "landed",
             "verified"
           ],
-          "description": "Omit unless stricter"
+          "description": "Omit unless stricter, and always for direct pushes to the main branch and for ops"
         },
         "done_when": {
           "type": "array",
@@ -3808,7 +3808,8 @@
                   "ready",
                   "landed",
                   "verified"
-                ]
+                ],
+                "description": "For work shipped by PR. Omit for direct pushes to the main branch and for ops."
               },
               "user_requested": {
                 "type": "boolean",
@@ -4677,7 +4678,7 @@
             "landed",
             "verified"
           ],
-          "description": "Omit to keep; never lower, even via inherit."
+          "description": "Omit to keep; never lower, even via inherit. Not for direct pushes to the main branch or ops."
         },
         "done_when": {
           "type": "array",

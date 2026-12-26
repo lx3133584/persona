@@ -627,7 +627,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			return "", err
 		}
 		if a.Outcome != outcomeCannot {
-			if delivery, err = s.qualifyDelivery(ctx, t); err != nil {
+			if delivery, err = s.qualifyDelivery(ctx, t, a.Checks...); err != nil {
 				return "", err
 			}
 		}

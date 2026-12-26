@@ -2994,7 +2994,7 @@ model and effort, its status and time; opened, its prompt, latest words, last to
 
 #### Session overview · Subagents
 
-Every client presents Session overview sections in the same order: **Environment → Context → Subagents → Background tasks** (Web in the docked `SessionOverview` column, iOS in a medium/large sheet or iPad inspector, Android in `JSheet`).
+Every client presents Session overview sections in the same order: **Environment → Context → Subagents → Background tasks** (Web in the docked `SessionOverview` column, iOS in a medium/large sheet, on the iPad an inspector beside a chat that is its column's first page and the sheet for one pushed over another page, Android in `JSheet`).
 
 - **Unified aggregation**: the Subagents section aggregates all three subagent classes into one list — embedded `session.subagents` (`<parent>@<agent>`), same-machine folded child sessions (including workers and runtime children), and cross-machine / cross-harness A2A subagents (including children of archived parents).
 - **Parent-row rollup (`childRollup`)**: no subagent (embedded, same-machine, cross-machine A2A, or orphan) occupies a row in the primary Agents list. The parent row shows at most one single-line subtitle by priority: waiting subagents (`N need you` in attention color, with the parent status elevated to Needs you) → running subagents (`N running` in tertiary ink with a working mark) → silent when all subagents have ended. Tapping the subtitle opens the parent session and focuses the Session overview Subagents section. Unattached orphans that need the user surface only in Needs you; quiet orphans never appear in the main list.
@@ -6247,6 +6247,8 @@ by default without any user-facing Labs toggle (Principles 1, 2, 3, 4, 6, and 7;
     - Assistant conversation: sending replaces this message and folds N later turns into a historical branch, and
       explicitly states that tasks, messages, or settings already issued will not be automatically undone.
   - Pressing **Cancel** or `Esc` restores the original bubble immediately with **zero network requests**.
+  - On iOS, the edited text is kept by message when the chat's page goes away before it is sent: the next **Edit** of that message
+    starts from it. **Cancel** and a sent edit drop it.
 - **Optimistic feedback and two-phase failure recovery (Super Rule 5 / Principle 7)**:
   - Submitting immediately updates the bubble locally with a clear updating state and collapses superseded turns.
   - Execution runs `POST …/rewind` (`restore: "conversation"`, `target_item_id`, `expected_history`, `reason: "edit"`)

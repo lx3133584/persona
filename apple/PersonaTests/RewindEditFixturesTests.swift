@@ -408,11 +408,13 @@ struct RewindEditFixturesTests {
         #expect(controller.activeEdit?.draftText == "Original prompt")
         #expect(controller.activeEdit?.canSubmit == false, "unchanged text cannot submit")
 
-        controller.activeEdit?.draftText = "Changed prompt"
+        controller.type("Changed prompt", model: model)
         #expect(controller.activeEdit?.canSubmit == true)
-        controller.cancelEdit()
+        #expect(model.editDrafts[key] == ["u1#0": "Changed prompt"])
+        controller.cancelEdit(model: model)
 
         #expect(controller.activeEdit == nil)
+        #expect(model.editDrafts[key] == nil, "the next Edit starts from the message")
         #expect(hub.requests.isEmpty, "cancel must send zero network requests")
         #expect(model.drafts[key] == "Unsent composer draft", "bottom composer draft must stay untouched")
     }
@@ -441,7 +443,7 @@ struct RewindEditFixturesTests {
         let controller = ChatRewindEditController()
         let eligibility = RewindEditEligibility.evaluate(session: session, item: items[0], items: items)
         controller.beginEdit(key: key, item: items[0], items: items, session: session, store: store, eligibility: eligibility)
-        controller.activeEdit?.draftText = "First edited"
+        controller.type("First edited", model: model)
 
         await controller.submitEdit(model: model, items: items, currentHistory: store.history, currentTailID: items.last?.id)
 
@@ -449,6 +451,7 @@ struct RewindEditFixturesTests {
         #expect(hub.sent("POST", "/api/v1/sessions/hub/conv-1/messages").isEmpty, "Phase 2 must not fire when Phase 1 fails")
         let edit = try #require(controller.activeEdit, "editor remains open on Phase 1 failure")
         #expect(edit.draftText == "First edited", "user draft must be preserved")
+        #expect(model.editDrafts[key] == ["u1#0": "First edited"], "not sent: kept past this page too")
         #expect(edit.optimisticCutItemID == nil, "optimistic collapse must roll back")
         #expect(edit.submitting == false)
         #expect(edit.error != nil)
@@ -510,7 +513,7 @@ struct RewindEditFixturesTests {
         let controller = ChatRewindEditController()
         let eligibility = RewindEditEligibility.evaluate(session: session, item: items[0], items: items)
         controller.beginEdit(key: key, item: items[0], items: items, session: session, store: store, eligibility: eligibility)
-        controller.activeEdit?.draftText = "Plan Kyoto"
+        controller.type("Plan Kyoto", model: model)
 
         await controller.submitEdit(model: model, items: items, currentHistory: store.history, currentTailID: items.last?.id)
 
@@ -529,6 +532,7 @@ struct RewindEditFixturesTests {
         #expect(failedMsg.state == .failed)
         #expect(failedMsg.editGroupID == "bg_1")
         #expect(failedMsg.text == "Plan Kyoto")
+        #expect(model.editDrafts[key] == nil, "sent: the bubble has the words now")
 
         // Retry send must retry ONLY /messages with the exact same edit_group_id, NEVER calling /rewind again.
         model.retry(key, failedMsg)
@@ -706,12 +710,62 @@ struct RewindEditFixturesTests {
         controller.openBranch(sel, key: key, model: model)
         #expect(branchFetches == 2)
 
-        // Archived item deep-link fallback resolves branch_ref and sets archived notice.
+        // Archived item deep-link fallback resolves branch_ref and sets archived notice. A message being edited gives way to it,
+        // and its words are there at the next Edit.
         controller.returnToCurrent()
+        let shown = store.itemsWithBranchGroups, first = try #require(shown.first)
+        let eligibility = RewindEditEligibility.evaluate(session: session, item: first, items: shown)
+        controller.beginEdit(key: key, item: first, items: shown, session: session, store: store, eligibility: eligibility)
+        controller.type("Half an edit", model: model)
         let jumped = await controller.openArchivedItemIfFound(key: key, itemID: "u2_v1#0", model: model)
         #expect(jumped == true)
         #expect(controller.selectedBranch == sel)
         #expect(controller.archivedNotice != nil)
+        #expect(controller.activeEdit == nil)
+        controller.returnToCurrent()
+        controller.beginEdit(key: key, item: first, items: shown, session: session, store: store, eligibility: eligibility,
+                             draft: model.editDrafts[key]?[first.id])
+        #expect(controller.activeEdit?.draftText == "Half an edit")
+    }
+
+    /// The words of an edit are the app's, not its page's: they are there for a chat built again, in the app started again too,
+    /// each message's its own, and gone with the text back as it was.
+    @Test func theWordsOfAnEditOutliveItsPage() async throws {
+        let session = try decodeSession(#"""
+        {
+          "machine_id": "hub",
+          "session_id": "conv-1",
+          "assistant": true,
+          "status": "idle",
+          "state": "idle",
+          "capabilities": { "read": true, "send": true, "rewind": true, "rewind_code": false, "edit_in_place": true }
+        }
+        """#)
+        let items = [
+            Item(id: "u1#0", seq: 1, role: "user", kind: .text, text: "First"),
+            Item(id: "a1#0", seq: 2, role: "assistant", kind: .text, text: "Reply"),
+            Item(id: "u2#0", seq: 3, role: "user", kind: .text, text: "Second"),
+        ]
+        let (model, key, store) = makeModel(with: FakeHub(), session: session, items: items)
+        func edit(_ item: Item) -> ChatRewindEditController {
+            let controller = ChatRewindEditController()
+            controller.beginEdit(key: key, item: item, items: items, session: session, store: store,
+                                 eligibility: RewindEditEligibility.evaluate(session: session, item: item, items: items),
+                                 draft: model.editDrafts[key]?[item.id])
+            return controller
+        }
+        edit(items[0]).type("First, half", model: model)
+        let again = edit(items[0])
+        #expect(again.activeEdit?.draftText == "First, half")
+        #expect(again.activeEdit?.canSubmit == true)
+        #expect(edit(items[2]).activeEdit?.draftText == "Second")
+
+        for _ in 0..<200 where AppModel.savedEditDrafts(in: model.stateFolder).isEmpty { try await Task.sleep(for: .milliseconds(20)) }
+        let next = AppModel(stateFolder: model.stateFolder, readHubRegistry: { .registry(HubRegistry()) })
+        #expect(next.editDrafts == [key: ["u1#0": "First, half"]])
+
+        again.type("First", model: model)
+        #expect(model.editDrafts.isEmpty)
     }
 
     @Test func terminalClaudeAgentNeedsSettleWhileAssistantAndCodexDoNot() throws {

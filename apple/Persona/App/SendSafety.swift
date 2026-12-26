@@ -506,7 +506,23 @@ extension AppModel {
         draftWriter.run { [weak self] in
             guard let self else { return }
             StateCache.save(Self.draftsName, self.drafts.filter { !$0.value.isEmpty }.map { SavedDraft(key: $0.key, text: $0.value) }, in: self.stateFolder)
+            StateCache.save(Self.editDraftsName, self.editDrafts.map { SavedEditDrafts(key: $0.key, texts: $0.value) }, in: self.stateFolder)
         }
+    }
+
+    private static let editDraftsName = "edit-drafts"
+
+    static func savedEditDrafts(in folder: URL? = nil) -> [SessionKey: [String: String]] {
+        let list = StateCache.load(editDraftsName, as: [SavedEditDrafts].self, in: folder) ?? []
+        return Dictionary(list.map { ($0.key, $0.texts) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    /// `text` nil: nothing of the user's to keep.
+    func keepEditDraft(_ text: String?, of itemID: String, in key: SessionKey) {
+        var texts = editDrafts[key] ?? [:]
+        guard texts[itemID] != text else { return }
+        texts[itemID] = text
+        editDrafts[key] = texts.isEmpty ? nil : texts
     }
 }
 
@@ -566,6 +582,11 @@ private nonisolated struct SavedContexts: Codable, Sendable {
 private nonisolated struct SavedDraft: Codable, Sendable {
     var key: SessionKey
     var text: String
+}
+
+private nonisolated struct SavedEditDrafts: Codable, Sendable {
+    var key: SessionKey
+    var texts: [String: String]
 }
 
 extension View {

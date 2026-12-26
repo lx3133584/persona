@@ -163,7 +163,7 @@ struct SidebarAgentsRootPage: View {
 
     var body: some View {
         switch value.base {
-        case let key as SessionKey: ChatView(key: key).id(key)
+        case let key as SessionKey: ChatView(key: key, overviewInPanel: true).id(key)
         case let r as SpaceRoute: SpaceView(spaceKey: r.id)
         case let r as MachineRoute: MachineSpacesView(ref: r.ref)
         case let r as MachineListRoute: MachinesView(initialSection: r.section)

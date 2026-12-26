@@ -671,6 +671,9 @@ final class AppModel {
     /// A to-do, knowledge entry or computer a link opened where no screen handles links itself (`HubLinkSheet`), or a card a
     /// notification did, over everything.
     var linkSheet: HubLinkSheet? { didSet { if oldValue == nil { unsavedTodoNotes = [] } } }
+    /// Goes up as something opens on one of the app's own pages (`closeLinkSheet`): a computer's sheet a chat opened itself
+    /// would cover it, and closes (`ComputersStack`).
+    var pagesOpenedUnder = 0
     /// A root `HubLinkSheet` queued while `shellSettings` is dismissing so UIKit doesn't drop the presentation (#14617), or
     /// until the user closes the page on screen (`linkPageHeld`).
     var pendingLinkSheet: HubLinkSheet?
@@ -1106,6 +1109,7 @@ final class AppModel {
         if stateFolder != nil {
             let saved = (Self.savedDrafts(in: stateFolder), Self.savedContexts(in: stateFolder), Self.savedComments(in: stateFolder))
             drafts = saved.0
+            editDrafts = Self.savedEditDrafts(in: stateFolder)
             composerContexts = saved.1
             composerComments = saved.2
             draftMarks = Self.marks(saved.0, saved.1, saved.2)
@@ -1977,6 +1981,7 @@ final class AppModel {
         #endif
         let demo = DemoHub.shared.sessionKeys
         drafts = drafts.filter { !demo.contains($0.key) }
+        editDrafts = editDrafts.filter { !demo.contains($0.key) }
         heldAttachments = heldAttachments.filter { !demo.contains($0.key) }
         starterDrafts = [:] // the demo's group is the empty one, as a hub's may be
         if let k = assistantCurrent, demo.contains(k) { assistantCurrent = nil }
@@ -4977,6 +4982,7 @@ final class AppModel {
         if Self.rememberedChat == key.path { Self.rememberChat(nil) }
         if composerFocus == key { composerFocus = nil }
         if drafts[key] != nil { drafts[key] = nil }
+        if editDrafts[key] != nil { editDrafts[key] = nil }
         if composerContexts[key] != nil { composerContexts[key] = nil }
         if composerComments[key] != nil { composerComments[key] = nil }
         composerInbox[key] = nil
@@ -6039,6 +6045,10 @@ final class AppModel {
 
     /// Unsent composer text per chat (also where an edited queued message lands); kept across launches.
     var drafts: [SessionKey: String] = AppModel.savedDrafts() { didSet { saveDrafts(); markDrafts() } }
+
+    /// The messages being edited in place, by message ID: the words so far, which outlive the chat's page. Whatever takes the page
+    /// away (a link, a notification, a widget), the next Edit of that message starts from them; sent or canceled, they go.
+    @ObservationIgnored var editDrafts: [SessionKey: [String: String]] = AppModel.savedEditDrafts() { didSet { saveDrafts() } }
 
     /// A child's unsent text belongs to the parent page. A parent that already has a draft keeps it.
     func moveDraft(from: SessionKey, to: SessionKey) {
@@ -7677,6 +7687,7 @@ final class AppModel {
         for key in chats.keys where gone.contains(key.group) { dropChat(key) }
         for group in gone { ChatCache.queueRemoval(group: group, in: stateFolder) }
         drafts = drafts.filter { !gone.contains($0.key.group) }
+        editDrafts = editDrafts.filter { !gone.contains($0.key.group) }
         heldAttachments = heldAttachments.filter { !gone.contains($0.key.group) }
         TodosV1.shared.forget(gone)
         TodoOutbox.forgetHubs(gone) // the To-dos list's writes on those hubs: never sent, and off the disk

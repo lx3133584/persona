@@ -172,6 +172,7 @@ extension AppModel {
         settingsWait = linkPageHeld && shellSettings
         if settingsWait { shellSettings = false } // a sheet too: SwiftUI drops the page, and the text on it, to show it
         guard !linkPageHeld else { return tellLinkWaits() }
+        if !Self.sheetOverSheet { pagesOpenedUnder += 1 }
         linkSheet = nil
         templateLink = nil
     }

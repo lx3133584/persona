@@ -236,7 +236,14 @@ switch the detail without a push when a sidebar item is chosen; only drilling do
   other ways into an Agent from inside a page (#12006, `AppModel.openInPage`, `PageAgentPushTests`): a Brief card's Open, a
   to-do's Agent rows and the Agent it is handed to, a knowledge project's Agents, a meeting's hand-off, a card's session link and
   a held push. The conversation pushes on its path (`pushInboxChat`); a page that was itself pushed pushes the chat from its own
-  destination (`pushedAgentChat`), since some are pushed by view and a value would land under them. A page in a sheet closes and
+  destination (`pushedAgentChat`), since some are pushed by view and a value would land under them. The page a link in a chat opens
+  (`HubLinkSheet`) is a value on the path as well, in both tabs of the Separate layout too, so a computer's Agent, Terminal and
+  tabs rows go on top of it (`testALinkedComputerPushesItsRowsWithBack`); from a chat that was itself pushed by view, where they
+  would land under it, a computer's page is a sheet with a stack of its own (`ComputersStack`): a space, an Agent's
+  subagents, a card's Agent or a link opened there goes on that stack (`testASpaceOpenedInAComputersSheetStaysInIt`,
+  `testAComputerLinkedInAComputersSheetGoesOnItsStack`), and what
+  opens on one of the app's own pages closes the sheet over it. A pushed chat has no inspector, which would make the stack anew
+  (`ChatView.overviewInPanel`, docs/lessons/ios.md). A page in a sheet closes and
   the Agent opens as before; the sidebar's own rows, notifications and Open in Agents still pick a root. Run on the iPad, the
   open Duo upright and on its side, and an iPhone. What the conversation pushed stays with it (#13156): another Agent picked in
   the sidebar is the page's root with nothing over it, and Main Chat picked again comes back with the pushed page and its Back

@@ -300,7 +300,7 @@ struct ChatView: View {
     /// that session directly without redirecting to its parent. `initialSubagent`: an embedded `parent@agent` subagent to
     /// show immediately when hosted by `SubagentDetailPage`.
     init(key: SessionKey, style: ChatStyle = .dev, itemManager: String? = nil, sidePage: Bool = false,
-         backgroundActivity: Bool = false, initialSubagent: Subagent? = nil) {
+         backgroundActivity: Bool = false, initialSubagent: Subagent? = nil, overviewInPanel: Bool = false, links: SplitPush? = nil) {
         // Built again for the same path (a tree swap): the agent its header switched to, not the one it opened with.
         #if os(iOS)
         var start = style == .dev && !sidePage ? AppModel.shared.chatSwitched[key] ?? key : key
@@ -319,11 +319,20 @@ struct ChatView: View {
         self.style = style
         self.itemManager = itemManager
         self.backgroundActivity = backgroundActivity
+        self.overviewInPanel = overviewInPanel
+        self.links = links
     }
 
     /// Read-only Background activity of the main conversation. It shares the transcript store and every line renderer,
     /// but never becomes the visible chat and never acknowledges anything as seen.
     private let backgroundActivity: Bool
+    /// Set where the chat is its column's first page (the conversation, an Agent picked in the sidebar): on the iPad its
+    /// overview is a panel beside it. On a chat pushed on a stack `.inspector`, attached even while closed, makes the stack
+    /// anew with its root alone, and the chat goes as it comes: its overview is a sheet, as on the iPhone.
+    private let overviewInPanel: Bool
+    /// The stack of the computer's sheet this chat is a value on (`ComputersStack`): another computer its links name goes on
+    /// it, not in a sheet over that one. Not in the environment: a chat pushed by view has it too, and a value lands under it.
+    private let links: SplitPush?
 
     /// The session this page was opened with (the path's), which `switchTo` records its switches under.
     private let opened: SessionKey
@@ -656,6 +665,7 @@ struct ChatView: View {
             parent: key,
             assistant: style == .assistant,
             on: !backgroundActivity,
+            inPanel: overviewInPanel,
             ui: overviewUI
         ))
         .stackSegment()
@@ -1600,7 +1610,9 @@ struct ChatView: View {
 
     /// Links on the wide Assistant stack are values so a sidebar pick can clear their details.
     private func openLinkedDetail(_ page: HubLinkSheet) {
-        if taskDetailByValue, let splitPush {
+        if let links, page.pushesByValue {
+            links.push(page)
+        } else if taskDetailByValue, let splitPush {
             splitPush.push(page)
         } else {
             hubSheet = page
@@ -7086,11 +7098,11 @@ struct ChatView: View {
                     let full = try? await api.fullItem(key, id: item.id).text
                     let latestItems = model.chat(key).itemsWithBranchGroups
                     editBranches.beginEdit(key: key, item: item, items: latestItems, session: session,
-                                           store: model.chat(key), eligibility: eligibility, fullText: full)
+                                           store: model.chat(key), eligibility: eligibility, fullText: full, draft: model.editDrafts[key]?[item.id])
                 }
             } else {
                 editBranches.beginEdit(key: key, item: item, items: items, session: session,
-                                       store: chatStore, eligibility: eligibility)
+                                       store: chatStore, eligibility: eligibility, draft: model.editDrafts[key]?[item.id])
             }
         }
         menu.fork = { [model, key] itemID in
@@ -7403,7 +7415,7 @@ struct ChatView: View {
             InPlaceEditBubble(
                 text: Binding(
                     get: { editBranches.activeEdit?.draftText ?? edit.draftText },
-                    set: { editBranches.activeEdit?.draftText = $0 }
+                    set: { editBranches.type($0, model: model) }
                 ),
                 quotes: edit.payload.quotes,
                 confirmNotice: edit.confirmNotice,
@@ -7414,7 +7426,7 @@ struct ChatView: View {
                 submitting: edit.submitting,
                 error: edit.error,
                 canSubmit: edit.canSubmit,
-                onCancel: { editBranches.cancelEdit() },
+                onCancel: { editBranches.cancelEdit(model: model) },
                 onSubmit: {
                     Task {
                         await editBranches.submitEdit(

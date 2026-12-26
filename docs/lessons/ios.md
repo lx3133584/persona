@@ -1319,6 +1319,19 @@ Use an invalidation revision as the task key and handle the flag after completio
 ## Navigation
 
 - Markdown in a file-preview `.sheet` inherits the chat page's `openURL` (2026-11-03, #796): tapping only changes the underlying chat's link state; the file drawer hides the link drawer until closed. The current presentation layer must own link state and presenter and override `openURL` / `openLink`; do not close the file first or retry the underlying presenter after a delay. Pass the original chat key; closing the link retains the file and reading `position`. Tap-test both file entry points, normal web pages and port forwarding.
+- The same for every way a page hands down to move its stack (2026-12-27): `openSpace`, `openSubagentsOverview`, `pushInboxChat` and the chat's `openURL`,
+  tapped in a computer's sheet over that chat, moved the stack under the sheet: a space opened there, and the sheet and the
+  subagent's chat under it went away. A sheet with a stack of its own sets each again on that stack, to push there
+  (`ComputersStack`); setting them to nil is not enough: a chat without `openSpace` has no Space Agents in its menu. What
+  opens a page of the app's own goes through `AppModel.closeLinkSheet`, which closes the sheet.
+- Words kept in a page's `@State` go with the page (2026-12-27): a message being edited in place was lost as another Agent opened, by the sheet
+  closing or by the Sidebar layout's root changing under it. Holding the Agent back until the sheet closed needed its own answer for every later tap,
+  hub change and deletion. The words belong to the app instead (`AppModel.editDrafts`, as `drafts`), and the jump is as fast as any.
+- A chat's ⋯ › More does not unfold in the iPad's sheet (2026-12-27, iOS 18.6 simulator; tapped or pressed): its top level opens and stays. The same chat
+  outside the sheet, and in the iPhone's sheet, unfolds it. Not the chat behind drawing again: over a working chat the iPhone's unfolds too. Unresolved; a
+  test that needs one of More's items there takes another way to it.
+- A probe on a stack's first page goes with it: `probe.sidebar-page-agents` cannot be read once a page is pushed, and `if let page = probe()` then checks
+  nothing and passes (2026-12-27). Read `probe.sidebar-page-agents-stack` (in the list beside it), and fail where there is none.
 
 - "Main page over the sidebar" and "two adjacent pages sliding together" describe different spatial relationships (2026-11-02, #341): the underlying sidebar stays horizontally fixed with only a subtle upward lift; centered scaling moves text sideways, while strong fading makes it seem newly created. Neither substitutes for the lift. Check intermediate drag frames; fully open screenshots look identical. Unit tests require x displacement 0, scale 1, opacity 1. Keep the sidebar's separate hosting controller; progress changes only transform, not per-frame list layout.
   Check extracted frame collages too: `ffmpeg` `-t` plus `tile` can exit 0 without a PNG. Use `-ss`, limit collages with `-frames:v 1`, confirm the file `exists` and actually view it; command success is not screenshot acceptance.
@@ -1383,6 +1396,11 @@ Use an invalidation revision as the task key and handle the flag after completio
   In the Sidebar layout a pick in the sidebar replaces the root and the path (`SidebarPageRoots`). A task's page pushed from the conversation by
   `detailPresentation` stayed over the Agent picked next, with the selected row already moved. `probe.sidebar-page` read `path 0, depth 2`:
   the depth counted the page, the path did not. On a stack whose roots the sidebar swaps, push values only (`TaskDetailRoute`, `TasksStore.takeDetail`).
+- `.inspector` on a page pushed on a stack makes the iPad's stack anew with its root alone (2026-12-27, iOS 18.6): the page slides in and goes
+  at once while the bound path still holds it (`probe.sidebar-page`: path 1, depth 1). Being attached is enough, open or closed, whether the page was
+  pushed by value or by view and whatever is under it. Every Agent chat carried one for its overview, so no page's Agent row worked on the iPad; it looked like
+  the value-under-view order above and was not. Only a column's first page may have one (`ChatView.overviewInPanel`), a pushed page shows a sheet. To tell: break on
+  `-[UINavigationController setViewControllers:animated:]`; `NavigationStackCoordinator` sets one controller just after `PortableInspectorModifier` made its own.
 - Several `NavigationLink(value:)` in one `List` row all fire on one tap, each pushing its page (an extension's machine list, a Set Up per Mac in one field row, #2446:
   Back from Mac Studio's page landed on MacBook's). `.buttonStyle(.borderless)` keeps a `Button`'s tap its own but does not stop this; push one value from a `Button`
   (`splitPush`), or give each link its own row.

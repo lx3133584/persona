@@ -353,7 +353,7 @@ struct AssistantView: View {
             #endif
             if let key = current, pending == nil, !showsClearedMain {
                 // Another assistant's conversation not listed yet: read through the manager it was opened for.
-                ChatView(key: key, style: .assistant, itemManager: model.assistantItemManagers[key])
+                ChatView(key: key, style: .assistant, itemManager: model.assistantItemManagers[key], overviewInPanel: true)
                     .id(key)
                     #if os(iOS)
                     .environment(\.messageLiftHost, liftHost)
@@ -425,7 +425,6 @@ struct AssistantView: View {
             DirectionPage(id: $0.id)
                 .modifier(InboxDestinationEnvironment(chat: inboxChatPush, openFeishu: { navPath.wrappedValue.append($0) }))
         }
-        .navigationDestination(for: HubLinkSheet.self) { $0.destination.environment(\.detailPushed, true) }
         .navigationDestination(item: $openedSpace) { spacePage($0) }
         .modifier(ShellDestinations(path: $path, enabled: placesByValue && !embedded, inboxChat: inboxChatPush))
         .modifier(ClassicDestinations(path: $path, enabled: shell == nil && !padPlaces && !embedded))

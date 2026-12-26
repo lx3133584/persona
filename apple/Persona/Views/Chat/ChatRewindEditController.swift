@@ -185,9 +185,10 @@ final class ChatRewindEditController {
         )
     }
 
-    /// Starts inline editing on `item`, preserving the bottom composer draft untouched.
+    /// Starts inline editing on `item`, preserving the bottom composer draft untouched. `draft`: what the user had changed it
+    /// to when its page went (`AppModel.editDrafts`).
     func beginEdit(key: SessionKey, item: Item, items: [Item], session: Session, store: ChatStore,
-                   eligibility: RewindEditEligibility, fullText: String? = nil) {
+                   eligibility: RewindEditEligibility, fullText: String? = nil, draft: String? = nil) {
         guard eligibility.canEditInPlace else { return }
         selectedBranch = nil
         loadingBranchID = nil
@@ -204,7 +205,7 @@ final class ChatRewindEditController {
             key: key,
             itemID: item.id,
             payload: payload,
-            draftText: payload.editableText,
+            draftText: draft ?? payload.editableText,
             confirmNotice: eligibility.confirmNotice ?? (session.assistant ? .assistantBaseline : .agentConversation),
             turnsAfter: counts.turnsAfter,
             backgroundTurnsAfter: counts.backgroundTurnsAfter,
@@ -213,8 +214,16 @@ final class ChatRewindEditController {
         )
     }
 
+    /// The user types: the app keeps the words too, since this editor goes with its page, and as an older version opens in it.
+    func type(_ text: String, model: AppModel) {
+        guard let edit = activeEdit else { return }
+        activeEdit?.draftText = text
+        model.keepEditDraft(text == edit.payload.editableText ? nil : text, of: edit.itemID, in: edit.key)
+    }
+
     /// Cancels inline editing with zero network requests.
-    func cancelEdit() {
+    func cancelEdit(model: AppModel) {
+        if let edit = activeEdit { model.keepEditDraft(nil, of: edit.itemID, in: edit.key) }
         activeEdit = nil
     }
 
@@ -263,6 +272,7 @@ final class ChatRewindEditController {
         let wireText = edit.payload.buildWireText(edit.draftText)
         let reuseID = edit.payload.reuseImagesFromItemID
         activeEdit = nil
+        model.keepEditDraft(nil, of: edit.itemID, in: edit.key)
 
         let (msgID, _) = await model.sendInPlaceEditReplacement(
             edit.key,

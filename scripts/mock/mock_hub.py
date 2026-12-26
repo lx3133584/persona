@@ -21442,12 +21442,25 @@ def echo_sent(parts, body, delay=None):
 
 
 # MOCK_HUB_LINKS=<origin the web is served at>: the assistant's latest answer links an agent and a task as the hub's own
-# pages (/s/<machine>/<session>, /todos?id=…), plus an outside page; the web opens the first two in its side panel.
+# pages (/s/<machine>/<session>, /todos?id=…, /machines/<machine>), plus an outside page; the web opens the first two in its
+# side panel. The widget Agent and its subagents (MOCK_TOPBAR) link the computer too, the blog Agent on that computer links the
+# tests Agent, a to-do and its computer, and a card under the answer opens the widget Agent over the conversation.
 if os.environ.get("MOCK_HUB_LINKS"):
     _o = os.environ["MOCK_HUB_LINKS"].rstrip("/")
     ITEMS[ASK1] = ITEMS.get(ASK1, []) + [it("user", "text", 2, text="小组件那件事交给谁了？"), it("assistant", "text", 1, text=(
         f"已经交给 [给天气 App 加主屏幕小组件]({_o}/s/macbook/{WIDGET}) 去办，挂在任务 [天气 App]({_o}/todos?id=todo_weather) 下面。"
-        "设计参考 [Apple 的小组件指南](https://developer.apple.com/design/human-interface-guidelines/widgets)。"))]
+        "设计参考 [Apple 的小组件指南](https://developer.apple.com/design/human-interface-guidelines/widgets)。\n\n"
+        f"- [做小组件的 Agent]({_o}/s/macbook/{WIDGET})\n- [放博客的电脑]({_o}/machines/studio)"))]
+    if "://" in _o:
+        for _s in [WIDGET, *(a["session_id"] for a in MOCK_TOPBAR_SUBAGENTS)]:
+            ITEMS[_s] = ITEMS.get(_s, []) + [it("assistant", "text", 0, text=f"- [放博客的电脑]({_o}/machines/studio)")]
+        ITEMS[BLOG] = ITEMS.get(BLOG, []) + [it("assistant", "text", 0, text=(
+            f"- [补测试的 Agent]({_o}/s/macbook/{TESTS})\n- [天气的待办]({_o}/todos?id=todo_weather)\n- [这台电脑]({_o}/machines/studio)"))]
+        # Its own turn: only a turn's last text shows, and the links above would fold away.
+        ITEMS[ASK1] += [it("user", "text", 1, text="我想在这里看看它。"), it("assistant", "text", 0, text="```persona-view\n" + json.dumps(
+            {"title": "小组件", "fallback": "小组件交给了一个 Agent。", "sections": [{"items": [
+                {"type": "row", "title": "在这里看小组件的 Agent", "action": {"id": "widget", "open": f"persona://session/macbook/{WIDGET}"}}]}]},
+            ensure_ascii=False) + "\n```")]
 
 
 # MOCK_COMPACT=1: compactions as Claude Code writes them, after the hub turned them into items: the Persona main

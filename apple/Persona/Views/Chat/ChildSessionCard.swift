@@ -16,12 +16,18 @@ struct ChildSessionHarnessKey: EnvironmentKey {
 @MainActor final class SubagentsOverviewOpener {
     private var open: (SessionKey) -> Void = { _ in }
 
+    /// `open` only shows the chat: which section it opens at is noted here.
     func set(_ open: @escaping (SessionKey) -> Void) -> SubagentsOverviewOpener {
         self.open = open
         return self
     }
 
-    func callAsFunction(_ key: SessionKey) { open(key) }
+    func callAsFunction(_ key: SessionKey) {
+        #if os(iOS)
+        AgentMenuRouting.shared.open(.subagents, at: key)
+        #endif
+        open(key)
+    }
 }
 
 /// Opens a folded child session's full detail page from an inline `ChildSessionCard` (P5, reference object).

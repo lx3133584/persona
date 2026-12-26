@@ -865,16 +865,17 @@ struct SubagentDetailPage: View {
 ///
 /// iOS's `.inspector` modifier wraps the page in an internal inspector host that adds tens of KB to `ChatView`'s
 /// Debug first-render stack even when dismissed, so it is attached only on iPad (`userInterfaceIdiom == .pad`,
-/// invariant for the process lifetime — never changing view identity), while iPhone uses the `.medium`/`.large`
-/// sheet + pushed `SubagentDetailPage`.
+/// invariant for the process lifetime — never changing view identity) and to a chat that is its column's first page
+/// (`ChatView.overviewInPanel`), while iPhone and a pushed chat use the `.medium`/`.large` sheet + pushed `SubagentDetailPage`.
 struct SessionOverviewPresentation: ViewModifier {
     let parent: SessionKey
     var assistant: Bool
     var on: Bool
+    /// The chat is its column's first page (`ChatView.overviewInPanel`).
+    var inPanel = false
     let ui: SessionOverviewUI
 
     @Environment(\.horizontalSizeClass) private var widthClass
-    @Environment(\.overviewAsSheet) private var asSheet
     @State private var inspectorPath: [SubagentOverview.Target] = []
     /// Held while the iPhone sheet finishes dismissing, then pushed onto the chat's NavigationStack (matching
     /// `SideSessionsPresentation` so SwiftUI never drops a push started mid-dismissal).
@@ -882,7 +883,7 @@ struct SessionOverviewPresentation: ViewModifier {
 
     private var usesInspector: Bool {
         #if os(iOS)
-        UIDevice.current.userInterfaceIdiom == .pad && widthClass == .regular && !asSheet
+        UIDevice.current.userInterfaceIdiom == .pad && widthClass == .regular && inPanel
         #else
         false
         #endif
@@ -890,7 +891,7 @@ struct SessionOverviewPresentation: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .overviewInspector(attached: !asSheet,
+            .overviewInspector(attached: inPanel,
                                isPresented: Binding(get: { on && usesInspector && ui.showOverview },
                                                     set: { ui.showOverview = $0 })) {
                 SessionOverviewInspectorContent(
@@ -935,12 +936,6 @@ struct SessionOverviewPresentation: ViewModifier {
                 ui.reopenOverviewOnReturn = false
             }
     }
-}
-
-extension EnvironmentValues {
-    /// Set for a chat pushed on a sheet's own stack (`HubLinkSheetPage`): there `.inspector`, attached even while closed,
-    /// makes the stack anew on the iPad and the chat goes as it comes. Its overview is a sheet, as on the iPhone.
-    @Entry var overviewAsSheet = false
 }
 
 private struct SessionOverviewCompactContent: View {

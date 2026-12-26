@@ -477,6 +477,7 @@ struct ChatsView: View {
                         SidebarAgentsRootPage(value: value, path: pushing)
                             .id(value)
                             .sidebarRootPage(ownsBack: value.base is SessionKey)
+                            .linksPushByValue(on: value.base is SessionKey)
                     } else {
                         SplitPlaceholder(symbol: Theme.Icon.agents, title: String(localized: "Choose an Agent"),
                                          message: String(localized: "Click an agent in the list on the left to open its chat here."))
@@ -545,9 +546,6 @@ struct ChatsView: View {
             if spaceAt[path.count - 2] == space { path.removeLast() } else { pushSpace(space) }
         })
         .environment(\.openSubagentsOverview, subagentsOpener.set { key in
-            #if os(iOS)
-            AgentMenuRouting.shared.open(.subagents, at: key)
-            #endif
             if searching { searching = false }
             openFromList(key)
         })
@@ -571,6 +569,15 @@ struct ChatsView: View {
         return listColumnOpening(following)
     }
 
+    #if DEBUG && os(iOS)
+    /// `sidebar-page-agents` where a page pushed over the root does not take it away: its stack, read whatever is on top.
+    @ViewBuilder private var agentsStackProbe: some View {
+        if ScreenProbe.enabled, rootsMode, let unified, unified.part == .agents {
+            SidebarPageProbe(root: unified.root, path: path.count, name: "sidebar-page-agents-stack")
+        }
+    }
+    #endif
+
     /// Stage 1 of `listColumn`: the header it hands the list, what it puts behind the list and the way back from a search.
     private func listColumnProbes(_ column: some View) -> some View {
         let clearsShellBar: Bool = shell != nil && !ownsTop && !searching
@@ -583,6 +590,9 @@ struct ChatsView: View {
             .background { StackStillProbe(watcher: stackStill) }
             #if os(iOS)
             .background { if tabSplit { TabBarRoomOnce() } }
+            #if DEBUG
+            .background { agentsStackProbe }
+            #endif
             #endif
             .onChange(of: path.isEmpty) { _, atList in backAtList(atList) }
     }
@@ -6015,8 +6025,9 @@ private struct AgentsDestinations: ViewModifier {
     private func agents(_ content: Content) -> some View {
         content
             .navigationDestination(for: SessionKey.self) { key in
-                ChatView(key: key).id(key).splitDetailPage(ownsBack: true)
+                ChatView(key: key).id(key).splitDetailPage(ownsBack: true).linksPushByValue()
             }
+            .navigationDestination(for: HubLinkSheet.self) { $0.destination.environment(\.detailPushed, true) }
             .navigationDestination(for: SpaceRoute.self) { r in SpaceView(spaceKey: r.id).splitDetailPage() }
             .navigationDestination(for: MachineRoute.self) { r in MachineSpacesView(ref: r.ref).splitDetailPage() }
             .navigationDestination(for: MachineListRoute.self) { r in MachinesView(initialSection: r.section).splitDetailPage() }

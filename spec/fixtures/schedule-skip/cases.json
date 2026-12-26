@@ -321,6 +321,187 @@
       "coming_up": false
     }
   ],
+  "previews": [
+    {
+      "name": "the marked run is not among the expression's next runs",
+      "task": {
+        "id": "task-1",
+        "title": "Patrol",
+        "prompt": "Check the agents",
+        "repeat": "cron",
+        "cron": "0 * * * *",
+        "enabled": true,
+        "until": "0001-01-01T00:00:00Z",
+        "next_run": "2099-01-02T13:00:00+08:00",
+        "next_runs": [
+          "2099-01-02T13:00:00+08:00",
+          "2099-01-02T14:00:00+08:00",
+          "2099-01-02T15:00:00+08:00"
+        ],
+        "can_skip_next": true,
+        "skip_next_at": "2099-01-02T05:00:00Z",
+        "skip_next_token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+      },
+      "cron": "0 * * * *",
+      "preview": {
+        "cron": "0 * * * *",
+        "text": "Every hour",
+        "timezone": "Asia/Shanghai",
+        "next_runs": [
+          "2099-01-02T13:00:00+08:00",
+          "2099-01-02T14:00:00+08:00",
+          "2099-01-02T15:00:00+08:00"
+        ]
+      },
+      "lists": [
+        "2099-01-02T14:00:00+08:00",
+        "2099-01-02T15:00:00+08:00"
+      ]
+    },
+    {
+      "name": "nor when this device may not take the mark back",
+      "task": {
+        "id": "task-1",
+        "title": "Patrol",
+        "prompt": "Check the agents",
+        "repeat": "cron",
+        "cron": "0 * * * *",
+        "enabled": true,
+        "until": "0001-01-01T00:00:00Z",
+        "next_run": "2099-01-02T13:00:00+08:00",
+        "next_runs": [
+          "2099-01-02T13:00:00+08:00",
+          "2099-01-02T14:00:00+08:00",
+          "2099-01-02T15:00:00+08:00"
+        ],
+        "can_skip_next": false,
+        "skip_next_at": "2099-01-02T05:00:00Z"
+      },
+      "cron": "0 * * * *",
+      "preview": {
+        "cron": "0 * * * *",
+        "text": "Every hour",
+        "timezone": "Asia/Shanghai",
+        "next_runs": [
+          "2099-01-02T13:00:00+08:00",
+          "2099-01-02T14:00:00+08:00",
+          "2099-01-02T15:00:00+08:00"
+        ]
+      },
+      "lists": [
+        "2099-01-02T14:00:00+08:00",
+        "2099-01-02T15:00:00+08:00"
+      ]
+    },
+    {
+      "name": "a space around the expression is the same rule",
+      "task": {
+        "id": "task-1",
+        "title": "Patrol",
+        "prompt": "Check the agents",
+        "repeat": "cron",
+        "cron": "0 * * * *",
+        "enabled": true,
+        "until": "0001-01-01T00:00:00Z",
+        "next_run": "2099-01-02T13:00:00+08:00",
+        "next_runs": [
+          "2099-01-02T13:00:00+08:00",
+          "2099-01-02T14:00:00+08:00",
+          "2099-01-02T15:00:00+08:00"
+        ],
+        "can_skip_next": true,
+        "skip_next_at": "2099-01-02T05:00:00Z",
+        "skip_next_token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+      },
+      "cron": "0 * * * * ",
+      "preview": {
+        "cron": "0 * * * *",
+        "text": "Every hour",
+        "timezone": "Asia/Shanghai",
+        "next_runs": [
+          "2099-01-02T13:00:00+08:00",
+          "2099-01-02T14:00:00+08:00",
+          "2099-01-02T15:00:00+08:00"
+        ]
+      },
+      "lists": [
+        "2099-01-02T14:00:00+08:00",
+        "2099-01-02T15:00:00+08:00"
+      ]
+    },
+    {
+      "name": "another expression lists every run, as saving it drops the mark",
+      "task": {
+        "id": "task-1",
+        "title": "Patrol",
+        "prompt": "Check the agents",
+        "repeat": "cron",
+        "cron": "0 * * * *",
+        "enabled": true,
+        "until": "0001-01-01T00:00:00Z",
+        "next_run": "2099-01-02T13:00:00+08:00",
+        "next_runs": [
+          "2099-01-02T13:00:00+08:00",
+          "2099-01-02T14:00:00+08:00",
+          "2099-01-02T15:00:00+08:00"
+        ],
+        "can_skip_next": true,
+        "skip_next_at": "2099-01-02T05:00:00Z",
+        "skip_next_token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+      },
+      "cron": "0 13 * * *",
+      "preview": {
+        "cron": "0 13 * * *",
+        "text": "Every day at 13:00",
+        "timezone": "Asia/Shanghai",
+        "next_runs": [
+          "2099-01-02T13:00:00+08:00",
+          "2099-01-03T13:00:00+08:00",
+          "2099-01-04T13:00:00+08:00"
+        ]
+      },
+      "lists": [
+        "2099-01-02T13:00:00+08:00",
+        "2099-01-03T13:00:00+08:00",
+        "2099-01-04T13:00:00+08:00"
+      ]
+    },
+    {
+      "name": "no mark, every run",
+      "task": {
+        "id": "task-1",
+        "title": "Patrol",
+        "prompt": "Check the agents",
+        "repeat": "cron",
+        "cron": "0 * * * *",
+        "enabled": true,
+        "until": "0001-01-01T00:00:00Z",
+        "next_run": "2099-01-02T13:00:00+08:00",
+        "next_runs": [
+          "2099-01-02T13:00:00+08:00",
+          "2099-01-02T14:00:00+08:00",
+          "2099-01-02T15:00:00+08:00"
+        ],
+        "can_skip_next": true
+      },
+      "cron": "0 * * * *",
+      "preview": {
+        "cron": "0 * * * *",
+        "text": "Every hour",
+        "timezone": "Asia/Shanghai",
+        "next_runs": [
+          "2099-01-02T13:00:00+08:00",
+          "2099-01-02T14:00:00+08:00",
+          "2099-01-02T15:00:00+08:00"
+        ]
+      },
+      "lists": [
+        "2099-01-02T13:00:00+08:00",
+        "2099-01-02T14:00:00+08:00",
+        "2099-01-02T15:00:00+08:00"
+      ]
+    }
+  ],
   "taps": [
     {
       "name": "skipping the next run",
@@ -1147,6 +1328,119 @@
         "can_skip_next": true,
         "skip_next_at": "2099-01-02T05:00:00.123456789Z",
         "skip_next_token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+      },
+      "lists": []
+    },
+    {
+      "name": "a cron task lists no run past its end",
+      "now": "2099-01-02T04:00:00Z",
+      "task": {
+        "id": "task-1",
+        "title": "Patrol",
+        "prompt": "Check the agents",
+        "repeat": "cron",
+        "cron": "0 * * * *",
+        "enabled": true,
+        "until": "2099-01-02T05:30:00Z",
+        "next_run": "2099-01-02T13:00:00+08:00",
+        "next_runs": [
+          "2099-01-02T13:00:00+08:00",
+          "2099-01-02T14:00:00+08:00",
+          "2099-01-02T15:00:00+08:00"
+        ],
+        "can_skip_next": true
+      },
+      "lists": [
+        "2099-01-02T05:00:00Z"
+      ]
+    },
+    {
+      "name": "a marked cron run just before the end leaves none",
+      "now": "2099-01-02T04:00:00Z",
+      "task": {
+        "id": "task-1",
+        "title": "Patrol",
+        "prompt": "Check the agents",
+        "repeat": "cron",
+        "cron": "0 * * * *",
+        "enabled": true,
+        "until": "2099-01-02T05:30:00Z",
+        "next_run": "2099-01-02T13:00:00+08:00",
+        "next_runs": [
+          "2099-01-02T13:00:00+08:00",
+          "2099-01-02T14:00:00+08:00",
+          "2099-01-02T15:00:00+08:00"
+        ],
+        "can_skip_next": true,
+        "skip_next_at": "2099-01-02T05:00:00Z",
+        "skip_next_token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+      },
+      "lists": []
+    },
+    {
+      "name": "a cron task that ends before its next run",
+      "now": "2099-01-02T04:00:00Z",
+      "task": {
+        "id": "task-1",
+        "title": "Patrol",
+        "prompt": "Check the agents",
+        "repeat": "cron",
+        "cron": "0 * * * *",
+        "enabled": true,
+        "until": "2099-01-02T04:30:00Z",
+        "next_run": "2099-01-02T13:00:00+08:00",
+        "next_runs": [
+          "2099-01-02T13:00:00+08:00",
+          "2099-01-02T14:00:00+08:00",
+          "2099-01-02T15:00:00+08:00"
+        ],
+        "can_skip_next": true
+      },
+      "lists": []
+    },
+    {
+      "name": "a daily task that ends before its next run",
+      "now": "2099-01-02T04:00:00Z",
+      "task": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "13:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "until": "2099-01-02T04:30:00Z",
+        "next_run": "2099-01-02T13:00:00+08:00",
+        "can_skip_next": true
+      },
+      "lists": []
+    },
+    {
+      "name": "a run at the very end does not run",
+      "now": "2099-01-02T04:00:00Z",
+      "task": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "13:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "until": "2099-01-02T05:00:00Z",
+        "next_run": "2099-01-02T13:00:00+08:00",
+        "can_skip_next": true
       },
       "lists": []
     }

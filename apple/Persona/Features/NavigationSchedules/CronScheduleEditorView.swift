@@ -9,6 +9,8 @@ struct CronScheduleEditorView: View {
     var model: CronScheduleEditorModel
     let canAuthor: Bool
     let savedCronText: String?
+    /// The run of this expression marked to be skipped.
+    let skipped: Date?
     let apiProvider: () -> APIClient?
 
     var body: some View {
@@ -284,7 +286,7 @@ struct CronScheduleEditorView: View {
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("cron-preview-timezone")
                 }
-                ForEach(preview.nextRuns, id: \.self) { run in
+                ForEach(preview.runs(leavingOut: skipped), id: \.self) { run in
                     Text(CronScheduleText.formatRun(run, timezone: preview.timezone))
                         .font(Theme.Font.caption)
                         .foregroundStyle(.secondary)

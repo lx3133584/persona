@@ -146,10 +146,11 @@ export function agendaRows(today: TodayBody | undefined, todos: readonly Todo[],
     if (task.repeat === "interval") continue;
     const last = at(task.last_phase_at ?? task.last_run);
     if (last && sameDay(last, now)) rows.push({ key: `ran:${task.id}`, kind: "routine", title: task.title, at: last, ran: task.last_status, phase: task.last_phase, id: task.id });
-    // The run marked to be skipped is not coming up; a cron task's next one after it is, unless the task ends first.
+    // The hub works out a next run from the rule alone: the first one after a run marked to be skipped and before the
+    // task's end. Only a cron task says what comes after its next run.
     const skipped = at(task.skip_next_at), until = at(task.until);
-    const later = skipped && task.next_runs?.map(at).find((run) => run && run > skipped && !(until && run >= until));
-    const next = task.enabled ? (skipped ? later : at(task.next_run)) : undefined;
+    const runs = task.enabled ? [task.next_run, ...(task.next_runs ?? [])].map(at) : [];
+    const next = runs.find((run) => run && !(skipped && run <= skipped) && !(until && run >= until));
     if (next && sameDay(next, now) && next > now) rows.push({ key: `next:${task.id}`, kind: "routine", title: task.title, at: next, id: task.id });
   }
   return rows.sort((a, b) => (a.at?.getTime() ?? -1) - (b.at?.getTime() ?? -1));

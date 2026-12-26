@@ -1086,6 +1086,7 @@ struct AssistantTaskEditor: View {
                     model: cronEditor,
                     canAuthor: canAuthorCron,
                     savedCronText: draft.cron == saved?.cron ? draft.cronText : nil,
+                    skipped: scheduled?.skipNextAt,
                     apiProvider: { scopedAPI }
                 )
                 #else
@@ -1244,7 +1245,7 @@ struct AssistantTaskEditor: View {
         case .once: a.at == b.at
         case .daily: a.time == b.time && Set(a.weekdays) == Set(b.weekdays)
         case .interval: a.everyMinutes == b.everyMinutes
-        case .cron: a.cron == b.cron
+        case .cron: a.cron.trimmingCharacters(in: .whitespacesAndNewlines) == b.cron.trimmingCharacters(in: .whitespacesAndNewlines)
         }
     }
 

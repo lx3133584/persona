@@ -1064,7 +1064,7 @@ nonisolated enum OverviewScheduleNormalizer {
         for routine in routines {
             if routine.enabled {
                 let upcomingRuns = routine.nextRuns.isEmpty ? [routine.nextRun].compactMap { $0 } : routine.nextRuns
-                for run in upcomingRuns where run != routine.skipNextAt {
+                for run in upcomingRuns where run != routine.skipNextAt && run < routine.until ?? .distantFuture {
                     let id = "routine:\(routine.id):\(Int(run.timeIntervalSince1970))"
                     guard seenIDs.insert(id).inserted else { continue }
                     items.append(OverviewScheduleItem(

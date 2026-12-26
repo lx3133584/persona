@@ -1,6 +1,7 @@
 #if os(iOS) && canImport(PersonaNavigationSchedules)
 import Foundation
 import PersonaNavigationSchedules
+import PersonaWire
 import Testing
 @testable import Persona
 
@@ -27,6 +28,31 @@ import Testing
         #expect(model.preview?.timezone == "Asia/Shanghai")
         #expect(model.preview?.nextRuns.count == 1)
         #expect(model.previewError == nil)
+    }
+
+    /// spec/fixtures/schedule-skip's `previews`: the run marked to be skipped is not among an unchanged expression's next
+    /// runs. The web replays the same cases (Routines.skip.fixture.test.tsx).
+    @Test func nextRunsLeaveOutTheRunMarkedToBeSkipped() throws {
+        struct Fixture: Decodable {
+            struct Preview: Decodable {
+                var name: String
+                var task: APIClient.ScheduledTask
+                var cron: String
+                var preview: CronPreview
+                var lists: [Date]
+            }
+            var previews: [Preview]
+        }
+        let repo = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: repo.appending(path: "spec/fixtures/schedule-skip/cases.json"))
+        let cases = try JSON.decoder.decode(Fixture.self, from: data).previews
+        #expect(cases.count >= 5)
+        for c in cases {
+            var draft = c.task
+            draft.cron = c.cron
+            let skipped = AssistantTaskEditor.sameRule(c.task, draft) ? c.task.skipNextAt : nil
+            #expect(c.preview.runs(leavingOut: skipped) == c.lists, "\(c.name)")
+        }
     }
 
     @Test func visualPresetsCompileAndSurfacePresetErrors() async throws {

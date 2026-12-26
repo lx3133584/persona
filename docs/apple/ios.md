@@ -3299,7 +3299,10 @@ rule is still the hub's; an unsaved change of the time or the repeat takes it aw
 - **When**: `ScheduledTask.skipTarget`, the web's `skipNextTarget`: an active repeating task whose `can_skip_next` is
   true, or whose pending skip came with its token. The hub's own time string goes back as it came.
 - **Said as**: "Will skip Today 09:00" in place of the next run (`AssistantScheduleText.next`). A skipped run is not under
-  Up Next, on Assistant Profile or on Overview's Today list (`ScheduledTask.skipNextAt`).
+  Up Next, on Assistant Profile or on Overview's Today list (`ScheduledTask.skipNextAt`), nor among the next runs under
+  the task's own Cron expression (`CronPreview.runs(leavingOut:)`); another expression lists all of its runs.
+- Overview's Today also leaves out what falls at or after the task's end (`ScheduledTask.until`): the hub works out the
+  next runs from the rule alone.
 - **A tap** (`AssistantRoutinesModel.changeSkip`) is about the run that was shown. When the list has moved on, or the hub
   answers 409, a toast says the run came due or was changed elsewhere; any other failure, a timeout included, says the
   skip was not changed. The list is then read again, and no other run is ever skipped instead.

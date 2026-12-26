@@ -2940,7 +2940,8 @@ nonisolated struct APIClient: Sendable {
         /// hub keeps it (the app shows it, the web edits it).
         var cron: String = ""
         var cronText: String?     // read-only: the expression in words in the app's language, nil when the hub has none
-        var nextRuns: [Date] = [] // read-only: a cron task's next runs
+        var nextRuns: [Date] = [] // read-only: a cron task's next runs, by its expression alone
+        var until: Date?          // read-only: a repeating task has no run from then on; nil = no end
         var enabled: Bool
         var machineID: String?
         var sessionID: String?    // the conversation it came from, runs go into it; nil = the task's own one
@@ -2987,7 +2988,7 @@ nonisolated struct APIClient: Sendable {
             case lastRun = "last_run", lastSessionID = "last_session_id", nextRun = "next_run"
             case lastStatus = "last_status", lastPhase = "last_phase", lastPhaseAt = "last_phase_at", lastError = "last_error"
             case runMachineID = "run_machine_id", runSessionID = "run_session_id"
-            case cron, cronText = "cron_text", nextRuns = "next_runs"
+            case cron, cronText = "cron_text", nextRuns = "next_runs", until
             case skipNextStamp = "skip_next_at", skipNextToken = "skip_next_token", canSkipNext = "can_skip_next"
         }
         /// The one occurrence Skip Next Run or Cancel Skip is about, with the pending skip's token when it is to be cancelled.
@@ -3057,6 +3058,7 @@ nonisolated struct APIClient: Sendable {
             cron = text(.cron) ?? ""
             cronText = text(.cronText)
             nextRuns = ((try? c.decodeIfPresent([Date].self, forKey: .nextRuns)) ?? nil)?.compactMap(\.realDate) ?? []
+            until = date(.until)
             enabled = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
             machineID = text(.machineID); sessionID = text(.sessionID)
             launcher = text(.launcher); permissionMode = text(.permissionMode); effort = text(.effort)

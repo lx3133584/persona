@@ -4,13 +4,14 @@
 // tells the owner. The Apple apps replay the same cases (ScheduleSkipFixtureTests.swift).
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import fixture from "../../../../spec/fixtures/schedule-skip/cases.json";
-import { t } from "../../i18n";
+import { formatDate, t } from "../../i18n";
 import { setToken } from "../../lib/api";
 import { resetManagerChoice } from "../../lib/manager-choice";
 import { agendaRows } from "../../lib/morning";
-import { momentLabel, nextText, parseTime, skipNextTarget, taskBody, upcoming, type Task } from "../../lib/routines";
+import { momentLabel, nextText, parseTime, skipNextTarget, TASK_CRON_FEATURE, taskBody, upcoming, type Task } from "../../lib/routines";
+import { getState } from "../../lib/store";
 import { Routines } from "./Routines";
 import { TaskEditor } from "./TaskEditor";
 
@@ -84,6 +85,25 @@ describe("the task's own page (spec/fixtures/schedule-skip/cases.json)", () => {
     else expect(page()).not.toContain(t("lib-routines.skip_next_pending", { when: "" }).trim());
     if (state.says === "next") expect(page()).toContain(NEXT + momentLabel(parseTime(task.next_run)!, new Date()));
     else expect(page()).not.toContain(NEXT);
+  });
+
+  it.each(fixture.previews)("Cron: $name", async (c) => {
+    const features = getState().features;
+    onTestFinished(() => { Object.assign(getState(), { features }); });
+    Object.assign(getState(), { features: [TASK_CRON_FEATURE] });
+    vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL) => Promise.resolve(String(input).includes("/assistant/tasks/cron") ? json(c.preview) : json({ error: "not found" }, 404))));
+    const runs = () => [...document.querySelectorAll("[data-cron-advanced] li")].map((run) => run.textContent);
+    const moment = (at: string) => formatDate(at, { weekday: "short", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: c.preview.timezone });
+    await open(c.task as Task);
+    const input = document.querySelector<HTMLInputElement>("[data-cron-advanced] input")!; // a custom rule opens with it shown
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, c.cron);
+      input.dispatchEvent(new Event("input", { bubbles: true }));
+    });
+    await vi.waitFor(async () => {
+      await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+      expect(runs()).toEqual(c.lists.map(moment));
+    }, 3000);
   });
 
   it("says a skip marked, and taken back, on another device while it is open", async () => {

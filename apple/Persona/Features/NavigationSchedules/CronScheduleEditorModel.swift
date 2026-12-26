@@ -29,6 +29,9 @@ nonisolated struct CronPreview: Decodable, Equatable, Sendable {
         timezone = try c.decodeIfPresent(String.self, forKey: .timezone) ?? ""
         nextRuns = ((try? c.decodeIfPresent([Date].self, forKey: .nextRuns)) ?? nil)?.compactMap(\.realDate) ?? []
     }
+
+    /// The next runs without the one marked to be skipped.
+    func runs(leavingOut skipped: Date?) -> [Date] { nextRuns.filter { $0 != skipped } }
 }
 
 /// Frequency categories offered by the visual Cron editor.

@@ -1854,10 +1854,10 @@ the text, and the rule has no target field: the reply always goes to the chat or
 **Skip one occurrence (#12075).** In Web Scheduled tasks, open the actions for an active daily, interval or
 cron task and choose **Skip next run**. On iPhone, iPad and Mac, long-press (right-click) the task, or open it: the
 action is under **When**. The row and the task's own page show the scheduled time you selected as **Will skip**, and that
-run is no longer under **Up next** or on Overview's list of today, whichever device it was skipped on; a cron task's
-later run today is listed instead. **Cancel skip** is available before the chosen time. The hub checks the selected
-time and the saved skip before applying a change, so an outdated page cannot clear a later skip. The web and the
-Apple apps replay the same cases, `spec/fixtures/schedule-skip`.
+run is no longer under **Up next**, on Overview's list of today or among a cron task's next runs, whichever device it
+was skipped on; a cron task's later run today is listed instead. **Cancel skip** is available before the chosen time.
+The hub checks the selected time and the saved skip before applying a change, so an outdated page cannot clear a later
+skip. The web and the Apple apps replay the same cases, `spec/fixtures/schedule-skip`.
 
 The occurrence appears in history as **Skipped by you** and does not count as a failed run. The next
 scheduled occurrence follows the existing rule and its usual catch-up behavior after a restart.

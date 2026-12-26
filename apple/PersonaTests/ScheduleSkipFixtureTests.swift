@@ -88,7 +88,7 @@ import Testing
 
     /// Overview's Today: the runs of the day `now` is in.
     @Test func todayListsWhatTheWebDoes() {
-        #expect(Self.fixture.today.count >= 6)
+        #expect(Self.fixture.today.count >= 11)
         for c in Self.fixture.today {
             let items = OverviewScheduleNormalizer.normalize(meetings: [], todos: [], routines: [c.task], extra: [], calendar: .current)
             let runs = items.compactMap { item in if case .timed(let start, _) = item.timing { start } else { nil } }

@@ -349,20 +349,23 @@ describe("Settings v2 prerequisites", () => {
   });
 
   it("indents routine replies next to their parent and keeps the saved choice when folding is off", async () => {
-    installApiMock();
+    const puts: Record<string, unknown>[] = [];
+    installApiMock((_url, body) => void puts.push(body));
     await open();
     const child = toggle("relay-replies");
     expect(row("background-folded").nextElementSibling).toBe(row("relay-replies"));
     expect(row("relay-replies").classList.contains("pl-7")).toBe(true);
 
     await act(async () => toggle("background-folded").click());
-    expect(child.disabled).toBe(false);
+    expect(child.disabled).toBe(true);
     expect(child.getAttribute("aria-checked")).toBe("true");
-    expect(child.classList.contains("opacity-60")).toBe(true);
+    await act(async () => child.click());
+    expect(puts).toEqual([{ main_background_folded: false }]);
+    expect(child.getAttribute("aria-checked")).toBe("true");
     expect(description(child)?.textContent).toBe(t("settings-assistantsettings.relay_replies_inactive_hint"));
 
     await act(async () => toggle("background-folded").click());
-    expect(child.classList.contains("opacity-60")).toBe(false);
+    expect(child.disabled).toBe(false);
     expect(child.getAttribute("aria-checked")).toBe("true");
     expect(description(child)?.textContent).toBe(t("settings-assistantsettings.relay_replies_footer"));
   });

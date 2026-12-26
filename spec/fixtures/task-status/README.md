@@ -17,6 +17,8 @@ composer on the web and in the Apple apps.
   `idle` on an idle task when the hub says why) and `words` by language.
 - `stored`: the execution state the hub keeps for the to-do. Without it the to-do is from before the hub kept one, and
   its status comes from its Agents alone.
+- `clients`: cases of the same shape that no hub of this version sends, for the clients alone: a `task_phase` from a newer
+  hub, which reads Unknown everywhere a status does.
 - `steps`: the to-do's subtasks, each a `todo` with its `sessions` and `stored`. The hub reads the family once: `todo.view`
   is then the subtask's that leads the row, `status` the task's own, which a client cannot read from the view.
 - `words.ja` is left out where the web's own pages have two Japanese words for the state (needs you, waiting): the apps

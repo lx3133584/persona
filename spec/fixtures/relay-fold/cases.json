@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "cases": [
+    {"name": "both on", "settings": {"main_background_folded": true, "fold_routine_relay_replies": true}, "shown": true, "on": true, "can_change": true},
+    {"name": "both on, and replies shown", "settings": {"main_background_folded": true, "fold_routine_relay_replies": false}, "shown": true, "on": false, "can_change": true},
+    {"name": "background rounds are not folded: the choice stays, and cannot be changed", "settings": {"main_background_folded": false, "fold_routine_relay_replies": true}, "shown": true, "on": true, "can_change": false},
+    {"name": "the same with replies shown", "settings": {"main_background_folded": false, "fold_routine_relay_replies": false}, "shown": true, "on": false, "can_change": false},
+    {"name": "a hub that does not say whether background rounds fold folds them", "settings": {"fold_routine_relay_replies": true}, "shown": true, "on": true, "can_change": true},
+    {"name": "a hub without the setting", "settings": {"main_background_folded": true}, "shown": false}
+  ]
+}

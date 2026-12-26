@@ -68,7 +68,6 @@
   "phase_pending_review": "Awaiting review",
   "phase_done": "Done",
   "phase_cancelled": "Cancelled",
-  "phase_unknown": "Active",
   "idle_stopped": "Nobody is working on this",
   "idle_computer_offline": "Computer offline",
   "wait_user": "Waiting on you",

@@ -8,14 +8,14 @@
 // never held. Released, the block takes the latest order.
 import { useLayoutEffect, useMemo, useRef } from "react";
 import type { AgentMutes } from "../lib/agent-groups";
-import type { AlwaysKind } from "../lib/sidebar-recent";
+import type { ChatKind } from "../lib/sidebar-recent";
 import { useSidebarTimeSort, useStabilizedTimeSnapshot } from "../lib/sidebar-time-sort";
 import type { Session } from "../lib/types";
 import { alwaysKind } from "./sidebar-persona-order";
 
 interface HeldChat {
   time: string | undefined;
-  kind: AlwaysKind | undefined;
+  kind: ChatKind | undefined;
 }
 
 export interface HeldPersonaChats {
@@ -24,7 +24,7 @@ export interface HeldPersonaChats {
   /** A chat's time for the order, as of the hold; none while not held. */
   timeOf?: (c: Session) => string | undefined;
   /** A chat's kind for the order, as of the hold; none while not held. */
-  kindOf?: (c: Session) => AlwaysKind | undefined;
+  kindOf?: (c: Session) => ChatKind | undefined;
   /** Stabilized time-bucketed comparator when opt-in stabilized sorting is enabled. */
   compare?: (a: Session, b: Session) => number;
 }
@@ -32,7 +32,7 @@ export interface HeldPersonaChats {
 /** What the Persona chats block orders by: `conversations` as they are while not `frozen`; while it is, their times and
  *  kinds as of the last render that was not, without the chats that came since (but `openId`, the open chat).
  *  When stabilized time sorting is enabled, also layers bucketed ordering and refresh cadence on top of hover/focus hold.
- *  `treeRunningIds`: the chats whose conversation tree has work running, which count as at work (personaChatOrder). */
+ *  `treeRunningIds`: the chats whose conversation tree has work running, which always show (personaChatOrder). */
 export function useHeldPersonaChats(
   conversations: readonly Session[],
   frozen: boolean,

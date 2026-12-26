@@ -18,7 +18,7 @@ import { disconnectExpected } from "../lib/machine-connection-state";
 import { stampedHeaders, chosenManager } from "../lib/manager-choice";
 import { agendaRows, briefConversations, followRows, latestBrief, recapRows } from "../lib/morning";
 import { href, onLinkClick } from "../lib/router";
-import type { Task } from "../lib/routines";
+import { historyRuns, latestRuns, type Run, type RunHistory, type Task } from "../lib/routines";
 import { useScrollMemory } from "../lib/scroll-memory";
 import { useStore, withTaskRows } from "../lib/store";
 import { userCards } from "../lib/supervisor-held";
@@ -48,12 +48,18 @@ function greeting(now: Date) {
   return h < 5 ? t("home.greeting_late") : h < 11 ? t("home.greeting_morning") : h < 13 ? t("home.greeting_noon") : h < 18 ? t("home.greeting_afternoon") : t("home.greeting_evening");
 }
 
-/** The assistant's routines (GET /assistant/tasks), read when Overview opens and every five minutes after. */
-function useRoutines(): Task[] | null {
+/** The assistant's routines (GET /assistant/tasks) and each one's newest run (GET /assistant/runs), read when Overview
+ *  opens and every five minutes after. */
+function useRoutines(): [Task[] | null, ReadonlyMap<string, Run> | undefined] {
   const [tasks, setTasks] = useState<Task[] | null>(null);
+  const [latest, setLatest] = useState<ReadonlyMap<string, Run>>();
   useEffect(() => {
     let alive = true;
-    const read = () => void api<{ tasks: Task[] }>("/assistant/tasks", { headers: stampedHeaders(chosenManager() ?? undefined) }).then((r) => { if (alive) setTasks(r.tasks ?? []); }, () => { if (alive) setTasks((x) => x ?? []); });
+    const read = () => {
+      const from = { headers: stampedHeaders(chosenManager() ?? undefined) };
+      void api<{ tasks: Task[] }>("/assistant/tasks", from).then((r) => { if (alive) setTasks(r.tasks ?? []); }, () => { if (alive) setTasks((x) => x ?? []); });
+      void api<RunHistory>("/assistant/runs", from).then((r) => { if (alive) setLatest(latestRuns(historyRuns(r))); }, () => {});
+    };
     read();
     const every = setInterval(read, 5 * 60_000);
     return () => {
@@ -61,7 +67,7 @@ function useRoutines(): Task[] | null {
       clearInterval(every);
     };
   }, []);
-  return tasks;
+  return [tasks, latest];
 }
 
 export function Home({ onToggleSidebar }: { onToggleSidebar: () => void }) {
@@ -82,7 +88,7 @@ export function Home({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   // An Agent's question already contributes to the interaction count. Only current (fresh) decisions feed the
   // headline; stale/expired-source rows have their own separate revalidation count.
   const needs = ownerInteractions.length + currentDecisions.filter((todo) => todo.view?.reason !== "agent_asks").length;
-  const routines = useRoutines();
+  const [routines, latest] = useRoutines();
   const main = useStore((s) => s.assistant?.main);
 
   // the briefing routines' chats hold this morning's brief; the main chat holds today's card (made on the first ask)
@@ -102,7 +108,7 @@ export function Home({ onToggleSidebar }: { onToggleSidebar: () => void }) {
   const tasks = useMemo(() => homeTasks(todos, withTaskRows(makeSessionLookup(agentSessions), taskRows), Number.MAX_SAFE_INTEGER).rows, [todos, agentSessions, taskRows]);
   const recap = useMemo(() => recapRows(brief, today), [brief, today]);
   const follow = useMemo(() => followRows(tasks, now), [tasks, todayDate]); // eslint-disable-line react-hooks/exhaustive-deps -- by the day
-  const agenda = agendaRows(today, todos, routines ?? [], now);
+  const agenda = agendaRows(today, todos, routines ?? [], now, latest);
 
   const scroller = useRef<HTMLDivElement>(null);
   useScrollMemory(scroller, "/overview");
@@ -125,7 +131,7 @@ export function Home({ onToggleSidebar }: { onToggleSidebar: () => void }) {
     computers: machines.length > 0 && <Computers machines={machines} offlineText={offlineLine} />,
     tokens: <Tokens />,
     knowledge: <Knowledge />,
-    persona: <PersonaRunning routines={routines} now={now} />,
+    persona: <PersonaRunning routines={routines} latest={latest} now={now} />,
   };
 
   return (

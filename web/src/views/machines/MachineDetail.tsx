@@ -43,7 +43,7 @@ import { channelLabel, executionHealth } from "../../lib/execution";
 import { hubLabel, routeText } from "../../lib/mesh";
 import { awayLine, awayWord } from "../../lib/machine-connection-state";
 import { machineDeployment } from "../../lib/machine-deploy";
-import { isPending, machineErrorText } from "../../lib/add-computer";
+import { awaitsYou, isPending, machineErrorText } from "../../lib/add-computer";
 import { classifyConnection } from "../../lib/node-health";
 import { SCREEN_PAGE, screenPath, showsScreen } from "../../lib/computer";
 import { standaloneOn, useModuleStates } from "../../core/module-host";
@@ -362,9 +362,9 @@ export function MachineDetail({ mid, subview = "work", mode, onToggleSidebar }: 
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                 <h2 className="truncate text-[15px] font-semibold text-ink">{m.name}</h2>
-                <span className={cx("inline-flex h-5 items-center gap-1 whitespace-nowrap rounded-full px-1.5 text-[11px] font-medium", online ? "bg-green-tint text-green" : "bg-field text-ink-3")}>
-                  <span className={cx("size-1.5 rounded-full", online ? "bg-green" : "bg-ink-3")} />
-                  {online ? t("machines-machinedetail.online") : awayWord(m, t("machines-machinedetail.offline"))}
+                <span className={cx("inline-flex h-5 items-center gap-1 whitespace-nowrap rounded-full px-1.5 text-[11px] font-medium", awaitsYou(m) ? "bg-orange-tint text-orange" : online ? "bg-green-tint text-green" : "bg-field text-ink-3")}>
+                  <span className={cx("size-1.5 rounded-full", awaitsYou(m) ? "bg-orange" : online ? "bg-green" : "bg-ink-3")} />
+                  {awaitsYou(m) ? t("machines.awaits_you") : online ? t("machines-machinedetail.online") : awayWord(m, t("machines-machinedetail.offline"))}
                 </span>
                 {hub && (
                   <span className="inline-flex h-5 items-center gap-1 whitespace-nowrap rounded-full bg-inset px-1.5 text-[11px] font-medium text-ink-2 shadow-hairline" title={t("machines-machinedetail.belongs_to_hub", { hub })}>

@@ -21,7 +21,7 @@ interface Card {
   launchers?: LauncherHealthRecord[];
   needs_you?: number;
   manager_offline?: boolean;
-  want: { returning: boolean; reconnect: boolean; update_row: boolean; update_failed: boolean; chips: string[]; launchers_failing: number; concern: string | null };
+  want: { awaits_you?: boolean; returning: boolean; reconnect: boolean; update_row: boolean; update_failed: boolean; chips: string[]; launchers_failing: number; concern: string | null };
 }
 const cases = fixture as unknown as { now: string; cards: Card[]; order: { hub: string[]; page: string[] } };
 
@@ -88,9 +88,12 @@ describe("a computer's card, as the shared cases have it", () => {
   it("says each state in its own words, with its chips and its update", async () => {
     expect(cases.cards.length).toBeGreaterThan(30);
     await show(cases.cards);
-    for (const { name, want } of cases.cards) {
+    for (const { name, machine, want } of cases.cards) {
       const el = cardOf(name);
       expect(el, name).toBeTruthy();
+      const state = el.querySelector("h2")!.parentElement!.textContent;
+      expect({ awaits_you: state.includes("等你确认"), online: state.includes("在线") }, name)
+        .toEqual({ awaits_you: !!want.awaits_you, online: machine.online && !want.awaits_you });
       expect({
         returning: el.textContent!.includes("等待这台电脑重新连接"),
         reconnect: button(el, "重新连接"),

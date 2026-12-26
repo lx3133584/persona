@@ -1,0 +1,66 @@
+{
+  "version": 1,
+  "now": "2026-12-26T12:00:00Z",
+  "cases": [
+    {
+      "name": "a new recording and an edited chat",
+      "lists": {
+        "projects": [],
+        "topics": [],
+        "chats": [{"kind": "chats", "relevance": 1, "id": "design-chat", "name": "Design chat", "updated": "2026-12-26T09:00:00Z"}],
+        "people": [],
+        "docs": [],
+        "meetings": [],
+        "events": [],
+        "recordings": [{"kind": "recordings", "relevance": 1, "id": "rec-1", "name": "Stand-up", "updated": "2026-12-26T10:00:00Z", "modified_at": "2026-12-26T10:30:00Z", "recording_kind": "meeting"}]
+      },
+      "count": 2,
+      "newest": ["recordings/rec-1", "chats/design-chat"]
+    },
+    {
+      "name": "a recording alone",
+      "lists": {
+        "projects": [],
+        "topics": [],
+        "chats": [],
+        "people": [],
+        "docs": [],
+        "meetings": [],
+        "events": [],
+        "recordings": [{"kind": "recordings", "relevance": 1, "id": "rec-1", "name": "Stand-up", "updated": "2026-12-26T10:00:00Z", "modified_at": "2026-12-26T10:30:00Z", "recording_kind": "meeting"}]
+      },
+      "count": 1,
+      "newest": ["recordings/rec-1"]
+    },
+    {
+      "name": "every kind: what changed counts, not when it happened, from 24 hours ago up to now",
+      "lists": {
+        "projects": [{"kind": "projects", "relevance": 1, "id": "website", "name": "Website", "updated": "2026-12-20T09:00:00Z"}],
+        "topics": [{"kind": "topics", "relevance": 1, "id": "no-date", "name": "Never dated"}],
+        "chats": [{"kind": "chats", "relevance": 1, "id": "design-chat", "name": "Design chat", "updated": "2026-12-26T09:00:00Z"}, {"kind": "chats", "relevance": 1, "id": "old-chat", "name": "Old chat", "updated": "2026-12-25T11:59:59Z"}],
+        "people": [{"kind": "people", "relevance": 1, "id": "alex", "name": "Alex", "updated": "2026-12-25T12:00:00Z"}],
+        "docs": [{"kind": "docs", "relevance": 1, "id": "handbook", "name": "Handbook", "updated": "2026-11-02T08:00:00Z", "modified_at": "2026-12-26T07:00:00Z"}, {"kind": "docs", "relevance": 1, "id": "plan", "name": "Plan", "updated": "2026-12-26T08:00:00Z", "modified_at": "2026-12-24T08:00:00Z"}],
+        "meetings": [{"kind": "meetings", "relevance": 1, "id": "next-week", "name": "Next week's review", "updated": "2026-12-28T09:00:00Z"}],
+        "events": [],
+        "recordings": [{"kind": "recordings", "relevance": 1, "id": "rec-1", "name": "Stand-up", "updated": "2026-12-26T10:00:00Z", "modified_at": "2026-12-26T10:30:00Z", "recording_kind": "meeting"}]
+      },
+      "count": 4,
+      "newest": ["recordings/rec-1", "chats/design-chat", "docs/handbook", "people/alex"]
+    },
+    {
+      "name": "nothing changed",
+      "lists": {
+        "projects": [{"kind": "projects", "relevance": 1, "id": "website", "name": "Website", "updated": "2026-12-20T09:00:00Z"}],
+        "topics": [],
+        "chats": [{"kind": "chats", "relevance": 1, "id": "old-chat", "name": "Old chat", "updated": "2026-12-25T11:59:59Z"}],
+        "people": [],
+        "docs": [],
+        "meetings": [{"kind": "meetings", "relevance": 1, "id": "next-week", "name": "Next week's review", "updated": "2026-12-28T09:00:00Z"}],
+        "events": [],
+        "recordings": []
+      },
+      "count": 0,
+      "newest": []
+    }
+  ]
+}

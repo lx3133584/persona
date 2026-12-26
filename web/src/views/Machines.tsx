@@ -10,7 +10,7 @@ import { useScrollMemory } from "../lib/scroll-memory";
 import { openUsageMap, takeUsageFocus } from "../lib/usage-map-link";
 import { alertLabel, concernOf, healthRecordKey, launcherFailing, loadDefinition, machineAlerts, orderMachines, type AlertKind, type LauncherHealthRecord } from "../lib/machine-alerts";
 import { t as tr } from "../i18n";
-import { canAddComputer, isPending, machineErrorText, neverConnected } from "../lib/add-computer";
+import { awaitsYou, canAddComputer, isPending, machineErrorText, neverConnected } from "../lib/add-computer";
 import { api, enc, errorText } from "../lib/api";
 import { readinessChanged } from "../lib/readiness";
 import { bindingOf, stateWord, useCloudStore, vendorLabel } from "../lib/cloud-hosts";
@@ -277,8 +277,8 @@ export function Machines({ onToggleSidebar }: { onToggleSidebar: () => void }) {
               className="block rounded-control px-3 py-2 text-label hover:bg-hover aria-[current=page]:bg-field">
               <span className="block truncate font-medium text-ink">{m.name}</span>
               <span className="flex items-center gap-1.5 text-submeta text-ink-2">
-                <span aria-hidden className={cx("size-2 rounded-full", m.online ? "bg-green" : "bg-ink-3")} />
-                {m.online ? t("machines.online") : awayWord(m, t("machines.offline"))}
+                <span aria-hidden className={cx("size-2 rounded-full", awaitsYou(m) ? "bg-orange" : m.online ? "bg-green" : "bg-ink-3")} />
+                {awaitsYou(m) ? t("machines.awaits_you") : m.online ? t("machines.online") : awayWord(m, t("machines.offline"))}
               </span>
               {known === "yes" && !!counts?.needsYou && <span className="block text-submeta text-orange">{stateCount("needs_you", counts.needsYou)}</span>}
               {known === "yes" && !!counts?.working && <span className="block text-submeta text-ink-2">{stateCount("working", counts.working)}</span>}
@@ -546,9 +546,9 @@ const MachineCard = memo(function MachineCard({ m, onlyComputer, index, metrics:
                   {hub}
                 </span>
               )}
-              <span className={cx("inline-flex h-5 items-center gap-1 rounded-full px-1.5 text-[11px] font-medium", m.online ? "bg-green-tint text-green" : "bg-field text-ink-3")}>
-                <span className={cx("size-1.5 rounded-full", m.online ? "bg-green" : "bg-ink-3")} />
-                {m.online ? t("machines.online") : neverConnected(m) ? t("machines.not_connected_yet") : awayWord(m, t("machines.offline"))}
+              <span className={cx("inline-flex h-5 items-center gap-1 rounded-full px-1.5 text-[11px] font-medium", awaitsYou(m) ? "whitespace-nowrap bg-orange-tint text-orange" : m.online ? "bg-green-tint text-green" : "bg-field text-ink-3")}>
+                <span className={cx("size-1.5 rounded-full", awaitsYou(m) ? "bg-orange" : m.online ? "bg-green" : "bg-ink-3")} />
+                {awaitsYou(m) ? t("machines.awaits_you") : m.online ? t("machines.online") : neverConnected(m) ? t("machines.not_connected_yet") : awayWord(m, t("machines.offline"))}
               </span>
               {cloud && (
                 <span title={[cloud.provider_name, cloud.display_name || cloud.instance].filter(Boolean).join(" · ")} data-testid="cloud-badge" data-cloud-state={cloud.state}

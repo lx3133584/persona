@@ -8,6 +8,7 @@
   "online": "オンライン",
   "offline": "オフライン",
   "returning": "再接続待ち",
+  "awaits_you": "確認待ち",
   "reconnect": "再接続",
   "memory": "メモリ",
   "waiting_node": "このコンピューターの再接続を待っています",

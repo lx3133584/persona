@@ -37,7 +37,7 @@ nonisolated struct CoreTaskStatus: Hashable, Sendable {
         case .pendingReview: return StateName.taskToVerify
         case .done: return StateName.done.text
         case .cancelled: return StateName.taskCancelled
-        case .unknown: return StateName.working.text
+        case .unknown: return StateName.unknown.text // a newer hub's: not known to be at work
         }
     }
 

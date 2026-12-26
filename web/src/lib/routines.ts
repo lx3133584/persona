@@ -350,12 +350,33 @@ export function nextText(task: Task, now: Date): string {
   return n ? t("lib-routines.next", { moment: momentLabel(n, now), until: untilLabel(n, now) }) : untilText(task, now);
 }
 
-/** The last run in a few words, null when it never ran: "Last Today 09:03 · Ran". */
-export function lastRunText(task: Task, now: Date): { text: string; failed: boolean } | null {
+/** Each task's newest run in the history (`/assistant/runs`), by the task's id. */
+export function latestRuns(runs: readonly Run[]): ReadonlyMap<string, Run> {
+  const out = new Map<string, Run>();
+  for (const run of runs) {
+    const had = out.get(run.ref_id);
+    if (run.ref_id && (!had || (parseTime(run.at)?.getTime() ?? 0) > (parseTime(had.at)?.getTime() ?? 0))) out.set(run.ref_id, run);
+  }
+  return out;
+}
+
+/** A task's last run: its newest one in the history, which alone says that a run had nothing to report or that the owner
+ *  skipped it; what the task itself says while the history has none that new. Null when it never ran. The iPhone app goes
+ *  by the same rule (`AssistantScheduleText.lastRun`; spec/fixtures/schedule-list `last_runs`). */
+export function lastRunOf(task: Task, latest?: Run): (RunEvidence & { at: Date; error?: string }) | null {
   const at = parseTime(task.last_phase_at ?? task.last_run);
-  if (!at) return null;
-  const run = { status: task.last_status ?? "", phase: task.last_phase };
-  return { text: t("lib-routines.last", { moment: momentLabel(at, now), status: runStatusWord(run) }), failed: runPhase(run) === "failed" };
+  const ran = latest && parseTime(latest.at);
+  if (ran && (!at || ran >= at)) return { ...latest, at: ran };
+  return at && { at, status: task.last_status ?? "", phase: task.last_phase, error: task.last_error };
+}
+
+/** The last run in a few words, null when it never ran: "Last Today 09:03 · Ran", with that run's own error when it failed.
+ *  `latest`: its newest run in the history. */
+export function lastRunText(task: Task, now: Date, latest?: Run): { text: string; failed: boolean; error?: string } | null {
+  const run = lastRunOf(task, latest);
+  if (!run) return null;
+  const failed = runPhase(run) === "failed";
+  return { text: t("lib-routines.last", { moment: momentLabel(run.at, now), status: runStatusWord(run) }), failed, ...(failed && run.error && { error: run.error }) };
 }
 
 // ── what a run starts claude with ───────────────────────

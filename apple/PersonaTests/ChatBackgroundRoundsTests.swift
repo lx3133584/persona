@@ -460,6 +460,45 @@ import PersonaWire
 
     // MARK: The setting
 
+    /// spec/fixtures/relay-fold: when the setting shows, what it says and whether it can be changed (the web's
+    /// RelayFold.fixture.test.tsx). A change that can't be made sends nothing.
+    @Test func routineRepliesCanBeChangedWhenTheWebsCan() async throws {
+        struct Fixture: Decodable {
+            struct Case: Decodable {
+                var name: String
+                var settings: [String: Bool]
+                var shown: Bool
+                var on, canChange: Bool?
+                enum CodingKeys: String, CodingKey { case name, settings, shown, on, canChange = "can_change" }
+            }
+            var cases: [Case]
+        }
+        let repo = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let cases = try JSON.decoder.decode(Fixture.self, from: Data(contentsOf: repo.appending(path: "spec/fixtures/relay-fold/cases.json"))).cases
+        #expect(cases.count >= 6)
+        for c in cases {
+            let hub = FakeHub()
+            let model = AppModel(stateFolder: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))
+            model.linkHooksForTests = (transport: try #require(hub.client.transport), socket: { SyncSocket() })
+            model.connectOnly(.demo)
+            func state(_ settings: [String: Bool]) throws -> Data {
+                var body: [String: Any] = ["machine_id": "m", "launcher": "", "cwd": "/tmp", "conversations": [Any]()]
+                body.merge(settings) { $1 }
+                return try JSONSerialization.data(withJSONObject: body)
+            }
+            model.assistantSettingsSaved(try JSON.decoder.decode(APIClient.AssistantState.self, from: state(c.settings)))
+            #expect(model.assistantConfig?.foldRoutineRelayReplies == c.on, "\(c.name)")
+            #expect((model.assistantConfig?.foldRoutineRelayReplies != nil) == c.shown, "\(c.name)")
+            guard let on = c.on, let canChange = c.canChange else { continue }
+            #expect(model.mainBackgroundFolded == canChange, "\(c.name)") // the switch is dimmed without it
+            let after = try state(c.settings.merging(["fold_routine_relay_replies": !on]) { $1 })
+            hub.on("PUT", "/api/v1/assistant") { _ in after }
+            await model.setRoutineRelayReplies(!on)
+            #expect(hub.sent("PUT", "/api/v1/assistant").count == (canChange ? 1 : 0), "\(c.name)")
+            #expect(model.assistantConfig?.foldRoutineRelayReplies == (canChange ? !on : on), "\(c.name)")
+        }
+    }
+
     @Test func routineReplyPreferenceDoesNotWriteWhileBackgroundFoldingIsOff() async throws {
         let hub = FakeHub()
         let model = AppModel(stateFolder: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString))

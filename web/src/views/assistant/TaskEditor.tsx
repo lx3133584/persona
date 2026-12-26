@@ -9,7 +9,7 @@ import { conversationPage } from "../../lib/conversation-page";
 import { shownManager } from "../../lib/manager-choice";
 import { navigate } from "../../lib/router";
 import {
-  BYPASS, DAY_NAMES, everyLabel, fromLocalInput, grantKinds, INTERVALS, lastRunText, MAX_EVERY, MIN_EVERY, momentLabel, nextRun, nextText, normalizeDays,
+  BYPASS, DAY_NAMES, everyLabel, fromLocalInput, grantKinds, INTERVALS, lastRunText, latestRuns, MAX_EVERY, MIN_EVERY, momentLabel, nextRun, nextText, normalizeDays,
   parseTime, permissionModeOptions, repeatsLabel, sameTask, taskBody, taskStartsFresh, taskTitle, toLocalInput, untilLabel, untilText, validateTask,
   INBOX_SOURCE_LABELS_FEATURE, TASK_CRON_FEATURE, TASK_INBOX_FEATURE, TASK_PUSH_FEATURE, WEEKEND, withPush, withRepeat, WORKDAYS, type GrantKind, type InboxMode, type Push, type Repeat, type Run, type Task, type TaskLauncherName, type RunHistory, historyRuns,
 } from "../../lib/routines";
@@ -241,7 +241,7 @@ export function TaskEditor({
   const summary = latest ?? saved;
   const next = summary && nextRun(summary);
   const ends = summary && !next && untilText(summary, now); // it ends before another run
-  const last = summary ? lastRunText(summary, now) : null;
+  const last = summary ? lastRunText(summary, now, latestRuns(runs).get(summary.id)) : null;
   const own = saved?.run_session_id;
   const freshEachRun = taskStartsFresh(draft);
 
@@ -523,9 +523,9 @@ export function TaskEditor({
               )}
               {last && <span className={cx("text-submeta tabular-nums", last.failed ? "text-red" : "text-ink-3")}>{last.text}</span>}
             </div>
-            <p className={cx("mt-1.5 px-1 text-submeta leading-relaxed", last?.failed && summary?.last_error ? "text-red" : "text-ink-3")}>
-              {last?.failed && summary?.last_error
-                ? t("assistant-taskeditor.last_failed", { error: summary.last_error })
+            <p className={cx("mt-1.5 px-1 text-submeta leading-relaxed", last?.error ? "text-red" : "text-ink-3")}>
+              {last?.error
+                ? t("assistant-taskeditor.last_failed", { error: last.error })
                 : creating || changed ? t("assistant-taskeditor.run_now_hint_save") : t("assistant-taskeditor.run_now_hint")}
             </p>
           </section>

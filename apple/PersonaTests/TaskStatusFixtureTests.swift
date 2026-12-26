@@ -7,7 +7,7 @@ import PersonaWire
 /// (status.fixture.test.ts) replay too: the tray over the composer, its subtasks and the to-do's page, which have the
 /// to-do as the lists carry it, say the status the Tasks pages are sent, in the web's words.
 @MainActor struct TaskStatusFixtureTests {
-    private struct Fixture: Decodable { var cases: [Case] }
+    private struct Fixture: Decodable { var cases: [Case], clients: [Case] }
 
     private struct Case: Decodable {
         struct Viewed: Decodable { var view: TodoSummary? }
@@ -51,16 +51,19 @@ import PersonaWire
 
     private static let repo = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
 
+    /// What the hub sends, then what only a newer one does.
     private static func cases() throws -> [Case] {
         let data = try Data(contentsOf: repo.appending(path: "spec/fixtures/task-status/cases.json"))
-        return try JSON.decoder.decode(Fixture.self, from: data).cases
+        let fixture = try JSON.decoder.decode(Fixture.self, from: data)
+        #expect(!fixture.clients.isEmpty)
+        return fixture.cases + fixture.clients
     }
 
     /// The catalog keys of every word `CoreTaskStatus.title` can say.
     private static let keys = [
         "Working [State Names]", "Task Waiting [State Names]", "Needs You [State Names]", "Awaiting review", "Done [State Names]",
         "Cancelled [State Names]", "Queued [State Names]", "Didn't start [State Names]", "Follow-Up [State Names]",
-        "Nobody is working on this", "Computer offline [State Names]", "Task Not Started [State Names]",
+        "Nobody is working on this", "Computer offline [State Names]", "Task Not Started [State Names]", "Unknown [State Names]",
     ]
 
     private static func words(_ language: String) throws -> [String] {

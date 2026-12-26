@@ -4,7 +4,7 @@ import Testing
 @testable import Persona
 
 /// Replays spec/fixtures/schedule-list/cases.json: what a scheduled task is called, how its interval and its end are said,
-/// what the tags filter, and what a save leaves a task's tags as. The web replays the same cases
+/// what the tags filter, how its last run ended, and what a save leaves a task's tags as. The web replays the same cases
 /// (Routines.list.fixture.test.tsx), and the hub the writes.
 @MainActor struct ScheduleListFixtureTests {
     private typealias Task = APIClient.ScheduledTask
@@ -44,12 +44,22 @@ import Testing
             var keeps: [String]
             var refused: String?
         }
+        struct LastRun: Decodable {
+            var name: String
+            var task: JSONValue
+            var runs: JSONValue
+            var says: String?
+            var at: Date?
+            var error: String?
+        }
         var titles: [Titled]
         var intervals: [Interval]
         var rows: [Row]
         var ends: [End]
         var filters: [Filter]
         var writes: [Write]
+        var lastRuns: [LastRun]
+        enum CodingKeys: String, CodingKey { case titles, intervals, rows, ends, filters, writes, lastRuns = "last_runs" }
     }
 
     private static let fixture: Fixture = {
@@ -100,6 +110,33 @@ import Testing
             #expect(page.tags == c.offers, "\(c.name)")
             #expect(page.activeTag == c.active, "\(c.name)")
             #expect((page.repeating + page.oneOff).map(\.id) == c.lists, "\(c.name)")
+        }
+    }
+
+    /// The row, the task's page and Overview all say it by `AssistantScheduleText.lastRun`.
+    @Test func everyLastRunEndedAsOnTheWeb() async throws {
+        #expect(Self.fixture.lastRuns.count >= 13)
+        for c in Self.fixture.lastRuns {
+            let hub = FakeHub()
+            let page = try Self.page(hub, listing: .object(["tasks": .array([c.task])]))
+            let runs = try JSONEncoder().encode(JSONValue.object(["runs": c.runs]))
+            hub.on("GET", "/api/v1/assistant/runs") { _ in runs }
+            await page.load()
+            let task = try #require(page.tasks.first, "\(c.name)")
+            let last = AssistantScheduleText.lastRun(task, latestRun: page.latestRun(for: task.id))
+            #expect(last?.at == c.at, "\(c.name)")
+            let said: String? = last.map { run in
+                if run.ownerSkipped { return "owner_skipped" }
+                if run.quiet { return "quiet" }
+                return switch run.phase {
+                case .succeeded: "succeeded"
+                case .failed: "failed"
+                case .skipped: "skipped"
+                default: "\(run.phase)"
+                }
+            }
+            #expect(said == c.says, "\(c.name)")
+            if last?.failed == true { #expect(last?.error == c.error, "\(c.name)") }
         }
     }
 

@@ -10,7 +10,7 @@ import { conversationGroups, groupConversations, withPendingTags, type Conversat
 import { recentConversations, type TaskChatFallback } from "../lib/conversation-origins";
 import { directionExternal } from "../lib/direction-names";
 import { activityOf } from "../lib/format";
-import { ALWAYS_SHOWN_CAP, planRecent, type AlwaysKind, type RecentPlan } from "../lib/sidebar-recent";
+import { ALWAYS_SHOWN_CAP, planRecent, type ChatKind, type RecentPlan } from "../lib/sidebar-recent";
 import type { AssistantInfo, ConversationGroup, Session } from "../lib/types";
 import { resolveSidebarDirections, type SidebarDirectionEntry } from "./SidebarDirections";
 import { unreadShown } from "./shell/navigation/SidebarRows";
@@ -18,13 +18,14 @@ import type { ProjectedSidebarConversations } from "./sidebar-placements";
 
 // Recent's chats that take none of its count's places (#28535), by kind: 等你回复, a question or an approval waiting on
 // you (Needs you) or a reply that asked you something you have not answered (Awaiting your reply), which is what needs a
-// hand and so gets a subgroup of its own above Recent; one at work (its row's arc); one holding a reply nobody has read
-// (its row's Unread dot). Just finished's plain dot stays an ordinary chat. The rows are the store's, which the seen
-// outbox already holds seen (lib/store.ts).
-export const alwaysKind = (c: Session, mutes: AgentMutes, treeRunning = false, treeNeedsYou = false): AlwaysKind | undefined => {
+// hand and so gets a subgroup of its own above Recent; one with a task under it at work; one at work itself (its row's
+// arc); one holding a reply nobody has read (its row's Unread dot). Just finished's plain dot stays an ordinary chat. The
+// rows are the store's, which the seen outbox already holds seen (lib/store.ts).
+export const alwaysKind = (c: Session, mutes: AgentMutes, treeRunning = false, treeNeedsYou = false): ChatKind | undefined => {
   const st = activityOf(c);
   if (st === "needs_you" || treeNeedsYou || awaitsReply(c, mutes)) return "waiting";
-  if (st === "working" || treeRunning) return "running";
+  if (treeRunning) return "home";
+  if (st === "working") return "running";
   if (unreadShown(c)) return "unread";
 };
 
@@ -78,7 +79,7 @@ export function personaChatOrder(o: {
   sections?: PersonaChatSectionVisibility;
   /** While the sidebar holds the block still (use-held-persona-chats.ts): each chat's time and kind as of the hold. */
   timeOf?: (c: Session) => string | undefined;
-  kindOf?: (c: Session) => AlwaysKind | undefined;
+  kindOf?: (c: Session) => ChatKind | undefined;
   /** Optional stabilized comparator for Recent chats when opt-in time-bucket sorting is enabled. */
   compareRecent?: (a: Session, b: Session) => number;
   /** Older-hub scheduled-task fallback when `Session.origin` is absent (#25038). */

@@ -89,7 +89,7 @@
         {"machine": "studio", "launcher": "grok", "state": "not_logged_in", "checked_at": "2026-12-26T05:30:00Z"},
         {"machine": "other", "launcher": "claude", "state": "failing", "checked_at": "2026-12-26T05:30:00Z", "kind": "auth"}
       ],
-      "want": {"returning": false, "reconnect": false, "update_row": false, "update_failed": false, "chips": [], "launchers_failing": 2, "concern": "pending"}
+      "want": {"awaits_you": true, "returning": false, "reconnect": false, "update_row": false, "update_failed": false, "chips": [], "launchers_failing": 2, "concern": "pending"}
     },
     {
       "name": "the update failed and its version is the server's",

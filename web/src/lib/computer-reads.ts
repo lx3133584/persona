@@ -24,6 +24,10 @@ export function isPending(m: Pick<Machine, "trust"> | undefined): boolean {
   return m?.trust === "pending";
 }
 
+/** A computer that joined and waits for the user to say it is theirs: that is its state on the Machines page, not Online,
+ *  as on the phone. One that has not joined yet has nothing to confirm. */
+export const awaitsYou = (m: Pick<Machine, "online" | "trust">): boolean => m.online && isPending(m);
+
 /** A computer added here that has not come online once (the hub's error_code never_connected, or one waiting to be
  *  confirmed that the hub has never seen): it is not "Offline", it was never there. */
 export function neverConnected(m: Pick<Machine, "online" | "trust" | "error_code" | "last_seen">): boolean {

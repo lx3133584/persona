@@ -3,7 +3,7 @@
 // (docs/protocol/protocol.md, `facts` routines), the main chat's Today card, the to-dos and the routines. What needs you
 // right now is the main chat's (its Needs you tray), so the page only points there.
 import type { BriefBody, FeedItem, TodayBody } from "./feed";
-import type { Task } from "./routines";
+import { lastRunOf, type Run, type Task } from "./routines";
 import type { WaitReason } from "./state-labels";
 import type { Todo, TodoStatus } from "./todos";
 
@@ -120,6 +120,8 @@ export type AgendaRow = {
   /** A routine that ran today: how it went. */
   ran?: string;
   phase?: string;
+  quiet?: boolean;
+  owner_skipped?: boolean;
   id?: string;
 };
 
@@ -131,8 +133,9 @@ const at = (iso?: string | null) => {
 };
 
 /** Today: the meetings on the main chat's Today card (Lark's), the to-dos due today and the routines that run today, by
- *  time (all-day to-dos first). A routine that runs every few minutes is not an event of the day and is left out. */
-export function agendaRows(today: TodayBody | undefined, todos: readonly Todo[], tasks: readonly Task[], now: Date): AgendaRow[] {
+ *  time (all-day to-dos first). A routine that runs every few minutes is not an event of the day and is left out. `latest`: each
+ *  routine's newest run in the history (`latestRuns`), which says how its last run ended. */
+export function agendaRows(today: TodayBody | undefined, todos: readonly Todo[], tasks: readonly Task[], now: Date, latest?: ReadonlyMap<string, Run>): AgendaRow[] {
   const rows: AgendaRow[] = [];
   for (const m of today?.meetings ?? []) {
     const start = at(m.start);
@@ -144,8 +147,8 @@ export function agendaRows(today: TodayBody | undefined, todos: readonly Todo[],
   }
   for (const task of tasks) {
     if (task.repeat === "interval") continue;
-    const last = at(task.last_phase_at ?? task.last_run);
-    if (last && sameDay(last, now)) rows.push({ key: `ran:${task.id}`, kind: "routine", title: task.title, at: last, ran: task.last_status, phase: task.last_phase, id: task.id });
+    const last = lastRunOf(task, latest?.get(task.id));
+    if (last && sameDay(last.at, now)) rows.push({ key: `ran:${task.id}`, kind: "routine", title: task.title, at: last.at, ran: last.status, phase: last.phase, quiet: last.quiet, owner_skipped: last.owner_skipped, id: task.id });
     // The hub works out a next run from the rule alone: the first one after a run marked to be skipped and before the
     // task's end. Only a cron task says what comes after its next run.
     const skipped = at(task.skip_next_at), until = at(task.until);

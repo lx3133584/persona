@@ -526,8 +526,7 @@ function AutomationPageInner({
             >
               <Switch
                 on={info.fold_routine_relay_replies}
-                disabled={busyField === "fold_routine_relay_replies"}
-                className={relayNeedsBackground ? "opacity-60" : undefined}
+                disabled={relayNeedsBackground || busyField === "fold_routine_relay_replies"}
                 describedBy={relayHintId}
                 onChange={(on) => void patchConfirmed(
                   "fold_routine_relay_replies",

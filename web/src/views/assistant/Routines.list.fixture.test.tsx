@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Replays spec/fixtures/schedule-list/cases.json through Scheduled tasks and the task editor: what a task is called, how
-// its interval and its end are said, what the tags filter, and what a save leaves a task's tags as. The Apple apps replay
+// its interval and its end are said, what the tags filter, how its last run ended, and what a save leaves a task's tags as. The Apple apps replay
 // the same cases (ScheduleListFixtureTests.swift).
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
@@ -9,9 +9,12 @@ import fixture from "../../../../spec/fixtures/schedule-list/cases.json";
 import { t } from "../../i18n";
 import { setToken } from "../../lib/api";
 import { resetManagerChoice } from "../../lib/manager-choice";
-import { momentLabel, nextText, parseTime, ruleText, type Task, taskTitle, untilText } from "../../lib/routines";
+import { agendaRows } from "../../lib/morning";
+import { latestRuns, momentLabel, nextText, parseTime, ruleText, type Run, runStatusWord, type Task, taskTitle, untilText } from "../../lib/routines";
 import { Routines } from "./Routines";
 import { TaskEditor } from "./TaskEditor";
+import { Today } from "../overview/MorningStory";
+import { PersonaRunning } from "../overview/MorningSystem";
 
 vi.hoisted(() => {
   const g = globalThis as Record<string, unknown>;
@@ -24,12 +27,14 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 let host: HTMLDivElement;
 let root: Root;
 let listed: Task[];
+let history: Run[];
 let sent: Record<string, unknown> | undefined;
 
 beforeEach(() => {
   resetManagerChoice();
   setToken("routine-list-fixture");
   listed = [];
+  history = [];
   sent = undefined;
   vi.stubGlobal("fetch", vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
     const { pathname } = new URL(String(input), "http://hub.test");
@@ -38,7 +43,7 @@ beforeEach(() => {
       return Promise.resolve(json({ task: { ...listed[0], ...sent } }));
     }
     if (pathname === "/api/v1/assistant/tasks") return Promise.resolve(json({ tasks: listed }));
-    if (pathname === "/api/v1/assistant/runs") return Promise.resolve(json({ runs: [] }));
+    if (pathname === "/api/v1/assistant/runs") return Promise.resolve(json({ runs: history }));
     if (pathname === "/api/v1/assistant/watches") return Promise.resolve(json({ watches: [], counts: { active: 0, paused: 0, completed: 0, total: 0 } }));
     return Promise.resolve(json({}, 404));
   }));
@@ -94,6 +99,47 @@ describe("what a row says about its end and its next run (spec/fixtures/schedule
   it.each(fixture.ends)("an end $days days away: $says", ({ days, says }) => {
     const now = new Date(), end = new Date(now.getFullYear(), now.getMonth(), now.getDate() + days, 18, 0);
     expect(untilText({ repeat: "daily", until: end.toISOString() }, now)).toBe(says);
+  });
+});
+
+describe("how a task's last run ended (spec/fixtures/schedule-list/cases.json)", () => {
+  const word = (says: string | null) => says && runStatusWord({
+    quiet: { status: "ok", phase: "succeeded", quiet: true },
+    owner_skipped: { status: "skipped", phase: "skipped", owner_skipped: true },
+    skipped: { status: "skipped", phase: "skipped" },
+    succeeded: { status: "ok", phase: "succeeded" },
+    failed: { status: "failed", phase: "failed" },
+  }[says]!);
+  const cases = fixture.last_runs as unknown as { name: string; task: Task; runs: Run[]; says: string | null; at: string | null; error?: string }[];
+  const words = ["quiet", "owner_skipped", "skipped", "succeeded", "failed"].map(word) as string[];
+  /** The one of the words a text ends a run with. */
+  const said = (text: string | null | undefined) => words.filter((w) => text?.includes(`· ${w}`)).sort((a, b) => b.length - a.length)[0] ?? null;
+
+  it("has a word for each", () => expect(new Set(words).size).toBe(5));
+
+  it.each(cases)("$name", async ({ task, runs, says, at, error }) => {
+    const errors = [...new Set(cases.flatMap((c) => c.error ?? []))], why = (text: string | null) => errors.filter((e) => text?.includes(e));
+    const line = at && t("lib-routines.last", { moment: momentLabel(parseTime(at)!, new Date()), status: word(says)! });
+    history = runs;
+    await list([task]);
+    await vi.waitFor(() => expect(said(rows()[0].textContent)).toBe(word(says)));
+    if (line) expect(rows()[0].textContent).toContain(line);
+    expect(why(rows()[0].textContent)).toEqual(error ? [error] : []);
+
+    // the task's own page
+    await act(async () => root.render(<TaskEditor task={task} history={runs} onClose={() => {}} onSaved={() => {}} onDeleted={() => {}} />));
+    const dialog = document.querySelector('[role="dialog"]')!;
+    if (line) expect(dialog.textContent).toContain(line);
+    else expect(said(dialog.textContent)).toBeNull();
+    expect(errors.filter((e) => dialog.textContent!.includes(t("assistant-taskeditor.last_failed", { error: e })))).toEqual(error ? [error] : []);
+
+    // Overview's Persona section, and its Today when the run was today
+    const now = new Date(at ?? Date.now()), latest = latestRuns(runs);
+    await act(async () => root.render(<PersonaRunning routines={[task]} latest={latest} now={now} />));
+    expect(said(host.textContent)).toBe(word(says));
+    await act(async () => root.render(<Today rows={agendaRows(undefined, [], [task], now, latest)} now={now} />));
+    if (says) expect(host.textContent).toContain(word(says)!);
+    else for (const w of words) expect(host.textContent).not.toContain(w);
   });
 });
 

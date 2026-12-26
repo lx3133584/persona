@@ -1,7 +1,7 @@
 # The scheduled task list
 
 `cases.json` says what a scheduled task is called, how its interval and its end time are said, which tasks a tag keeps on
-the list, and what a save leaves a task's tags as (`docs/assistant/assistant.md`, "Scheduled tasks"). The web replays it
+the list, how its last run ended, and what a save leaves a task's tags as (`docs/assistant/assistant.md`, "Scheduled tasks"). The web replays it
 through Scheduled tasks and the task editor (`web/src/views/assistant/Routines.list.fixture.test.tsx`), the Apple apps
 through the page's model, the editor's state and their words (`apple/PersonaTests/ScheduleListFixtureTests.swift`), and
 the hub replays `writes` (`TestTaskTagsWritesFixture`). Tasks are as `GET /assistant/tasks` lists them, and `says` is in
@@ -15,5 +15,9 @@ Simplified Chinese where it is not one of the words below.
 - `ends`: an end `days` calendar days from today at 18:00, past ones included.
 - `filters`: `offers` are the tags above the list and `choose` the one the owner taps ("" for All, or one a task had when
   it was tapped). `active` is the one in effect and `lists` the ids left, repeating tasks before one-offs.
+- `last_runs`: how a task's last run ended, from the task and the `runs` of `GET /assistant/runs`: `quiet` (it had
+  nothing to report), `owner_skipped`, `skipped`, `succeeded` or `failed`, and null for a task that never ran. `at` is the
+  time shown, and `error`, on a failed one, why. Its newest run in the history says all of it, unless the task itself knows
+  a later one. Each client has its own words for them.
 - `writes`: the owner writes `typed`, one tag a line, over the `saved` tags (`null`: only something else is changed), and
   the task then has the tags in `keeps`. `refused` says why the hub does not take them: `too_many` or `too_long`.

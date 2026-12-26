@@ -6,6 +6,33 @@ import Testing
 struct AcceptAllVerificationsTests {
     private let round = "2026-12-03T13:00:00.123456789Z"
 
+    /// spec/fixtures/accept-verifications: the web's Accept all takes the same ones (accept-verifications.fixture.test.ts).
+    @Test func takesTheOnesTheWebTakes() throws {
+        struct Item: Decodable {
+            var todoID: String
+            var askedAt: String?
+            enum CodingKeys: String, CodingKey { case todoID = "todo_id", askedAt = "asked_at" }
+            var sent: AcceptVerificationItem { .init(todoID: todoID, askedAt: askedAt) }
+        }
+        struct Fixture: Decodable {
+            struct Case: Decodable {
+                var name: String
+                var todo: TodoItem
+                var item: Item?
+            }
+            var cases: [Case]
+        }
+        let repo = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: repo.appending(path: "spec/fixtures/accept-verifications/cases.json"))
+        let cases = try JSON.decoder.decode(Fixture.self, from: data).cases
+        #expect(cases.count { $0.item != nil } > 4 && cases.count { $0.item == nil } > 5)
+        #expect(request(cases.map(\.todo))?.items == cases.compactMap { $0.item?.sent })
+        let others = [try todo("one"), try todo("two")] // it takes two to accept all
+        for c in cases {
+            #expect(request(others + [c.todo])?.items.dropFirst(2).first == c.item?.sent, "\(c.name)")
+        }
+    }
+
     @Test func usesOnlyDisplayedRoundsInTrayOrder() throws {
         let plain = try todo("plain", fields: ["ask": ["asked_at": round, "verdict": "Ready"]])
         let done = try todo("done", fields: ["ask": ["asked_at": round, "verdict": "Finished", "outcome": "done"]])

@@ -983,5 +983,393 @@
       ],
       "refused": "too_long"
     }
+  ],
+  "last_runs": [
+    {
+      "name": "it had nothing to report",
+      "task": {
+        "id": "task-1",
+        "title": "早报",
+        "prompt": "看看今天的会",
+        "repeat": "daily",
+        "time": "09:00",
+        "enabled": true,
+        "last_run": "2026-12-25T01:00:00Z",
+        "last_phase_at": "2026-12-25T01:00:00Z",
+        "last_status": "ok",
+        "last_phase": "succeeded"
+      },
+      "runs": [
+        {
+          "id": "run-2",
+          "kind": "routine",
+          "ref_id": "task-1",
+          "title": "早报",
+          "due": "2026-12-25T01:00:00Z",
+          "at": "2026-12-25T01:00:00Z",
+          "status": "ok",
+          "phase": "succeeded",
+          "quiet": true
+        }
+      ],
+      "says": "quiet",
+      "at": "2026-12-25T01:00:00Z"
+    },
+    {
+      "name": "the owner skipped it",
+      "task": {
+        "id": "task-1",
+        "title": "早报",
+        "prompt": "看看今天的会",
+        "repeat": "daily",
+        "time": "09:00",
+        "enabled": true,
+        "last_run": "2026-12-25T01:00:00Z",
+        "last_phase_at": "2026-12-25T01:00:00Z",
+        "last_status": "skipped",
+        "last_phase": "skipped"
+      },
+      "runs": [
+        {
+          "id": "run-2",
+          "kind": "routine",
+          "ref_id": "task-1",
+          "title": "早报",
+          "due": "2026-12-25T01:00:00Z",
+          "at": "2026-12-25T01:00:00Z",
+          "status": "skipped",
+          "phase": "skipped",
+          "owner_skipped": true
+        }
+      ],
+      "says": "owner_skipped",
+      "at": "2026-12-25T01:00:00Z"
+    },
+    {
+      "name": "it was skipped, not by the owner",
+      "task": {
+        "id": "task-1",
+        "title": "早报",
+        "prompt": "看看今天的会",
+        "repeat": "daily",
+        "time": "09:00",
+        "enabled": true,
+        "last_run": "2026-12-25T01:00:00Z",
+        "last_phase_at": "2026-12-25T01:00:00Z",
+        "last_status": "skipped",
+        "last_phase": "skipped"
+      },
+      "runs": [
+        {
+          "id": "run-2",
+          "kind": "routine",
+          "ref_id": "task-1",
+          "title": "早报",
+          "due": "2026-12-25T01:00:00Z",
+          "at": "2026-12-25T01:00:00Z",
+          "status": "skipped",
+          "phase": "skipped"
+        }
+      ],
+      "says": "skipped",
+      "at": "2026-12-25T01:00:00Z"
+    },
+    {
+      "name": "it reported",
+      "task": {
+        "id": "task-1",
+        "title": "早报",
+        "prompt": "看看今天的会",
+        "repeat": "daily",
+        "time": "09:00",
+        "enabled": true,
+        "last_run": "2026-12-25T01:00:00Z",
+        "last_phase_at": "2026-12-25T01:00:00Z",
+        "last_status": "ok",
+        "last_phase": "succeeded"
+      },
+      "runs": [
+        {
+          "id": "run-2",
+          "kind": "routine",
+          "ref_id": "task-1",
+          "title": "早报",
+          "due": "2026-12-25T01:00:00Z",
+          "at": "2026-12-25T01:00:00Z",
+          "status": "ok",
+          "phase": "succeeded"
+        }
+      ],
+      "says": "succeeded",
+      "at": "2026-12-25T01:00:00Z"
+    },
+    {
+      "name": "it failed",
+      "task": {
+        "id": "task-1",
+        "title": "早报",
+        "prompt": "看看今天的会",
+        "repeat": "daily",
+        "time": "09:00",
+        "enabled": true,
+        "last_run": "2026-12-25T01:00:00Z",
+        "last_phase_at": "2026-12-25T01:00:00Z",
+        "last_status": "failed",
+        "last_phase": "failed",
+        "last_error": "exit status 1"
+      },
+      "runs": [
+        {
+          "id": "run-2",
+          "kind": "routine",
+          "ref_id": "task-1",
+          "title": "早报",
+          "due": "2026-12-25T01:00:00Z",
+          "at": "2026-12-25T01:00:00Z",
+          "status": "failed",
+          "phase": "failed",
+          "error": "exit status 1"
+        }
+      ],
+      "says": "failed",
+      "at": "2026-12-25T01:00:00Z",
+      "error": "exit status 1"
+    },
+    {
+      "name": "a newer run failed: its own error, not the one the task still has",
+      "task": {
+        "id": "task-1",
+        "title": "早报",
+        "prompt": "看看今天的会",
+        "repeat": "daily",
+        "time": "09:00",
+        "enabled": true,
+        "last_run": "2026-12-24T01:00:00Z",
+        "last_phase_at": "2026-12-24T01:00:00Z",
+        "last_status": "failed",
+        "last_phase": "failed",
+        "last_error": "exit status 1"
+      },
+      "runs": [
+        {
+          "id": "run-2",
+          "kind": "routine",
+          "ref_id": "task-1",
+          "title": "早报",
+          "due": "2026-12-25T01:00:00Z",
+          "at": "2026-12-25T01:00:00Z",
+          "status": "failed",
+          "phase": "failed",
+          "error": "no space left on device"
+        }
+      ],
+      "says": "failed",
+      "at": "2026-12-25T01:00:00Z",
+      "error": "no space left on device"
+    },
+    {
+      "name": "the history has none that new: the task's own error",
+      "task": {
+        "id": "task-1",
+        "title": "早报",
+        "prompt": "看看今天的会",
+        "repeat": "daily",
+        "time": "09:00",
+        "enabled": true,
+        "last_run": "2026-12-25T01:00:00Z",
+        "last_phase_at": "2026-12-25T01:00:00Z",
+        "last_status": "failed",
+        "last_phase": "failed",
+        "last_error": "exit status 1"
+      },
+      "runs": [
+        {
+          "id": "run-2",
+          "kind": "routine",
+          "ref_id": "task-1",
+          "title": "早报",
+          "due": "2026-12-24T01:00:00Z",
+          "at": "2026-12-24T01:00:00Z",
+          "status": "failed",
+          "phase": "failed",
+          "error": "no space left on device"
+        }
+      ],
+      "says": "failed",
+      "at": "2026-12-25T01:00:00Z",
+      "error": "exit status 1"
+    },
+    {
+      "name": "its newest run says it, whatever the order they come in",
+      "task": {
+        "id": "task-1",
+        "title": "早报",
+        "prompt": "看看今天的会",
+        "repeat": "daily",
+        "time": "09:00",
+        "enabled": true,
+        "last_run": "2026-12-25T01:00:00Z",
+        "last_phase_at": "2026-12-25T01:00:00Z",
+        "last_status": "ok",
+        "last_phase": "succeeded"
+      },
+      "runs": [
+        {
+          "id": "run-1",
+          "kind": "routine",
+          "ref_id": "task-1",
+          "title": "早报",
+          "due": "2026-12-24T01:00:00Z",
+          "at": "2026-12-24T01:00:00Z",
+          "status": "ok",
+          "phase": "succeeded"
+        },
+        {
+          "id": "run-2",
+          "kind": "routine",
+          "ref_id": "task-1",
+          "title": "早报",
+          "due": "2026-12-25T01:00:00Z",
+          "at": "2026-12-25T01:00:00Z",
+          "status": "ok",
+          "phase": "succeeded",
+          "quiet": true
+        }
+      ],
+      "says": "quiet",
+      "at": "2026-12-25T01:00:00Z"
+    },
+    {
+      "name": "the history has a newer run than the task says",
+      "task": {
+        "id": "task-1",
+        "title": "早报",
+        "prompt": "看看今天的会",
+        "repeat": "daily",
+        "time": "09:00",
+        "enabled": true,
+        "last_run": "2026-12-24T01:00:00Z",
+        "last_phase_at": "2026-12-24T01:00:00Z",
+        "last_status": "ok",
+        "last_phase": "succeeded"
+      },
+      "runs": [
+        {
+          "id": "run-2",
+          "kind": "routine",
+          "ref_id": "task-1",
+          "title": "早报",
+          "due": "2026-12-25T01:00:00Z",
+          "at": "2026-12-25T01:00:00Z",
+          "status": "ok",
+          "phase": "succeeded",
+          "quiet": true
+        },
+        {
+          "id": "run-1",
+          "kind": "routine",
+          "ref_id": "task-1",
+          "title": "早报",
+          "due": "2026-12-24T01:00:00Z",
+          "at": "2026-12-24T01:00:00Z",
+          "status": "ok",
+          "phase": "succeeded"
+        }
+      ],
+      "says": "quiet",
+      "at": "2026-12-25T01:00:00Z"
+    },
+    {
+      "name": "the history has none that new: what the task says",
+      "task": {
+        "id": "task-1",
+        "title": "早报",
+        "prompt": "看看今天的会",
+        "repeat": "daily",
+        "time": "09:00",
+        "enabled": true,
+        "last_run": "2026-12-25T01:00:00Z",
+        "last_phase_at": "2026-12-25T01:00:00Z",
+        "last_status": "ok",
+        "last_phase": "succeeded"
+      },
+      "runs": [
+        {
+          "id": "run-1",
+          "kind": "routine",
+          "ref_id": "task-1",
+          "title": "早报",
+          "due": "2026-12-24T01:00:00Z",
+          "at": "2026-12-24T01:00:00Z",
+          "status": "ok",
+          "phase": "succeeded",
+          "quiet": true
+        }
+      ],
+      "says": "succeeded",
+      "at": "2026-12-25T01:00:00Z"
+    },
+    {
+      "name": "another task's run is not its own",
+      "task": {
+        "id": "task-1",
+        "title": "早报",
+        "prompt": "看看今天的会",
+        "repeat": "daily",
+        "time": "09:00",
+        "enabled": true,
+        "last_run": "2026-12-25T01:00:00Z",
+        "last_phase_at": "2026-12-25T01:00:00Z",
+        "last_status": "ok",
+        "last_phase": "succeeded"
+      },
+      "runs": [
+        {
+          "id": "run-3",
+          "kind": "routine",
+          "ref_id": "task-2",
+          "title": "早报",
+          "due": "2026-12-25T01:00:00Z",
+          "at": "2026-12-25T01:00:00Z",
+          "status": "ok",
+          "phase": "succeeded",
+          "quiet": true
+        }
+      ],
+      "says": "succeeded",
+      "at": "2026-12-25T01:00:00Z"
+    },
+    {
+      "name": "no history",
+      "task": {
+        "id": "task-1",
+        "title": "早报",
+        "prompt": "看看今天的会",
+        "repeat": "daily",
+        "time": "09:00",
+        "enabled": true,
+        "last_run": "2026-12-25T01:00:00Z",
+        "last_phase_at": "2026-12-25T01:00:00Z",
+        "last_status": "ok",
+        "last_phase": "succeeded"
+      },
+      "runs": [],
+      "says": "succeeded",
+      "at": "2026-12-25T01:00:00Z"
+    },
+    {
+      "name": "it never ran",
+      "task": {
+        "id": "task-1",
+        "title": "早报",
+        "prompt": "看看今天的会",
+        "repeat": "daily",
+        "time": "09:00",
+        "enabled": true
+      },
+      "runs": [],
+      "says": null,
+      "at": null
+    }
   ]
 }

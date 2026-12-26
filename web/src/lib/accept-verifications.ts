@@ -4,8 +4,8 @@
 import { stampedHeaders } from "./manager-choice";
 import { apiTaskTwin } from "./task-twin";
 import { refreshTodos } from "./store";
-import { reviewState } from "./supervision";
-import { openAsk, personalVerificationAsk, type Todo } from "./todos";
+import { decisionDismissed, reviewState } from "./supervision";
+import { heldDelivery, openAsk, personalVerificationAsk, type Todo } from "./todos";
 
 /** The fewest plain verifications that show Accept all: one alone keeps its own Pass. */
 export const ACCEPT_ALL_MIN = 2;
@@ -35,9 +35,11 @@ export interface AcceptVerificationsReply {
 }
 
 /** The row's acceptance as Accept all would send it, or none when the row is not a plain verification: a decision,
- *  a question from its Agent, or a conclusion other than "done" is answered one by one. */
+ *  a question from its Agent, a conclusion other than "done", a delivery that waits for the owner's approval, or a round
+ *  the owner chose Don't handle for is left as it is (spec/fixtures/accept-verifications; the hub skips the same ones). */
 export function verificationItem(todo: Todo, asks: number = 0): AcceptVerificationItem | undefined {
   if (todo.done_at || asks > 0 || reviewState(todo) !== "user_check") return undefined;
+  if (decisionDismissed(todo) || heldDelivery(todo)?.unblock === "user") return undefined;
   const listed = openAsk(todo);
   const round = personalVerificationAsk(todo) ?? (listed?.outcome === "done" ? listed : undefined);
   if (round) return { todo_id: todo.id, asked_at: round.asked_at };

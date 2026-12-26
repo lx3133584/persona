@@ -16,13 +16,14 @@ import Testing
 
     private struct Card: Decodable {
         struct Want: Decodable {
+            var awaitsYou: Bool?
             var returning, reconnect, updateRow, updateFailed: Bool
             var chips: [String]
             var launchersFailing: Int
             var concern: String?
             private enum CodingKeys: String, CodingKey {
                 case returning, reconnect, chips, concern
-                case updateRow = "update_row", updateFailed = "update_failed", launchersFailing = "launchers_failing"
+                case awaitsYou = "awaits_you", updateRow = "update_row", updateFailed = "update_failed", launchersFailing = "launchers_failing"
             }
         }
         var name: String
@@ -82,6 +83,13 @@ import Testing
             #expect(c.machine.offersReconnect(managerOffline: c.managerOffline == true) == c.want.reconnect, "\(c.name)")
             if c.want.returning { #expect(AddComputerText.machineLines(c.machine) == nil, "\(c.name): the error of a planned disconnect") }
         }
+    }
+
+    /// Its card and its page say Waiting for You in place of the state.
+    @Test func aComputerNobodyConfirmedWaitsForTheOwner() throws {
+        let cards = try Self.fixture().cards
+        #expect(cards.contains { $0.want.awaitsYou == true })
+        for c in cards { #expect(c.machine.isPending == (c.want.awaitsYou == true), "\(c.name)") }
     }
 
     @Test func theUpdatesRowIsThereWhenTheWebsIs() throws {

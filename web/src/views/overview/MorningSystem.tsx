@@ -7,11 +7,11 @@ import { formatDate, t } from "../../i18n";
 import { api } from "../../lib/api";
 import { listExtensions, isProblem, type HubExtension } from "../../lib/extensions";
 import { hubUpdate, type HubUpdateStatus } from "../../lib/hub-update";
-import { LIST_KINDS, type KBEntry, type KBKind, type KBList } from "../../lib/kb";
+import { changedAt, KB_KINDS, recentEntries, type KBEntry, type KBKind, type KBList } from "../../lib/kb";
 import { useMachineMetrics } from "../../lib/machine-metrics";
 import { machineWithHub } from "../../lib/mesh";
 import { href, onLinkClick, type Route } from "../../lib/router";
-import { lastRunText, nextText, type Task } from "../../lib/routines";
+import { lastRunOf, lastRunText, nextText, runPhase, type Run, type Task } from "../../lib/routines";
 import { formatTokens } from "../../lib/tokens";
 import { ago, bytes } from "../../lib/format";
 import { useStore } from "../../lib/store";
@@ -207,10 +207,9 @@ export function Knowledge() {
   }, [hasStats]);
   useEffect(() => {
     const ctrl = new AbortController();
-    const since = Date.now() - 86_400_000;
-    void Promise.all(LIST_KINDS.map((k) => api<KBList>(`/kb/${k}`, { signal: ctrl.signal }).then((r) => (r.items ?? []).map((e) => ({ ...e, kind: e.kind || k })), () => [] as KBEntry[]))).then((lists) => {
+    void Promise.all(KB_KINDS.map((k) => api<KBList>(`/kb/${k}`, { signal: ctrl.signal }).then((r) => (r.items ?? []).map((e) => ({ ...e, kind: e.kind || k })), () => [] as KBEntry[]))).then((lists) => {
       if (ctrl.signal.aborted) return;
-      setRecent(lists.flat().filter((e) => e.updated && Date.parse(e.updated) >= since).sort((a, b) => (b.updated ?? "").localeCompare(a.updated ?? "")));
+      setRecent(recentEntries(lists.flat(), Date.now()));
     });
     return () => ctrl.abort();
   }, []);
@@ -226,7 +225,7 @@ export function Knowledge() {
               <a key={`${e.kind}/${e.id}`} href={href(to)} onClick={(ev) => onLinkClick(ev, to)} className="flex items-center gap-2.5 py-1.5 hover:underline">
                 <Icon name={KB_ICON[e.kind as KBKind] ?? "book"} size={14} className="shrink-0 text-ink-3" />
                 <span className="min-w-0 flex-1 truncate text-meta text-ink">{e.name}</span>
-                <span className="shrink-0 text-submeta text-ink-3 tabular-nums">{clock(e.updated)}</span>
+                <span className="shrink-0 text-submeta text-ink-3 tabular-nums">{clock(changedAt(e))}</span>
               </a>
             );
           })}
@@ -243,7 +242,7 @@ export function Knowledge() {
 
 /** Persona's own running: each routine's last run (a cross for one that failed) or its next, then the extensions that
  *  need a look and a hub update waiting. */
-export function PersonaRunning({ routines, now }: { routines: Task[] | null; now: Date }) {
+export function PersonaRunning({ routines, latest, now }: { routines: Task[] | null; latest?: ReadonlyMap<string, Run>; now: Date }) {
   const [extensions, setExtensions] = useState<HubExtension[] | null>(null);
   const [update, setUpdate] = useState<HubUpdateStatus | null>(null);
   const [showErrorSummary, setShowErrorSummary] = useState(false);
@@ -265,12 +264,15 @@ export function PersonaRunning({ routines, now }: { routines: Task[] | null; now
       <Rule title={t("overview-morning.persona")} link={{ to: { name: "routines" }, label: t("overview-morning.routines") }} />
       {routines && shown.length === 0 && <Quiet>{t("overview-morning.routines_empty")}</Quiet>}
       {shown.map((r) => {
-        const last = lastRunText(r, now);
+        const run = latest?.get(r.id);
+        const last = lastRunText(r, now, run);
         const failed = last?.failed ?? false;
+        const ran = lastRunOf(r, run);
+        const fine = ran && runPhase(ran) === "succeeded";
         return (
           <a key={r.id} href={href({ name: "routines" })} onClick={(e) => onLinkClick(e, { name: "routines" })} className="flex items-center gap-2.5 py-1.5 hover:underline">
             <span aria-hidden className="flex w-3.5 shrink-0 justify-center">
-              {!r.enabled ? <span className="size-2 rounded-full border border-line-strong" /> : <Icon name={failed ? "x" : r.last_phase === "succeeded" ? "check" : "clock"} size={13} stroke={2.6} className={failed ? "text-red" : r.last_phase === "succeeded" ? "text-green" : "text-ink-3"} />}
+              {!r.enabled ? <span className="size-2 rounded-full border border-line-strong" /> : <Icon name={failed ? "x" : fine ? "check" : "clock"} size={13} stroke={2.6} className={failed ? "text-red" : fine ? "text-green" : "text-ink-3"} />}
             </span>
             <span className={cx("min-w-0 flex-1 truncate text-meta", r.enabled ? "text-ink" : "text-ink-3")}>{r.title}</span>
             <span className={cx("shrink-0 truncate text-label", failed ? "text-red" : "text-ink-3")}>{last?.text ?? nextText(r, now)}</span>

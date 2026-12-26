@@ -72,12 +72,13 @@ export function taskIdleText(task: TaskStatus): string | undefined {
   return typeof reason === "string" ? idleWords(reason) : undefined;
 }
 
-/** The task's status label: why it is idle when the hub says, else its phase. */
+/** The task's status label: why it is idle when the hub says, else its phase. A phase this build does not know, from a
+ *  newer hub, says Unknown: it is not known to be at work. */
 export function taskStatusLabel(task: TaskStatus): string {
   const idle = taskIdleText(task);
   if (idle) return idle;
   const phase = parseCoreTaskPhase(task.phase);
-  return typeof phase === "string" ? t(`tasks-core.phase_${phase}`) : t("tasks-core.phase_unknown");
+  return typeof phase === "string" ? t(`tasks-core.phase_${phase}`) : stateName("unknown");
 }
 
 /** A second line for a row whose status the row does not spell out (the workspace rail): why it is idle, except

@@ -15,7 +15,7 @@ import { isAutoConversation } from "../../lib/conversation-origins";
 import { noteTaskChatSchedule } from "../../lib/task-chat-fallback";
 import {
   taskConversations, parseTime, historyRuns, type RunHistory,
-  fromTemplate, hm, blankTask, dayLabel, lastRunText, nextText, ruleText, runDays, runsWith, splitTasks, taskBody, taskTitle, TEMPLATES,
+  fromTemplate, hm, blankTask, dayLabel, lastRunOf, lastRunText, latestRuns, nextText, ruleText, runDays, runPhase, runsWith, splitTasks, taskBody, taskTitle, TEMPLATES,
   momentLabel, skipNextTarget, untilLabel, untilText, upcoming, type Run, type SkipNextTarget, type Task,
 } from "../../lib/routines";
 import { isResumed } from "../../lib/reconnect";
@@ -359,6 +359,7 @@ function RoutinesPage({ scope, viewKey, onToggleSidebar }: { scope: number; view
     return (sid: string) => own.has(sid);
   }, [assistant?.conversations, assistant?.main]);
   const chatsOf = (task: Task) => taskConversations(task, runs ?? [], 3, mine).map((c) => ({ ...c, title: titles.get(c.sid) }));
+  const latest = useMemo(() => latestRuns(runs ?? []), [runs]);
   const next = upcoming(tasks ?? []);
   const browserTZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
@@ -445,6 +446,7 @@ function RoutinesPage({ scope, viewKey, onToggleSidebar }: { scope: number; view
                       launchers={launcherNames[task.execution?.machine_id ?? ""]}
                       now={now}
                       chats={chatsOf(task)}
+                      latestRun={latest.get(task.id)}
                       pinnedActions={toolbarPlacement.routineRowPinned}
                       hasMoreActions={rowItems(task).length > 0}
                       skipBusy={skipBusy}
@@ -478,6 +480,7 @@ function RoutinesPage({ scope, viewKey, onToggleSidebar }: { scope: number; view
                       launchers={launcherNames[task.execution?.machine_id ?? ""]}
                       now={now}
                       chats={chatsOf(task)}
+                      latestRun={latest.get(task.id)}
                       pinnedActions={toolbarPlacement.routineRowPinned}
                       hasMoreActions={rowItems(task).length > 0}
                       skipBusy={skipBusy}
@@ -618,13 +621,15 @@ function RoutinesPage({ scope, viewKey, onToggleSidebar }: { scope: number; view
 type TaskChat = { sid: string; title?: string; at?: string };
 
 function TaskRow({
-  task, launchers, now, chats, pinnedActions, hasMoreActions, skipBusy,
+  task, launchers, now, chats, latestRun, pinnedActions, hasMoreActions, skipBusy,
   onOpen, onRun, onSkip, onEdit, onDelete, onMenu, onToggle,
 }: {
   task: Task;
   launchers?: MachineLaunchers["launchers"];
   now: Date;
   chats: TaskChat[];
+  /** Its newest run in the history, which says how its last run ended (`lastRunOf`). */
+  latestRun?: Run;
   pinnedActions: readonly RoutineRowActionID[];
   hasMoreActions: boolean;
   skipBusy: boolean;
@@ -641,7 +646,7 @@ function TaskRow({
   const with_ = runsWith(task, names);
   const launcher = task.execution?.launcher || task.launcher;
   const launcherId = launcher ? providerIdNote(namedLauncher(launcher, names)) : "";
-  const last = lastRunText(task, now);
+  const last = lastRunText(task, now, latestRun);
   const next = nextText(task, now);
   const until = untilText(task, now);
   const skipTarget = skipNextTarget(task);
@@ -694,8 +699,8 @@ function TaskRow({
         )}
         {last && (
           <div className={cx("mt-0.5 flex items-center gap-1 text-[11.5px]", last.failed ? "text-red" : "text-ink-3")}>
-            <Icon name={last.failed ? "x" : task.last_phase === "succeeded" ? "check" : "clock"} size={11} stroke={2.4} className="shrink-0" />
-            <span className="truncate tabular-nums">{last.failed && task.last_error ? t("assistant-routines.last_failed", { text: last.text, error: task.last_error }) : last.text}</span>
+            <Icon name={last.failed ? "x" : runPhase(lastRunOf(task, latestRun)!) === "succeeded" ? "check" : "clock"} size={11} stroke={2.4} className="shrink-0" />
+            <span className="truncate tabular-nums">{last.error ? t("assistant-routines.last_failed", { text: last.text, error: last.error }) : last.text}</span>
           </div>
         )}
       </div>

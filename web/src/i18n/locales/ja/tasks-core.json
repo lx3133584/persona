@@ -68,7 +68,6 @@
   "phase_pending_review": "検収待ち",
   "phase_done": "完了",
   "phase_cancelled": "キャンセル",
-  "phase_unknown": "進行中",
   "idle_stopped": "誰も作業していません",
   "idle_computer_offline": "コンピューターがオフライン",
   "wait_user": "あなたの回答待ち",

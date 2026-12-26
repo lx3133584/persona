@@ -2778,7 +2778,9 @@ layout, **Accept All N** and **All Tasks** sit together below the title so their
 from the app, so it asks once (`askConfirm` on the web, a native alert with visible Cancel on iOS) with the count in the title, a
 message saying decisions, questions and approvals stay for one-by-one answers, and a button that repeats the verb
 (**Accept all**). The button shows its busy state at once; the result toast says how many were accepted and how many
-are left to look at one by one. The hub decides which items qualify, so the client never widens the set.
+are left to look at one by one. The hub decides which items qualify, so the client never widens the set. A round the owner chose
+Don't handle for, and a delivery that waits for the owner's approval, are not in the count nor in what is sent
+(`spec/fixtures/accept-verifications`).
 
 Severity ladder to adopt:
 

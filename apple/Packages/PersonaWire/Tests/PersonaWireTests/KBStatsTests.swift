@@ -88,6 +88,27 @@ import PersonaWire
     #expect(tile.recent?.added == nil)
 }
 
+/// spec/fixtures/kb-recent: the web's Overview counts the same ones (kb-recent.fixture.test.ts).
+@Test func kbActivityCountsWhatTheWebCounts() throws {
+    struct Fixture: Decodable {
+        struct Case: Decodable {
+            let name: String
+            let lists: [String: [KBStats.EntryActivity]]
+            let count: Int
+        }
+        let now: String
+        let cases: [Case]
+    }
+    let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../../spec/fixtures/kb-recent/cases.json")
+    let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: file))
+    let now = try #require(JSON.parseDate(fixture.now))
+    #expect(fixture.cases.count >= 4)
+    for c in fixture.cases {
+        #expect(Set(c.lists.keys) == Set(KBStats.EntryKind.allCases.map(\.rawValue)), "\(c.name)")
+        #expect(KBStats.RecentActivity.compute(c.lists.values.flatMap { $0 }, now: now).newOrChanged == c.count, "\(c.name)")
+    }
+}
+
 @Test func kbActivityCountsAnAddedAndEditedEntryOnce() throws {
     let now = try #require(JSON.parseDate("2026-12-05T12:00:00Z"))
     let then = now.addingTimeInterval(-86_400)

@@ -1147,9 +1147,9 @@ function AssistantSettingsForManager({ manager, owner, bare, revealAnchor }: { m
       )}
 
       {typeof info?.fold_routine_relay_replies === "boolean" && (
-        <Group footer={t("settings-assistantsettings.relay_replies_footer")} anchor="relay-replies">
+        <Group footer={t(info.main_background_folded === false ? "settings-assistantsettings.relay_replies_inactive_hint" : "settings-assistantsettings.relay_replies_footer")} anchor="relay-replies">
           <Row label={t("settings-assistantsettings.relay_replies")}>
-            <Switch on={info.fold_routine_relay_replies} onChange={(on) => void setRelayReplies(on)} disabled={relayBusy} label={t("settings-assistantsettings.relay_replies")} />
+            <Switch on={info.fold_routine_relay_replies} onChange={(on) => void setRelayReplies(on)} disabled={info.main_background_folded === false || relayBusy} label={t("settings-assistantsettings.relay_replies")} />
           </Row>
         </Group>
       )}

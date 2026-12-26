@@ -113,7 +113,7 @@ export function Today({ rows, now }: { rows: AgendaRow[]; now: Date }) {
         <>
           {rows.map((r, i) => {
             const past = Boolean(r.at && r.at <= now);
-            const note = r.phase || r.ran ? runStatusWord({ phase: r.phase, status: r.ran ?? "" }) : r.kind === "meeting" && r.end ? t("overview-morning.meeting_until", { time: clock(r.end) }) : "";
+            const note = r.phase || r.ran ? runStatusWord({ ...r, status: r.ran ?? "" }) : r.kind === "meeting" && r.end ? t("overview-morning.meeting_until", { time: clock(r.end) }) : "";
             const to: Route | undefined = r.kind === "todo" ? { name: "todos", id: r.id } : r.kind === "routine" ? { name: "routines" } : undefined;
             const title = <span className={cx("truncate text-card-title font-medium", past ? "text-ink-3" : "text-ink")}>{r.title}</span>;
             return (

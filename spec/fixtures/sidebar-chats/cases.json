@@ -572,6 +572,206 @@
         ],
         "sides": {}
       }
+    },
+    {
+      "name": "a_chat_with_a_task_at_work_takes_no_place_and_always_shows",
+      "description": "Thirteen unread chats, more than either client keeps places for, one plain chat, and two chats with a task under them at work: one newer than all of them and idle itself, one older than all of them and at work itself. Both of those show however many are folded away, and the unread ones keep every place.",
+      "input": {
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "home-idle",
+            "title": "home-idle",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "idle",
+            "updated_at": "2026-12-01T08:40:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "unread-1",
+            "title": "unread-1",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "unread",
+            "updated_at": "2026-12-01T08:30:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "unread-2",
+            "title": "unread-2",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "unread",
+            "updated_at": "2026-12-01T08:29:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "unread-3",
+            "title": "unread-3",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "unread",
+            "updated_at": "2026-12-01T08:28:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "unread-4",
+            "title": "unread-4",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "unread",
+            "updated_at": "2026-12-01T08:27:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "unread-5",
+            "title": "unread-5",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "unread",
+            "updated_at": "2026-12-01T08:26:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "unread-6",
+            "title": "unread-6",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "unread",
+            "updated_at": "2026-12-01T08:25:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "unread-7",
+            "title": "unread-7",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "unread",
+            "updated_at": "2026-12-01T08:24:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "unread-8",
+            "title": "unread-8",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "unread",
+            "updated_at": "2026-12-01T08:23:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "unread-9",
+            "title": "unread-9",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "unread",
+            "updated_at": "2026-12-01T08:22:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "unread-10",
+            "title": "unread-10",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "unread",
+            "updated_at": "2026-12-01T08:21:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "unread-11",
+            "title": "unread-11",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "unread",
+            "updated_at": "2026-12-01T08:20:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "unread-12",
+            "title": "unread-12",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "unread",
+            "updated_at": "2026-12-01T08:19:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "unread-13",
+            "title": "unread-13",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "unread",
+            "updated_at": "2026-12-01T08:18:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "plain",
+            "title": "plain",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "idle",
+            "updated_at": "2026-12-01T08:10:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "home-working",
+            "title": "home-working",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "running",
+            "state": "working",
+            "updated_at": "2026-12-01T08:05:00Z"
+          }
+        ],
+        "running_homes": [
+          "home-idle",
+          "home-working"
+        ]
+      },
+      "expected": {
+        "chats": [
+          "home-idle",
+          "unread-1",
+          "unread-2",
+          "unread-3",
+          "unread-4",
+          "unread-5",
+          "unread-6",
+          "unread-7",
+          "unread-8",
+          "unread-9",
+          "unread-10",
+          "unread-11",
+          "unread-12",
+          "unread-13",
+          "plain",
+          "home-working"
+        ],
+        "recent": [
+          "plain"
+        ],
+        "always": [
+          "home-idle",
+          "home-working"
+        ],
+        "sides": {}
+      }
     }
   ]
 }

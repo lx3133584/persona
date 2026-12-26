@@ -55,6 +55,9 @@ export function recentRows<T>(list: readonly T[], n: number, always: (x: T) => b
 /** What Recent shows outside its count (#28535): a chat waiting on you (等你回复, a subgroup above Recent), one at work, one
  *  holding an unread reply. Together they show at most ALWAYS_SHOWN_CAP before a row folds the rest away. */
 export type AlwaysKind = "waiting" | "running" | "unread";
+/** `home`: a chat with a task under it at work, whatever the chat itself is at. It always shows, as on the phone: it takes
+ *  none of the cap's places, so the cap never folds it away. */
+export type ChatKind = AlwaysKind | "home";
 export const ALWAYS_SHOWN_CAP = 12;
 
 export type RecentPlan<T> = {
@@ -76,15 +79,15 @@ export function planRecent<T>(
   list: readonly T[],
   n: number,
   cap: number,
-  kindOf: (x: T) => AlwaysKind | undefined,
+  kindOf: (x: T) => ChatKind | undefined,
   open: boolean,
   separateWaiting = true,
 ): RecentPlan<T> {
   const waiting = separateWaiting ? list.filter((x) => kindOf(x) === "waiting") : [];
   const rest = separateWaiting ? list.filter((x) => kindOf(x) !== "waiting") : list;
-  const over = [...waiting, ...rest.filter((x) => kindOf(x) !== undefined)].slice(cap);
+  const over = [...waiting, ...rest.filter((x) => (kindOf(x) ?? "home") !== "home")].slice(cap);
   const folded: Record<AlwaysKind, number> = { waiting: 0, running: 0, unread: 0 };
-  for (const x of over) folded[kindOf(x)!]++;
+  for (const x of over) folded[kindOf(x) as AlwaysKind]++;
   const hidden = new Set(open ? [] : over);
   return {
     waiting: waiting.filter((x) => !hidden.has(x)),

@@ -16,6 +16,15 @@ export const KIND_TITLE: Record<KBKind, string> = { projects: t("lib-kb.kind_pro
  *  connected apps, so the knowledge base has one place for meetings and notes. */
 export const LIST_KINDS: readonly KBKind[] = KB_KINDS.filter((k) => k !== "recordings");
 
+export const changedAt = (e: KBEntry): string | undefined => e.modified_at ?? e.updated;
+
+/** Overview's last day, newest first: the entries of every kind that changed in the 24 hours up to now, recordings among
+ *  them, as the iPhone app counts them (`KBStats.RecentActivity`; spec/fixtures/kb-recent). */
+export function recentEntries(entries: readonly KBEntry[], now: number): KBEntry[] {
+  const at = (e: KBEntry) => Date.parse(changedAt(e) ?? "");
+  return entries.filter((e) => at(e) >= now - 86_400_000 && at(e) <= now).sort((a, b) => at(b) - at(a));
+}
+
 export function isKind(k: unknown): k is KBKind {
   return typeof k === "string" && (KB_KINDS as readonly string[]).includes(k);
 }
@@ -42,6 +51,8 @@ export interface KBEntry {
   relevance: number;
   tags?: string[] | null;
   updated?: string;
+  /** when it was last changed, from a hub that says so: a recording's and an item's `updated` is when it happened */
+  modified_at?: string;
   /** projects: "short · active" (kind · status); chats: dm / group…; topics: how many knowledge points, in decimal */
   extra?: string;
   /** recordings: meeting, note or day (#8870); absent from an older hub */

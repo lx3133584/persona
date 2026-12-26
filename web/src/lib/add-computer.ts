@@ -7,7 +7,7 @@ import { BUILTIN_MANAGER } from "./manager-choice";
 import type { Machine } from "./types";
 import { isPending } from "./computer-reads";
 
-export { canAddComputer, canConfirmComputer, isPending, MACHINE_TRUST_FEATURE, MACHINES_ADD_FEATURE, neverConnected, pendingToConfirm } from "./computer-reads";
+export { awaitsYou, canAddComputer, canConfirmComputer, isPending, MACHINE_TRUST_FEATURE, MACHINES_ADD_FEATURE, neverConnected, pendingToConfirm } from "./computer-reads";
 
 /** The systems the dialog has instructions for; the hub takes the same words (`add.os`). */
 export type ComputerOS = "mac" | "linux" | "windows";

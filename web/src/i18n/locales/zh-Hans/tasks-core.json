@@ -68,7 +68,6 @@
   "phase_pending_review": "待验收",
   "phase_done": "已完成",
   "phase_cancelled": "已取消",
-  "phase_unknown": "进行中",
   "idle_stopped": "当前无人处理",
   "idle_computer_offline": "电脑离线",
   "wait_user": "等待你回复",

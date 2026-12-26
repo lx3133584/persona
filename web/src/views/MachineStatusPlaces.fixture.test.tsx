@@ -136,6 +136,25 @@ describe("a computer that is not connected, wherever its state is said", () => {
     }
   }, 20_000);
 
+  it("one that waits to be confirmed says so on its own page and in the list beside it, not that it is online", async () => {
+    const waiting = cases.cards.filter((c) => (c.want as { awaits_you?: boolean }).awaits_you);
+    const online = cases.cards.filter((c) => c.machine.online && !waiting.includes(c)).slice(0, 1);
+    expect(waiting).toHaveLength(1);
+    machines = [...waiting, ...online].map((c, i) => ({ ...c.machine, id: `w${i}`, name: `Box ${i}` }));
+    history.replaceState(null, "", "/machines/w0");
+    for (const [i, said] of ["等你确认", "在线"].entries()) {
+      const other = ["在线", "等你确认"][i]!;
+      await show(<Machines onToggleSidebar={() => {}} />);
+      const row = [...host.querySelectorAll<HTMLElement>("nav a")].find((r) => r.firstElementChild?.textContent === `Box ${i}`)!;
+      expect(row.textContent).toContain(said);
+      expect(row.textContent).not.toContain(other);
+      await show(<MachineDetail key={i} mid={`w${i}`} subview="work" onToggleSidebar={() => {}} />);
+      const title = [...host.querySelectorAll("h2")].find((h) => h.textContent === `Box ${i}`)!;
+      expect(title.parentElement!.textContent).toContain(said);
+      expect(title.parentElement!.textContent).not.toContain(other);
+    }
+  });
+
   it.each(["machine", "project"])("in the sidebar, by %s", async (grouping) => {
     localStorage.setItem("persona.agentGrouping", grouping);
     sessions = away.map((c, i) => ({ machine_id: c.machine.id, session_id: `s${i}`, title: `Work ${i}`, cwd: `/code/p${i}`, status: "idle", state: "idle", space_id: `sp${i}`, space_name: `p${i}`, slot_id: `t${i}` }) as Session);

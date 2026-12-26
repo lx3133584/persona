@@ -938,12 +938,32 @@ describe("Codex start speed", () => {
     }
   });
 
-  it("sends default service_tier when a fast-capable Codex model is picked at Standard speed (#32546)", async () => {
+  // The computer refuses a start that names Standard (`checkStartServiceTier` in server/internal/node/start_speed.go),
+  // which kept every Codex model with a faster speed from starting once it was picked here (#32546 sent it).
+  it("sends no service_tier with a fast-capable Codex model at Standard speed", async () => {
     offerSpeed(true, true);
     await open();
     await pick("model:codex\ngpt-5.5");
     start();
-    expect(launched[0]).toMatchObject({ launcher: "codex", model: "gpt-5.5", serviceTier: "default" });
+    expect(launched[0]).toMatchObject({ launcher: "codex", model: "gpt-5.5" });
+    expect(launched[0].serviceTier).toBeUndefined();
+  });
+
+  it("sends no service_tier once Standard is picked again after Fast", async () => {
+    offerSpeed(true, true);
+    await open();
+    await pick("model:codex\ngpt-5.5");
+    await openPanel();
+    await customize("model:codex\ngpt-5.5");
+    await act(async () => vi.dynamicImportSettled());
+    act(() => speedButton("fast").click());
+    act(() => speedButton("standard").click());
+    expect(speedButton("standard").getAttribute("aria-pressed")).toBe("true");
+    act(() => pill().click());
+    await flush();
+    start();
+    expect(launched[0]).toMatchObject({ launcher: "codex", model: "gpt-5.5" });
+    expect(launched[0].serviceTier).toBeUndefined();
   });
 
   it("clears a tier when the user switches to a model with no tiers", async () => {

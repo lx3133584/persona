@@ -3743,7 +3743,8 @@ selector; where Persona's earlier rules differ, Cindy's wins, built from Persona
   after a hub downgrade or a native catalog change. An untouched start omits the tier, a refused start retains it for
   retry, and success, Follow default or a dropped pick clears it. An older hub or a non-default manager gets no pre-start
   speed control or tier field. An older manager gets 501 `assistant_service_tier_manager_outdated` for an explicit tier,
-  and an older node refuses it rather than running Standard. New Agent has no start speed setting.
+  and an older node refuses it rather than running Standard. New Agent's own speed choice names a tier only for Fast and
+  Ultrafast: a computer refuses a start that names Standard ([protocol.md](../protocol/protocol.md) "Agent start speed").
   If Model configuration › Main chat later changes to another agent kind, the existing main conversation does not migrate:
   with no pick and a confirmed cross-kind mismatch, its pill and setup use the actual session launcher / model / effort,
   and a lazy-loaded status strip above the composer names the actual and configured launchers and opens the existing

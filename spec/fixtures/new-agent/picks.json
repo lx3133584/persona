@@ -7,6 +7,7 @@
     {"name": "fast", "agent": "claude", "agent_type": "claude"},
     {"name": "codex", "agent": "codex", "agent_type": "codex", "prompt_optional": true},
     {"name": "codex-old", "agent": "codex", "agent_type": "codex", "prompt_optional": true},
+    {"name": "codex-fast", "agent": "codex", "agent_type": "codex", "prompt_optional": true},
     {"name": "grok", "agent": "grok", "source": "paseo", "permission_modes": ["default", "bypassPermissions"]},
     {"name": "agy", "agent": "agy", "source": "agy", "permission_modes": ["default", "acceptEdits", "plan", "bypassPermissions"], "default_permission_mode": "bypassPermissions"},
     {"name": "agy-fresh", "agent": "agy", "source": "agy", "default_permission_mode": "bypassPermissions"},
@@ -26,6 +27,7 @@
     "fast": {"agent": "claude", "effort_rule": "any", "models": [{"id": "default", "name": "Default", "default": true, "efforts": ["low", "medium", "high", "xhigh", "max"]}, {"id": "opus", "name": "Opus", "efforts": ["low", "medium", "high", "xhigh", "max"]}, {"id": "haiku", "name": "Haiku", "efforts": ["low", "medium", "high", "xhigh", "max"]}, {"id": "lite", "name": "Lite", "efforts": ["low", "high"]}]},
     "codex": {"agent": "codex", "effort_rule": "listed", "models": [{"id": "gpt-5.5", "name": "GPT-5.5", "default": true, "efforts": ["low", "medium", "high"]}]},
     "codex-old": {"agent": "codex", "models": [{"id": "gpt-5.5", "name": "GPT-5.5", "default": true, "efforts": ["low", "medium", "high"]}, {"id": "gpt-mini", "name": "GPT-Mini", "efforts": ["low"]}]},
+    "codex-fast": {"agent": "codex", "effort_rule": "listed", "supports_start_service_tier": true, "models": [{"id": "gpt-5.5", "name": "GPT-5.5", "default": true, "efforts": ["low", "medium", "high"], "service_tiers": [{"id": "priority", "name": "Fast"}, {"id": "ultrafast", "name": "Ultrafast"}]}, {"id": "gpt-mini", "name": "GPT-Mini", "efforts": ["low"]}]},
     "grok": {"agent": "grok", "effort_rule": "listed", "models": [{"id": "grok", "name": "Grok", "default": true}]},
     "agy": {"agent": "agy", "effort_rule": "any", "models": [{"id": "gemini", "name": "Gemini", "default": true}]},
     "agy-fresh": {"agent": "agy", "effort_rule": "any", "models": [{"id": "gemini", "name": "Gemini", "default": true}]},
@@ -826,6 +828,15 @@
       "recents": [],
       "steps": [{"pick": "preset", "value": "codex-old-plan"}, {"pick": "model", "launcher": "codex-old", "model": "gpt-mini"}],
       "expected": {"launcher": "codex-old", "model": "gpt-mini", "effort": "", "permission_mode": "plan", "shown_mode": "plan", "marked": "plan", "shown_model": "gpt-mini", "preset": "", "remembered_mode": ""}
+    },
+    {
+      "name": "codex_with_speeds_and_none_picked_sends_none",
+      "why": "A model with faster speeds is no pick of one: none is sent, Standard neither, which the computer refuses with a start.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "model", "launcher": "codex-fast", "model": "gpt-5.5"}],
+      "expected": {"launcher": "codex-fast", "model": "gpt-5.5", "effort": "", "service_tier": "", "permission_mode": "", "shown_mode": "", "shown_model": "gpt-5.5", "preset": "", "remembered_mode": ""}
     },
     {
       "name": "codex_preset_names_its_own_approval",

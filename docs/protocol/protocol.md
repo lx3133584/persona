@@ -1006,7 +1006,8 @@ Faster speed is start-only. A resume, Claude Code `ultrafast`, an unadvertised C
 
 The web New Agent model panel offers speed when the hub advertises `session_start_service_tier`, the target launcher's
 `GET /api/v1/machines/{mid}/launchers/{name}/models` returns `supports_start_service_tier: true` for the chosen host,
-and the selected model lists the tier in `service_tiers`. Standard leaves the launcher's speed settings in effect.
+and the selected model lists the tier in `service_tiers`. Standard sends no tier, which leaves the launcher's speed settings
+in effect; the node refuses a `service_tier` other than the two below (`agent_speed_invalid`).
 Fast and Ultrafast send `service_tier: "priority"` and `service_tier: "ultrafast"` respectively on `POST /api/v1/sessions`.
 The hub forwards that native value to `session.start`. The node checks the effective launcher and model before creating the
 session, then applies the tier as a Codex launch option or as `serviceTier` in an app-server thread start. The session row

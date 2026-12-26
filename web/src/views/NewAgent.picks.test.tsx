@@ -54,6 +54,8 @@ interface Case {
   steps: Step[];
   expected: Runs & {
     launcher: string; model: string; effort: string; shown_model: string; preset: string; remembered_mode: string; refused_mode?: string; marked?: string;
+    /** The native Codex speed it names; left out: none. */
+    service_tier?: string;
     left_out?: string[]; shown_default?: { launcher: string; model: string; effort: string; permission_mode: string };
   };
 }
@@ -76,6 +78,7 @@ const pill = () => q<HTMLButtonElement>("[data-testid=new-agent-model] [data-mod
 
 beforeEach(() => {
   resetModelListsForTests();
+  state.features = ["session_start_service_tier"];
   launched.length = 0;
   localStorage.clear();
   localStorage.setItem(`new.cwd.${fixture.machine}`, "/code/app");
@@ -190,7 +193,7 @@ function expectShown(mode: string, launcher: string, about = launcher) {
 const start = () => {
   act(() => button("启动").click());
   expect(launched).toHaveLength(1);
-  return launched[0] as { launcher: string; model?: string; effort?: string; permissionMode?: string };
+  return launched[0] as { launcher: string; model?: string; effort?: string; permissionMode?: string; serviceTier?: string };
 };
 
 describe("New agent: what a start sends after each pick (spec/fixtures/new-agent/picks.json)", () => {
@@ -229,13 +232,14 @@ describe("New agent: what a start sends after each pick (spec/fixtures/new-agent
     // The hint is the picked preset's: what it leaves out stands there in place of its name.
     if (leftOut) expect(hint).toBe(t("newagent.preset_left_out", { what: leftOut.map(effortTitle).join(" · ") }));
     expectShown(c.expected.shown_mode, runs);
-    const { launcher, model, effort, permissionMode } = start();
+    const { launcher, model, effort, permissionMode, serviceTier } = start();
     const preset = leftOut ? c.expected.preset : fixture.tiers.find((x) => hint.startsWith(t("newagent.preset_picked", { name: x.name, what: "" }).trimEnd()))?.name;
     expect({
-      launcher, model: model ?? "", effort: effort ?? "", permission_mode: permissionMode ?? "", preset: preset ?? "",
+      launcher, model: model ?? "", effort: effort ?? "", service_tier: serviceTier ?? "", permission_mode: permissionMode ?? "", preset: preset ?? "",
       remembered_mode: localStorage.getItem(`new.mode.${mid}`) ?? "",
     }).toEqual({
-      launcher: c.expected.launcher, model: c.expected.model, effort: c.expected.effort, permission_mode: c.expected.permission_mode,
+      launcher: c.expected.launcher, model: c.expected.model, effort: c.expected.effort, service_tier: c.expected.service_tier ?? "",
+      permission_mode: c.expected.permission_mode,
       preset: c.expected.preset, remembered_mode: c.expected.remembered_mode,
     });
     expect(shown.toLowerCase()).toContain(c.expected.shown_model);

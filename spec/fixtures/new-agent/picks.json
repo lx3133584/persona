@@ -48,6 +48,7 @@
     {"name": "fast-ask", "launcher": "fast", "permission_mode": "default"},
     {"name": "codex-plan", "launcher": "codex", "model": "gpt-5.5", "effort": "high", "permission_mode": "plan"},
     {"name": "codex-own", "launcher": "codex", "permission_mode": "default"},
+    {"name": "codex-fast-high", "launcher": "codex-fast", "model": "gpt-5.5", "effort": "high"},
     {"name": "codex-old-plan", "launcher": "codex-old", "model": "gpt-5.5", "effort": "high", "permission_mode": "plan"},
     {"name": "codex-old-max", "launcher": "codex-old", "model": "gpt-5.5", "effort": "max"},
     {"name": "codex-old-typed", "launcher": "codex-old", "model": "gpt-next", "effort": "high"},
@@ -828,6 +829,87 @@
       "recents": [],
       "steps": [{"pick": "preset", "value": "codex-old-plan"}, {"pick": "model", "launcher": "codex-old", "model": "gpt-mini"}],
       "expected": {"launcher": "codex-old", "model": "gpt-mini", "effort": "", "permission_mode": "plan", "shown_mode": "plan", "marked": "plan", "shown_model": "gpt-mini", "preset": "", "remembered_mode": ""}
+    },
+    {
+      "name": "codex_effort_by_hand",
+      "why": "A Codex takes the levels its model reports: the one picked is sent.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "model", "launcher": "codex", "model": "gpt-5.5"}, {"pick": "effort", "value": "high"}],
+      "expected": {"launcher": "codex", "model": "gpt-5.5", "effort": "high", "permission_mode": "", "shown_mode": "", "shown_model": "gpt-5.5", "preset": "", "remembered_mode": ""}
+    },
+    {
+      "name": "codex_effort_by_hand_does_not_leak",
+      "why": "It is that Codex's own: a Claude Code picked after it starts at its launcher's.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "model", "launcher": "codex", "model": "gpt-5.5"}, {"pick": "effort", "value": "high"}, {"pick": "model", "launcher": "fast", "model": "haiku"}],
+      "expected": {"launcher": "fast", "model": "haiku", "effort": "", "permission_mode": "", "shown_mode": "", "marked": "", "shown_model": "haiku", "preset": "", "remembered_mode": ""}
+    },
+    {
+      "name": "codex_effort_by_hand_over_a_presets",
+      "why": "Another level unmarks the preset, whose mode stays.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "preset", "value": "codex-plan"}, {"pick": "effort", "value": "low"}],
+      "expected": {"launcher": "codex", "model": "gpt-5.5", "effort": "low", "permission_mode": "plan", "shown_mode": "plan", "marked": "plan", "shown_model": "gpt-5.5", "preset": "", "remembered_mode": ""}
+    },
+    {
+      "name": "codex_speed_by_hand",
+      "why": "Fast is sent as its native tier, whatever the effort.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "model", "launcher": "codex-fast", "model": "gpt-5.5"}, {"pick": "speed", "value": "fast"}],
+      "expected": {"launcher": "codex-fast", "model": "gpt-5.5", "effort": "", "service_tier": "priority", "permission_mode": "", "shown_mode": "", "shown_model": "gpt-5.5", "preset": "", "remembered_mode": ""}
+    },
+    {
+      "name": "codex_speed_and_effort_by_hand",
+      "why": "Neither changes the other.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "model", "launcher": "codex-fast", "model": "gpt-5.5"}, {"pick": "speed", "value": "ultrafast"}, {"pick": "effort", "value": "high"}],
+      "expected": {"launcher": "codex-fast", "model": "gpt-5.5", "effort": "high", "service_tier": "ultrafast", "permission_mode": "", "shown_mode": "", "shown_model": "gpt-5.5", "preset": "", "remembered_mode": ""}
+    },
+    {
+      "name": "codex_speed_with_a_preset",
+      "why": "A preset's effort goes with the start, and a speed picked over it leaves it marked.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "preset", "value": "codex-fast-high"}, {"pick": "speed", "value": "fast"}],
+      "expected": {"launcher": "codex-fast", "model": "gpt-5.5", "effort": "high", "service_tier": "priority", "permission_mode": "", "shown_mode": "", "shown_model": "gpt-5.5", "preset": "codex-fast-high", "remembered_mode": ""}
+    },
+    {
+      "name": "codex_speed_over_the_default",
+      "why": "A speed is its launcher's: a start that follows the default names the one it runs.",
+      "follow": {"provider": "launcher.codex-fast", "model": "gpt-5.5"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "speed", "value": "fast"}],
+      "expected": {"launcher": "codex-fast", "model": "", "effort": "", "service_tier": "priority", "permission_mode": "", "shown_mode": "", "shown_model": "gpt-5.5", "preset": "", "remembered_mode": ""}
+    },
+    {
+      "name": "codex_speed_put_back",
+      "why": "Standard, which iOS calls Use Launcher's, is none picked: the start follows the default again.",
+      "follow": {"provider": "launcher.codex-fast", "model": "gpt-5.5"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "speed", "value": "fast"}, {"pick": "speed", "value": "standard"}],
+      "expected": {"launcher": "", "model": "", "effort": "", "service_tier": "", "permission_mode": "", "shown_mode": "", "shown_model": "gpt-5.5", "preset": "", "remembered_mode": ""}
+    },
+    {
+      "name": "codex_speed_goes_with_its_model",
+      "why": "Another model has none to pick, and back on the first one it is not there again.",
+      "follow": {"provider": "launcher.cc", "model": "opus"},
+      "remembered": {"mode": "", "launcher": ""},
+      "recents": [],
+      "steps": [{"pick": "model", "launcher": "codex-fast", "model": "gpt-5.5"}, {"pick": "speed", "value": "fast"}, {"pick": "model", "launcher": "codex-fast", "model": "gpt-mini"}, {"pick": "model", "launcher": "codex-fast", "model": "gpt-5.5"}],
+      "expected": {"launcher": "codex-fast", "model": "gpt-5.5", "effort": "", "service_tier": "", "permission_mode": "", "shown_mode": "", "shown_model": "gpt-5.5", "preset": "", "remembered_mode": ""}
     },
     {
       "name": "codex_with_speeds_and_none_picked_sends_none",

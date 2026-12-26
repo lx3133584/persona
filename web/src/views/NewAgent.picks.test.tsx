@@ -35,7 +35,7 @@ import { resetModelListsForTests } from "../lib/session-models";
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 type Step =
-  | { pick: "preset" | "mode" | "effort"; value: string }
+  | { pick: "preset" | "mode" | "effort" | "speed"; value: string }
   | { pick: "model"; launcher: string; model: string }
   | { pick: "recent"; index: number }
   | { pick: "follow" };
@@ -134,6 +134,18 @@ async function take(step: Step) {
     case "effort": {
       const select = q<HTMLSelectElement>("[data-testid=new-agent-effort]")!;
       act(() => { select.value = step.value; select.dispatchEvent(new Event("change", { bubbles: true })); });
+      break;
+    }
+    case "speed": {
+      // Under the row that runs, in its Customize flyout.
+      await openPanel();
+      const current = q<HTMLElement>(`[data-panel-row^="model:"][data-current]`)!;
+      await act(async () => {
+        current.querySelector<HTMLButtonElement>("[data-row-customize]")!.click();
+        await vi.dynamicImportSettled();
+      });
+      act(() => q<HTMLButtonElement>(`[data-panel-speed="${step.value}"]`)!.click());
+      act(() => pill().click());
       break;
     }
     case "mode":

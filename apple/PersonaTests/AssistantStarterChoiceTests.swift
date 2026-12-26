@@ -104,12 +104,12 @@ struct AssistantStarterChoiceTests {
         await app.refreshAssistant()
         #expect(app.assistantConfig?.launcher == "claude")
         let response = try response()
-        let none = StarterComposer.ShellModes(launcher: .constant(nil), launcherModel: .constant(nil), mode: .constant(""), effort: .constant(""))
+        let none = StarterComposer.ShellModes(launcher: .constant(nil), launcherModel: .constant(nil), mode: .constant(""), effort: .constant(""), speed: .constant(nil))
         let title = StarterModesMenu.title(modes: none, launchers: response.launchers, mainDefault: response.default, model: app)
         #expect(title?.model == "Sonnet", "Main chat's default model, not the launcher's own opus")
-        let picked = StarterComposer.ShellModes(launcher: .constant("claude"), launcherModel: .constant("fable"), mode: .constant(""), effort: .constant(""))
+        let picked = StarterComposer.ShellModes(launcher: .constant("claude"), launcherModel: .constant("fable"), mode: .constant(""), effort: .constant(""), speed: .constant(nil))
         #expect(StarterModesMenu.title(modes: picked, launchers: response.launchers, mainDefault: response.default, model: app)?.model == "Fable")
-        let launcherOnly = StarterComposer.ShellModes(launcher: .constant("claude"), launcherModel: .constant(nil), mode: .constant(""), effort: .constant(""))
+        let launcherOnly = StarterComposer.ShellModes(launcher: .constant("claude"), launcherModel: .constant(nil), mode: .constant(""), effort: .constant(""), speed: .constant(nil))
         #expect(StarterModesMenu.title(modes: launcherOnly, launchers: response.launchers, mainDefault: response.default, model: app)?.model == "Opus",
                 "a launcher's default entry reads as the running chat's model button reads a pick without a model")
     }

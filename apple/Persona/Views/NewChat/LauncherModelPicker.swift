@@ -127,18 +127,27 @@ nonisolated struct LauncherModelChoice: Equatable {
     /// Server-declared effort rule on this catalog ("any", "listed", "none"), or nil when omitted.
     var effortRule: String? { list.effortRule }
 
+    /// The listed row of the model that will run; nil: a typed ID, or one the list doesn't have.
+    private var running: AgentModel? {
+        unlisted == nil ? selected ?? (configured.isEmpty ? defaultModel : listed(configured)) : nil
+    }
+
     /// Whether the active non-custom model row carries server-supplied `effort_options`.
     var hasServerEffortOptions: Bool {
-        if unlisted != nil { return false }
-        let running = selected ?? (configured.isEmpty ? defaultModel : listed(configured))
         guard let running, !running.custom else { return false }
         return running.effortOptions != nil
     }
 
+    /// The speeds a start on the model that will run can name (`SessionSpeed.agentStartChoices`), with that model; nil: none,
+    /// or the computer takes no speed with a start.
+    var speeds: (model: String, choices: [SessionSpeed.Choice])? {
+        guard list.supportsStartServiceTier == true, let running else { return nil }
+        let choices = SessionSpeed.agentStartChoices(running)
+        return choices.isEmpty ? nil : (running.id, choices)
+    }
+
     /// The thinking efforts the model that will run takes; nil: not known (every level stays offered): a typed ID's.
     var efforts: [String]? {
-        if unlisted != nil { return nil }
-        let running = selected ?? (configured.isEmpty ? defaultModel : listed(configured))
         guard let running, !running.custom else { return nil }
         return running.selectableEfforts ?? []
     }

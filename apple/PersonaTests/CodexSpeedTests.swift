@@ -44,11 +44,14 @@ import PersonaWire
     @Test func speedIsMainConversationOnlyAndUsesPlainLocalizedLabels() throws {
         let s = try session(Self.tiers)
         let options = SessionModes.speedOptions(s, mainConversation: true)
-        #expect(options.map(\.id) == ["default", "priority"])
+        #expect(options.map(\.id) == ["standard", "fast"] && options.map(\.tier) == ["default", "priority"])
         #expect(options.map(\.title) == [String(localized: "Standard"), String(localized: "Fast")])
         #expect(options.last?.detail.isEmpty == false, "Fast briefly explains its increased quota use")
         #expect(!options.map(\.title).contains("Native Standard"))
         #expect(!options.map(\.title).contains("Native Fast"))
+        let all = ["default", "priority", "ultrafast"].map { #"{"id":"\#($0)","name":"Native"}"# }.joined(separator: ",")
+        #expect(SessionModes.speedOptions(try session(#","service_tiers":["# + all + "]"), mainConversation: true).map(\.title)
+            == [String(localized: "Standard"), String(localized: "Fast"), String(localized: "Ultra Fast [Model Profiles]")])
 
         #expect(SessionModes.speedOptions(s, mainConversation: false).isEmpty, "another assistant conversation has no Speed action")
         #expect(SessionModes.speedOptions(try session(Self.tiers, assistant: false), mainConversation: true).isEmpty)

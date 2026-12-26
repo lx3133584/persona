@@ -34,6 +34,7 @@ struct SpaceHomeView: View {
     @Binding var launcherModel: String?
     @Binding var mode: String
     @Binding var effort: String
+    @Binding var speed: String?
     /// The space's own first message whose start failed (#19500), over the composer with Resend and Delete.
     var failed: FailedStart.Message?
     var resend: () -> Void
@@ -54,7 +55,7 @@ struct SpaceHomeView: View {
     private var store: SpaceStore { SpaceStore.shared }
 
     init(slug: String, disabled: Bool, launcher: Binding<String?>, launcherModel: Binding<String?>, mode: Binding<String>,
-         effort: Binding<String>, failed: FailedStart.Message? = nil, resend: @escaping () -> Void = {}, delete: @escaping () -> Void = {},
+         effort: Binding<String>, speed: Binding<String?>, failed: FailedStart.Message? = nil, resend: @escaping () -> Void = {}, delete: @escaping () -> Void = {},
          send: @escaping (String, [ImagePayload]) -> Void, leave: @escaping () -> Void) {
         self.slug = slug
         self.disabled = disabled
@@ -62,6 +63,7 @@ struct SpaceHomeView: View {
         _launcherModel = launcherModel
         _mode = mode
         _effort = effort
+        _speed = speed
         self.failed = failed
         self.resend = resend
         self.delete = delete
@@ -136,7 +138,7 @@ struct SpaceHomeView: View {
             if let failed { FailedFirstMessage(message: failed, resend: resend, delete: delete) }
             if ChatComposerKind.padCard {
                 StarterComposer(disabled: disabled,
-                                shell: StarterComposer.ShellModes(launcher: $launcher, launcherModel: $launcherModel, mode: $mode, effort: $effort, usesDefaultManager: true),
+                                shell: StarterComposer.ShellModes(launcher: $launcher, launcherModel: $launcherModel, mode: $mode, effort: $effort, speed: $speed, usesDefaultManager: true),
                                 placeholder: placeholder, space: slug, send: send)
             } else if AppStyle.current.usesBeautifulUI {
                 BeautifulStarterComposer(disabled: disabled, launcher: $launcher, placeholder: placeholder, space: slug, send: send)

@@ -11,6 +11,8 @@ nonisolated enum SessionModes {
 
     struct SpeedOption: Identifiable, Hashable {
         var id: String
+        /// The native tier a pick sends (`SessionSpeed.Choice`).
+        var tier: String
         var title: String
         var detail: String
         var symbol: String
@@ -363,19 +365,12 @@ nonisolated enum SessionModes {
         return options
     }
 
-    /// Current-conversation Codex speed, only for the main Assistant chat and only from advertised native tiers. The
-    /// native names are not interface copy: Standard and Fast use the same plain localized labels as the web.
+    /// Current-conversation Codex speed, only for the main Assistant chat and only from advertised native tiers
+    /// (`SessionSpeed.choices`, the web's rules). The native names are not interface copy: Standard, Fast and Ultra Fast
+    /// use plain localized labels, as on the web.
     static func speedOptions(_ session: Session?, mainConversation: Bool) -> [SpeedOption] {
-        guard mainConversation, session?.assistant == true, let tiers = session?.serviceTiers else { return [] }
-        let ids = Set(tiers.map(\.id))
-        var options: [SpeedOption] = []
-        if ids.contains("default") {
-            options.append(SpeedOption(id: "default", title: String(localized: "Standard"), detail: "", symbol: Theme.Icon.topicPerformance))
-        }
-        if ids.contains("priority") {
-            options.append(SpeedOption(id: "priority", title: String(localized: "Fast"), detail: String(localized: "Uses more quota"), symbol: Theme.Icon.topicPerformance))
-        }
-        return options
+        guard mainConversation, session?.assistant == true else { return [] }
+        return SessionSpeed.choices(session?.serviceTiers).map(SpeedOption.init)
     }
 
     /// Why a visible Speed action cannot be changed. Working is not a restriction: the acknowledged tier applies next turn.
@@ -855,7 +850,7 @@ struct SessionModesMenu: View, Equatable {
         let mode = session?.permissionMode
         let effort = session?.effort
         let speedOptions = SessionModes.speedOptions(session, mainConversation: mainConversation)
-        let selectedSpeed = session?.serviceTier ?? ""
+        let selectedSpeed = session?.serviceTier.map(SessionSpeed.id) ?? ""
         let changingSpeed = shown.changingSpeed
         // The modes an agent that is not Claude Code's lists (#8261): its own approval and Allow Everything, a switch both ways.
         let listsModes = !setsModes && session?.canSwitchListedModes == true
@@ -953,11 +948,11 @@ struct SessionModesMenu: View, Equatable {
             Section {
                 ForEach(speedOptions) { option in
                     let traits: AccessibilityTraits = option.id == selectedSpeed ? .isSelected : []
-                    MenuChoice(id: option.id, selected: selectedSpeed, pick: changeSpeed) {
+                    MenuChoice(id: option.id, selected: selectedSpeed, pick: { _ in changeSpeed(option) }) {
                         Label { Text(option.title) } icon: { ThemedIcon(option.symbol) }
                     }
                     .accessibilityAddTraits(traits)
-                    .accessibilityIdentifier("sessionModes.speed.\(option.id)")
+                    .accessibilityIdentifier("sessionModes.speed.\(option.tier)")
                     if !option.detail.isEmpty { Text(option.detail) }
                 }
                 Text("Applies next turn")
@@ -1018,9 +1013,9 @@ struct SessionModesMenu: View, Equatable {
         }
     }
 
-    private func changeSpeed(_ tier: String) {
-        guard tier != session?.serviceTier, !model.serviceTierChanges.contains(key) else { return }
-        Task { await model.setServiceTier(key, tier: tier) }
+    private func changeSpeed(_ option: SessionModes.SpeedOption) {
+        guard option.id != session?.serviceTier.map(SessionSpeed.id), !model.serviceTierChanges.contains(key) else { return }
+        Task { await model.setServiceTier(key, tier: option.tier) }
     }
 
     private func change(mode: String? = nil, effort: String? = nil) {

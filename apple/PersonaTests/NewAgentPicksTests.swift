@@ -81,6 +81,8 @@ import PersonaWire
         var launcher: String
         var model: String
         var effort: String
+        /// The native Codex speed; nil: none.
+        var serviceTier: String?
         var permissionMode: String
         /// The mode the form says the start runs in; "": the launcher's own.
         var shownMode: String
@@ -102,7 +104,7 @@ import PersonaWire
         }
 
         enum CodingKeys: String, CodingKey {
-            case launcher, model, effort, preset
+            case launcher, model, effort, preset, serviceTier = "service_tier"
             case permissionMode = "permission_mode", rememberedMode = "remembered_mode", shownModel = "shown_model"
             case shownMode = "shown_mode", refusedMode = "refused_mode", marked
             case leftOut = "left_out", shownDefault = "shown_default"
@@ -149,7 +151,7 @@ import PersonaWire
         }
         var run: NewAgentRun { run(choice) }
         private func run(_ choice: LauncherModelChoice?) -> NewAgentRun {
-            NewAgentRun(picks: picks, entry: fixture.launcher(runs), choice: choice, configured: follow?.permissionMode, host: host)
+            NewAgentRun(picks: picks, entry: fixture.launcher(runs), choice: choice, configured: follow?.permissionMode, host: host, takesSpeed: true)
         }
         /// The default row's words, as the form works them out: with the default picked again.
         var defaultRow: String? {
@@ -175,6 +177,11 @@ import PersonaWire
                 let rows = run.modes.map(\.id)
                 picks.pick(mode: step.value.flatMap { rows.contains($0) ? $0 : nil } ?? "", for: run.entry)
             case "effort": picks.pick(effort: step.value ?? "", for: run.entry)
+            case "speed":
+                // The web's Standard is Use Launcher's here: neither is sent.
+                let speed = step.value == SessionSpeed.standard ? "" : step.value ?? ""
+                #expect(speed.isEmpty || run.speeds.contains { $0.id == speed }, "\(speed) is there to pick")
+                picks.pick(speed: speed, on: try #require(run.speedTarget))
             case "follow": pick(launcher: "")
             case "model":
                 pick(launcher: step.launcher ?? "")
@@ -186,12 +193,14 @@ import PersonaWire
             default: Issue.record("unknown pick \(step.pick)")
             }
             picks.settle(efforts: run.efforts.map(\.id), for: run.entry)
+            picks.settle(speedOn: run.speedTarget)
         }
 
         func sent(_ c: Case) -> Sent {
             let words = [choice.title, choice.detail ?? ""].joined(separator: " ").lowercased()
             let left = picks.preset?.effort.flatMap { $0 == run.effort ? nil : [$0] }
-            return Sent(launcher: picks.launcher, model: choice.sent ?? "", effort: run.effort ?? "",
+            return Sent(launcher: run.launcher, model: choice.sent ?? "", effort: run.effort ?? "",
+                        serviceTier: c.expected.serviceTier == nil && run.speed == nil ? nil : run.speed?.tier ?? "",
                         permissionMode: run.permission.sends ?? "", shownMode: run.permission.runs, refusedMode: c.expected.refusedMode,
                         marked: c.expected.refusedMode ?? marked, preset: picks.preset?.name ?? "", rememberedMode: run.remembersMode ?? c.remembered.mode,
                         shownModel: words.contains(c.expected.shownModel) ? c.expected.shownModel : words,
@@ -726,6 +735,20 @@ import PersonaWire
         #expect(Self.gets(Self.permission(picks, on: Self.codex)) == [nil, "", nil])
         picks.pick(preset: AgentPreset(name: "p", launcher: "codex", permissionMode: "auto"), on: Self.codex, from: Self.codex)
         #expect(Self.gets(Self.permission(picks, on: Self.codex)) == [nil, "", "auto"] && rows(picks, nil).isEmpty)
+    }
+
+    /// As on the web: a workspace of another engine starts with no speed picked.
+    @Test func aSpeedIsForTheEngineItWasPickedOn() throws {
+        let list = try JSONDecoder().decode(LauncherModels.self, from: Data(#"{"agent":"codex","supports_start_service_tier":true,"models":[{"id":"gpt","name":"GPT","default":true,"service_tiers":[{"id":"priority","name":"Fast"}]}]}"#.utf8))
+        let choice = LauncherModelChoice(list: list, picked: "", configured: "", presetDefault: false, startLauncher: Self.codex)
+        func run(_ picks: NewAgentPicks, _ host: String) -> NewAgentRun {
+            NewAgentRun(picks: picks, entry: Self.codex, choice: choice, host: host, takesSpeed: true)
+        }
+        var picks = NewAgentPicks()
+        picks.pick(speed: "fast", on: try #require(run(picks, "herdr").speedTarget))
+        #expect(run(picks, "herdr").speed?.tier == "priority" && run(picks, "orca").speed == nil)
+        picks.settle(speedOn: run(picks, "orca").speedTarget)
+        #expect(run(picks, "herdr").speed == nil)
     }
 
     /// An older hub's presets name no mode; the row that lists a preset says the mode it starts in there.

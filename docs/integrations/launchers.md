@@ -364,7 +364,7 @@ A new terminal Agent can take an explicit `speed`: `standard`, `fast` or `ultraf
 - **Claude Code:** `fast` adds `"fastMode": true` to a merged, per-start `--settings` file, preserving the launcher's effective settings. `ultrafast` is refused. If a shell function supplies `--settings` that cannot be merged, `fast` is refused before launch rather than replacing them. Claude Code itself falls back to standard when its account or model cannot run fast mode (currently fast mode requires Opus on the first-party API with usage credits), so Persona cannot guarantee the faster output speed.
 - **Everything else and resumes:** faster speed is refused before approval or launch. This includes work agents, TRAE CLI, omp, external runtimes, Paseo providers, desktop apps and every resume. A node without `session_start_speed` returns `node_outdated` for `fast` or `ultrafast` instead of silently starting standard.
 
-Speed is start-only: it is not kept in the execution fingerprint or herdr's automatic-resume command, and a later resume uses the launcher's own setting. The current New Agent form and plan cards do not show or edit speed; the launcher-list and worker-preset responses expose it for clients and extensions.
+Speed is start-only: it is not kept in the execution fingerprint or herdr's automatic-resume command, and a later resume uses the launcher's own setting. Plan cards do not show or edit speed, and New Agent on the web and iOS offers a Codex model's faster ones as the native `service_tier` instead ([protocol.md](../protocol/protocol.md) "Agent start speed"); the launcher-list and worker-preset responses expose it for clients and extensions.
 
 ## Running Persona-managed launchers
 

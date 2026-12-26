@@ -115,11 +115,6 @@ struct AssistantView: View {
     #endif
     /// Permission mode for new conversations ("" = the launcher's own), remembered across launches.
     @StoredValue("assistant.newMode") private var starterMode = ""
-    /// The effort picked for the next conversation, and the page it was picked on (`AssistantStarterPicks.effort`).
-    private var starterEffort: (space: String?, value: String)? {
-        get { picks.effort }
-        nonmutating set { picks.effort = newValue }
-    }
     private var starterLauncher: String? {
         get { picks.launcher }
         nonmutating set { picks.launcher = newValue }
@@ -230,7 +225,7 @@ struct AssistantView: View {
                                 newConversation: {
                                     if isAtCleanHome {
                                         model.assistantCurrent = nil
-                                        if starterEffort != nil { starterEffort = nil }
+                                        picks.dropOneStart()
                                         drawer.closeDeferred()
                                         return
                                     }
@@ -376,7 +371,7 @@ struct AssistantView: View {
                 // conversation, with what needs the user over the composer. The iPad keeps `AssistantHome`.
                 ShellHome(pending: shownStart, error: shownFailure?.reason, cleared: showsClearedMain, launcher: starterLauncherBinding,
                           launcherModel: starterModelBinding, mode: $starterMode,
-                          effort: effortBinding(in: nil), openInbox: openFromOutside,
+                          effort: picks.effortBinding(in: nil), speed: picks.speedBinding(in: nil), openInbox: openFromOutside,
                           onTokenUsage: { navPath.wrappedValue.append(MachineListRoute(section: .tokens)) },
                           resend: { resend(shownFailure) }, delete: { deleteFailed(shownFailure) }, call: starterCall) { text, images in
                     Task { await start(text, images) }
@@ -390,7 +385,7 @@ struct AssistantView: View {
             } else {
                 AssistantHome(pending: shownStart, error: shownFailure?.reason, cleared: showsClearedMain, launcher: starterLauncherBinding,
                               launcherModel: starterModelBinding, mode: $starterMode,
-                              effort: effortBinding(in: nil),
+                              effort: picks.effortBinding(in: nil), speed: picks.speedBinding(in: nil),
                               onTokenUsage: { navPath.wrappedValue.append(MachineListRoute(section: .tokens)) },
                               resend: { resend(shownFailure) }, delete: { deleteFailed(shownFailure) }, call: starterCall) { text, images in
                     Task { await start(text, images) }
@@ -570,7 +565,7 @@ struct AssistantView: View {
         return AnyView(AnyView(routedRequestChanges)
             .onChange(of: model.hub?.group) { old, new in
                 if old != new {
-                    starterEffort = nil
+                    picks.dropOneStart()
                     model.forgetMainClear()
                 }
                 // A pushed inbox and its items belong to the old hub. Initial pairing (nil → a group) and reconnects stay.
@@ -587,7 +582,7 @@ struct AssistantView: View {
             .onChange(of: model.assistantManagerID) {
                 starterLauncher = nil // a launcher of the assistant shown before
                 starterModel = nil
-                starterEffort = nil
+                picks.dropOneStart()
                 model.forgetMainClear() // the empty page belongs to the manager that was cleared
                 // A first message still spinning up is the other assistant's: its conversation is listed there when it
                 // starts (`start`), and this page shows the one switched to.
@@ -879,7 +874,7 @@ struct AssistantView: View {
         #endif
         if page == .newConversation, isAtCleanHome {
             model.assistantCurrent = nil
-            if starterEffort != nil { starterEffort = nil }
+            picks.dropOneStart()
             if activeDrawer.isOut { activeDrawer.closeDeferred() }
             return
         }
@@ -972,7 +967,7 @@ struct AssistantView: View {
         case .newConversation:
             if isAtCleanHome {
                 model.assistantCurrent = nil
-                if starterEffort != nil { starterEffort = nil }
+                picks.dropOneStart()
                 if activeDrawer.isOut { activeDrawer.closeDeferred() }
                 return
             }
@@ -1099,7 +1094,7 @@ struct AssistantView: View {
 
     /// New opens the current space's home, or the assistant's outside a space.
     private var newFromTopBar: () -> Void {
-        if let slug = currentSpace { return { starterEffort = nil; backToRoot(); present(.space(slug)) } }
+        if let slug = currentSpace { return { picks.dropOneStart(); backToRoot(); present(.space(slug)) } }
         return { newConversation(animated: true) }
     }
 
@@ -1125,7 +1120,7 @@ struct AssistantView: View {
         case .home(let slug):
             let failed = spaceFailure(slug)
             SpaceHomeView(slug: slug, disabled: pending != nil || failed != nil, launcher: spaceLauncherPick, launcherModel: spaceModelPick,
-                          mode: $starterMode, effort: effortBinding(in: slug),
+                          mode: $starterMode, effort: picks.effortBinding(in: slug), speed: picks.speedBinding(in: slug),
                           failed: failed, resend: { resend(spaceFailure(slug)) }, delete: { deleteFailed(spaceFailure(slug)) },
                           send: { text, images in Task { await start(text, images, space: slug) } },
                           leave: { leavePlace() })
@@ -1200,7 +1195,7 @@ struct AssistantView: View {
         // when New chat is tapped from that page (nothing is open) (#5100).
         model.forgetMainClearForNewChat(from: current)
         let apply = {
-            if starterEffort != nil { starterEffort = nil }
+            picks.dropOneStart()
             model.assistantCurrent = nil
             if pending != nil { pending = nil }
         }
@@ -1282,8 +1277,6 @@ struct AssistantView: View {
         }
     }
 
-    private func effortBinding(in space: String?) -> Binding<String> { picks.effortBinding(in: space) }
-
     /// The new-conversation page's call (docs/assistant/voice.md 6.14): the phone icon opens the conversation as a typed
     /// first message opens it, with nothing sent, and the call starts there (`StarterCall.persona`). Persona's own page
     /// only (not a space's). It moves the page to the conversation only while the page still shows its new
@@ -1291,8 +1284,8 @@ struct AssistantView: View {
     private var starterCall: StarterCall? {
         guard let api = model.api else { return nil }
         return .persona(model: model, group: api.group, page: starterPageID,
-                        choice: { api, main in startChoice(space: nil, api: api, includeEffort: true, main: main) },
-                        onPage: { pending == nil && atRoot }, began: { starterEffort = nil })
+                        choice: { api, main in startChoice(space: nil, api: api, fresh: true, main: main) },
+                        onPage: { pending == nil && atRoot }, began: { picks.dropOneStart() })
     }
 
     /// The page shows its new conversation, where a call from it is on its way: once it does not (another conversation,
@@ -1304,20 +1297,20 @@ struct AssistantView: View {
     /// crosses compact and regular, so a call on its way keeps its page. Elsewhere this view's own.
     private var starterPageID: UUID { unified?.starterPage ?? starterPage }
 
-    private func startChoice(space: String?, api: APIClient, includeEffort: Bool, main: Bool) -> FailedStart.Choice {
+    /// `fresh`: with the effort and speed picked for this start; not for a message sent again without its own choice.
+    private func startChoice(space: String?, api: APIClient, fresh: Bool, main: Bool) -> FailedStart.Choice {
         let pick = AssistantStarterChoice.request(launcher: space == nil ? starterLauncher : spaceLauncherPick.wrappedValue,
                                                   model: space == nil ? starterModel : spaceModelPick.wrappedValue)
-        var effort = includeEffort ? effortBinding(in: space).wrappedValue : ""
-        if !effort.isEmpty {
-            let machine = model.hubRef(space != nil ? model.spaceMachineID : model.assistantConfig?.machineID ?? model.hubMachineID)
-            let fallback = space != nil ? model.spaceLauncherSetting : model.starterLauncherSetting
-            let manager = space != nil ? nil : api.currentAssistantSettings().managerID
-            let source = AssistantStarterModels.source(machine, launcher: pick.launcher, model: pick.model, fallback: fallback,
-                                                       manager: manager, revision: model.assistantLauncherRequestRevision)
-            effort = model.assistantStarterCache.retained(effort, source: source)
-        }
-        return .init(launcher: pick.launcher, model: pick.model, effort: effort.isEmpty ? nil : effort,
-                     permissionMode: starterMode.isEmpty ? nil : starterMode, main: main)
+        let choice = FailedStart.Choice(launcher: pick.launcher, model: pick.model,
+                                        permissionMode: starterMode.isEmpty ? nil : starterMode, main: main)
+        guard fresh else { return choice }
+        let machine = model.hubRef(space != nil ? model.spaceMachineID : model.assistantConfig?.machineID ?? model.hubMachineID)
+        let fallback = space != nil ? model.spaceLauncherSetting : model.starterLauncherSetting
+        let manager = space != nil ? nil : api.currentAssistantSettings().managerID
+        let source = AssistantStarterModels.source(machine, launcher: pick.launcher, model: pick.model, fallback: fallback,
+                                                   manager: manager, revision: model.assistantLauncherRequestRevision)
+        return picks.oneStart(choice, space: space, takesSpeed: model.startsAtSpeed(inSpace: space != nil),
+                              source: source, fallback: fallback, cache: model.assistantStarterCache)
     }
 
     /// `space`: the space the conversation opens in (it never becomes the main conversation).
@@ -1329,8 +1322,8 @@ struct AssistantView: View {
         // both open the main conversation on the main page before there is one. A space's never do.
         guard model.assistantStarts.mayStart(space: space, group: api.group) else { return }
         let makesMain = space == nil && model.assistantConfig != nil && model.assistantMain == nil
-        var choice = resending?.choice ?? startChoice(space: space, api: api, includeEffort: resending == nil, main: makesMain)
-        if resending == nil { starterEffort = nil }
+        var choice = resending?.choice ?? startChoice(space: space, api: api, fresh: resending == nil, main: makesMain)
+        if resending == nil { picks.dropOneStart() }
         if resending?.op != op { choice.main = makesMain }
         model.readiness.failure = nil
         // From a space: back to the root, which shows the message coming as for any new conversation.
@@ -1456,6 +1449,8 @@ struct AssistantHome: View {
     @Binding var launcherModel: String?
     @Binding var mode: String
     @Binding var effort: String
+    /// The Codex speed (`AssistantStarterPicks.speed`): the iPad's model menu sets it; the Mac's chips have none.
+    @Binding var speed: String?
     var onTokenUsage: (() -> Void)? = nil
     var resend: () -> Void = {}
     var delete: () -> Void = {}
@@ -1541,7 +1536,7 @@ struct AssistantHome: View {
                 if let m = model.assistantManagerOffline { ManagerOfflineNote(manager: m) }
                 if ChatComposerKind.padCard {
                     // The iPad: the iPhone's composer, the launcher, mode and effort in its model menu (#2779).
-                    StarterComposer(disabled: blocked, shell: StarterComposer.ShellModes(launcher: $launcher, launcherModel: $launcherModel, mode: $mode, effort: $effort),
+                    StarterComposer(disabled: blocked, shell: StarterComposer.ShellModes(launcher: $launcher, launcherModel: $launcherModel, mode: $mode, effort: $effort, speed: $speed),
                                     gate: model.readinessGate(route: $route), offersClear: cleared && pending == nil, call: call, send: send)
                 } else {
                     ScrollView(.horizontal, showsIndicators: false) {
@@ -1893,6 +1888,8 @@ struct StarterComposer: View {
         @Binding var launcherModel: String?
         @Binding var mode: String
         @Binding var effort: String
+        /// The Codex speed picked, the native tier it sends; nil: none, the launcher's own.
+        @Binding var speed: String?
         /// New conversations in a space use the default manager's launcher.
         var usesDefaultManager = false
     }
@@ -2292,6 +2289,7 @@ struct StarterComposer: View {
                     #endif
                 } modes: {
                     StarterModesMenu(modes: shell, starter: starterModels, efforts: starterModels.options(for: effortSource),
+                                     speeds: model.startsAtSpeed(inSpace: shell.usesDefaultManager) ? starterModels.speeds(for: effortSource) : [],
                                      listsSource: effortSource) {
                         Task { await starterModels.loadLists(machine, manager: starterManager, revision: model.assistantLauncherRequestRevision) }
                     }
@@ -2308,6 +2306,8 @@ struct StarterComposer: View {
                     if await starterModels.load(machine, launcher: shell.launcher, model: shell.launcherModel, fallback: model.launcherSetting(shell),
                                                 manager: starterManager, revision: model.assistantLauncherRequestRevision) {
                         shell.effort = starterModels.retained(shell.effort, source: effortSource)
+                        // The model that runs now has no such speed: none is left picked that the menu doesn't show.
+                        if let speed = shell.speed, !starterModels.speeds(for: effortSource).contains(where: { $0.tier == speed }) { shell.speed = nil }
                     }
                     // The menu's model rows under each launcher (#11472); sending never waits for them.
                     await starterModels.loadLists(machine, manager: starterManager, revision: model.assistantLauncherRequestRevision)
@@ -2769,6 +2769,8 @@ struct StarterModesMenu: View, Equatable {
     var modes: StarterComposer.ShellModes
     var starter: AssistantStarterModels
     var efforts: [SessionModes.Option]
+    /// The speeds the model it starts on can be given (`AssistantStarterSpeed`); empty: no Speed section.
+    var speeds: [SessionSpeed.Choice]
     /// Reads the launchers' model lists that failed again.
     var retryLists: () -> Void = {}
     /// Whose lists `retryLists` reads (`AssistantStarterModels.source`: the computer, manager and settings revision):
@@ -2781,17 +2783,18 @@ struct StarterModesMenu: View, Equatable {
     private let picks: [String?]
 
     init(modes: StarterComposer.ShellModes, starter: AssistantStarterModels, efforts: [SessionModes.Option],
-         listsSource: String = "", retryLists: @escaping () -> Void = {}) {
+         speeds: [SessionSpeed.Choice] = [], listsSource: String = "", retryLists: @escaping () -> Void = {}) {
         self.modes = modes
         self.starter = starter
         self.efforts = efforts
+        self.speeds = speeds
         self.listsSource = listsSource
         self.retryLists = retryLists
-        picks = [modes.launcher, modes.launcherModel, modes.mode, modes.effort, modes.usesDefaultManager ? "space" : nil]
+        picks = [modes.launcher, modes.launcherModel, modes.mode, modes.effort, modes.speed, modes.usesDefaultManager ? "space" : nil]
     }
 
     nonisolated static func == (a: Self, b: Self) -> Bool {
-        a.starter === b.starter && a.efforts == b.efforts && a.picks == b.picks && a.listsSource == b.listsSource
+        a.starter === b.starter && a.efforts == b.efforts && a.speeds == b.speeds && a.picks == b.picks && a.listsSource == b.listsSource
     }
 
     /// The button's title: the model the new conversation starts on (Main chat's default with nothing picked, #11472;
@@ -2869,6 +2872,19 @@ struct StarterModesMenu: View, Equatable {
             ForEach(efforts) { o in
                 MenuChoice(id: o.id, selected: modes.effort, pick: { modes.effort = $0 }) {
                     Label { Text(o.title); Text(o.detail) } icon: { ThemedIcon(o.symbol) }
+                }
+            }
+        }
+        if !speeds.isEmpty {
+            Section("Speed") { // as the running conversation's (`SessionModesMenu`), with none picked first
+                let selected = modes.speed.map(SessionSpeed.id) ?? ""
+                MenuChoice(id: "", selected: selected, pick: { _ in modes.speed = nil }) { Text("Use Launcher's") }
+                    .accessibilityIdentifier("starterSpeed.none")
+                ForEach(speeds.map(SessionModes.SpeedOption.init)) { o in
+                    MenuChoice(id: o.id, selected: selected, pick: { _ in modes.speed = o.tier }) {
+                        Label { Text(o.title); Text(o.detail) } icon: { ThemedIcon(o.symbol) }
+                    }
+                    .accessibilityIdentifier("starterSpeed.\(o.id)")
                 }
             }
         }
@@ -2953,11 +2969,20 @@ struct StarterModesMenu: View, Equatable {
 
     /// Keeps the pick for the new conversation (nil, nil: follow Main chat's default again). Another launcher clears the
     /// effort, as before (its levels differ); another model of the same one keeps it while its levels have it (`retained`).
+    /// A speed was picked for the model shown, so any other model starts without one, as on the web.
     private func choose(launcher: String?, model picked: String?) {
         let next = launcher ?? starter.mainDefault?.launcher ?? model.launcherSetting(modes)
-        if next != current?.launcher { modes.effort = "" }
-        modes.launcher = launcher
-        modes.launcherModel = picked
+        modes.choose(launcher: launcher, model: picked, keepsLauncher: next == current?.launcher)
+    }
+}
+
+extension StarterComposer.ShellModes {
+    /// Another launcher's levels are not this one's effort, and another model's speeds not this one's.
+    func choose(launcher next: String?, model picked: String?, keepsLauncher: Bool) {
+        if !keepsLauncher { effort = "" }
+        speed = nil
+        launcher = next
+        launcherModel = picked
     }
 }
 

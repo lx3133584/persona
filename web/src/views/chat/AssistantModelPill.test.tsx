@@ -19,6 +19,7 @@ import type { ChatLine } from "../../lib/turns";
 import type { Item, Session } from "../../lib/types";
 import type { ModelPanelProps } from "../../ui/model-panel/ModelPanel";
 import launcherFixture from "../../../../spec/fixtures/assistant-launchers/cases.json";
+import speedCases from "../../../../spec/fixtures/session-speed/cases.json";
 
 vi.hoisted(() => {
   const g = globalThis as Record<string, unknown>;
@@ -57,6 +58,16 @@ const codexList = { agent: "codex", models: [
   { id: "gpt-standard", name: "GPT Standard", efforts: ["low", "high"] },
 ] };
 const sharedLaunchers = launcherFixture.cases[0];
+/** A new conversation's speed, the cases iOS runs too (spec/fixtures/session-speed/cases.json). */
+interface SpeedCase {
+  name: string;
+  default: { provider: string; model: string; effort: string };
+  steps: ({ pick: "model"; launcher: string; model: string } | { pick: "effort" | "speed"; value: string })[];
+  offered: string[];
+  expected: { launcher: string; model: string; effort: string; service_tier: string; web_service_tier?: string };
+}
+const speedFixture = speedCases as { models: Record<string, unknown>; conversations: SpeedCase[] };
+let speedModels: Record<string, unknown> | undefined;
 let machine = 0;
 let host: HTMLDivElement;
 let root: Root;
@@ -86,6 +97,7 @@ beforeEach(() => {
   superviseSetup = defaultSetup; // the supervisor's own purpose follows Main chat until it is set apart
   sharedPicker = false;
   runtimeMain = false;
+  speedModels = undefined;
   Object.assign(getState(), { features: ["assistant_model_pick", "assistant_start_service_tier", "typed_models"], sessions: {}, assistant: { machine_id: mid(), launcher: "claude", main: "c1", conversations: [] } });
   vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
@@ -97,6 +109,7 @@ beforeEach(() => {
       const conversations = a.conversations ?? [];
       return json({ ...a, conversations: s && !conversations.some((c) => c.session_id === s.session_id) ? [...conversations, s] : conversations });
     }
+    if (speedModels && url.includes("/models")) return json(speedModels[url.includes("/codex/models") ? "codex" : "claude"]);
     if (url.includes("/codex/models")) return json(codexList);
     if (sharedPicker && url.includes("/runtime/models")) return json({ agent: "claude", models: [] });
     if (url.includes("/models")) return json(claudeList);
@@ -496,6 +509,27 @@ describe("an older hub and the new-conversation page", () => {
     expect(await act(() => panel.props!.onApplyCurrent!({ speed: "ultrafast" }))).toBe(false);
     expect(pickedServiceTier()).toBe("default");
     expect(pill().querySelector("[data-pill-speed]")).toBeNull();
+  });
+
+  it.each(speedFixture.conversations.map((c) => [c.name, c] as const))("a new conversation's speed: %s", async (_name, c) => {
+    speedModels = speedFixture.models;
+    defaultSetup = c.default;
+    await show(undefined);
+    await open();
+    for (const step of c.steps) {
+      const took = await act(() => step.pick === "model" ? panel.props!.onPick({ provider: step.launcher, model: step.model })
+        : panel.props!.onApplyCurrent!({ [step.pick]: step.value }));
+      expect(took).toBe(true);
+      await flush();
+    }
+    const { current } = panel.props!.state;
+    const row = panel.props!.providers.find((p) => p.id === current!.provider)!.models!.find((m) => m.id === current!.model)!;
+    expect(row.speeds?.map(({ id }) => id) ?? []).toEqual(c.offered);
+    const { web_service_tier, ...expected } = c.expected;
+    expect({
+      launcher: pickedLauncher(NEW_CONVERSATION) ?? "", model: pickedModel(NEW_CONVERSATION) ?? "",
+      effort: pickedEffort(NEW_CONVERSATION) ?? "", service_tier: pickedServiceTier() ?? "",
+    }).toEqual({ ...expected, service_tier: web_service_tier ?? expected.service_tier });
   });
 
   it("a Fast-only choice pins the displayed launcher, model and effort for a cleared main", async () => {

@@ -62,7 +62,7 @@ struct StarterCall {
                       keepTrying: @escaping () -> Bool = { true }) async throws -> Session {
         try await AssistantStart.run(receipts: receipts, op: op, keepTrying: keepTrying) { op in
             try await api.openConversation(launcher: choice.launcher, model: choice.model, permissionMode: choice.permissionMode,
-                                           effort: choice.effort, main: choice.main, opID: op)
+                                           effort: choice.effort, serviceTier: choice.serviceTier, main: choice.main, opID: op)
         }
     }
 
@@ -202,7 +202,7 @@ extension StarterCall {
             try await AssistantStart.run(receipts: receipts, op: op) { op in
                 try await api.startConversation(prompt: text, images: images, launcher: choice.launcher, model: choice.model,
                                                 permissionMode: choice.permissionMode, effort: choice.effort,
-                                                main: choice.main, space: space, opID: op)
+                                                serviceTier: choice.serviceTier, main: choice.main, space: space, opID: op)
             }
         }
         guard space == nil else { return try await send() }
@@ -216,8 +216,8 @@ extension APIClient {
     /// it its first message. Otherwise the request a typed start sends: the page's picks, `main` on the main page before
     /// there is a main conversation, and the start's op id. Typed starts keep `startConversation`.
     func openConversation(launcher: String? = nil, model: String? = nil, permissionMode: String? = nil, effort: String? = nil,
-                          main: Bool = false, opID: UUID? = nil) async throws -> Session {
+                          serviceTier: String? = nil, main: Bool = false, opID: UUID? = nil) async throws -> Session {
         try await startConversation(prompt: "", launcher: launcher, model: model, permissionMode: permissionMode, effort: effort,
-                                    main: main, opID: opID)
+                                    serviceTier: serviceTier, main: main, opID: opID)
     }
 }

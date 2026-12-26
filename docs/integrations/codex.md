@@ -959,25 +959,27 @@ confirms the selection before the next turn. A timeout reports an uncertain chan
 or advertised tiers, screenless hosts and subagents do not offer this control.
 
 The iOS main Assistant conversation reads the same session fields in its existing composer menu. A Speed section appears
-only when the session advertises `default` or `priority`; it uses localized Standard / Fast labels, explains Fast's extra
-quota use and says the choice applies to the next turn. Working does not disable it, while an offline or read-only action
+when the session advertises a speed besides Standard. It lists Standard first, even when only `priority` is named, then the named ones, as the
+web does; both run `spec/fixtures/session-speed`. It uses localized Standard / Fast / Ultrafast labels, explains the faster
+ones' extra quota use and says the choice applies to the next turn. Working does not disable it, while an offline or read-only action
 carries a one-line reason. Each choice is its own `POST …/modes {service_tier}` and nothing is drawn optimistically: the
 acknowledged session value owns the checkmark, summary updates preserve both fields, and a refusal or unconfirmed request
 shows an error without moving the last acknowledged selection. Model and effort requests remain separate.
 
 A new Persona conversation can carry the same native tier in `POST /api/v1/assistant/conversations` while the default
 manager names `assistant_start_service_tier` in `manager.hello` and the hub lists that feature. Launcher model discovery
-preserves `serviceTiers` as `service_tiers`; the web offers Fast only for a row that advertises `priority`, never from a
-model name, and only while using the default manager. The node uses the same acknowledged `thread/settings/update`
+preserves `serviceTiers` as `service_tiers`; the web and iOS offer Fast only for a row that advertises `priority`, never from a
+model name, and only while using the default manager. iOS sends a tier only when one is picked, with the launcher, model and
+effort it shows. The node uses the same acknowledged `thread/settings/update`
 after `thread/start` (or warm-thread adoption) and before the first `turn/start`, so effort and speed stay independent.
 Omission sends no override and keeps the configured native default. A native refusal prevents the first turn, stops the
 cold or adopted process, and saves no conversation, mode or recovery state. Validation and native failures use coded,
 localized refusals (`assistant_service_tier_start_only`, `assistant_service_tier_unsupported` and
 `assistant_service_tier_refused`) without exposing the native diagnostic as person-facing detail. A manager without the
 capability gets 501 `assistant_service_tier_manager_outdated` before relaying; a node without `assistant_service_tier`
-returns 409 `node_outdated`. An older hub ignores the unknown field, so the web neither offers nor sends it there. The
+returns 409 `node_outdated`. An older hub ignores the unknown field, so neither client offers nor sends it there. The
 start choice is one-shot, not execution-fingerprint or recovery state; later changes still use `session.speed`.
-New terminal Agent starts have a separate `speed` contract for Codex Fast / Ultrafast and Claude Code fast mode, including catalog validation, start-only semantics and the `session_start_speed` compatibility gate; see [Launchers](launchers.md) "Speed". The New Agent form itself still has no speed control.
+New terminal Agent starts have a separate `speed` contract for Codex Fast / Ultrafast and Claude Code fast mode, including catalog validation, start-only semantics and the `session_start_speed` compatibility gate; see [Launchers](launchers.md) "Speed". New Agent on the web and iOS offers a Codex model's faster speeds and sends the picked one as `service_tier` with its launcher and model; Standard is never sent there, as the node refuses it.
 
 ## `config.toml` model validation and local defaults (#18753)
 

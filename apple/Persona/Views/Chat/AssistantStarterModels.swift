@@ -5,23 +5,23 @@ import SwiftUI
 /// `model`: the model picked under `launcher` (#11472); with none, Main chat's model when it is Main chat's launcher (the
 /// hub's `applyModel` runs that one), else the launcher's own.
 nonisolated enum AssistantStarterEffort {
-    static func knownOptions(launcher: String, model picked: String? = nil,
-                             response: APIClient.LaunchersResponse, list: LauncherModels?) -> [SessionModes.Option]? {
-        guard let list else { return nil }
+    /// The row of `launcher`'s list a new conversation runs; nil: not in it.
+    static func row(launcher: String, model picked: String? = nil, response: APIClient.LaunchersResponse,
+                    list: LauncherModels) -> AgentModel? {
         let configured = response.default?.launcher == launcher ? response.default?.model : nil
         let own = response.launchers.first { $0.name == launcher }?.model
         let named = picked.flatMap { $0.isEmpty ? nil : $0 }
             ?? configured.flatMap { $0.isEmpty ? nil : $0 }
             ?? own.flatMap { ModelID.isValid($0) ? $0 : nil }
-        let model: AgentModel?
-        if let named {
-            model = list.models.first { $0.id == named }
-                ?? list.models.first { $0.resolved == named }
-                ?? list.models.first { ($0.aliases ?? []).contains(named) }
-        } else {
-            model = list.models.first(where: \.isDefault)
-        }
-        guard let levels = model?.efforts else { return nil }
+        guard let named else { return list.models.first(where: \.isDefault) }
+        return list.models.first { $0.id == named }
+            ?? list.models.first { $0.resolved == named }
+            ?? list.models.first { ($0.aliases ?? []).contains(named) }
+    }
+
+    static func knownOptions(launcher: String, model picked: String? = nil,
+                             response: APIClient.LaunchersResponse, list: LauncherModels?) -> [SessionModes.Option]? {
+        guard let list, let levels = row(launcher: launcher, model: picked, response: response, list: list)?.efforts else { return nil }
         var seen = Set<String>()
         return levels.filter { $0 != "auto" && seen.insert($0).inserted }.map { id in
             SessionModes.effort(id) ?? SessionModes.Option(id: id, title: id, detail: "", symbol: Theme.Icon.effort)
@@ -35,6 +35,16 @@ nonisolated enum AssistantStarterEffort {
 
     static func retained(_ effort: String, options: [SessionModes.Option]) -> String {
         options.contains { $0.id == effort } ? effort : ""
+    }
+}
+
+/// The speeds a new Persona conversation can start at (`SessionSpeed`).
+nonisolated enum AssistantStarterSpeed {
+    /// A Codex's alone, those the model it starts on advertises; empty: no choice.
+    static func options(launcher: String, model picked: String? = nil, response: APIClient.LaunchersResponse,
+                        list: LauncherModels) -> [SessionSpeed.Choice] {
+        guard response.launchers.first(where: { $0.name == launcher })?.isCodex ?? (list.agent == "codex") else { return [] }
+        return SessionSpeed.startChoices(AssistantStarterEffort.row(launcher: launcher, model: picked, response: response, list: list))
     }
 }
 
@@ -83,6 +93,8 @@ nonisolated enum AssistantStarterChoice {
     struct Entry {
         var launchers: [Launcher]
         var efforts: [SessionModes.Option]?
+        /// The speeds the model it starts on can be given; empty: none.
+        var speeds: [SessionSpeed.Choice] = []
         /// Main chat's default (launcher and model), what a start with nothing picked runs on (#11472).
         var mainDefault: LauncherDefault? = nil
     }
@@ -110,6 +122,12 @@ nonisolated enum AssistantStarterChoice {
         return AssistantStarterEffort.retained(effort, options: options)
     }
 
+    /// The picked speed's tier while the model `source` starts on offers it, or that is not known.
+    func retained(speed tier: String?, source: String) -> String? {
+        guard let entry = entries[source] else { return tier }
+        return entry.speeds.contains { $0.tier == tier } ? tier : nil
+    }
+
     func clear() {
         entries.removeAll()
         lists.removeAll()
@@ -133,6 +151,7 @@ nonisolated enum AssistantStarterChoice {
     }
     private(set) var launchers: [Launcher] = []
     private(set) var efforts: [SessionModes.Option] = []
+    private(set) var speeds: [SessionSpeed.Choice] = []
     /// Main chat's default (launcher and model) from the same answer as `launchers`; nil until it answers, or from an
     /// older hub (#11472).
     private(set) var mainDefault: LauncherDefault?
@@ -165,6 +184,8 @@ nonisolated enum AssistantStarterChoice {
 
     func options(for source: String) -> [SessionModes.Option] { source == key ? efforts : [] }
     func retained(_ effort: String, source: String) -> String { cache.retained(effort, source: source) }
+    func speeds(for source: String) -> [SessionSpeed.Choice] { source == key ? speeds : [] }
+    func retained(speed tier: String?, source: String) -> String? { cache.retained(speed: tier, source: source) }
 
     @discardableResult
     func load(_ machine: MachineRef, launcher: String?, model: String? = nil, fallback: String?, manager: String? = nil,
@@ -177,6 +198,7 @@ nonisolated enum AssistantStarterChoice {
         let previous = cache.entry(for: source)
         launchers = previous?.launchers ?? []
         efforts = previous?.efforts ?? []
+        speeds = previous?.speeds ?? []
         mainDefault = previous?.mainDefault ?? mainDefault
         if previous != nil && !refresh { return true }
         do {
@@ -194,8 +216,9 @@ nonisolated enum AssistantStarterChoice {
             let known = AssistantStarterEffort.knownOptions(launcher: name, model: launcher == nil ? nil : model,
                                                             response: response, list: list)
             efforts = known ?? previous?.efforts ?? []
-            if known != nil || previous?.efforts != nil {
-                cache.keep(.init(launchers: listed, efforts: known ?? previous?.efforts, mainDefault: response.default), for: source)
+            speeds = AssistantStarterSpeed.options(launcher: name, model: launcher == nil ? nil : model, response: response, list: list)
+            if known != nil || previous?.efforts != nil || !speeds.isEmpty {
+                cache.keep(.init(launchers: listed, efforts: known ?? previous?.efforts, speeds: speeds, mainDefault: response.default), for: source)
             }
             return true
         } catch {

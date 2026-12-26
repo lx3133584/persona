@@ -5,6 +5,7 @@ import PersonaWire
 /// (`web/src/lib/start-permission.ts`). A permission mode and an effort belong to the launcher they were picked for, Claude
 /// Code's launchers sharing theirs (`owner`): another launcher shows and sends its own. Only a pick of a mode, a preset that
 /// names one and a recent setup's card change the mode; another model, effort, launcher or the default leaves it as it is.
+/// A Codex speed is for the launcher, model and engine it was picked on.
 /// What a start then sends and what the form says of it is `NewAgentRun`. Both clients run spec/fixtures/new-agent/picks.json.
 nonisolated struct NewAgentPicks: Equatable {
     /// "": follows Model Configuration.
@@ -20,6 +21,15 @@ nonisolated struct NewAgentPicks: Equatable {
     private var presetModes: [String: String] = [:]
     /// The Agent preset whose fields are still intact. Its effort is read from it, so it goes with it.
     private(set) var preset: AgentPreset?
+    /// The Codex speed picked for this start; nil: the launcher's own.
+    private(set) var speed: Speed?
+
+    /// A speed (`SessionSpeed.Choice.id`) and what it was picked on. A preset or another effort that keeps those keeps it.
+    struct Speed: Equatable {
+        struct Target: Equatable { var launcher, model, host: String }
+        var id: String
+        var target: Target
+    }
 
     /// Whose modes and efforts a launcher takes: "" for all of Claude Code's, else its own name.
     private static func owner(_ launcher: Launcher?) -> String {
@@ -77,6 +87,16 @@ nonisolated struct NewAgentPicks: Equatable {
     mutating func settle(efforts taken: [String], for launcher: Launcher?) {
         let owner = Self.owner(launcher)
         if let effort = efforts[owner], !taken.contains(effort) { efforts[owner] = nil }
+    }
+
+    /// "": the launcher's own.
+    mutating func pick(speed next: String, on target: Speed.Target) {
+        speed = next.isEmpty ? nil : Speed(id: next, target: target)
+    }
+
+    /// Drops the speed once the start runs something else; nil: something with no speed to pick.
+    mutating func settle(speedOn target: Speed.Target?) {
+        if speed?.target != target { speed = nil }
     }
 
     /// A mode by hand goes over a preset's; the preset stays marked, its other fields are intact. Use Launcher's ("") is none
@@ -163,6 +183,8 @@ nonisolated struct NewAgentRun: Equatable {
     var configured: String?
     /// The engine it opens in: the workspace's, else the computer's default.
     var host: String?
+    /// The hub passes a speed on with a start (`session_start_service_tier`).
+    var takesSpeed = false
 
     /// How the launcher takes an effort: its list says, else as the web's `effortRule`: a Codex takes those its model reports.
     private var effortRule: String? { choice?.effortRule ?? (entry?.isCodex == true ? "listed" : nil) }
@@ -173,13 +195,31 @@ nonisolated struct NewAgentRun: Equatable {
         StartModes.efforts(known: choice?.efforts, for: entry, rule: effortRule, serverSupplied: choice?.hasServerEffortOptions == true)
     }
 
-    /// The `effort` the start sends: the preset's or the one by hand, when the model takes it. A Codex that lists no modes
-    /// has no field for one: only a preset names it.
+    /// The `effort` the start sends: the preset's or the one by hand, when the model takes it.
     var effort: String? {
-        guard !orchestrated, picks.preset != nil || entry?.isCodex != true || StartModes.listed(entry) != nil else { return nil }
+        guard !orchestrated else { return nil }
         let picked = picks.effort(for: entry)
         return efforts.contains { $0.id == picked } ? picked : nil
     }
+
+    /// What a speed is picked on now: a Codex, the model it will run and the engine it opens in, where they offer one; nil:
+    /// nothing to pick. Not in the desktop app, which keeps its own.
+    var speedTarget: NewAgentPicks.Speed.Target? {
+        guard takesSpeed, let entry, entry.isCodex, !entry.startsInDesktopApp, let model = choice?.speeds?.model else { return nil }
+        return .init(launcher: entry.name, model: model, host: host ?? "")
+    }
+
+    /// The speeds to pick besides Use Launcher's.
+    var speeds: [SessionSpeed.Choice] { speedTarget == nil ? [] : choice?.speeds?.choices ?? [] }
+
+    /// The speed the start names; nil: none picked, and nothing is sent.
+    var speed: SessionSpeed.Choice? {
+        guard let picked = picks.speed, picked.target == speedTarget else { return nil }
+        return speeds.first { $0.id == picked.id }
+    }
+
+    /// The `launcher` the start sends; "": none, it follows the default. A speed is its launcher's, so the start names that.
+    var launcher: String { speed == nil ? picks.launcher : speedTarget?.launcher ?? picks.launcher }
 
     var permission: StartPermission { picks.permission(on: entry, configured: configured, host: host) }
 

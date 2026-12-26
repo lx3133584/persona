@@ -1594,8 +1594,11 @@ nonisolated struct APIClient: Sendable {
         /// older hub would ignore the field rather than refuse it); nil leaves it out.
         var ultracode: Bool? = nil
         var orchestrator: OrchestratorConfig? = nil
+        /// The native Codex speed picked for this start (`SessionSpeed.agentStartTier`); nil: none, the launcher's own.
+        var serviceTier: String? = nil
         enum CodingKeys: String, CodingKey {
             case cwd, launcher, prompt, host, effort, orchestrator, async, model, ultracode
+            case serviceTier = "service_tier"
             case machineID = "machine_id", agentType = "agent_type", resumeSessionID = "resume_session_id", workspaceID = "workspace_id",
                  permissionMode = "permission_mode", tabName = "tab_name", nameHint = "name_hint", todoID = "todo_id"
         }
@@ -3436,21 +3439,24 @@ nonisolated struct APIClient: Sendable {
         var model: String?
         var permissionMode: String?
         var effort: String?
+        /// The native Codex speed of the first turn (hub feature `assistant_start_service_tier`); nil: the launcher's own.
+        var serviceTier: String?
         var main: Bool?
         /// "health": the conversation opens in the health space (docs/assistant/health.md); never with `main`.
         var space: String?
         var via: MessageVia?
-        enum CodingKeys: String, CodingKey { case prompt, images, launcher, model, effort, main, space, via; case permissionMode = "permission_mode" }
+        enum CodingKeys: String, CodingKey { case prompt, images, launcher, model, effort, main, space, via; case permissionMode = "permission_mode", serviceTier = "service_tier" }
     }
     /// `main`: the new conversation becomes the main one. `space`: the space it opens in (nil: the assistant's own).
     /// `launcher` / `model`: the new conversation's pick (`AssistantStarterChoice.request`); a model goes only with its launcher.
     /// `via`: how the app sent the prompt when not typed in the app itself (Siri, the share sheet).
     /// `opID`: the first message's op id (`AssistantStart`, hub feature `assistant_start_ops`): the hub starts it once.
     func startConversation(prompt: String, images: [ImagePayload] = [], launcher: String? = nil, model: String? = nil, permissionMode: String? = nil,
-                           effort: String? = nil, main: Bool = false, space: String? = nil, via: MessageVia? = nil, opID: UUID? = nil) async throws -> Session {
+                           effort: String? = nil, serviceTier: String? = nil, main: Bool = false, space: String? = nil, via: MessageVia? = nil,
+                           opID: UUID? = nil) async throws -> Session {
         let body = NewConversation(prompt: HubNaming.outbound(prompt, canonical: personaNaming), images: images.isEmpty ? nil : images,
                                    launcher: launcher, model: launcher == nil ? nil : model, permissionMode: permissionMode, effort: effort,
-                                   main: main ? true : nil, space: space, via: via)
+                                   serviceTier: serviceTier, main: main ? true : nil, space: space, via: via)
         // The health space is the default manager's (docs/assistant/health.md), whichever the Persona page shows.
         let api = space == nil ? self : showing(nil)
         var s = try JSON.decoder.decode(SessionResponse.self, from: try await api.post("/api/v1/assistant/conversations", body: body, timeout: 110, opID: opID)).session

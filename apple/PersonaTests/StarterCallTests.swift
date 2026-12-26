@@ -147,7 +147,7 @@ struct StarterCallTests {
         ]
         for (call, disabled, sendGate, shows, why) in cases {
             let composer = StarterComposer(disabled: disabled,
-                                           shell: .init(launcher: .constant(nil), launcherModel: .constant(nil), mode: .constant(""), effort: .constant("")),
+                                           shell: .init(launcher: .constant(nil), launcherModel: .constant(nil), mode: .constant(""), effort: .constant(""), speed: .constant(nil)),
                                            gate: sendGate, call: call, send: { _, _ in })
             let found = try await drawn(composer, model: page.model, id: "shell-composer-voice")
             #expect(found == shows, "\(why)")
@@ -560,7 +560,7 @@ struct StarterCallTests {
         defer { page.done() }
         await VoiceSupport.shared.refresh(group: page.group, api: page.api, platform: .phone)
         let home = ShellHome(pending: nil, error: nil, launcher: .constant(nil), launcherModel: .constant(nil), mode: .constant(""),
-                             effort: .constant(""), openInbox: { _ in }, call: page.starter()) { _, _ in }
+                             effort: .constant(""), speed: .constant(nil), openInbox: { _ in }, call: page.starter()) { _, _ in }
         try await checkHeldPage(home, page: page)
     }
 
@@ -578,7 +578,7 @@ struct StarterCallTests {
         defer { page.done() }
         await VoiceSupport.shared.refresh(group: page.group, api: page.api, platform: .phone)
         let home = AssistantHome(pending: nil, error: nil, launcher: .constant(nil), launcherModel: .constant(nil), mode: .constant(""),
-                                 effort: .constant(""), call: page.starter()) { _, _ in }
+                                 effort: .constant(""), speed: .constant(nil), call: page.starter()) { _, _ in }
         try await checkHeldPage(home, page: page)
     }
 
@@ -842,11 +842,11 @@ struct StarterCallTests {
         let window: UIWindow
         if pad {
             window = try host(AssistantHome(pending: pending, error: "No network", launcher: .constant(nil), launcherModel: .constant(nil),
-                                            mode: .constant(""), effort: .constant(""), resend: { count.resends += 1 }) { _, _ in },
+                                            mode: .constant(""), effort: .constant(""), speed: .constant(nil), resend: { count.resends += 1 }) { _, _ in },
                               model: page.model, size: CGSize(width: 390, height: 844))
         } else {
             window = try host(ShellHome(pending: pending, error: "No network", launcher: .constant(nil), launcherModel: .constant(nil),
-                                        mode: .constant(""), effort: .constant(""), openInbox: { _ in }, resend: { count.resends += 1 }) { _, _ in },
+                                        mode: .constant(""), effort: .constant(""), speed: .constant(nil), openInbox: { _ in }, resend: { count.resends += 1 }) { _, _ in },
                               model: page.model, size: CGSize(width: 390, height: 844))
         }
         defer { window.isHidden = true }

@@ -290,7 +290,8 @@ struct NewChatView: View {
     /// What the start sends of the picks, and what the form says of it.
     private var run: NewAgentRun {
         NewAgentRun(picks: picks, entry: runEntry, choice: modelChoice, orchestrated: isOrchestratorActive,
-                    configured: follow?.permissionMode, host: targetPreset?.host ?? machine?.defaultStartHost)
+                    configured: follow?.permissionMode, host: targetPreset?.host ?? machine?.defaultStartHost,
+                    takesSpeed: model.features(ref.group).contains("session_start_service_tier"))
     }
 
     /// What of the picked preset this start would leave out, once its own model-list request has settled. A missing or
@@ -326,15 +327,12 @@ struct NewChatView: View {
     private var runEntry: Launcher? { launchers.first(where: { $0.name == runLauncher }) }
     /// What the picked launcher is called (Paseo's "Grok" for `grok`, #8261): its title, else its name.
     private var launcherTitle: String { launchers.first(where: { $0.name == launcher })?.title ?? launcher }
-    /// Its efforts are picked here: not those of a Codex that lists no modes, which keeps its own.
-    private var hasOwnRows: Bool { !codex || StartModes.listed(runEntry) != nil }
     private var modeOptions: [SessionModes.Option] { run.modes }
     /// There is a mode to pick besides the launcher's own, or one of a preset's the launcher can't run to replace.
     private var offersModes: Bool { !modeOptions.isEmpty || run.permission.refused != nil }
-    /// There is a mode or an effort to pick; with neither the form still says the permission it starts in.
-    private var modesShown: Bool {
-        offersModes || (hasOwnRows && ((!isOrchestratorActive && !effortOptions.isEmpty) || ultracodeShown))
-    }
+    private var offersEfforts: Bool { !isOrchestratorActive && !effortOptions.isEmpty }
+    /// There is a mode, an effort or a speed to pick; with none the form still says the permission it starts in.
+    private var modesShown: Bool { offersModes || offersEfforts || !run.speeds.isEmpty || ultracodeShown }
 
     /// What the launcher that will run starts: its model list's agent, else the launcher's; Claude Code by default.
     private var startAgent: String {
@@ -650,11 +648,19 @@ struct NewChatView: View {
                         } else {
                             startsIn
                         }
-                        if hasOwnRows, !isOrchestratorActive && !effortOptions.isEmpty {
+                        if offersEfforts {
                             Picker(selection: effortByHand) {
                                 Text("Use Launcher's").tag("")
                                 ForEach(effortOptions) { o in Label(o.title, systemImage: o.symbol).tag(o.id) }
                             } label: { Label { Text("Thinking Effort") } icon: { ThemedIcon(Theme.Icon.effort).foregroundStyle(Theme.accent) } }
+                                .accessibilityIdentifier("newChat.effort")
+                        }
+                        if !run.speeds.isEmpty {
+                            Picker(selection: speedByHand) {
+                                Text("Use Launcher's").tag("")
+                                ForEach(run.speeds.map(SessionModes.SpeedOption.init)) { o in Text(o.title).tag(o.id) }
+                            } label: { Label { Text("Speed") } icon: { ThemedIcon(Theme.Icon.topicPerformance).foregroundStyle(Theme.accent) } }
+                                .accessibilityIdentifier("newChat.speed")
                         }
                         if ultracodeShown {
                             UltracodeStartRow(on: $ultracode, blocked: ultracodeBlocked, group: ref.group)
@@ -662,7 +668,10 @@ struct NewChatView: View {
                     } header: {
                         Text("Permissions & Thinking")
                     } footer: {
-                        if !run.modeNote.isEmpty { Text(run.modeNote) }
+                        VStack(alignment: .leading, spacing: Theme.Space.xs) {
+                            if !run.modeNote.isEmpty { Text(run.modeNote) }
+                            if let speed = run.speed.map(SessionModes.SpeedOption.init) { Text("\(speed.title): \(speed.detail)") }
+                        }
                     }
                     .pickerStyle(.menu)
                     .tint(Theme.accent)
@@ -796,6 +805,8 @@ struct NewChatView: View {
                 guard !presetNeedsModels else { return }
                 settleEffort(ids)
             }
+            // Not while a list is read: the same launcher and model may come back with it.
+            .onChange(of: run.speedTarget) { _, target in if modelChoice != nil { picks.settle(speedOn: target) } }
             .onAppear {
                 if prompt.isEmpty { prompt = initialPrompt }
                 if !forwardedAttached {
@@ -951,6 +962,12 @@ struct NewChatView: View {
         Binding(get: { run.effort ?? "" }, set: { value in
             picks.pick(effort: value, for: runEntry)
             presetLoading = presetLoading && pickedTier != nil
+        })
+    }
+
+    private var speedByHand: Binding<String> {
+        Binding(get: { run.speed?.id ?? "" }, set: { value in
+            if let target = run.speedTarget { picks.pick(speed: value, on: target) }
         })
     }
 
@@ -1321,6 +1338,12 @@ struct NewChatView: View {
         picks.settle(efforts: ids, for: runEntry)
     }
 
+    /// The list for the launcher that will run is in: what it doesn't take of the picks goes.
+    private func settlePicks() {
+        settleEffort(effortOptions.map(\.id))
+        if modelChoice != nil { picks.settle(speedOn: run.speedTarget) }
+    }
+
     /// The model list of the launcher that will run. Again only when that launcher (or machine) changed, or refresh:
     /// `.task` runs again when a pushed list pops. A typed pick stays when the list comes (it isn't in it, #1644); another
     /// launcher or machine starts over from the default. A preset picked during a request schedules its own completion,
@@ -1333,7 +1356,7 @@ struct NewChatView: View {
             if !needsPresetList { return }
             if !modelList.loading {
                 presetLoading = false
-                settleEffort(effortOptions.map(\.id))
+                settlePicks()
                 return
             }
         }
@@ -1354,7 +1377,7 @@ struct NewChatView: View {
         await modelList.load(ref, launcher: runLauncher, refresh: refresh, host: modelHost)
         if modelKey == key, pickedTier == requestedTier {
             presetLoading = false
-            settleEffort(effortOptions.map(\.id))
+            settlePicks()
         }
     }
 
@@ -1437,14 +1460,14 @@ struct NewChatView: View {
                 // with that thread (one session, already working on it). With none, the start answers with Codex
                 // waiting for it (Session.awaitingFirstMessage). omp gets it in its command, and the start answers with
                 // its session once the node has it (docs/integrations/omp.md).
-                // A Codex of Paseo's that lists its modes (#8261) takes the mode and effort picked for it; any other has no
-                // field for an effort and picks only between a mode it was given and its own; omp takes none (`NewAgentRun`).
-                let s = try await api.start(.init(machineID: ref.id, cwd: dir, launcher: launcher, prompt: contextBlock == nil ? prompt : outgoing,
+                // A Codex takes the effort and speed picked for it. One of Paseo's that lists its modes (#8261) takes a mode
+                // too; any other picks only between a mode it was given and its own; omp takes none (`NewAgentRun`).
+                let s = try await api.start(.init(machineID: ref.id, cwd: dir, launcher: run.launcher, prompt: contextBlock == nil ? prompt : outgoing,
                                                   workspaceID: targetPreset?.workspaceID, host: targetPreset?.host,
                                                   permissionMode: run.permission.sends, effort: run.effort,
                                                   model: sentModel, tabName: name.isEmpty ? nil : name,
                                                   nameHint: nameHint ?? (p.isEmpty ? nil : p), todoID: todoID,
-                                                  orchestrator: sentOrchestrator))
+                                                  orchestrator: sentOrchestrator, serviceTier: run.speed?.tier))
                 UserDefaults.standard.set(setup.launcher, forKey: "launcher.\(computer)")
                 UserDefaults.standard.set(folder, forKey: "cwd.\(computer)")
                 record(setup)

@@ -1,0 +1,195 @@
+{
+  "schema_version": 1,
+  "switch": [
+    {
+      "name": "fast_alone_adds_standard",
+      "why": "An older hub lists Fast alone, with Standard understood: it is there to go back to.",
+      "tiers": [{"id": "priority", "name": "Fast"}],
+      "service_tier": "priority",
+      "options": [["standard", "default"], ["fast", "priority"]],
+      "selected": "fast"
+    },
+    {
+      "name": "standard_and_fast",
+      "why": "Each sends its own tier.",
+      "tiers": [{"id": "default", "name": "Standard"}, {"id": "priority", "name": "Fast"}],
+      "service_tier": "default",
+      "options": [["standard", "default"], ["fast", "priority"]],
+      "selected": "standard"
+    },
+    {
+      "name": "ultrafast_too",
+      "why": "The third speed is one of them.",
+      "tiers": [{"id": "default", "name": "Standard"}, {"id": "priority", "name": "Fast"}, {"id": "ultrafast", "name": "Ultrafast"}],
+      "service_tier": "ultrafast",
+      "options": [["standard", "default"], ["fast", "priority"], ["ultrafast", "ultrafast"]],
+      "selected": "ultrafast"
+    },
+    {
+      "name": "ultrafast_alone_adds_standard",
+      "why": "Nor is it dropped where Fast is not listed.",
+      "tiers": [{"id": "ultrafast", "name": "Ultrafast"}],
+      "service_tier": "default",
+      "options": [["standard", "default"], ["ultrafast", "ultrafast"]],
+      "selected": "standard"
+    },
+    {
+      "name": "slowest_first",
+      "why": "Whatever order the hub lists them in.",
+      "tiers": [{"id": "ultrafast", "name": "Ultrafast"}, {"id": "priority", "name": "Fast"}, {"id": "default", "name": "Standard"}],
+      "service_tier": "priority",
+      "options": [["standard", "default"], ["fast", "priority"], ["ultrafast", "ultrafast"]],
+      "selected": "fast"
+    },
+    {
+      "name": "native_ids_are_kept",
+      "why": "A catalog that names them `standard` and `fast` is sent those.",
+      "tiers": [{"id": "standard", "name": "Standard"}, {"id": "fast", "name": "Fast"}],
+      "service_tier": "fast",
+      "options": [["standard", "standard"], ["fast", "fast"]],
+      "selected": "fast"
+    },
+    {
+      "name": "one_without_a_word_comes_last",
+      "why": "A tier the apps have no word for is offered under its own name.",
+      "tiers": [{"id": "flex", "name": "Flex"}, {"id": "priority", "name": "Fast"}],
+      "service_tier": "flex",
+      "options": [["standard", "default"], ["fast", "priority"], ["flex", "flex"]],
+      "selected": "flex"
+    },
+    {
+      "name": "an_unknown_speed_marks_none",
+      "why": "Until the hub says which it runs at, none is marked: Standard is not assumed.",
+      "tiers": [{"id": "default", "name": "Standard"}, {"id": "priority", "name": "Fast"}],
+      "service_tier": "",
+      "options": [["standard", "default"], ["fast", "priority"]],
+      "selected": ""
+    },
+    {
+      "name": "standard_alone_is_no_choice",
+      "why": "Nothing to pick.",
+      "tiers": [{"id": "default", "name": "Standard"}],
+      "service_tier": "default",
+      "options": [],
+      "selected": "standard"
+    },
+    {
+      "name": "none_listed",
+      "why": "Nor where the hub lists none.",
+      "tiers": [],
+      "service_tier": "",
+      "options": [],
+      "selected": ""
+    }
+  ],
+  "start": [
+    {
+      "name": "fast_alone",
+      "why": "A new conversation can start at Standard too, which names it.",
+      "tiers": [{"id": "priority", "name": "Fast"}],
+      "options": [["standard", "default"], ["fast", "priority"]]
+    },
+    {
+      "name": "all_three",
+      "why": "Each names its tier.",
+      "tiers": [{"id": "default", "name": "Standard"}, {"id": "priority", "name": "Fast"}, {"id": "ultrafast", "name": "Ultrafast"}],
+      "options": [["standard", "default"], ["fast", "priority"], ["ultrafast", "ultrafast"]]
+    },
+    {
+      "name": "fast_is_priority",
+      "why": "A start always names Fast `priority`, whatever the catalog calls it.",
+      "tiers": [{"id": "standard", "name": "Standard"}, {"id": "fast", "name": "Fast"}],
+      "options": [["standard", "standard"], ["fast", "priority"]]
+    },
+    {
+      "name": "one_without_a_word_is_left_out",
+      "why": "Only the speeds the apps know are offered for a start.",
+      "tiers": [{"id": "flex", "name": "Flex"}],
+      "options": []
+    },
+    {
+      "name": "none_listed",
+      "why": "A model that lists none has no speed to pick.",
+      "tiers": [],
+      "options": []
+    }
+  ],
+  "models": {
+    "claude": {"agent": "claude", "models": [{"id": "default", "name": "Default", "default": true, "resolved": "claude-opus-5-5", "efforts": ["low", "medium", "high"]}, {"id": "opus", "name": "Opus", "resolved": "claude-opus-5-5", "efforts": ["low", "medium", "high"]}]},
+    "codex": {"agent": "codex", "models": [{"id": "gpt-fast", "name": "GPT Fast", "efforts": ["low", "medium", "high"], "service_tiers": [{"id": "default", "name": "Standard"}, {"id": "priority", "name": "Fast"}]}, {"id": "gpt-ultrafast", "name": "GPT Ultrafast", "efforts": ["low", "high"], "service_tiers": [{"id": "priority", "name": "Fast"}, {"id": "ultrafast", "name": "Ultrafast"}]}, {"id": "gpt-standard", "name": "GPT Standard", "efforts": ["low", "high"]}]}
+  },
+  "conversations": [
+    {
+      "name": "nothing_picked",
+      "why": "It follows the default and names nothing, a speed neither.",
+      "default": {"provider": "codex", "model": "gpt-fast", "effort": "low"},
+      "steps": [],
+      "offered": ["standard", "fast"],
+      "expected": {"launcher": "", "model": "", "effort": "", "service_tier": ""}
+    },
+    {
+      "name": "an_effort_and_a_speed",
+      "why": "What is picked is what is sent.",
+      "default": {"provider": "claude", "model": "opus", "effort": "high"},
+      "steps": [{"pick": "model", "launcher": "codex", "model": "gpt-ultrafast"}, {"pick": "effort", "value": "high"}, {"pick": "speed", "value": "ultrafast"}],
+      "offered": ["standard", "fast", "ultrafast"],
+      "expected": {"launcher": "codex", "model": "gpt-ultrafast", "effort": "high", "service_tier": "ultrafast"}
+    },
+    {
+      "name": "standard_by_hand",
+      "why": "Standard picked is sent, over a faster one set in Codex.",
+      "default": {"provider": "claude", "model": "opus", "effort": "high"},
+      "steps": [{"pick": "model", "launcher": "codex", "model": "gpt-fast"}, {"pick": "speed", "value": "fast"}, {"pick": "speed", "value": "standard"}],
+      "offered": ["standard", "fast"],
+      "expected": {"launcher": "codex", "model": "gpt-fast", "effort": "", "service_tier": "default"}
+    },
+    {
+      "name": "a_speed_over_the_default",
+      "why": "It is one of the model shown: the start names that launcher, model and effort, so nothing else runs in their place.",
+      "default": {"provider": "codex", "model": "gpt-fast", "effort": "low"},
+      "steps": [{"pick": "speed", "value": "fast"}],
+      "offered": ["standard", "fast"],
+      "expected": {"launcher": "codex", "model": "gpt-fast", "effort": "low", "service_tier": "priority"}
+    },
+    {
+      "name": "an_effort_and_a_speed_over_the_default",
+      "why": "The effort picked goes over the default's.",
+      "default": {"provider": "codex", "model": "gpt-fast", "effort": "low"},
+      "steps": [{"pick": "effort", "value": "high"}, {"pick": "speed", "value": "fast"}],
+      "offered": ["standard", "fast"],
+      "expected": {"launcher": "codex", "model": "gpt-fast", "effort": "high", "service_tier": "priority"}
+    },
+    {
+      "name": "a_model_by_hand_is_no_speed",
+      "why": "No speed was picked. The web's panel marks Standard for a model picked there and sends it; the phone marks Use Launcher's and sends none.",
+      "default": {"provider": "claude", "model": "opus", "effort": "high"},
+      "steps": [{"pick": "model", "launcher": "codex", "model": "gpt-fast"}, {"pick": "effort", "value": "high"}],
+      "offered": ["standard", "fast"],
+      "expected": {"launcher": "codex", "model": "gpt-fast", "effort": "high", "service_tier": "", "web_service_tier": "default"}
+    },
+    {
+      "name": "another_model_drops_the_speed",
+      "why": "It was picked for the model before, though this one has it too.",
+      "default": {"provider": "claude", "model": "opus", "effort": "high"},
+      "steps": [{"pick": "model", "launcher": "codex", "model": "gpt-fast"}, {"pick": "speed", "value": "fast"}, {"pick": "model", "launcher": "codex", "model": "gpt-ultrafast"}],
+      "offered": ["standard", "fast", "ultrafast"],
+      "expected": {"launcher": "codex", "model": "gpt-ultrafast", "effort": "", "service_tier": "", "web_service_tier": "default"}
+    },
+    {
+      "name": "a_model_without_speeds",
+      "why": "None is offered and none is sent.",
+      "default": {"provider": "claude", "model": "opus", "effort": "high"},
+      "steps": [{"pick": "model", "launcher": "codex", "model": "gpt-fast"}, {"pick": "speed", "value": "fast"}, {"pick": "model", "launcher": "codex", "model": "gpt-standard"}],
+      "offered": [],
+      "expected": {"launcher": "codex", "model": "gpt-standard", "effort": "", "service_tier": ""}
+    },
+    {
+      "name": "another_agent_has_none",
+      "why": "Speed is Codex's: a Claude Code start is as it was.",
+      "default": {"provider": "codex", "model": "gpt-fast", "effort": "low"},
+      "steps": [{"pick": "speed", "value": "fast"}, {"pick": "model", "launcher": "claude", "model": "opus"}, {"pick": "effort", "value": "medium"}],
+      "offered": [],
+      "expected": {"launcher": "claude", "model": "opus", "effort": "medium", "service_tier": ""}
+    }
+  ]
+}

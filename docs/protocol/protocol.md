@@ -1002,18 +1002,19 @@ Assistant snapshots and `agents_list` also carry the state. When on, they explai
 
 A new terminal Codex start maps `fast` to `-c service_tier=priority` and `ultrafast` to `-c service_tier=ultrafast`, after checking that the selected model's catalog advertises that tier; the rollout's `turn_context` records `service_tier`. A new Claude Code start maps `fast` to `"fastMode": true` in a merged per-start `--settings` file. The fast-mode file does not replace launcher settings, global defaults, the execution fingerprint, or herdr's automatic-resume settings.
 
-Faster speed is start-only. A resume, Claude Code `ultrafast`, an unadvertised Codex tier, another agent, a work agent, TRAE CLI, omp, an external runtime, a Paseo provider or a desktop app is refused before approval or launch. Refusal codes are `agent_speed_invalid`, `agent_speed_unsupported`, `agent_speed_start_only` and `agent_speed_model`. A node without `session_start_speed` returns `409 node_outdated` for `fast` or `ultrafast` rather than silently starting standard; omitted and `standard` remain compatible. Speed is not retained for a later resume. The web New Agent form uses the native Codex tier field below.
+Faster speed is start-only. A resume, Claude Code `ultrafast`, an unadvertised Codex tier, another agent, a work agent, TRAE CLI, omp, an external runtime, a Paseo provider or a desktop app is refused before approval or launch. Refusal codes are `agent_speed_invalid`, `agent_speed_unsupported`, `agent_speed_start_only` and `agent_speed_model`. A node without `session_start_speed` returns `409 node_outdated` for `fast` or `ultrafast` rather than silently starting standard; omitted and `standard` remain compatible. Speed is not retained for a later resume. New Agent on the web and iOS uses the native Codex tier field below.
 
-The web New Agent model panel offers speed when the hub advertises `session_start_service_tier`, the target launcher's
-`GET /api/v1/machines/{mid}/launchers/{name}/models` returns `supports_start_service_tier: true` for the chosen host,
-and the selected model lists the tier in `service_tiers`. Standard sends no tier, which leaves the launcher's speed settings
-in effect; the node refuses a `service_tier` other than the two below (`agent_speed_invalid`).
-Fast and Ultrafast send `service_tier: "priority"` and `service_tier: "ultrafast"` respectively on `POST /api/v1/sessions`.
-The hub forwards that native value to `session.start`. The node checks the effective launcher and model before creating the
-session, then applies the tier as a Codex launch option or as `serviceTier` in an app-server thread start. The session row
-reports the tier from the runtime's first turn or its thread settings. Requests with both `speed` and `service_tier` are
-refused, as are resumes and launchers that cannot apply a Codex tier. A node without `session_start_service_tier` receives
-no explicit tier and the caller gets `409 node_outdated`. The capability is optional and the protocol floor is unchanged.
+New Agent (the web's model panel, the iPhone form's Speed row) offers speed when the hub advertises
+`session_start_service_tier`, the target launcher's `GET /api/v1/machines/{mid}/launchers/{name}/models` returns
+`supports_start_service_tier: true` for the chosen host, and the selected model lists the tier in `service_tiers`.
+Standard on the web and Use Launcher's on iOS send no tier, which leaves the launcher's speed settings in effect; the
+node refuses a `service_tier` other than the two below (`agent_speed_invalid`). Fast and Ultrafast send `service_tier:
+"priority"` and `service_tier: "ultrafast"` respectively on `POST /api/v1/sessions`. The hub forwards that native value
+to `session.start`. The node checks the effective launcher and model before creating the session, then applies the tier
+as a Codex launch option or as `serviceTier` in an app-server thread start. The session row reports the tier from the
+runtime's first turn or its thread settings. Requests with both `speed` and `service_tier` are refused, as are resumes
+and launchers that cannot apply a Codex tier. A node without `session_start_service_tier` receives no explicit tier and
+the caller gets `409 node_outdated`. The capability is optional and the protocol floor is unchanged.
 
 Claude Code's own eligibility rules still apply: fast mode currently requires Opus on the first-party API with usage credits, and Claude Code may fall back to standard without an error, so Persona cannot guarantee faster output there. This start-speed field is separate from a running Codex session's `service_tier` control below and from a new Persona conversation's `assistant.send` `service_tier`.
 

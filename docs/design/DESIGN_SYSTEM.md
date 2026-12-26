@@ -4666,8 +4666,9 @@ native default for new Codex sessions.
 
 The iOS main Assistant conversation offers the same current-session choice inside its existing composer Model / Thinking
 Effort menu (#10244), not in Settings and not on other chats. A native **Speed** section is present only when the session
-advertises the known tiers; **Standard** and **Fast** are localized plain labels rather than native display metadata.
-Fast's detail says **Uses more quota**, and a separate row says **Applies next turn**. Working leaves the choices
+advertises a speed besides Standard, with the web's choices (`SessionSpeed.choices`, `spec/fixtures/session-speed`): **Standard** always comes
+first, also where the session names only Fast, then what it names. **Standard**, **Fast** and **Ultrafast** are localized plain
+labels rather than native display metadata. The faster two say **Uses more quota**, and a separate row says **Applies next turn**. Working leaves the choices
 available; an offline or read-only action is disabled beside a one-line reason, and an outstanding change says **Changing Speed…**. A pick sends only `service_tier` in its own
 request and never changes model or effort. The checked value is only the hub-acknowledged `service_tier`, never an
 optimistic pick or an inferred Standard; summary updates preserve it and the advertised tiers. Refusal and timeout show a
@@ -4683,6 +4684,13 @@ launcher, model and effort. An untouched start preserves the native default (pri
 only an explicit choice, which must be natively acknowledged before the first turn; a refusal is recoverable and never
 silently means Standard (principles 3 and 7). A successful start, Follow default, a dropped pick or a manager change
 clears the one-off draft; a refused start retains it.
+
+The iPhone's new conversation has the same choice as a native **Speed** section of its Model / Thinking Effort menu, under the
+same conditions: **Use Launcher's**, **Standard**, then the faster speeds the model names. Use Launcher's is ticked until one is picked and
+sends nothing, so no speed is picked for the person (principle 1; the web marks Standard once a model is picked). A faster speed
+is as one-off as the effort beside it: another launcher or model, a start or a manager change drops it. New Agent on the iPhone
+has a Speed row under Effort for a Codex that starts at a speed: **Use Launcher's**, **Fast** and **Ultrafast**. Standard is not in it, as the
+computer refuses a start that names it. A model with no faster speed has no row.
 
 ## Hub connection password (#4474)
 

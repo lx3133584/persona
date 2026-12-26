@@ -13,8 +13,10 @@ final class FailedStart {
     nonisolated struct Choice: Codable, Equatable, Sendable {
         var launcher: String?
         var model: String?
-        var effort: String?
+        var effort: String? = nil
         var permissionMode: String?
+        /// The native Codex speed picked for it; nil: none, the launcher's own.
+        var serviceTier: String? = nil
         var main: Bool
     }
 

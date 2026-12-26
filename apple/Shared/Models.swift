@@ -1332,6 +1332,8 @@ nonisolated struct LauncherModels: Codable, Hashable, Sendable {
     var modelPolicy: String? = nil
     /// Server-declared effort rule ("any", "listed", or "none"). Optional; nil falls back to legacy client rules.
     var effortRule: String? = nil
+    /// The node takes a native Codex speed with a start of this launcher on the host asked about. Absent on older nodes.
+    var supportsStartServiceTier: Bool? = nil
     /// The models whose quota is used up, each with when it should be back (nil: not known), and those whose quota is
     /// waiting for a check. Each model's own says it too (`AgentModel.quotaLimit`).
     var unavailableModels: [String: String?]? = nil
@@ -1344,6 +1346,7 @@ nonisolated struct LauncherModels: Codable, Hashable, Sendable {
         case localDefault = "local_default"
         case modelPolicy = "model_policy"
         case effortRule = "effort_rule"
+        case supportsStartServiceTier = "supports_start_service_tier"
     }
 
     /// The agent takes a model ID typed by hand (#1644): Claude Code's `--model` / `/model` and Codex's `--model` take any
@@ -1373,6 +1376,7 @@ extension LauncherModels {
                   localDefault: try c.decodeIfPresent(LocalCLIDefault.self, forKey: .localDefault),
                   modelPolicy: try c.decodeIfPresent(String.self, forKey: .modelPolicy),
                   effortRule: try c.decodeIfPresent(String.self, forKey: .effortRule),
+                  supportsStartServiceTier: try c.decodeIfPresent(Bool.self, forKey: .supportsStartServiceTier),
                   unavailableModels: try c.decodeIfPresent([String: String?].self, forKey: .unavailableModels),
                   pendingQuotaModels: try c.decodeIfPresent([String].self, forKey: .pendingQuotaModels))
         for i in models.indices { models[i].quotaLimit = quotaLimit(models[i]) }
@@ -1439,19 +1443,21 @@ nonisolated struct AgentModel: Codable, Hashable, Sendable, Identifiable {
     /// The model's native context window in tokens, as the upstream catalog row says it. 0 or nil: unknown
     /// (older runtimes and some gateways leave this out; Claude Code defaults to 200K when unknown).
     var contextWindow: Int? = nil
+    /// The speeds the model natively advertises (Codex's `serviceTiers`); nil: none, or an older hub (`SessionSpeed`).
+    var serviceTiers: [SessionServiceTier]? = nil
     /// Why it can't be picked now, from its list (`LauncherModels`); nil: it can. Never on the row's own wire.
     var quotaLimit: ModelQuotaLimit? = nil
 
     enum CodingKeys: String, CodingKey {
         case id, name, description, resolved, efforts, custom, aliases, orchestrator
         case isDefault = "default", defaultEffort = "default_effort", effortOptions = "effort_options", effortModels = "effort_models"
-        case contextWindow = "context_window"
+        case contextWindow = "context_window", serviceTiers = "service_tiers"
     }
 
     init(id: String, name: String, description: String? = nil, resolved: String? = nil, isDefault: Bool = false,
          efforts: [String]? = nil, defaultEffort: String? = nil, custom: Bool = false, aliases: [String]? = nil,
          effortModels: [String: String]? = nil, orchestrator: OrchestratorSpec? = nil,
-         effortOptions: [ModelEffortOption]? = nil, contextWindow: Int? = nil) {
+         effortOptions: [ModelEffortOption]? = nil, contextWindow: Int? = nil, serviceTiers: [SessionServiceTier]? = nil) {
         self.id = id
         self.name = name
         self.description = description
@@ -1465,6 +1471,7 @@ nonisolated struct AgentModel: Codable, Hashable, Sendable, Identifiable {
         self.effortModels = effortModels
         self.orchestrator = orchestrator
         self.contextWindow = contextWindow
+        self.serviceTiers = serviceTiers
     }
 
     init(from decoder: Decoder) throws {
@@ -1482,6 +1489,7 @@ nonisolated struct AgentModel: Codable, Hashable, Sendable, Identifiable {
         effortModels = try c.decodeIfPresent([String: String].self, forKey: .effortModels)
         orchestrator = try c.decodeIfPresent(OrchestratorSpec.self, forKey: .orchestrator)
         contextWindow = try? c.decodeIfPresent(Int.self, forKey: .contextWindow)
+        serviceTiers = try c.decodeIfPresent([SessionServiceTier].self, forKey: .serviceTiers)
     }
 
     /// Selectable effort IDs: server-supplied `effortOptions` verbatim when present, else `efforts`.

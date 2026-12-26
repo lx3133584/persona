@@ -105,10 +105,12 @@ struct ComposerModesMenuTests {
         var launcherModel: String? = nil
         var mode = ""
         var effort = "high"
+        var speed: String?
         let modes = StarterComposer.ShellModes(launcher: Binding(get: { launcher }, set: { launcher = $0 }),
                                                launcherModel: Binding(get: { launcherModel }, set: { launcherModel = $0 }),
                                                mode: Binding(get: { mode }, set: { mode = $0 }),
-                                               effort: Binding(get: { effort }, set: { effort = $0 }))
+                                               effort: Binding(get: { effort }, set: { effort = $0 }),
+                                               speed: Binding(get: { speed }, set: { speed = $0 }))
         let starter = AssistantStarterModels()
         func make(_ source: String = "box|claude", starter: AssistantStarterModels? = nil) -> StarterModesMenu {
             StarterModesMenu(modes: modes, starter: starter ?? AssistantStarterModels(), efforts: SessionModes.effortLevels, listsSource: source)
@@ -118,6 +120,9 @@ struct ComposerModesMenuTests {
         effort = "max"
         let picked = StarterModesMenu(modes: modes, starter: starter, efforts: SessionModes.effortLevels, listsSource: "box|claude")
         #expect(open != picked, "a new effort, though both menus read it through the same binding")
+        speed = "priority"
+        #expect(picked != StarterModesMenu(modes: modes, starter: starter, efforts: SessionModes.effortLevels, listsSource: "box|claude"), "a new speed")
+        speed = nil
         #expect(picked != StarterModesMenu(modes: modes, starter: starter, efforts: SessionModes.effortLevels, listsSource: "mini|claude"),
                 "Retry reads another computer's lists")
         #expect(picked != StarterModesMenu(modes: modes, starter: starter, efforts: Array(SessionModes.effortLevels.prefix(3)),

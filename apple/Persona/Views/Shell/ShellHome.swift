@@ -19,6 +19,7 @@ struct ShellHome: View {
     @Binding var launcherModel: String?
     @Binding var mode: String
     @Binding var effort: String
+    @Binding var speed: String?
     var openInbox: (InboxItem) -> Void
     var onTokenUsage: (() -> Void)? = nil
     var resend: () -> Void = {}
@@ -102,7 +103,7 @@ struct ShellHome: View {
                     StarterOpeningLine()
                 }
                 if let m = model.assistantManagerOffline { ManagerOfflineNote(manager: m) }
-                StarterComposer(disabled: pending != nil || starting || model.assistantManagerOffline != nil, shell: StarterComposer.ShellModes(launcher: $launcher, launcherModel: $launcherModel, mode: $mode, effort: $effort),
+                StarterComposer(disabled: pending != nil || starting || model.assistantManagerOffline != nil, shell: StarterComposer.ShellModes(launcher: $launcher, launcherModel: $launcherModel, mode: $mode, effort: $effort, speed: $speed),
                                 gate: model.readinessGate(route: $route), offersClear: cleared && pending == nil, call: call, send: send)
                     .environment(\.mentionRoom, listRoom)
                     .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { value in updateRoom { $0.composerAtRest(value, typeSize: typeSize, now: $1) } }

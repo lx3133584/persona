@@ -148,7 +148,7 @@ extension AppModel {
     }
 
     private func routeNavigationLink(_ page: HubPage, group: String) {
-        if case .sheet(let page) = openHubPage(page, group: group) { linkSheet = page }
+        if case .sheet(let page) = openHubPage(page, group: group) { presentLinkSheet(page) }
     }
 
     @discardableResult func returnToStartIfHidden(_ page: HubNavigationPage?) -> Bool {

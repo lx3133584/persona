@@ -56,21 +56,21 @@ struct PersonaApp: App {
                 #if os(iOS)
                 .modifier(WorkspacePresenter())
                 #endif
-                .environment(model)
                 // A link to one of Persona's pages opens in the app on every screen that has no link handling of its own
                 // (#9926, docs/protocol/deep-links.md); any other link opens as it did.
                 .environment(\.openURL, OpenURLAction { url in
                     guard let opened = model.openOwnLink(url) else { return .systemAction }
-                    if case .sheet(let page) = opened { model.linkSheet = page }
+                    if case .sheet(let page) = opened { model.presentLinkSheet(page) }
                     return .handled
                 })
                 .rootHubLinkSheet($model.linkSheet)
                 .sheet(isPresented: Binding(get: { model.templateLink != nil }, set: { if !$0 { model.templateLink = nil } })) {
                     NavigationStack { NativeTemplatesView() }
-                        .environment(model) // the sheet has its own environment; NativeTemplatesView reads AppModel
                 }
                 // A pairing link from outside the app asks before it pairs (#9929).
                 .pairConfirmation($model.pairToConfirm) { model.pairFromLink($0.link) }
+                // After every sheet above: a sheet takes the environment of where it is attached, and its page reads AppModel.
+                .environment(model)
                 #if os(iOS)
                 // A redial from the Phone app's Recents (#9290), where SwiftUI hands it over rather than the scene's delegate;
                 // the two are one tap (`PersonaCalls.continueActivity` takes it once).
@@ -120,7 +120,7 @@ struct PersonaApp: App {
                     #endif
                     // A page of Persona's (persona://open<path>, an older persona:// form, #9926): only opens it.
                     if let opened = model.openOwnLink(url) {
-                        if case .sheet(let page) = opened { model.linkSheet = page }
+                        if case .sheet(let page) = opened { model.presentLinkSheet(page) }
                         return
                     }
                     // A computer's pairing link (「添加电脑」, Add computer) is for Persona Link on that computer, not for this device (#4198).

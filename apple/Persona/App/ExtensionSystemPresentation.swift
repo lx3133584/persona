@@ -131,13 +131,19 @@ extension AppModel {
             openLinkedAgent(linkedSession(resolvedGroup, machine: machine, session: session), item: nil)
         case .task(let id):
             if !resolvedGroup.isEmpty, resolvedGroup != hub?.group { selectHub(resolvedGroup) }
-            if shellSettings {
-                pendingLinkSheet = .todo(id)
-                shellSettings = false
-            } else {
-                pendingLinkSheet = nil
-                linkSheet = .todo(id)
-            }
+            presentLinkSheet(.todo(id))
+        }
+    }
+
+    /// Presents `page` at the root. One sheet shows at a time, and `page` would wait unseen behind Settings: Settings
+    /// closes first, and its dismissal presents `page` (`consumePendingLinkSheet`).
+    func presentLinkSheet(_ page: HubLinkSheet) {
+        if shellSettings {
+            pendingLinkSheet = page
+            shellSettings = false
+        } else {
+            pendingLinkSheet = nil
+            linkSheet = page
         }
     }
 

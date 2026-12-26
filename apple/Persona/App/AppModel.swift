@@ -7483,6 +7483,7 @@ final class AppModel {
     /// A shared template link's own presentation, independent of the current conversation and shell (#17129).
     var templateLink: String?
     func openNativeTemplate(_ template: String) {
+        shellSettings = false // a sheet too: the template's would wait unseen behind it
         templateLink = template
         pendingNativeTemplate = template
     }

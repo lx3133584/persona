@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -28,9 +29,27 @@ var (
 	// fakeEnded are the session labels Cua Driver ended on a fake Mac (#7590): every call under one is refused as Cua
 	// Driver refuses it, until start_session.
 	fakeEnded = map[string]map[string]bool{}
+	// fakeAsks is what LCU asks on a fake Mac while a js call runs (computer_lcu.go), and how that call then fails.
+	fakeAsks = map[string]func() error{}
 	// fakeStage answers secret.stage on a fake Mac when set (a computer_run fill, computer_secrets_test.go).
 	fakeStage = map[string]func(json.RawMessage) (any, error){}
 )
+
+// windowsOfApp is a list_windows answer with app's windows alone when it is given, as Cua Driver answers.
+func windowsOfApp(out, app string) json.RawMessage {
+	var list struct {
+		Windows []map[string]any `json:"windows"`
+	}
+	if app == "" || json.Unmarshal([]byte(out), &list) != nil {
+		return json.RawMessage(out)
+	}
+	list.Windows = slices.DeleteFunc(list.Windows, func(w map[string]any) bool {
+		name, _ := w["app_name"].(string)
+		return !strings.EqualFold(name, app)
+	})
+	raw, _ := json.Marshal(list)
+	return raw
+}
 
 // computerCall is one computer.call a fake node got.
 type computerCallSeen struct {
@@ -136,7 +155,7 @@ func computerMac(t *testing.T, h *Manager, id string) (*Machine, func() (statuse
 			calls = append(calls, c)
 			fakeNoLockMu.Lock()
 			windows, apps := fakeWindows[id], fakeApps[id]
-			ended := fakeEnded[id][c.Session]
+			ended, ask := fakeEnded[id][c.Session], fakeAsks[id]
 			if ended && c.Tool == "start_session" {
 				delete(fakeEnded[id], c.Session)
 			}
@@ -149,6 +168,12 @@ func computerMac(t *testing.T, h *Manager, id string) (*Machine, func() (statuse
 					"Call start_session with session '" + c.Session + "' to start it again, or use a new session label."}
 			}
 			switch c.Tool {
+			case "js":
+				if ask != nil {
+					if err := ask(); err != nil {
+						return nil, err
+					}
+				}
 			case "list_apps":
 				if apps != "" {
 					return proto.ComputerResult{Output: json.RawMessage(apps)}, nil
@@ -162,7 +187,8 @@ func computerMac(t *testing.T, h *Manager, id string) (*Machine, func() (statuse
 							runs++
 						}
 					}
-					return proto.ComputerResult{Output: json.RawMessage(windows(runs))}, nil
+					app, _ := c.Args["app"].(string)
+					return proto.ComputerResult{Output: windowsOfApp(windows(runs), app)}, nil
 				}
 				return proto.ComputerResult{Output: json.RawMessage(`{"windows": []}`)}, nil
 			case "run_script":

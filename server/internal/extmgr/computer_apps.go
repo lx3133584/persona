@@ -40,8 +40,10 @@ type approvedApp struct {
 
 var computerAppsMu sync.Mutex
 
-// askedEveryTime: terminals, System Settings, Keychain Access, password managers and Persona, by bundle id or by the
-// name macOS shows (English or Chinese), case aside, normalized against Unicode confusable spoofing.
+// askedEveryTime: terminals, System Settings, Keychain Access, password managers, Persona (to read it: operating it is
+// refused, computer_protected.go) and iPhone Mirroring (everything on the phone, Persona's own app included), by bundle
+// id or by the name macOS shows (English, Chinese or Japanese), case aside, normalized against Unicode confusable
+// spoofing.
 func askedEveryTime(a approvedApp) bool {
 	if askedEveryTimeIDs[strings.ToLower(a.BundleID)] {
 		return true
@@ -62,7 +64,7 @@ var askedEveryTimeIDs = map[string]bool{
 	"com.apple.systempreferences": true, "com.apple.settings": true, "com.apple.keychainaccess": true,
 	"com.apple.passwords": true, "com.1password.1password": true, "com.agilebits.onepassword7": true,
 	"com.bitwarden.desktop": true, "com.lastpass.lastpass": true, "com.dashlane.dashlane": true,
-	"org.keepassxc.keepassxc": true, "in.sinew.enpass-desktop": true,
+	"org.keepassxc.keepassxc": true, "in.sinew.enpass-desktop": true, "com.apple.screencontinuity": true,
 }
 
 var askedEveryTimeNames = []string{
@@ -70,6 +72,8 @@ var askedEveryTimeNames = []string{
 	"system settings", "系统设置", "system preferences", "系统偏好设置", "keychain access", "钥匙串访问",
 	"passwords", "密码", "1password", "bitwarden", "lastpass", "dashlane", "keepassxc", "enpass",
 	"persona", "persona link",
+	// i18n-ignore: the names macOS itself gives iPhone Mirroring
+	"iphone mirroring", "iphone 镜像", "iphone 鏡像輸出", "iphoneミラーリング",
 }
 
 // approval: the plugin's "Ask the first time an app is operated", on unless turned off.

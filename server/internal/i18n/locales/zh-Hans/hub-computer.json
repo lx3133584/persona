@@ -116,7 +116,7 @@
   "cfg_confirm_title": "操作前在手机上确认",
   "cfg_confirm_description": "打开后，助手每次点击、输入、按键、打开或关闭 App 之前先在手机上问你；关着时直接做，记进 Persona 服务器的日志",
   "cfg_app_approval_title": "第一次操作一个 App 时先问",
-  "cfg_app_approval_description": "助手第一次在一台 Mac 上操作某个 App（或看整个屏幕）时在手机上问一次，选「一直允许」后记住，在机器页可以移除；终端、系统设置、钥匙串访问、密码管理器和 Persona 每次都问",
+  "cfg_app_approval_description": "助手第一次在一台 Mac 上操作某个 App（或看整个屏幕）时在手机上问一次，选「一直允许」后记住，在机器页可以移除；终端、系统设置、钥匙串访问、密码管理器、「iPhone 镜像」和 Persona 每次都问；系统设置和 Persona 只能看，不能操作",
   "cfg_no_auto_lock_title": "扩展开着时不自动锁屏",
   "cfg_no_auto_lock_description": "打开的 Mac 在扩展开着时一直不因空闲锁屏（那台 Mac 上的 Persona 持有 caffeinate，不改系统设置）；和 Persona 服务器断开 30 分钟后自动恢复。手动锁屏、合盖照常",
   "cfg_no_auto_lock_confirm": "打开后这台 Mac 在扩展开着时一直不会因为空闲锁屏，坐在它前面的人能直接用它。和 Persona 服务器断开 30 分钟后自动恢复。",

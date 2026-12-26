@@ -1,5 +1,5 @@
 // Package browsersite holds the pure rules for canonicalizing and matching the HTTPS origins a browser may run
-// against. The extension permission core and the computer-use node browser module share these rules so a site grant
+// against, and names the refusal of Persona's own. The extension permission core and the computer-use node browser module share these rules so a site grant
 // means the same thing at the hub and on the node; the package owns no state and depends only on the standard
 // library, third-party packages and leaf libraries.
 //
@@ -20,6 +20,24 @@ import (
 // CodeDenied is the rpc error code a browser call returns when its target origin is not among the approved sites.
 // Data carries {"origin":"https://…"}. It is the wire-stable value extension.CodeBrowserSiteDenied re-exports.
 const CodeDenied = "browser_site_denied"
+
+// CodePersona is the rpc error code a browser call returns when it would open, or act on, Persona's own web app: that
+// is where the user answers approvals, so no browser call may (nodeproto.BrowserPersonaSites). Data as CodeDenied's.
+const CodePersona = "browser_persona_refused"
+
+// CheckWebOrigin reports why raw is not a web origin ("http://host[:port]" or https), nil when it is one.
+func CheckWebOrigin(raw string) error {
+	u, err := url.Parse(raw)
+	switch {
+	case err != nil:
+		return err
+	case u.Scheme != "http" && u.Scheme != "https":
+		return errors.New("only http and https origins are allowed")
+	case u.Hostname() == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "":
+		return errors.New("an origin is a scheme, a host and an optional port")
+	}
+	return nil
+}
 
 // HostPattern matches a DNS host (with one optional leading wildcard label). It is the same pattern the extension
 // manifest validation uses.

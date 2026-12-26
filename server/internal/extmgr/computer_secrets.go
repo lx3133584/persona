@@ -11,6 +11,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/nodeproto"
+	"github.com/nwverse/persona/server/internal/protectedapps"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -34,17 +35,8 @@ import (
 // computerFillApp is how an Always rule and the provider's record name an app: app://<bundle id>.
 func computerFillApp(bundleID string) string { return "app://" + strings.ToLower(bundleID) }
 
-// browserBundles start the bundle ids of browsers: a page is filled with browser_run, which checks its site.
-var browserBundles = []string{
-	"com.apple.safari", "com.google.chrome", "org.chromium.", "com.microsoft.edgemac", "com.brave.browser",
-	"company.thebrowser.", "org.mozilla.", "com.operasoftware.", "com.vivaldi.", "app.zen-browser.", "com.kagi.kagimacos",
-	"com.duckduckgo.macos.browser", "ai.perplexity.comet", "com.openai.atlas",
-}
-
-func isBrowserApp(bundleID string) bool {
-	id := strings.ToLower(bundleID)
-	return slices.ContainsFunc(browserBundles, func(p string) bool { return strings.HasPrefix(id, p) })
-}
+// isBrowserApp: a page is filled with browser_run, which checks its site.
+func isBrowserApp(bundleID string) bool { return protectedapps.IsBrowser(bundleID, "") }
 
 // stepSecretRefs are the references steps give as {"secret": …} in a step's arguments, in the order they first
 // appear; an error when one is not a string.

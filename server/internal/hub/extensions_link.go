@@ -1141,6 +1141,10 @@ func (h *Hub) extAppCall(ctx context.Context, from string, p assistantwire.AppCa
 		out, err = h.hubDeviceRelayCancel(from, a.Extension, a.Request)
 	case extwire.HubViewLinkMint:
 		out, err = h.hubViewLinkMint(ctx, p.Params)
+	case extwire.HubOwnSites:
+		var sites []string
+		sites, err = h.ownSites()
+		out = map[string]any{"origins": sites}
 	case extwire.HubMachinesExec:
 		out, err = extterminal.MachinesExec(ctx, a.Extension, a.Request, cmp.Or(from, h.devicesOwner()), h.execMachines())
 	default:

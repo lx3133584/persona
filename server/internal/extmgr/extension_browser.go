@@ -14,6 +14,7 @@ import (
 
 	"github.com/nwverse/persona/sdk/go/wire"
 	"github.com/nwverse/persona/server/internal/assistantwire"
+	"github.com/nwverse/persona/server/internal/browsersite"
 	"github.com/nwverse/persona/server/internal/extension"
 	"github.com/nwverse/persona/server/internal/extwire"
 	"github.com/nwverse/persona/server/internal/lazyre"
@@ -149,11 +150,23 @@ func (e *egoBrowserBackend) Run(ctx context.Context, extID string, p wire.Browse
 	if p.TimeoutMs > 0 {
 		in["timeout_ms"] = p.TimeoutMs
 	}
+	if err := e.h.keepOffPersona(ctx, m, in); err != nil { // browser_persona.go
+		msg := "browser.run: " + err.Error()
+		if errors.As(err, new(errOldBrowserNode)) {
+			msg = "browser.run: Persona on the paired computer must be updated first; its version cannot keep a script off Persona's own pages"
+		}
+		return wire.BrowserRunResult{}, &rpc.Error{Code: extension.CodeBrowserSiteGuardUnavailable, Message: msg}
+	}
 	var res proto.ComputerResult
 	if err := m.callBuiltin(ctx, "browser.call", in, &res); err != nil {
 		var coded *rpc.Error
 		if errors.As(err, &coded) && (coded.Code == extension.CodeBrowserSiteDenied || coded.Code == extension.CodeBrowserSiteGuardUnavailable) {
 			return wire.BrowserRunResult{}, coded
+		}
+		if coded != nil && coded.Code == browsersite.CodePersona { // an origin no declaration allows: the code extensions know
+			return wire.BrowserRunResult{}, &rpc.Error{Code: extension.CodeBrowserSiteDenied, Data: coded.Data,
+				Message: "browser.run: Persona's own pages are where the user approves actions, so no script may open or act on them. " +
+					"Ask the user to do it there themselves; do not look for another way around this. Other sites can still be used."}
 		}
 		return wire.BrowserRunResult{}, &rpc.Error{Code: "browser_failed", Message: err.Error()}
 	}

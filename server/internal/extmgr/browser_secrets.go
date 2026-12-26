@@ -128,11 +128,11 @@ func nonEmpty(parts ...string) []string {
 	return out
 }
 
-// fillProbe is the origin of the call's page p1 now, asked of the Mac's node.
-func (h *Manager) fillProbe(ctx context.Context, m *Machine, session string) (string, error) {
+// fillProbe is the origin of the page p1 of in's call now, asked of the Mac's node.
+func (h *Manager) fillProbe(ctx context.Context, m *Machine, in map[string]any) (string, error) {
 	var res proto.ComputerResult
-	if err := m.callBuiltin(ctx, "browser.call", map[string]any{"session": session, "probe": true}, &res); err != nil {
-		return "", err
+	if err := m.callBuiltin(ctx, "browser.call", map[string]any{"session": in["session"], "probe": true, "persona_sites": in["persona_sites"]}, &res); err != nil {
+		return "", browserCallErr(m, err)
 	}
 	var page struct {
 		URL   string `json:"url"`
@@ -170,8 +170,7 @@ func (h *Manager) callBrowserWithSecrets(ctx context.Context, m *Machine, sessio
 		}
 		facts = append(facts, f)
 	}
-	session := in["session"].(string)
-	site, err := h.fillProbe(ctx, m, session)
+	site, err := h.fillProbe(ctx, m, in)
 	if err != nil {
 		return fail("%v", err)
 	}
@@ -257,7 +256,7 @@ func (h *Manager) callBrowserWithSecrets(ctx context.Context, m *Machine, sessio
 	h.logf("[%s] browser_run for %s with %d secret reference(s): %d bytes, %v, %s", m.cfg.ID, convID(sessionID), len(facts),
 		len(script), time.Since(start).Round(time.Millisecond), map[bool]string{true: "failed", false: "ok"}[callErr != nil])
 	if callErr != nil {
-		return proto.TextResult(callErr.Error(), true)
+		return proto.TextResult(browserCallErr(m, callErr).Error(), true)
 	}
 	return browserResult(&res)
 }

@@ -116,7 +116,7 @@
   "cfg_confirm_title": "Ask on the phone before acting",
   "cfg_confirm_description": "When on, the assistant asks you on your phone before every click, typing, key press, or app open/close; when off, it acts directly and records the action in the Persona server's log.",
   "cfg_app_approval_title": "Ask the first time an app is operated",
-  "cfg_app_approval_description": "The first time the assistant operates an app on a Mac (or views the whole screen), it asks once on the phone; choosing “Always allow” remembers it and it can be removed on the computer's page. Terminal, System Settings, Keychain Access, password managers and Persona are asked every time.",
+  "cfg_app_approval_description": "The first time the assistant operates an app on a Mac (or views the whole screen), it asks once on the phone; choosing “Always allow” remembers it and it can be removed on the computer's page. Terminal, System Settings, Keychain Access, password managers, iPhone Mirroring and Persona are asked every time; System Settings and Persona can only be viewed, never operated.",
   "cfg_no_auto_lock_title": "Do not auto-lock while the extension is on",
   "cfg_no_auto_lock_description": "A switched-on Mac stays awake and does not idle-lock while the extension is on (Persona on that Mac holds caffeinate and changes no system settings); it returns to normal 30 minutes after disconnecting from the Persona server. Manual lock and closing the lid still work.",
   "cfg_no_auto_lock_confirm": "With this on, the Mac stays awake and never idle-locks while the extension is on, so anyone sitting in front of it can use it directly. It returns to normal 30 minutes after disconnecting from the Persona server.",

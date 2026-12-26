@@ -10,6 +10,7 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/lcuconfirm"
 	"github.com/nwverse/persona/server/internal/mcpwait"
+	"github.com/nwverse/persona/server/internal/protectedapps"
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
@@ -36,6 +37,10 @@ func (h *Manager) answerComputerElicit(ctx context.Context, m *Machine, params j
 	if name, id, ok := lcuconfirm.NativeApp(p.Params); ok && protectedApp(approvedApp{BundleID: id, Name: name}) {
 		// Never System Settings or a permission prompt (#4336): refused, with no card to allow it on.
 		h.logf("[%s] computer elicitation refused: protected app %s", m.cfg.ID, cmp.Or(id, name))
+		return lcuconfirm.Decline(), nil
+	} else if ok && protectedapps.IsPersona(name) && lcuRefuses(m.cfg.ID, p.Conversation, name) {
+		// Nor Persona itself, and computer_run's answer says why; reading it is asked about as before.
+		h.logf("[%s] computer elicitation refused: %s", m.cfg.ID, cmp.Or(id, name))
 		return lcuconfirm.Decline(), nil
 	}
 	l := h.userLang()

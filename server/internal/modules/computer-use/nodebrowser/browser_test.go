@@ -256,6 +256,22 @@ func TestBrowserScriptWrapsTheAssistants(t *testing.T) {
 
 func runBrowserSiteGuardScript(t *testing.T, scenario, script, policy string, sites []string) (string, map[string]any) {
 	t.Helper()
+	return runBrowserGuard(t, scenario, browserScript("guard-test", script, false, false, false, "", "", policy, sites))
+}
+
+// runBrowserGuard runs a wrapped script against the harness's fake browser: what it printed, and its result line.
+func runBrowserGuard(t *testing.T, scenario, wrapped string) (string, map[string]any) {
+	t.Helper()
+	out := browserGuardOutput(t, scenario, wrapped)
+	text, result := splitBrowserOutput(out)
+	if result == nil {
+		t.Fatalf("no result line:\n%s", out)
+	}
+	return text, result
+}
+
+func browserGuardOutput(t *testing.T, scenario, wrapped string) string {
+	t.Helper()
 	node, err := osexec.LookPath("node")
 	if err != nil {
 		t.Skip("node is needed for the browser site guard harness")
@@ -265,7 +281,7 @@ func runBrowserSiteGuardScript(t *testing.T, scenario, script, policy string, si
 		t.Fatal(err)
 	}
 	path := filepath.Join(t.TempDir(), "wrapped.js")
-	if err := os.WriteFile(path, []byte(browserScript("guard-test", script, false, false, false, "", "", policy, sites)), 0o600); err != nil {
+	if err := os.WriteFile(path, []byte(wrapped), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cmd := osexec.Command(node, harness, path)
@@ -274,11 +290,7 @@ func runBrowserSiteGuardScript(t *testing.T, scenario, script, policy string, si
 	if err != nil {
 		t.Fatalf("node harness: %v\n%s", err, out)
 	}
-	text, result := splitBrowserOutput(string(out))
-	if result == nil {
-		t.Fatalf("no result line:\n%s", out)
-	}
-	return text, result
+	return string(out)
 }
 
 func TestBrowserScriptRefusesUndeclaredAndAllowsDeclaredSites(t *testing.T) {
@@ -699,7 +711,7 @@ func TestBrowserScriptLegacyHasNoSiteGuard(t *testing.T) {
 		t.Fatalf("legacy result = %v", result)
 	}
 	script := browserScript("legacy", "return 1", false, false, false, "", "", "legacy", nil)
-	if !strings.Contains(script, `__personaBrowserSiteInit("legacy", [], "legacy")`) {
+	if !strings.Contains(script, `__personaBrowserSiteInit("legacy", [], "legacy", [], `) {
 		t.Fatal("legacy policy does not reach the wrapper")
 	}
 }

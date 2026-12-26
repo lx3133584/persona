@@ -241,6 +241,10 @@ func (h *Manager) callBrowserTool(ctx context.Context, callerMachine, sessionID,
 		return proto.TextResult(err.Error(), true)
 	}
 	in := map[string]any{"session": "persona-" + convID(sessionID)}
+	if err := h.keepOffPersona(ctx, m, in); err != nil { // browser_persona.go, before any card
+		h.logf("[%s] %s for %s not sent: %v", m.cfg.ID, name, convID(sessionID), err)
+		return proto.TextResult(err.Error(), true)
+	}
 	if name == "browser_look" {
 		in["look"], in["full"] = true, a.Full
 	} else {
@@ -267,7 +271,7 @@ func (h *Manager) callBrowserTool(ctx context.Context, callerMachine, sessionID,
 	h.logf("[%s] %s for %s: %d bytes, %v, %s", m.cfg.ID, name, convID(sessionID), len(a.Script), time.Since(start).Round(time.Millisecond),
 		map[bool]string{true: "failed", false: "ok"}[callErr != nil])
 	if callErr != nil {
-		return proto.TextResult(callErr.Error(), true)
+		return proto.TextResult(browserCallErr(m, callErr).Error(), true)
 	}
 	return browserResult(&res)
 }

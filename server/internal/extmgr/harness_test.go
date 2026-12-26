@@ -272,6 +272,8 @@ func (th *testHub) appCall(ctx context.Context, method string, params json.RawMe
 		th.resolved[a.ID] = a.Resolution
 		th.mu.Unlock()
 		return map[string]any{"ok": true}, nil
+	case extwire.HubOwnSites:
+		return map[string]any{"origins": []string{"https://persona.example", "http://localhost:18660"}}, nil
 	case extwire.HubPushLocalized, extwire.HubPushBackground:
 		var p map[string]any
 		_ = json.Unmarshal(params, &p)

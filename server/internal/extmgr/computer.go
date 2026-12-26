@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"reflect"
 	"slices"
@@ -526,9 +527,9 @@ func (h *Manager) callComputerToolFrom(ctx context.Context, callerMachine, sessi
 	guard := func(string, map[string]any) protectedapps.Verdict { return protectedapps.Verdict{} }
 	if lcu {
 		for _, x := range h.appsOn(ctx, m, apps, nil) {
-			if protectedApp(x) {
+			if why := refusedOperating(m.name(), x); why != "" {
 				h.logf("[%s] computer_run refused: protected app %s", m.cfg.ID, strings.TrimPrefix(x.BundleID, "name:"))
-				return proto.TextResult(refusedText(m.name(), "it would operate "+x.Name), true)
+				return proto.TextResult(why, true)
 			}
 		}
 	} else {
@@ -588,12 +589,22 @@ func (h *Manager) callComputerToolFrom(ctx context.Context, callerMachine, sessi
 		callMore = map[string]any{"diff": true}
 	}
 
-	if !lcu && tool == "run_steps" && unnamedSteps(a.App, a.Steps) && !lastLook.CanBatch(a.Steps) {
-		res, stopped, err = h.runStepsOneByOne(ctx, m, session, sessionID, a.Steps, a.Observe, callMore, func(step json.RawMessage) protectedapps.Verdict {
-			return guard("run_steps", map[string]any{"steps": []json.RawMessage{step}})
+	lcuDone := func() string { return "" }
+	if lcu {
+		lcuDone = lcuRunning(m.cfg.ID, sessionID)
+	}
+	if !lcu && tool == "run_steps" && oneByOne(lastLook, a.App, a.Steps, rawIn) {
+		target := maps.Clone(in)
+		delete(target, "steps")
+		delete(target, "observe")
+		res, stopped, err = h.runStepsOneByOne(ctx, m, session, sessionID, a.Steps, a.Observe, target, callMore, func(step map[string]any) protectedapps.Verdict {
+			return guard("run_steps", step)
 		})
 	} else {
 		res, err = h.computerCallMore(ctx, m, session, sessionID, tool, in, callMore)
+	}
+	if app := lcuDone(); app != "" && err != nil { // LCU was told no more than that it may not
+		stopped, err = protectedapps.PersonaRefusal(m.name(), app), nil
 	}
 	h.logf("[%s] computer_run for %s: %s, %v, %s", m.cfg.ID, convID(sessionID), computerLogWhat(tool, a.Script, a.Steps),
 		time.Since(start).Round(time.Millisecond), map[bool]string{true: "failed", false: "ok"}[err != nil || stopped != ""])

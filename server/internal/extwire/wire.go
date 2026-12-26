@@ -527,6 +527,9 @@ const (
 	// HubViewLinkMint: {ttl_seconds?} → {token, expires_at}: mints a short-lived read-only view link token
 	// (jv_...) for owner-only private channel links; cannot be exchanged for a permanent credential.
 	HubViewLinkMint = "auth.view_link"
+	// HubOwnSites: {} → {origins}: every http(s) origin the hub's own web app is known to answer on, for the browser
+	// tools to refuse (nodeproto.BrowserPersonaSites).
+	HubOwnSites = "hub.own_sites"
 	// HubMachinesExec: {extension, request} → wire.MachinesExecResult: executes a confirmed command on an online,
 	// confirmed computer owned by the calling manager (#16741).
 	HubMachinesExec = "machines.exec"

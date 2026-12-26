@@ -197,7 +197,9 @@ await page.click("text=Verify");
   `browser.call` probe) is https and on every item's websites: the website's host or a subdomain of it, "www." left off
   the website, the same port when the website names one, never under a website that is a public suffix (`com`,
   `co.uk`) or below an IP address (`extension.FillSiteMatches`). An item with no websites is refused with words saying to add the
-  site in the provider. So the sign-in page is opened in an earlier call.
+  site in the provider. So the sign-in page is opened in an earlier call. Persona's own pages are never filled, whatever
+  the item says: no browser call reads or acts on them, and a Mac whose Persona cannot keep to that must be updated first
+  ([computer-use.md](computer-use.md), "Persona itself").
 - **The card** is the hand-off card (`secret_handoff`, approved only on iPhone or the web, "Who may approve a hand-off"):
   `variables` are the fields (`name` the field, `title` the item as the provider describes it), `agent` the browser,
   `machine_name` the Mac, `cwd` the site and `prompt` the script's first line with references taken out. Its summary is

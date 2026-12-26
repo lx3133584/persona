@@ -631,6 +631,11 @@ runs, not page timers or redirects scheduled after the call returns. A popup can
 `waitForEvent("popup")` returns it, so popups are outside this slice's site boundary; extensions should navigate with
 `task.newPage()` and `page.goto()` instead.
 
+**Persona's own pages** are refused to every extension, declared or not, because the user approves actions there
+([computer-use.md](computer-use.md), "Persona itself"): `browser_site_denied` with that origin when a script opens it,
+its page goes there, or it acts on a tab that shows it. A computer whose node cannot keep to this answers
+`browser_site_guard_unavailable` for every `browser.run`, legacy grants included, until Persona is updated on it.
+
 **Compatibility:** a `browser.run` grant with no `permissions.browser.sites` keeps today's all-site behavior for one
 compatibility release. Its install and extension pages show a visible warning that the access is not limited to
 declared sites. The next release will deny undeclared navigation for those extensions too; extension authors must add

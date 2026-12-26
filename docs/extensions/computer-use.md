@@ -68,7 +68,7 @@ Installation uses `scripts/install.sh --runtime-only --yes` from the release pac
 | Which computers | Any Mac enabled in the extension | Only the computer the Agent runs on |
 | Switches, confirmation, logs | This extension's | Cua Driver's and the Agent's own tool permissions |
 
-The Agent path doesn't pass through the hub and is outside this extension's control.
+The Agent path doesn't pass through the hub and is outside this extension's control, except for the apps no Agent operates ("c) Per-App approval", "Persona itself"), which the node's own hook refuses.
 
 ## Integration (#1182)
 
@@ -1510,7 +1510,7 @@ Flags used:
   - Names resolved to bundle ids through Cua `list_apps` before comparison, so identically named different Apps aren't conflated; unknown names stored by name.
   - Any step without an app, a `launch_app` step naming no app, computed app names in a script (`getApp` or `launch`), or a script naming no app makes identification incomplete: ask every time for the whole call, without Always Allow.
     A `getApp` / `launch` occurrence the literal reader cannot parse counts the same way: space or a comment before the call's parentheses (`getApp ("Terminal")`), a computed callee (`cua["getApp"]`, a saved function), or an argument that is not a plain string. The completeness check compares every occurrence of the callee's name with the parsed literal calls, so an unreadable one cannot be missed.
-- **Always ask, never offer Always Allow**: terminals (Terminal, iTerm2, Warp, Ghostty, etc.), System Settings, Keychain Access, password managers (Passwords, 1Password, Bitwarden, etc.), Persona, identified by bundle id or name (Chinese/English).
+- **Always ask, never offer Always Allow**: terminals (Terminal, iTerm2, Warp, Ghostty, etc.), System Settings, Keychain Access, password managers (Passwords, 1Password, Bitwarden, etc.), iPhone Mirroring (it shows the whole phone, Persona's app and its approvals included; an Always Allow saved for it before it was on this list no longer counts), Persona (to read it; operating it is refused, "Persona itself" below), identified by bundle id or name (Chinese/English).
 - **Never operated** (#4336, #7560, `computer_protected.go`): System Settings and the system's permission and authorization prompts (`com.apple.UserNotificationCenter`, `com.apple.SecurityAgent`, `com.apple.LocalAuthentication.UIAgent`, and older systems' Accessibility alert). macOS's privacy permissions are meant to be answered by a person; one Allow on a card that said "operate System Settings" would otherwise let an Agent turn any of them on. Reading them (`computer_state`) is still asked about every time. Acting is decided by one check, `protectedapps.Look.Check` (`server/internal/protectedapps/check.go`), before any card and again after one, whatever App approval or Confirm on Phone say. It refuses only what could reach one of them; having System Settings open does not stop other apps:
   - **Named or aimed at, always**: a `computer_run` that names one (a step's or the call's `app`, a `launch_app`, a literal `cua.getApp` / `cua.launch`), by bundle id or by name in English, Chinese or Japanese (names resolved through Cua `list_apps` first), or aims at one's pid, window id or window title.
   - **A prompt on the screen stops everything**: while a permission or password prompt has a window on the screen, every acting call is refused. Prompts are modal and float on top, and #4349 found the Screen Recording prompt takes synthetic clicks.
@@ -1538,8 +1538,39 @@ Flags used:
     - Codex Agents' own MCP tools;
     - any other program a shell can use to drive the screen.
     Cua Driver 0.38 can't close these itself: its hard invariants protect only its own consent UI, its policy file sees tool names and arguments only, and its capability manifest is an allowlist of apps. macOS's own protections are the backstop there.
+- **Persona itself** is never operated either, by the browser tools or the computer tools; see "Persona itself" below.
 - **With Confirm on Phone Before Acting**: if this call already asked because of an App, don't ask twice; otherwise with confirmation enabled, ask each time as before.
 - **Agent's own Cua MCP** (`mcp__cua-driver__*`): bypasses the hub and still uses the Agent's tool approvals, except the never-operated Apps above, which its PreToolUse hook denies (#4349). Integrate allowed Apps later.
+
+#### Persona itself
+
+Persona is where the user approves what an Agent does, and the hub cannot tell a click the user made on a signed-in page from one a tool made. So a tool that drives a browser or the screen never operates Persona, whatever the settings say and with no card to allow it on, as the iPhone tools never operate Persona's app ([iphone-pairing.md](iphone-pairing.md)). Every refusal says so, tells the model to ask the user to do it themselves and not to look for another way around, and says what can still be used.
+
+**In the browser** (`browser_run`, `browser_look`, a fill's look at the page, an extension's `browser.run`; `extmgr/browser_persona.go`, `browserSiteGuardJS` in `nodebrowser/browser.go`):
+
+- Every `browser.call` carries `persona_sites`, every origin the hub's own web app is known to answer on. The manager asks the hub for them each time (`hub.own_sites`, `server/internal/hub/own_sites.go`): `public_url`, `public.advertise`, `public.link_advertise`, the group's other hubs, and on each port the hub listens on, the computer's names, interface addresses and loopback. An `http` or `https` address matches by host and port, whichever of the two it uses. No answer, or an empty one, means the call is not made; the hub gives none when it cannot read the computer's addresses.
+- The whole origin is refused, not single pages: any page of it can read the browser's sign-in. That includes conversation share pages while no separate sharing address is set, the read-only links in Feishu cards, signed file links, and an extension's sign-in callback on the hub's own computer. Published pages, previews and sandboxed extension pages have other hosts by configuration and are not affected.
+- Refused: opening it (`page.goto`, CDP, a new tab, the tab's history), a page going there by itself or by a redirect, and anything but `goto`, `close` and `url` on a tab that already shows it. Such a tab is left for an `http(s)` address or `about:blank` only (a `javascript:` one runs in the page). The address is looked at again before each action of the script.
+- A page that gets there by itself is stopped in the page, not on the network: on every page a call uses, a small script runs first in each new document (`Page.addScriptToEvaluateOnNewDocument`), and empties the document when its address is Persona's. It is taken off when the call ends, and where that fails or the call is stopped, it does nothing any more 15 seconds after the call's timeout, so the user can open Persona in that tab again. A script the caller adds the same way does not run in Persona's pages. So nothing of Persona's web app shows or runs, also when its service worker answered, and an action already waiting for a button finds none. In a frame of the same site it is emptied too and the page around it goes on. Nothing is intercepted: other sites keep their service workers, and no tab's history is changed.
+- The node must announce `browser_persona_sites_v1`. To an older one nothing is sent: `browser_run`, `browser_look`, fills in the browser and extensions' `browser.run` answer that Persona on that computer must be updated first. `browser_fetch_download` and signing browsers in and out are not affected.
+
+**On the screen** (`computer_run`, and the Agents' own Cua Driver through the node's hook; `protectedapps/persona.go`):
+
+- Kept off: Persona's Mac apps by name (Persona, Persona Link, Persona Screen, Persona Input), and a **browser window whose title is Persona's** (`Persona`, `… · Persona`, `… · Persona admin`, with what the browser adds). A browser adds words of its own (`Persona - Audio playing - Google Chrome`), so another site's page titled `Persona - …` is refused too. The checks are System Settings' above: named or aimed at, element tokens, points where it is on top, keys while it is in front. Reading (`computer_state`) stays as it was.
+- Unlike System Settings, it does not stop what cannot reach it: a script is refused only when it names an app with such a window. A call that names the browser but no window is refused while the window it could pick shows Persona; with another window's `pid` and `window_id` it goes.
+- Steps on a browser run one `run_steps` call at a time, each checked just before it runs, so a page that goes to Persona partway stops the rest. Steps that may go by the window of the step before them stay one call, checked once at its start.
+- The manager does the checks for `computer_run`, so they work with an older node. The Agents' own Cua Driver is checked once that node is updated.
+
+**Not covered**:
+
+- a browser script or a shell that starts programs of its own, or reaches the browser outside `task` and `page`: the guard is JavaScript in the script's own process, no sandbox;
+- an address of the hub it does not know (a name only the router or a hosts file has, a tunnel or port forward);
+- going back to Persona in a tab that left it a short while ago: the browser can bring the whole page back from its back/forward cache, which is no new document. The next action is refused, but one the script started before the page was back (`history.back()` and a click right after it) can land on it. CDP has no way to turn that cache off or to drop one entry of the history;
+- Persona in a frame of another site: the frame loads, signed out, since the browser keeps its storage apart there;
+- a tab behind another one, a page whose title has not loaded yet, and Persona pages titled otherwise (an HTML file opened as a page, a computer's live screen, the admin pages of a hub with its own name);
+- what a script does once it runs, and with LCU any browser window: LCU gives no window list, so there Persona's apps are refused by name only;
+- a phone shown by iPhone Mirroring: asked about every time, not refused;
+- answers by other ways than a page (the Feishu and Telegram buttons, a supervisor's answers).
 
 ### d) Small settings
 

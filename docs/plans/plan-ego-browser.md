@@ -71,6 +71,7 @@ Tools for the **assistant** (via the hub); descriptions live in `prompts/mcp/bro
 - `browser_look {machine, page?, full?}`: snapshot text of the current tab, plus a screenshot (`page.screenshot` writes a temp file, the node reads it back and converts to JPEG). Images are handled as with Cua: passed to the model as an image block, and the App draws it in the tool details.
 - `browser_fetch_download {machine, filename}`: retrieve a completed download by its exact filename. Persona returns its path or copies the file to the connected personal computer running the conversation.
 - **Write operations** (`browser_run`): allowed by default; the hub log only records the script's byte count and duration. With the plugin's "confirm on the phone before acting" on, an approval card pops up first.
+- **Persona's own pages** are refused to every browser call, with no card ([computer-use.md](../extensions/computer-use.md), "Persona itself").
 - **Cookies are not exposed as a tool**: the model never sees raw cookies and cannot import or export them.
 
 **Agents on the machine** (Claude Code, Codex): use the skill installed by ego's first-run setup (`~/.claude/skills/ego-browser`) directly, without the hub, and unaffected by the plugin switch. The plugin only governs the assistant's path.

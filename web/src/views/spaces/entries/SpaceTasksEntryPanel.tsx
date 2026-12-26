@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { errorText } from "../../../lib/api";
 import { formatDate, t } from "../../../i18n";
-import type { Task } from "../../../lib/routines";
+import { nextRun, untilText, type Task } from "../../../lib/routines";
 import {
   createSpaceTask,
   deleteAssistantTask,
@@ -19,7 +19,15 @@ import { Empty, Field, IconTile, Segmented, Switch, Tag, inputClass, textareaCla
 import { TASK_INTERVAL_OPTIONS } from "./labels";
 import { PanelError, PanelLoading } from "./EntryBits";
 
-const runTime = (at: string) => formatDate(at, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+const runTime = (at: Date | string) => formatDate(at, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+
+/** The task's next run, or when it ends if that comes first; "" when it is off. */
+function nextLine(task: Task): string {
+  if (!task.enabled) return "";
+  if (task.skip_next_at) return t("lib-routines.skip_next_pending", { when: runTime(task.skip_next_at) });
+  const next = nextRun(task);
+  return next ? t("space-entries.task_next_run", { time: runTime(next) }) : untilText(task, new Date());
+}
 
 function scheduleSummary(task: Task): string {
   if (task.repeat === "interval" && task.every_minutes) {
@@ -252,11 +260,7 @@ export function SpaceTasksEntryPanel({ slug, spaceTitle, readOnly, onMutated }: 
                     <Tag tone={task.fresh_each_run ? "accent" : "neutral"}>
                       {task.fresh_each_run ? t("space-entries.topic_new") : t("space-entries.topic_continue")}
                     </Tag>
-                    {task.next_run && (
-                      <span data-testid="space-task-next">
-                        {task.skip_next_at ? t("lib-routines.skip_next_pending", { when: runTime(task.skip_next_at) }) : t("space-entries.task_next_run", { time: runTime(task.next_run) })}
-                      </span>
-                    )}
+                    {nextLine(task) && <span data-testid="space-task-next">{nextLine(task)}</span>}
                   </p>
                 </div>
                 {!readOnly && (

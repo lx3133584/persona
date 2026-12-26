@@ -684,7 +684,7 @@ function TaskRow({
           {task.inbox === "worthy" && ` · ${t("assistant-routines.inbox_worthy")}`}
           {task.inbox === "every" && ` · ${t("assistant-routines.inbox_every")}`}
         </div>
-        {until ? <div className="mt-0.5 truncate text-[11.5px] text-ink-3 tabular-nums">{until}</div> : null}
+        {until && until !== next ? <div className="mt-0.5 truncate text-[11.5px] text-ink-3 tabular-nums">{until}</div> : null}
         {next && <div className="mt-0.5 truncate text-[11.5px] text-ink-3 tabular-nums">{next}</div>}
         {with_ && (
           <div className={cx("mt-0.5 flex items-center gap-1 truncate text-[11.5px]", with_.danger ? "font-medium text-red" : "text-ink-3")}>

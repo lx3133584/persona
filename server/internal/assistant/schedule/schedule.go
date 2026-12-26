@@ -1002,7 +1002,12 @@ func stopsAt(t Task, loc *time.Location) string {
 	if t.Repeat == RepeatOnce || t.Until.IsZero() {
 		return ""
 	}
-	return " Stops at " + t.Until.In(loc).Format("2006-01-02 15:04") + "."
+	stops := " Stops at " + t.Until.In(loc).Format("2006-01-02 15:04")
+	now := time.Now()
+	if next := t.Next(now, loc); !next.IsZero() && t.beforeEnd(next, now).IsZero() {
+		stops += ", before its next run, so it does not run again unless that is moved"
+	}
+	return stops + "."
 }
 
 // scheduleHeader is the first line of a run's message (taskPrompt, prompts/assistant/task_run.md) and the notes under it. A patrol told to
@@ -1903,7 +1908,7 @@ func (c *Component) DescribeScheduleScope(ctx context.Context, callerSpace strin
 			b.WriteString(", off")
 		} else if t.Repeat == RepeatOnce && !t.At.After(now) {
 			b.WriteString(", waiting to be sent")
-		} else if next := t.Next(now, loc); !next.IsZero() && t.Repeat != RepeatOnce {
+		} else if next := t.beforeEnd(t.Next(now, loc), now); !next.IsZero() && t.Repeat != RepeatOnce {
 			b.WriteString(", next " + next.In(loc).Format("01-02 15:04 Mon"))
 		}
 		switch {
@@ -2503,10 +2508,12 @@ func (s *Component) ToolScheduleRoutine(ctx context.Context, machine, self strin
 		state := "off"
 		if draft {
 			state = "held until the owner taps Keep"
-		} else if next := t.Next(time.Now(), loc); !next.IsZero() {
+		} else if next := t.beforeEnd(t.Next(time.Now(), loc), time.Now()); !next.IsZero() {
 			state = "next run " + next.In(loc).Format("01-02 15:04 Mon") + " (" + Until(next) + ")"
 		} else if !t.Enabled && t.shown(s.waitingOnce(applyCtx)).Enabled {
 			state = "waiting to be sent"
+		} else if t.Enabled {
+			state = "on" // it ends before another run: stopsAt says so
 		}
 		rule := RuleText(t, loc)
 		if t.Repeat == RepeatCron && (t.Enabled || t.PageID != "") {
@@ -4519,7 +4526,7 @@ func (c *Component) TaskViews(ctx context.Context) []assistantwire.TaskView {
 	for _, t := range sc.Tasks {
 		at := t.At
 		if t.Repeat == RepeatInterval || t.Repeat == RepeatCron {
-			at = t.Next(now, loc)
+			at = t.beforeEnd(t.Next(now, loc), now)
 		}
 		out = append(out, assistantwire.TaskView{ID: t.ID, Tags: slices.Clone(t.Tags), Label: t.Label(), Repeat: t.Repeat, Enabled: t.Enabled, At: at, EveryMinutes: t.EveryMinutes,
 			MachineID: t.MachineID, ExecutionMachineID: t.ExecutionMachineID, RunMachineID: t.RunMachineID, RunSessionID: t.RunSessionID, Push: t.Push})
@@ -4548,7 +4555,7 @@ func (c *Component) TasksView(ctx context.Context, keep func(Task) bool) []Task 
 		t.Tags = append([]string{}, t.Tags...)
 		t.NextRun = t.Next(now, loc)
 		t.NextRun = schedulebackoff.ClampNext(t.Enabled, t.NextRun, t.FailureBackoffUntil, now)
-		t.NextRun = c.nextAfterEmptyHoldOf(ctx, t, t.NextRun, now)
+		t.NextRun = t.beforeEnd(c.nextAfterEmptyHoldOf(ctx, t, t.NextRun, now), now)
 		if !t.skipMatches(loc) {
 			t.clearSkip()
 		}
@@ -4561,7 +4568,7 @@ func (c *Component) TasksView(ctx context.Context, keep func(Task) bool) []Task 
 			if r, err := ParseCron(t.Cron); err == nil {
 				t.CronText = r.Text(lang)
 				if t.Enabled {
-					t.NextRuns = r.NextRuns(now, loc, CronRuns)
+					t.NextRuns = slices.DeleteFunc(r.NextRuns(now, loc, CronRuns), func(at time.Time) bool { return t.beforeEnd(at, now).IsZero() })
 				}
 			}
 		}
@@ -5127,7 +5134,9 @@ func (c *Component) ScheduleRoutes() {
 		for i := range list {
 			list[i].At = list[i].NextRun
 		}
-		sort.Slice(list, func(i, j int) bool { return list[i].At.Before(list[j].At) })
+		sort.Slice(list, func(i, j int) bool { // one that ends before another run has no time: last
+			return !list[i].At.IsZero() && (list[j].At.IsZero() || list[i].At.Before(list[j].At))
+		})
 		apierr.WriteJSON(w, map[string]any{"followups": list})
 	})
 	c.host.Handle("POST /api/v1/assistant/followups/{id}/run", c.runTaskRoute)

@@ -3300,9 +3300,10 @@ rule is still the hub's; an unsaved change of the time or the repeat takes it aw
   true, or whose pending skip came with its token. The hub's own time string goes back as it came.
 - **Said as**: "Will skip Today 09:00" in place of the next run (`AssistantScheduleText.next`). A skipped run is not under
   Up Next, on Assistant Profile or on Overview's Today list (`ScheduledTask.skipNextAt`), nor among the next runs under
-  the task's own Cron expression (`CronPreview.runs(leavingOut:)`); another expression lists all of its runs.
-- Overview's Today also leaves out what falls at or after the task's end (`ScheduledTask.until`): the hub works out the
-  next runs from the rule alone.
+  the task's own Cron expression (`CronPreview.runs(leavingOut:until:)`); another expression keeps it.
+- **The task's end** (`ScheduledTask.until`): Overview's Today and the Cron editor leave out what falls at or after it,
+  since an older hub and the preview do not. When it comes before another run, the row, the task's page and the preview
+  say "Until Today 08:30" in place of the next run (`ScheduledTask.comingRun`, `AssistantScheduleText.ends`).
 - **A tap** (`AssistantRoutinesModel.changeSkip`) is about the run that was shown. When the list has moved on, or the hub
   answers 409, a toast says the run came due or was changed elsewhere; any other failure, a timeout included, says the
   skip was not changed. The list is then read again, and no other run is ever skipped instead.

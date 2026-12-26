@@ -709,7 +709,7 @@ struct AssistantUpcoming: Identifiable, Hashable {
     static func merge(_ tasks: [APIClient.ScheduledTask]) -> [AssistantUpcoming] {
         var out: [AssistantUpcoming] = []
         for t in tasks where t.enabled && t.skipNextAt == nil {
-            guard let next = t.nextRun ?? t.at else { continue }
+            guard let next = t.comingRun else { continue }
             if t.repeats == .once {
                 out.append(.init(id: "t-" + t.id, at: next, title: AssistantScheduleText.title(t), routine: false,
                                  detail: t.sessionID == nil ? String(localized: "Follow-up · new chat") : String(localized: "Follow-up · same chat"),

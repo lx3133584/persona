@@ -2940,7 +2940,7 @@ nonisolated struct APIClient: Sendable {
         /// hub keeps it (the app shows it, the web edits it).
         var cron: String = ""
         var cronText: String?     // read-only: the expression in words in the app's language, nil when the hub has none
-        var nextRuns: [Date] = [] // read-only: a cron task's next runs, by its expression alone
+        var nextRuns: [Date] = [] // read-only: a cron task's next runs; an older hub lists those past `until` too
         var until: Date?          // read-only: a repeating task has no run from then on; nil = no end
         var enabled: Bool
         var machineID: String?
@@ -3006,6 +3006,9 @@ nonisolated struct APIClient: Sendable {
         }
         /// The occurrence marked to be skipped, whichever device marked it: it is not coming up.
         var skipNextAt: Date? { skipNextStamp.flatMap(JSON.parseDate)?.realDate }
+        /// When it runs next; nil when the hub says it has none (Go's zero time), as when it ends first. `at` stands in only
+        /// for a `next_run` that was not sent, since an interval's may be a run past its end (as on the web, `nextRun`).
+        var comingRun: Date? { nextRunStamp == nil ? nextRun ?? at : nextRun }
         /// Push When Done is Only Its Alerts: a run's answer is not pushed, only what it sends with notify_user.
         var pushesOnlyAsked: Bool { push == Self.pushAsked }
         static let pushAsked = "asked"

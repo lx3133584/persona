@@ -30,8 +30,8 @@ nonisolated struct CronPreview: Decodable, Equatable, Sendable {
         nextRuns = ((try? c.decodeIfPresent([Date].self, forKey: .nextRuns)) ?? nil)?.compactMap(\.realDate) ?? []
     }
 
-    /// The next runs without the one marked to be skipped.
-    func runs(leavingOut skipped: Date?) -> [Date] { nextRuns.filter { $0 != skipped } }
+    /// The next runs without the one marked to be skipped, and those at or after the task's end.
+    func runs(leavingOut skipped: Date?, until end: Date?) -> [Date] { nextRuns.filter { $0 != skipped && $0 < end ?? .distantFuture } }
 }
 
 /// Frequency categories offered by the visual Cron editor.

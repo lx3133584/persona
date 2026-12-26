@@ -10,7 +10,7 @@ import { formatDate, t } from "../../i18n";
 import { setToken } from "../../lib/api";
 import { resetManagerChoice } from "../../lib/manager-choice";
 import { agendaRows } from "../../lib/morning";
-import { momentLabel, nextText, parseTime, skipNextTarget, TASK_CRON_FEATURE, taskBody, upcoming, type Task } from "../../lib/routines";
+import { momentLabel, nextText, parseTime, skipNextTarget, TASK_CRON_FEATURE, taskBody, upcoming, type Task, untilText } from "../../lib/routines";
 import { getState } from "../../lib/store";
 import { Routines } from "./Routines";
 import { TaskEditor } from "./TaskEditor";
@@ -30,6 +30,7 @@ type Sent = { method: string; at: string | null; token?: string };
 function line(says: string | null, task: Task, now: Date): string {
   if (says === "off") return t("lib-routines.off");
   if (says === "will_skip") return t("lib-routines.skip_next_pending", { when: momentLabel(parseTime(task.skip_next_at)!, now) });
+  if (says === "until") return t("assistant-routines.until", { when: momentLabel(parseTime(task.until)!, now) });
   return says === "next" ? t("lib-routines.next", { moment: momentLabel(parseTime(task.next_run)!, now), until: "" }) : "";
 }
 
@@ -85,6 +86,7 @@ describe("the task's own page (spec/fixtures/schedule-skip/cases.json)", () => {
     else expect(page()).not.toContain(t("lib-routines.skip_next_pending", { when: "" }).trim());
     if (state.says === "next") expect(page()).toContain(NEXT + momentLabel(parseTime(task.next_run)!, new Date()));
     else expect(page()).not.toContain(NEXT);
+    if (state.says === "until") expect(page()).toContain(line("until", task, new Date()));
   });
 
   it.each(fixture.previews)("Cron: $name", async (c) => {
@@ -102,8 +104,11 @@ describe("the task's own page (spec/fixtures/schedule-skip/cases.json)", () => {
     });
     await vi.waitFor(async () => {
       await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+      expect(page()).toContain(c.preview.text); // the preview is in
       expect(runs()).toEqual(c.lists.map(moment));
     }, 3000);
+    const ends = untilText(c.task as Task, new Date()); // in place of the runs, when it ends before another
+    expect(!!ends && document.querySelector("[data-cron-advanced]")!.textContent!.includes(ends)).toBe(!c.lists.length);
   });
 
   it("says a skip marked, and taken back, on another device while it is open", async () => {

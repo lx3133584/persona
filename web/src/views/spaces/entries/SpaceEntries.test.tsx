@@ -49,7 +49,7 @@ vi.mock("../../../lib/space-entries", async (orig) => {
 import { navigate } from "../../../lib/router";
 import * as entries from "../../../lib/space-entries";
 import { formatDate, t } from "../../../i18n";
-import type { Task } from "../../../lib/routines";
+import { untilText, type Task } from "../../../lib/routines";
 import { SpaceEntriesSection } from "./SpaceEntriesSection";
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -223,6 +223,21 @@ describe("SpaceEntriesSection", () => {
     await waitForTestId("space-task-next");
     const said = [...document.querySelectorAll('[data-testid="space-task-next"]')].map((el) => el.textContent);
     expect(said).toEqual([t("lib-routines.skip_next_pending", { when: formatDate("2026-12-08T09:00:00Z", { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) })]);
+  });
+
+  it.each([
+    ["when it ends, with no run left before that", { next_run: "0001-01-01T00:00:00Z", at: "2099-12-08T09:00:00Z" }],
+    ["its start, from a hub that sends no next run", { next_run: undefined, at: "2099-12-08T08:00:00Z" }],
+  ])("says of a task with an end %s", async (_, times) => {
+    const task = fixtures.tasks[0] as Task, was = { ...task };
+    Object.assign(task, { until: "2099-12-08T08:59:00Z" }, times);
+    onTestFinished(() => { delete task.until; delete task.at; Object.assign(task, was); });
+    act(() => root.render(<SpaceEntriesSection slug="money" spaceTitle="Money" />));
+    await flush();
+    await click(document.querySelector('[data-testid="space-entry-card-tasks"]'));
+    await waitForTestId("space-task-next");
+    const said = [...document.querySelectorAll('[data-testid="space-task-next"]')].map((el) => el.textContent);
+    expect(said).toEqual([times.next_run ? untilText(task, new Date()) : t("space-entries.task_next_run", { time: formatDate(times.at, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }) })]);
   });
 
   it("creates a weekday task with topic policy new, toggles it and deletes it", async () => {

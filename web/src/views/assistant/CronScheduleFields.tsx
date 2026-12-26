@@ -2,7 +2,7 @@
 // expression is a custom rule and stays in the open raw editor until its owner deliberately changes it.
 import { useEffect, useId, useRef, useState } from "react";
 import { api, enc, errorText } from "../../lib/api";
-import { CRON_EXAMPLES, parseTime, type CronPreview } from "../../lib/routines";
+import { CRON_EXAMPLES, parseTime, untilText, type CronPreview } from "../../lib/routines";
 import { formatDate, t } from "../../i18n";
 import { cx } from "../../ui/atoms";
 import { DisclosureBody, DisclosureHeader } from "../../ui/DisclosureSection";
@@ -23,8 +23,9 @@ function cronMoment(iso: string, zone: string): string {
   }
 }
 
-/** `skipped`: the run of this expression marked to be skipped, left out of its next runs. */
-export function CronScheduleFields({ cron, skipped, onChange, onProblem }: { cron: string; skipped?: string; onChange: (cron: string) => void; onProblem: (problem: string) => void }) {
+/** `skipped`: the run of this expression marked to be skipped; `until`: the task's end. Neither that run nor one at or
+ *  after the end is among its next runs. */
+export function CronScheduleFields({ cron, skipped, until, onChange, onProblem }: { cron: string; skipped?: string; until?: string; onChange: (cron: string) => void; onProblem: (problem: string) => void }) {
   const rule = parseCronSchedule(cron);
   const custom = !rule;
   const [advanced, setAdvanced] = useState(custom);
@@ -109,8 +110,9 @@ export function CronScheduleFields({ cron, skipped, onChange, onProblem }: { cro
     } else selected.add(day);
     compile({ ...rule, weekdays: [...selected] });
   };
-  const skippedAt = parseTime(skipped)?.getTime();
-  const runs = (preview?.next_runs ?? []).filter((run) => parseTime(run)?.getTime() !== skippedAt);
+  const skippedAt = parseTime(skipped)?.getTime(), end = parseTime(until)?.getTime() ?? Infinity;
+  const runs = (preview?.next_runs ?? []).filter((run) => { const at = parseTime(run)?.getTime(); return at !== skippedAt && !(at && at >= end); });
+  const ends = !runs.length && untilText({ repeat: "cron", until }, new Date()); // it ends before another run
   const dayNames = t("lib-routines.day_names").split(",");
 
   return (
@@ -216,6 +218,7 @@ export function CronScheduleFields({ cron, skipped, onChange, onProblem }: { cro
                   </ul>
                 </>
               )}
+              {ends && <p className="tabular-nums text-ink-3">{ends}</p>}
             </div>
           )}
         </DisclosureBody>

@@ -31,7 +31,7 @@ import Testing
     }
 
     /// spec/fixtures/schedule-skip's `previews`: the run marked to be skipped is not among an unchanged expression's next
-    /// runs. The web replays the same cases (Routines.skip.fixture.test.tsx).
+    /// runs, nor is one at or after the task's end. The web replays the same cases (Routines.skip.fixture.test.tsx).
     @Test func nextRunsLeaveOutTheRunMarkedToBeSkipped() throws {
         struct Fixture: Decodable {
             struct Preview: Decodable {
@@ -46,12 +46,12 @@ import Testing
         let repo = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let data = try Data(contentsOf: repo.appending(path: "spec/fixtures/schedule-skip/cases.json"))
         let cases = try JSON.decoder.decode(Fixture.self, from: data).previews
-        #expect(cases.count >= 5)
+        #expect(cases.count >= 8)
         for c in cases {
             var draft = c.task
             draft.cron = c.cron
             let skipped = AssistantTaskEditor.sameRule(c.task, draft) ? c.task.skipNextAt : nil
-            #expect(c.preview.runs(leavingOut: skipped) == c.lists, "\(c.name)")
+            #expect(c.preview.runs(leavingOut: skipped, until: draft.until) == c.lists, "\(c.name)")
         }
     }
 

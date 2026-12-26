@@ -69,6 +69,9 @@ import Testing
         case "will_skip":
             let words = t.skipNextAt.map { "将跳过 " + AssistantScheduleText.moment($0) }
             #expect(words != nil && line == words && short == words, "\(name)")
+        case "until":
+            let words = t.until.map { "截止 " + AssistantScheduleText.moment($0) }
+            #expect(words != nil && line == words && short == words, "\(name)")
         case "next":
             let moment = (t.nextRun ?? t.at).map { AssistantScheduleText.moment($0) } ?? "?"
             #expect(line?.hasPrefix("下次 \(moment) · ") == true && short == "下次 \(moment)", "\(name)")
@@ -77,7 +80,7 @@ import Testing
     }
 
     @Test func everyStateOffersAndSaysWhatTheWebDoes() {
-        #expect(Self.fixture.states.count >= 14)
+        #expect(Self.fixture.states.count >= 17)
         for s in Self.fixture.states {
             #expect(offers(s.task) == s.offers, "\(s.name)")
             #expect(s.task.skipTarget?.at == s.at, "\(s.name)")
@@ -88,7 +91,7 @@ import Testing
 
     /// Overview's Today: the runs of the day `now` is in.
     @Test func todayListsWhatTheWebDoes() {
-        #expect(Self.fixture.today.count >= 11)
+        #expect(Self.fixture.today.count >= 12)
         for c in Self.fixture.today {
             let items = OverviewScheduleNormalizer.normalize(meetings: [], todos: [], routines: [c.task], extra: [], calendar: .current)
             let runs = items.compactMap { item in if case .timed(let start, _) = item.timing { start } else { nil } }

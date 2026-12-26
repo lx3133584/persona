@@ -202,6 +202,65 @@
       "coming_up": false
     },
     {
+      "name": "a daily task that ends before its next run",
+      "task": {
+        "id": "task-1",
+        "title": "Morning briefing",
+        "prompt": "Write the briefing",
+        "repeat": "daily",
+        "time": "09:00",
+        "weekdays": [
+          1,
+          2,
+          3,
+          4,
+          5
+        ],
+        "enabled": true,
+        "next_run": "0001-01-01T00:00:00Z",
+        "until": "2099-01-02T00:30:00Z"
+      },
+      "offers": null,
+      "at": null,
+      "says": "until",
+      "coming_up": false
+    },
+    {
+      "name": "an interval that ends before its next run, whose start is not that run",
+      "task": {
+        "id": "task-1",
+        "title": "Patrol",
+        "prompt": "Check the agents",
+        "repeat": "interval",
+        "every_minutes": 30,
+        "enabled": true,
+        "at": "2099-01-02T01:23:00.123456789Z",
+        "next_run": "0001-01-01T00:00:00Z",
+        "until": "2099-01-02T00:30:00Z"
+      },
+      "offers": null,
+      "at": null,
+      "says": "until",
+      "coming_up": false
+    },
+    {
+      "name": "a cron task that ends before its next run",
+      "task": {
+        "id": "task-1",
+        "title": "Monthly report",
+        "prompt": "Write the report",
+        "repeat": "cron",
+        "cron": "0 10 1 * *",
+        "enabled": true,
+        "next_run": "0001-01-01T00:00:00Z",
+        "until": "2099-01-02T00:30:00Z"
+      },
+      "offers": null,
+      "at": null,
+      "says": "until",
+      "coming_up": false
+    },
+    {
       "name": "a marked daily run, on any device",
       "task": {
         "id": "task-1",
@@ -499,6 +558,97 @@
         "2099-01-02T13:00:00+08:00",
         "2099-01-02T14:00:00+08:00",
         "2099-01-02T15:00:00+08:00"
+      ]
+    },
+    {
+      "name": "no run at or after the task's end",
+      "task": {
+        "id": "task-1",
+        "title": "Patrol",
+        "prompt": "Check the agents",
+        "repeat": "cron",
+        "cron": "0 * * * *",
+        "enabled": true,
+        "until": "2099-01-02T06:00:00Z",
+        "next_run": "2099-01-02T13:00:00+08:00",
+        "next_runs": [
+          "2099-01-02T13:00:00+08:00"
+        ],
+        "can_skip_next": true
+      },
+      "cron": "0 * * * *",
+      "preview": {
+        "cron": "0 * * * *",
+        "text": "Every hour",
+        "timezone": "Asia/Shanghai",
+        "next_runs": [
+          "2099-01-02T13:00:00+08:00",
+          "2099-01-02T14:00:00+08:00",
+          "2099-01-02T15:00:00+08:00"
+        ]
+      },
+      "lists": [
+        "2099-01-02T13:00:00+08:00"
+      ]
+    },
+    {
+      "name": "a task that ends before its next run has none",
+      "task": {
+        "id": "task-1",
+        "title": "Patrol",
+        "prompt": "Check the agents",
+        "repeat": "cron",
+        "cron": "0 * * * *",
+        "enabled": true,
+        "until": "2099-01-02T04:30:00Z",
+        "next_run": "0001-01-01T00:00:00Z"
+      },
+      "cron": "0 * * * *",
+      "preview": {
+        "cron": "0 * * * *",
+        "text": "Every hour",
+        "timezone": "Asia/Shanghai",
+        "next_runs": [
+          "2099-01-02T13:00:00+08:00",
+          "2099-01-02T14:00:00+08:00",
+          "2099-01-02T15:00:00+08:00"
+        ]
+      },
+      "lists": []
+    },
+    {
+      "name": "another expression ends when the task does",
+      "task": {
+        "id": "task-1",
+        "title": "Patrol",
+        "prompt": "Check the agents",
+        "repeat": "cron",
+        "cron": "0 * * * *",
+        "enabled": true,
+        "until": "2099-01-03T05:00:00Z",
+        "next_run": "2099-01-02T13:00:00+08:00",
+        "next_runs": [
+          "2099-01-02T13:00:00+08:00",
+          "2099-01-02T14:00:00+08:00",
+          "2099-01-02T15:00:00+08:00"
+        ],
+        "can_skip_next": true,
+        "skip_next_at": "2099-01-02T05:00:00Z",
+        "skip_next_token": "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+      },
+      "cron": "0 13 * * *",
+      "preview": {
+        "cron": "0 13 * * *",
+        "text": "Every day at 13:00",
+        "timezone": "Asia/Shanghai",
+        "next_runs": [
+          "2099-01-02T13:00:00+08:00",
+          "2099-01-03T13:00:00+08:00",
+          "2099-01-04T13:00:00+08:00"
+        ]
+      },
+      "lists": [
+        "2099-01-02T13:00:00+08:00"
       ]
     }
   ],
@@ -1440,6 +1590,22 @@
         "enabled": true,
         "until": "2099-01-02T05:00:00Z",
         "next_run": "2099-01-02T13:00:00+08:00",
+        "can_skip_next": true
+      },
+      "lists": []
+    },
+    {
+      "name": "a cron task the hub gives no next run, as it ends first",
+      "now": "2099-01-02T04:00:00Z",
+      "task": {
+        "id": "task-1",
+        "title": "Patrol",
+        "prompt": "Check the agents",
+        "repeat": "cron",
+        "cron": "0 * * * *",
+        "enabled": true,
+        "until": "2099-01-02T04:30:00Z",
+        "next_run": "0001-01-01T00:00:00Z",
         "can_skip_next": true
       },
       "lists": []

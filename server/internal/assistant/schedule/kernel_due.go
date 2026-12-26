@@ -12,7 +12,8 @@ import (
 	"github.com/nwverse/persona/server/internal/i18n"
 )
 
-// Next is when the task's own rule runs next after `after`; zero when it is off.
+// Next is when the task's own rule runs next after `after`; zero when it is off. It does not look at the end time: the
+// scheduler wakes for a run past it to turn the task off (planDue). What says when it runs next asks beforeEnd too.
 func (t Task) Next(after time.Time, loc *time.Location) time.Time {
 	if !t.Enabled {
 		return time.Time{}
@@ -24,6 +25,14 @@ func (t Task) Next(after time.Time, loc *time.Location) time.Time {
 		return cronNext(t.Cron, after, loc)
 	}
 	return t.At
+}
+
+// beforeEnd is next, or zero when a repeating task ends first: at its end time it is turned off instead of run.
+func (t Task) beforeEnd(next, now time.Time) time.Time {
+	if t.Repeat != RepeatOnce && !t.Until.IsZero() && (!now.Before(t.Until) || !next.Before(t.Until)) {
+		return time.Time{}
+	}
+	return next
 }
 
 // NextRunActive reports whether an enabled task still owns a next run after now: its Next is
@@ -38,13 +47,7 @@ func (t Task) NextRunActive(now time.Time, loc *time.Location, requireTodoID boo
 		return false
 	}
 	next := schedulebackoff.ClampNext(t.Enabled, t.Next(now, loc), t.FailureBackoffUntil, now)
-	if next.IsZero() {
-		return false
-	}
-	if t.Repeat != RepeatOnce && !t.Until.IsZero() && (!now.Before(t.Until) || !next.Before(t.Until)) {
-		return false
-	}
-	return true
+	return !t.beforeEnd(next, now).IsZero()
 }
 
 // FirstFactsDailyRun returns when the earliest enabled facts-bearing daily routine runs after now,

@@ -101,14 +101,16 @@ enum AssistantScheduleText {
     }
 
     /// A row's line about the next run: "Next Today 09:00 · in 2 hours", "Will skip Today 09:00" once that run is marked to
-    /// be skipped, "Off", or nil when the hub has no time for it. `countdown`: whether it says how long until then.
+    /// be skipped, "Until Today 08:30" when it ends before another run, "Off", or nil when the hub has no time for it. `countdown`: whether it says how long until then.
     static func next(_ r: APIClient.ScheduledTask, countdown: Bool = true) -> String? {
         guard r.enabled else { return String(localized: "Off [Git Hub Thread Models 6744b4]") }
         if let skipped = r.skipNextAt { return willSkip(skipped) }
-        guard let next = r.nextRun ?? r.at else { return nil }
+        guard let next = r.comingRun else { return r.until.map(ends) }
         let m = moment(next)
         return countdown ? String(localized: "Next \(m) · \(until(next))") : String(localized: "Next \(m) [Session Panes 0881ca]")
     }
+
+    static func ends(_ date: Date) -> String { let m = moment(date); return String(localized: "Until \(m) [Scheduled Task]") }
 
     static func willSkip(_ date: Date) -> String { let m = moment(date); return String(localized: "Will skip \(m)") }
 
@@ -1087,6 +1089,7 @@ struct AssistantTaskEditor: View {
                     canAuthor: canAuthorCron,
                     savedCronText: draft.cron == saved?.cron ? draft.cronText : nil,
                     skipped: scheduled?.skipNextAt,
+                    until: draft.until,
                     apiProvider: { scopedAPI }
                 )
                 #else
@@ -1112,8 +1115,10 @@ struct AssistantTaskEditor: View {
         } footer: {
             if draft.enabled, let skipped = scheduled?.skipNextAt {
                 Text(AssistantScheduleText.willSkip(skipped))
-            } else if draft.enabled, let next = scheduled?.nextRun {
+            } else if draft.enabled, let next = scheduled?.comingRun {
                 Text("Next run: \(AssistantScheduleText.moment(next)) (\(AssistantScheduleText.until(next)))")
+            } else if draft.enabled, let end = scheduled?.until {
+                Text(AssistantScheduleText.ends(end))
             } else {
                 switch draft.repeats {
                 case .once: Text("Runs once at the set time, then leaves the list (it stays in the run history).")

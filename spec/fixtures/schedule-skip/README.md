@@ -9,8 +9,8 @@ model and its words (`apple/PersonaTests/ScheduleSkipFixtureTests.swift`). Tasks
 
 - `offers`: `skip`, `cancel` or neither (`null`), and `at`, the occurrence it is about. `at` is the hub's own string: a
   time parsed and written again loses what is past the millisecond, and the hub takes the exact occurrence only.
-- `says`: the row's line about the next run. `next`: when it runs. `will_skip`: the marked run, not a next run. `off`, or
-  `null` for no line.
+- `says`: the row's line about the next run. `next`: when it runs. `will_skip`: the marked run, not a next run. `until`:
+  when it ends, since the hub has no run before that. `off`, or `null` for no line.
 - `coming_up`: whether it is listed under Up next.
 
 `taps`: the owner opens the task's actions on `listed` and taps `tap`. With `meanwhile`, the page read the list again

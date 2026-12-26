@@ -6,7 +6,7 @@ import { t } from "../../i18n";
 import { setPairedToken, setToken } from "../../lib/api";
 import { chooseManager, MANAGER_HEADER, resetManagerChoice } from "../../lib/manager-choice";
 import { forgetProviderNames } from "../../lib/provider-names";
-import type { Run, Task } from "../../lib/routines";
+import { untilText, type Run, type Task } from "../../lib/routines";
 import { Routines } from "./Routines";
 
 vi.hoisted(() => {
@@ -110,6 +110,17 @@ describe("routine tags", () => {
     await act(async () => choose("全部").click());
     expect(rowOf("Legacy task")).toBeDefined();
   });
+});
+
+it("says once when a task ends that has no run left before it, and that nothing is coming up", async () => {
+  const ended: Task = { ...task, next_run: "0001-01-01T00:00:00Z", until: "2099-12-08T08:59:00Z" };
+  tasksReply = () => json({ tasks: [ended] });
+  await render();
+  await vi.waitFor(() => expect(host.textContent).toContain(ended.title));
+  const until = untilText(ended, new Date());
+  expect(host.textContent!.split(until)).toHaveLength(2);
+  expect(host.querySelector(`[aria-label*="${until}"]`)).not.toBeNull();
+  expect(host.textContent).not.toContain(t("lib-routines.next", { moment: "", until: "" }).split(" ")[0]);
 });
 
 describe("routine run history loading", () => {

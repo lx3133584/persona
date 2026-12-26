@@ -267633,6 +267633,29 @@
         }
       }
     },
+    "Until %@ [Scheduled Task]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Until %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "終了 %1$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "截止 %1$@"
+          }
+        }
+      }
+    },
     "Until %@ [Todo Wait]": {
       "extractionState": "manual",
       "localizations": {

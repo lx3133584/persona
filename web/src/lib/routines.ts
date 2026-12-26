@@ -320,9 +320,10 @@ export function ruleText(task: Task): string {
   return t("lib-routines.rule_daily", { days, time: clockLabel(task.time) });
 }
 
-/** When it runs next, or null when it is switched off or the hub has no time for it. */
+/** When it runs next, or null when it is switched off or the hub says it has none (Go's zero time), as when it ends first:
+ *  `at` stands in only for a `next_run` that was not sent, since an interval's may be a run past its end. */
 export function nextRun(t: Task): Date | null {
-  return t.enabled ? parseTime(t.next_run) ?? parseTime(t.at) : null;
+  return t.enabled ? parseTime(t.next_run || t.at) : null;
 }
 
 export type SkipNextTarget = { at: string; time: Date } & ({ cancel: false; token?: never } | { cancel: true; token: string });
@@ -340,13 +341,13 @@ export function skipNextTarget(task: Task): SkipNextTarget | undefined {
   if (task.can_skip_next === true) return { cancel: false, at, time };
 }
 
-/** "Next Today 09:00 · in 2 hours" / "Will skip Today 09:00" / "Off" / "". */
+/** "Next Today 09:00 · in 2 hours" / "Will skip Today 09:00" / "Until Today 08:30" when it ends before another run / "Off" / "". */
 export function nextText(task: Task, now: Date): string {
   if (!task.enabled) return t("lib-routines.off");
   const skipped = parseTime(task.skip_next_at);
   if (skipped) return t("lib-routines.skip_next_pending", { when: momentLabel(skipped, now) });
   const n = nextRun(task);
-  return n ? t("lib-routines.next", { moment: momentLabel(n, now), until: untilLabel(n, now) }) : "";
+  return n ? t("lib-routines.next", { moment: momentLabel(n, now), until: untilLabel(n, now) }) : untilText(task, now);
 }
 
 /** The last run in a few words, null when it never ran: "Last Today 09:03 · Ran". */

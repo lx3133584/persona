@@ -11,6 +11,8 @@ struct CronScheduleEditorView: View {
     let savedCronText: String?
     /// The run of this expression marked to be skipped.
     let skipped: Date?
+    /// The task's end: it has no run from then on.
+    let until: Date?
     let apiProvider: () -> APIClient?
 
     var body: some View {
@@ -280,13 +282,19 @@ struct CronScheduleEditorView: View {
                         .foregroundStyle(.primary)
                         .accessibilityIdentifier("cron-preview-text")
                 }
-                if !preview.timezone.isEmpty {
+                let runs = preview.runs(leavingOut: skipped, until: until)
+                if runs.isEmpty, let until {
+                    Text(AssistantScheduleText.ends(until))
+                        .font(Theme.Font.caption)
+                        .foregroundStyle(.secondary)
+                        .accessibilityIdentifier("cron-preview-ends")
+                } else if !preview.timezone.isEmpty {
                     Text(String(localized: "Next runs (\(preview.timezone))"))
                         .font(Theme.Font.caption)
                         .foregroundStyle(.secondary)
                         .accessibilityIdentifier("cron-preview-timezone")
                 }
-                ForEach(preview.runs(leavingOut: skipped), id: \.self) { run in
+                ForEach(runs, id: \.self) { run in
                     Text(CronScheduleText.formatRun(run, timezone: preview.timezone))
                         .font(Theme.Font.caption)
                         .foregroundStyle(.secondary)

@@ -1080,6 +1080,24 @@ struct MeasuredOnce: Layout {
     private static let kept = 8
 }
 
+/// `ForEach` for the candidates of a `ViewThatFits`, and for what repeats inside one. SwiftUI makes a candidate only when it
+/// measures it, and while something on the page moves it may measure off the main thread. A `ForEach` written in a view
+/// calls its closure there, and that closure is the main actor's, so the app stops (`_dispatch_assert_queue_fail`). Here
+/// every view is made at once, on the main actor, and the closure SwiftUI keeps only hands them out.
+func builtForEach<Items: Sequence, ID: Hashable, Item: View>(_ items: Items, id: (Items.Element) -> ID,
+                                                             @ViewBuilder item: (Items.Element) -> Item) -> ForEach<[BuiltItem<ID, Item>], ID, Item> {
+    BuiltItem.each(items.map { BuiltItem(id: id($0), view: item($0)) })
+}
+
+/// One view of a `builtForEach`, already made.
+nonisolated struct BuiltItem<ID: Hashable, Item: View>: Identifiable {
+    var id: ID
+    var view: Item
+
+    /// Not the main actor's, so neither is the closure.
+    static func each(_ items: [Self]) -> ForEach<[Self], ID, Item> { ForEach(items) { $0.view } }
+}
+
 extension View {
     /// A `FirstFitting`'s candidates as one static text that says `text`, where the shown one is drawn.
     func firstFittingText(_ text: String) -> some View {

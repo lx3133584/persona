@@ -201,20 +201,16 @@ struct ExtensionGridItem: View {
 
     var body: some View {
         let most = min(max(grid.maxColumns ?? 4, 1), 6)
+        let tiles = builtForEach(grid.tiles.prefix(compact ? 4 : 60).enumerated(), id: \.offset) {
+            ExtensionTileView(tile: $0.element, model: model, link: $link)
+        }
         ViewThatFits(in: .horizontal) {
-            ForEach((1...most).reversed(), id: \.self) { n in
-                columns(n).frame(minWidth: CGFloat(n) * Theme.Size.tileMin + CGFloat(n - 1) * Theme.Space.s)
+            builtForEach((1...most).reversed(), id: { $0 }) { n in
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Theme.Space.s), count: n), spacing: Theme.Space.s) { tiles }
+                    .frame(minWidth: CGFloat(n) * Theme.Size.tileMin + CGFloat(n - 1) * Theme.Space.s)
             }
         }
         .accessibilityElement(children: .contain)
-    }
-
-    private func columns(_ n: Int) -> some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Theme.Space.s), count: n), spacing: Theme.Space.s) {
-            ForEach(Array(grid.tiles.prefix(compact ? 4 : 60).enumerated()), id: \.offset) { _, t in
-                ExtensionTileView(tile: t, model: model, link: $link)
-            }
-        }
     }
 }
 

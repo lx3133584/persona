@@ -1460,6 +1460,13 @@ Use an invalidation revision as the task key and handle the flag after completio
 - `ViewThatFits` needs a height budget, not an outer `.frame(maxHeight:)` that it fills. Use a `Layout` proposing at most that height while reporting child size
   (`AtMostHeight`), without taking the minimum with parent's proposal: keyboard shrinks `safeAreaInset`'s VStack proposal and focus drops rows. If none fit, `ViewThatFits` takes its last child at the smaller proposed height, flattening BeautifulUI rows;
   give each child `.fixedSize(horizontal: false, vertical: true)`.
+- No `ForEach` written straight into a `ViewThatFits` candidate, nor into what a candidate draws, when it can change on screen (2026-12-26, #28758).
+  SwiftUI makes a candidate only when it measures it, and while something on the page moves it can do that on its own render thread
+  (`com.apple.SwiftUI.AsyncRenderer`). A `ForEach` calls its closure at that moment; the closure is the main actor's, and the app stops in
+  `_dispatch_assert_queue_fail`. Use `builtForEach` (`Components.swift`), which makes every view at once, or write the views out. It compiles, and
+  unit tests pass: only a finger in the Simulator shows it, and not every time. The tags on a scheduled task's row stopped the app in one of
+  three runs: the keyboard was up when the page was left, and the row changed on the way back to the list. A decision's options, a suggestion's
+  buttons and an extension's tiles were written the same way and were never seen to do it.
 - Duo outer screen (and landscape inner) has a sideways status bar and horizontal safe insets. A background sized only by `g.size.width` (header fog) stops beside it,
   creating a hard dark-mode edge. Add `safeAreaInsets.leading + trailing` to width and shift left by leading (`BarFog`).
 

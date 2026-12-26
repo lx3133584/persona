@@ -453,10 +453,10 @@ struct InboxSuggestionCard: View {
         return ViewThatFits(in: .horizontal) {
             HStack(spacing: Theme.Space.s) {
                 Spacer(minLength: 0)
-                ForEach(Array(actions.reversed().enumerated()), id: \.offset) { _, a in button(a, s, fill: false) }
+                builtForEach(actions.reversed().enumerated(), id: \.offset) { button($0.element, s, fill: false) }
             }
             VStack(spacing: Theme.Space.s) {
-                ForEach(Array(actions.enumerated()), id: \.offset) { _, a in button(a, s, fill: true) }
+                builtForEach(actions.enumerated(), id: \.offset) { button($0.element, s, fill: true) }
             }
         }
         .disabled(model.busy != nil)

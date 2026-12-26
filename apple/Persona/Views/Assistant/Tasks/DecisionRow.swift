@@ -639,7 +639,7 @@ struct DecisionRow: View {
                     .accessibilityIdentifier("decision.sent-back.\(todo.id)")
             }
             ViewThatFits(in: .horizontal) {
-                ForEach(Array(stride(from: options.count, to: 1, by: -1)), id: \.self) { shown in
+                builtForEach(stride(from: options.count, to: 1, by: -1), id: { $0 }) { shown in
                     HStack(spacing: Theme.Space.s) { controls(shown: shown) }
                         .fixedSize(horizontal: true, vertical: false)
                 }
@@ -679,7 +679,7 @@ struct DecisionRow: View {
     @ViewBuilder private func controls(shown: Int) -> some View {
         let indices = buttonIndices(shown: shown)
         let secondary = secondary
-        ForEach(indices, id: \.self) { index in
+        builtForEach(indices, id: { $0 }) { index in
             optionButton(options[index], index: index)
         }
         // Other…: a field in the card where the answer can go from here (#24485), else the task, as before. Gone while

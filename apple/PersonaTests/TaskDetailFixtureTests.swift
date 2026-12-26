@@ -28,20 +28,23 @@ import Testing
         var sessions: [Session]
         var cards: [Interaction]?
         var active: [Active]
+        var ended: [String]?
         var past: [String]
         var first: String?
         var handOver: Bool
-        private enum CodingKeys: String, CodingKey { case name, task, sessions, cards, active, past, first, handOver = "hand_over" }
+        private enum CodingKeys: String, CodingKey { case name, task, sessions, cards, active, ended, past, first, handOver = "hand_over" }
 
-        /// `more`: what the app knows beyond the fixture's rows, by session id.
-        func linked(_ more: [String: TaskLinkedAgents.Known] = [:]) -> TaskLinkedAgents {
+        /// The app asks the hub for one it has no row of: an archived one has its row, one the hub no longer has is gone.
+        func linked() -> TaskLinkedAgents {
             TaskLinkedAgents(task.agents, closed: task.doneAt != nil) { agent in
-                more[agent.sessionID] ?? sessions.first { $0.sessionID == agent.sessionID }.map { .row($0) } ?? .unread
+                sessions.first { $0.sessionID == agent.sessionID }.map { .row($0) } ?? (hasEnded(agent.sessionID) ? .gone : .unread)
             } cards: { session in
                 // as `AppModel.interactions(for:)` keeps them
                 (cards ?? []).filter { $0.sessionKey == session.key || $0.requestHomeKey == session.key }
             }
         }
+
+        func hasEnded(_ id: String) -> Bool { ended?.contains(id) == true }
 
         func offersHandOff(_ linked: TaskLinkedAgents) -> Bool {
             CoreTaskDetailView.offersHandOff(phase: task.phase, done: task.doneAt != nil, hasActiveAgent: linked.attended(idle: task.idle?.reason))
@@ -55,20 +58,21 @@ import Testing
 
     private static func agents() throws -> [AgentsCase] { try JSON.decoder.decode(Fixture.self, from: data()).agents }
 
-    private static func agents(_ name: String) throws -> AgentsCase { try #require(agents().first { $0.name == name }, "no case “\(name)”") }
-
     @Test func theLinkedAgentsStandAsOnTheWeb() throws {
         let cases = try Self.agents()
         #expect(cases.count > 15)
         for c in cases {
             let linked = c.linked(), active = linked.rows.filter(\.isActive)
-            // The web's order, but that the ones waiting for the owner come first here
-            let want = c.active.filter { $0.state == .needsYou } + c.active.filter { $0.state != .needsYou }
+            // The web's order, but that the ones waiting for the owner come first here, and the ended ones are past here
+            let there = c.active.filter { !c.hasEnded($0.sessionID) }
+            let want = there.filter { $0.state == .needsYou } + there.filter { $0.state != .needsYou }
             #expect(active.map { row in
                 guard case .active(let state) = row.standing else { return nil }
                 return AgentsCase.Active(sessionID: row.agent.sessionID, state: state)
             } == want.map(Optional.some), "\(c.name)")
-            #expect(linked.rows.dropFirst(active.count).map(\.agent.sessionID) == c.past, "\(c.name)")
+            let past = c.task.agents.map(\.sessionID).filter { c.past.contains($0) || c.hasEnded($0) }
+            #expect(linked.rows.dropFirst(active.count).map(\.agent.sessionID) == past, "\(c.name)")
+            #expect(linked.rows.filter { $0.standing == .ended }.map(\.agent.sessionID) == c.ended ?? [], "\(c.name)")
             if want.first?.state == .needsYou { #expect(linked.rows.first?.agent.sessionID == c.first, "\(c.name): the web opens another") }
         }
     }
@@ -92,31 +96,6 @@ import Testing
     }
 
     // MARK: - The app's own
-
-    /// The hub says nobody is on the task, and the Agent's own row does not say that it is gone.
-    @Test func anAgentThatIsGoneDoesNotStandInTheWay() throws {
-        let stopped = try Self.agents("its only Agent stopped and is still linked"), id = try #require(stopped.task.agents.first?.sessionID)
-        var failed = try #require(stopped.sessions.first)
-        failed.view = AgentView(phase: .error, reason: .model(ReasonModel()), rank: 0)
-        var archived = try #require(stopped.sessions.first)
-        archived.archived = true
-        for (name, known, standing) in [
-            ("it stopped on a model error", TaskLinkedAgents.Known.row(failed), TaskLinkedAgents.Standing.active(.idle)),
-            ("it was archived", .row(archived), .ended),
-            ("the hub has no such session", .gone, .ended),
-            ("it could not be read", .unread, .active(.unknown)),
-        ] {
-            let linked = stopped.linked([id: known])
-            #expect(linked.rows.map(\.standing) == [standing], "\(name)")
-            #expect(stopped.offersHandOff(linked), "\(name)")
-        }
-        // one the hub does not call stopped is still on the task
-        let resting = try Self.agents("its Agent is at rest, seen")
-        #expect(!resting.offersHandOff(resting.linked()))
-        // and one at work is, whatever an older answer about the task said
-        let working = try Self.agents("one works and one waits for the owner")
-        #expect(working.linked().attended(idle: .stopped))
-    }
 
     /// Show Now is offered by the task's own manager, whatever the hub says for all of them.
     @Test func itsOwnManagerSaysWhetherALaterCanBeTakenBack() throws {

@@ -45,6 +45,16 @@ export function splitLinkedAgents(agents: readonly TodoAgent[] | undefined, done
   return { activeAgents: active, historyAgents: history };
 }
 
+/**
+ * Whether somebody is on the task, so that its page has Open and not Hand to Agent. `idle` is why the hub says the task is
+ * idle: once it says that nobody works on it (`stopped`), an Agent whose row here cannot tell that it is gone (one that ended
+ * on a model error, one archived or that the hub no longer has, which reads as unknown) does not count; one at work, or
+ * waiting for the owner, does. The app's `TaskLinkedAgents.attended`.
+ */
+export function attended({ activeAgents }: LinkedAgents, idle: string | undefined): boolean {
+  return activeAgents.some(({ state }) => idle !== "stopped" || state === "working" || state === "needs_you");
+}
+
 /** The session the header's Open (and the session pane) goes to first: the one that most needs a look, else the first linked. */
 export function primaryActiveAgent(activeAgents: LinkedAgents["activeAgents"]): TodoAgent | undefined {
   for (const want of OPEN_FIRST) {

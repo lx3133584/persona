@@ -121,7 +121,7 @@ import { TaskStartFailureCard } from "./TaskStartFailureCard";
 import { saysQueuedWait, useQueuedWaitReads } from "./queued-wait";
 import { TaskPipelineUpgradeItem } from "./tasks-detail-toolbar-actions";
 import { TasksRailToggle, TasksSessionToggle } from "./TasksRailToggle";
-import { agentRefOf, paneAgentOf, paneDotState, primaryActiveAgent as primaryOf, splitLinkedAgents } from "./task-linked-agents";
+import { agentRefOf, attended, paneAgentOf, paneDotState, primaryActiveAgent as primaryOf, splitLinkedAgents } from "./task-linked-agents";
 import { TaskPanes, TaskSessionPane } from "./TaskSessionPane";
 import { setTaskSessionFolded, showTaskAgent, useShownTaskAgentRef, type TaskPaneLayout } from "./tasks-session-layout";
 import {
@@ -1465,8 +1465,12 @@ export function TaskDetailView({
     [task?.agents, task?.done_at, agentLookup],
   );
   const { activeAgents, historyAgents } = linkedAgents;
-  // The header's Open goes to the session that most needs a look, not just the first one linked.
-  const primaryActiveAgent = useMemo(() => primaryOf(activeAgents), [activeAgents]);
+  // The header's Open goes to the session that most needs a look, not just the first one linked. Once nobody is on the task,
+  // Hand to Agent takes its place for whoever may write; each Agent's own row still opens it.
+  const primaryActiveAgent = useMemo(
+    () => (canWrite && !attended(linkedAgents, task?.idle?.reason) ? undefined : primaryOf(activeAgents)),
+    [canWrite, linkedAgents, activeAgents, task?.idle?.reason],
+  );
   // The session pane beside the detail (#30043): the Agent picked with Show here while still linked, else the primary
   // one, else the latest past one.
   const paneOn = Boolean(panes?.available);

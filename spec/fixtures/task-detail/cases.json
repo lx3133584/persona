@@ -399,6 +399,382 @@
       "hand_over": true
     },
     {
+      "name": "its only Agent stopped on a model error",
+      "task": {
+        "phase": "idle",
+        "idle": {
+          "reason": "stopped"
+        },
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          }
+        ]
+      },
+      "sessions": [
+        {
+          "machine_id": "mac",
+          "session_id": "a-draft",
+          "title": "a-draft",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "offline",
+          "state": "offline",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "error",
+            "reason": {
+              "kind": "model"
+            },
+            "rank": 0
+          }
+        }
+      ],
+      "active": [
+        {
+          "session_id": "a-draft",
+          "state": "idle"
+        }
+      ],
+      "past": [],
+      "first": "a-draft",
+      "hand_over": true
+    },
+    {
+      "name": "its only Agent was archived",
+      "task": {
+        "phase": "idle",
+        "idle": {
+          "reason": "stopped"
+        },
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          }
+        ]
+      },
+      "sessions": [
+        {
+          "machine_id": "mac",
+          "session_id": "a-draft",
+          "title": "a-draft",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "offline",
+          "state": "offline",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "idle",
+            "reason": {
+              "kind": "not_running"
+            },
+            "rank": 42
+          },
+          "archived": true
+        }
+      ],
+      "active": [
+        {
+          "session_id": "a-draft",
+          "state": "unknown"
+        }
+      ],
+      "ended": [
+        "a-draft"
+      ],
+      "past": [],
+      "first": "a-draft",
+      "hand_over": true
+    },
+    {
+      "name": "the hub no longer has its only Agent",
+      "task": {
+        "phase": "idle",
+        "idle": {
+          "reason": "stopped"
+        },
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          }
+        ]
+      },
+      "sessions": [],
+      "active": [
+        {
+          "session_id": "a-draft",
+          "state": "unknown"
+        }
+      ],
+      "ended": [
+        "a-draft"
+      ],
+      "past": [],
+      "first": "a-draft",
+      "hand_over": true
+    },
+    {
+      "name": "its only Agent is not read yet, and the hub says that nobody is on the task",
+      "task": {
+        "phase": "idle",
+        "idle": {
+          "reason": "stopped"
+        },
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          }
+        ]
+      },
+      "sessions": [],
+      "active": [
+        {
+          "session_id": "a-draft",
+          "state": "unknown"
+        }
+      ],
+      "past": [],
+      "first": "a-draft",
+      "hand_over": true
+    },
+    {
+      "name": "one stopped on a model error and one was archived",
+      "task": {
+        "phase": "idle",
+        "idle": {
+          "reason": "stopped"
+        },
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "a-check",
+            "title": "Check the links",
+            "linked_at": "2026-12-25T09:00:00Z"
+          }
+        ]
+      },
+      "sessions": [
+        {
+          "machine_id": "mac",
+          "session_id": "a-draft",
+          "title": "a-draft",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "offline",
+          "state": "offline",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "error",
+            "reason": {
+              "kind": "model"
+            },
+            "rank": 0
+          }
+        },
+        {
+          "machine_id": "mac",
+          "session_id": "a-check",
+          "title": "a-check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "offline",
+          "state": "offline",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "idle",
+            "reason": {
+              "kind": "not_running"
+            },
+            "rank": 42
+          },
+          "archived": true
+        }
+      ],
+      "active": [
+        {
+          "session_id": "a-draft",
+          "state": "idle"
+        },
+        {
+          "session_id": "a-check",
+          "state": "unknown"
+        }
+      ],
+      "ended": [
+        "a-check"
+      ],
+      "past": [],
+      "first": "a-draft",
+      "hand_over": true
+    },
+    {
+      "name": "one stopped on a model error and one works, whatever an older answer about the task said",
+      "task": {
+        "phase": "idle",
+        "idle": {
+          "reason": "stopped"
+        },
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "a-check",
+            "title": "Check the links",
+            "linked_at": "2026-12-25T09:00:00Z"
+          }
+        ]
+      },
+      "sessions": [
+        {
+          "machine_id": "mac",
+          "session_id": "a-draft",
+          "title": "a-draft",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "offline",
+          "state": "offline",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "error",
+            "reason": {
+              "kind": "model"
+            },
+            "rank": 0
+          }
+        },
+        {
+          "machine_id": "mac",
+          "session_id": "a-check",
+          "title": "a-check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "working",
+          "state": "working",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "working",
+            "reason": {
+              "kind": "turn"
+            },
+            "rank": 30
+          }
+        }
+      ],
+      "active": [
+        {
+          "session_id": "a-draft",
+          "state": "idle"
+        },
+        {
+          "session_id": "a-check",
+          "state": "working"
+        }
+      ],
+      "past": [],
+      "first": "a-check",
+      "hand_over": false
+    },
+    {
+      "name": "one was archived and one waits for the owner, whatever an older answer about the task said",
+      "task": {
+        "phase": "idle",
+        "idle": {
+          "reason": "stopped"
+        },
+        "agents": [
+          {
+            "machine_id": "mac",
+            "session_id": "a-draft",
+            "title": "Draft the page",
+            "linked_at": "2026-12-25T08:00:00Z"
+          },
+          {
+            "machine_id": "mac",
+            "session_id": "a-check",
+            "title": "Check the links",
+            "linked_at": "2026-12-25T09:00:00Z"
+          }
+        ]
+      },
+      "sessions": [
+        {
+          "machine_id": "mac",
+          "session_id": "a-draft",
+          "title": "a-draft",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "offline",
+          "state": "offline",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "idle",
+            "reason": {
+              "kind": "not_running"
+            },
+            "rank": 42
+          },
+          "archived": true
+        },
+        {
+          "machine_id": "mac",
+          "session_id": "a-check",
+          "title": "a-check",
+          "cwd": "/home/user/project",
+          "agent": "claude",
+          "status": "blocked",
+          "state": "needs_you",
+          "updated_at": "2026-12-25T08:00:00Z",
+          "view": {
+            "phase": "needs_you",
+            "reason": {
+              "kind": "cards",
+              "n": 1
+            },
+            "rank": 10
+          }
+        }
+      ],
+      "active": [
+        {
+          "session_id": "a-draft",
+          "state": "unknown"
+        },
+        {
+          "session_id": "a-check",
+          "state": "needs_you"
+        }
+      ],
+      "ended": [
+        "a-draft"
+      ],
+      "past": [],
+      "first": "a-check",
+      "hand_over": false
+    },
+    {
       "name": "its Agent is at rest, seen",
       "task": {
         "phase": "idle",

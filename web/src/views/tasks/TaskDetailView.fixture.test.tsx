@@ -95,8 +95,11 @@ describe("the linked Agents on a task's page", () => {
     expect(past.length).toBe(c.past.length);
     c.past.forEach((id, i) => expect(past[i].textContent).toContain(title(id)));
     expect(Boolean(find("task-hand-over"))).toBe(c.hand_over);
+    // Open and Hand to Agent take turns in the header of an open task
+    expect(Boolean(find("task-open-active-agent"))).toBe(!c.task.done_at && !c.hand_over);
 
-    const lookup = makeSessionLookup(c.sessions, c.cards);
+    // the page has no archived sessions either
+    const lookup = makeSessionLookup(c.sessions.filter((s) => !s.archived), c.cards);
     expect(primaryActiveAgent(splitLinkedAgents(c.task.agents, c.task.done_at, lookup).activeAgents)?.session_id ?? null).toBe(c.first);
   });
 });

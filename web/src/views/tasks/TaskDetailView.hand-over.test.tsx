@@ -90,6 +90,19 @@ describe("Hand to Agent on the task page", () => {
     expect(actions().querySelector('[data-testid="task-open-active-agent"]')).not.toBeNull();
   });
 
+  it("keeps Open Agent for who may not write, when the hub says that nobody is on the task", async () => {
+    const gone: Partial<TaskDetailsResponse["task"]> = { idle: { reason: "stopped" }, agents: [{ machine_id: "m1", session_id: "s1", linked_at: "2026-12-05T00:00:00Z" }] };
+    await render(gone, false);
+    expect(handOver()).toBeNull();
+    expect(actions().querySelector('[data-testid="task-open-active-agent"]')).not.toBeNull();
+    act(() => root.unmount());
+    root = createRoot(host);
+    clearTaskCache();
+    await render(gone);
+    expect(handOver()).not.toBeNull();
+    expect(actions().querySelector('[data-testid="task-open-active-agent"]')).toBeNull();
+  });
+
   it("offers none on a closed task or a read-only assistant", async () => {
     await render({ phase: "done", done_at: "2026-12-06T00:00:00Z" });
     expect(handOver()).toBeNull();

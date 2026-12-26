@@ -252,6 +252,15 @@ describe("the session pane", () => {
   });
 });
 
+describe("a task whose Agent is gone", () => {
+  it("offers Hand to Agent once, in the detail's header, and keeps the Agent's session beside it", async () => {
+    await render({ idle: { reason: "stopped" }, agents: [{ machine_id: "m1", session_id: "gone", linked_at: AT }] });
+    expect(shownSession()).toBe("m1/gone");
+    expect(q("task-hand-over")).not.toBeNull();
+    expect([...host.querySelectorAll("button")].filter((b) => b.textContent === t("tasks-core.action_hand_over"))).toHaveLength(1);
+  });
+});
+
 describe("a task with no Agent", () => {
   it("keeps the session pane, saying nobody works on it, with the detail's own hand-off", async () => {
     await render({});

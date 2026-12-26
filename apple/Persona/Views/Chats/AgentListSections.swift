@@ -101,6 +101,8 @@ enum AgentListSections {
                 }
             }
         }
+        // The agents of a computer that is offline: in none of the sections above, which list what runs.
+        if !p.away.isEmpty { out.append(Section(id: "stopped", title: p.stoppedTitle, sessions: p.stopped)) }
         return out.filter { !$0.sessions.isEmpty }
     }
 }

@@ -16,13 +16,14 @@ nonisolated struct ManagerRoster: Equatable, Sendable {
     /// The default manager: the roster's `default`, else the one marked default, else the hub's own assistant.
     var defaultID: String
 
-    /// The managers without their inbox counts (`HubManager.inboxNeedsYou`): those move with every change of an inbox,
-    /// and a roster is what pages compare to know whether to draw again. `AppModel.inboxNeedsYou` keeps them.
+    /// The managers without their inbox counts (`HubManager.inboxNeedsYou`, `inboxUnread`): those move with every change of
+    /// an inbox, and a roster is what pages compare to know whether to draw again. `AppModel` keeps them under those names.
     init(managers: [HubManager], defaultID: String? = nil) {
         self.managers = managers.map { m in
-            guard m.inboxNeedsYou != nil else { return m }
+            guard m.inboxNeedsYou != nil || m.inboxUnread != nil else { return m }
             var m = m
             m.inboxNeedsYou = nil
+            m.inboxUnread = nil
             return m
         }
         self.defaultID = defaultID.flatMap { $0.isEmpty ? nil : $0 } ?? managers.first(where: \.isDefault)?.id ?? Self.assistant

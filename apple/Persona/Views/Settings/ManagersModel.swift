@@ -34,6 +34,9 @@ nonisolated struct HubManager: Codable, Hashable, Identifiable, Sendable {
     /// (`AppModel.inboxNeedsYou`, `ManagerRoster.countless`): a roster that changed with it would draw every page that
     /// reads one again.
     var inboxNeedsYou: Int?
+    /// How many of those are unread (`inbox_unread_needs_you`): the Inbox row's badge while its list is not read. nil from
+    /// a hub or manager that does not say; kept apart from the rosters like the count above (`AppModel.inboxUnread`).
+    var inboxUnread: Int? = nil
     var countsView: Bool?
     var feedTail: Bool?
     /// Whether this manager advertises `tasks_inbox_v1` task-link governance (`GET /api/v1/managers`).
@@ -57,7 +60,7 @@ nonisolated struct HubManager: Codable, Hashable, Identifiable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case id, name, online, builtin, host, os, arch, deploy, version, since, installing, hide, hidden
-        case isDefault = "default", lastSeen = "last_seen", inboxNeedsYou = "inbox_needs_you"
+        case isDefault = "default", lastSeen = "last_seen", inboxNeedsYou = "inbox_needs_you", inboxUnread = "inbox_unread_needs_you"
         case machineUID = "machine_uid"
         case countsView = "counts_view"
         case feedTail = "feed_tail"
@@ -95,6 +98,7 @@ nonisolated struct HubManager: Codable, Hashable, Identifiable, Sendable {
         lastSeen = try c.decodeIfPresent(Date.self, forKey: .lastSeen)
         installing = try c.decodeIfPresent(Date.self, forKey: .installing)
         inboxNeedsYou = try c.decodeIfPresent(Int.self, forKey: .inboxNeedsYou)
+        inboxUnread = try c.decodeIfPresent(Int.self, forKey: .inboxUnread)
         countsView = try c.decodeIfPresent(Bool.self, forKey: .countsView)
         feedTail = try c.decodeIfPresent(Bool.self, forKey: .feedTail)
         tasksInbox = try c.decodeIfPresent(Bool.self, forKey: .tasksInbox)

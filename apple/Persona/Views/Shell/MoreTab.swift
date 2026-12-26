@@ -257,7 +257,7 @@ struct MorePage: View {
         switch page.id {
         case SidebarNavigationCatalog.inbox:
             return Card(id: id, title: page.title, symbol: page.symbol, color: Theme.Hue.orange,
-                        count: InboxStore.shared.unreadCount, needs: true, target: .route(.inbox))
+                        count: InboxStore.shared.badgeCount, needs: true, target: .route(.inbox))
         case SidebarNavigationCatalog.todos:
             // To-dos blue; when the catalog splits it (#24480's C batch, todos-merge-1206's K3) Personal To-dos is teal
             // and Tasks pink, as the web's sidebar icon colors have them.

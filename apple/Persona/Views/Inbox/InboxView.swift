@@ -187,7 +187,7 @@ struct InboxPage: View {
     private var layout: SecondaryLayout<InboxListPlacement> { SecondaryLayout(model.hub) }
 
     private var source: String {
-        get { layout.choice(.sourceScopes) == .hidden ? "" : storedSource }
+        get { layout.choice(.sourceScopes) == .hidden ? "" : InboxProjection.Filter.current(source: storedSource) }
         nonmutating set { storedSource = newValue }
     }
 
@@ -1581,7 +1581,7 @@ struct InboxPage: View {
     }
 
     private func sourcePicker(_ choices: [InboxProjection.Source]) -> some View {
-        Picker("Source", selection: $storedSource) {
+        Picker("Source", selection: Binding(get: { source }, set: { source = $0 })) {
             Text("All").tag("")
             ForEach(choices) { choice in Text(choice.name).tag(choice.id) }
         }

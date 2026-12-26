@@ -131,6 +131,11 @@ that does not sort Needs you, is held to the other entries too (`web/src/lib/ass
   times more, not for ever, and shows what it had until one is answered. `number` is what the entry then writes, whole however long, and the open tray's header after its title (0 writes none);
   while the hub sends no tray it is the device's own rows. The web (`assistant-tray-number-fixture.test.tsx`) and iOS (`RunningTrayNumberTests`) replay them through
   their own feed reading, reconnecting, push handling, entry and header, reading the feed whole and by its tail.
+- `tray/main_number.json` is the same for the main conversation's Needs you: `number` is what that entry writes, with the
+  main conversation's `interactions` and the sidebar's `tree` as `GET /assistant/directions/tree` has it. The two tests
+  replay it too; on iOS the sidebar's Main Chat writes the same number (`SidebarConversationTaskPresentation.mainCounts`),
+  with that chat open or not. The web's sidebar row leaves out what has a row of its own in the sidebar, so it is not
+  among what the web checks here.
 - `tray/views.json` holds whole trays as the manager sends them (`ConversationTray`: `epoch`, `rev`, `as_of` and the
   entries), the wire schema's samples (`scripts/test/test_wire_schema.py`). An entry the manager does not sort is
   absent, never empty.

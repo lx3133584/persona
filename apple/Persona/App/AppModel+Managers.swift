@@ -57,12 +57,15 @@ extension AppModel {
             // and nothing that reads the roster is drawn again.
             let counts = Dictionary(list.managers.compactMap { m in m.inboxNeedsYou.map { (m.id, $0) } }, uniquingKeysWith: { a, _ in a })
             if inboxNeedsYou[group] ?? [:] != counts { inboxNeedsYou[group] = counts }
+            let unread = Dictionary(list.managers.compactMap { m in m.inboxUnread.map { (m.id, $0) } }, uniquingKeysWith: { a, _ in a })
+            if inboxUnread[group] ?? [:] != unread { inboxUnread[group] = unread }
             if managerRosterUnsupported.contains(group) { managerRosterUnsupported.remove(group) }
             if rostersKept.contains(group) { rostersKept.remove(group) }
         case .absent:
             roster = nil
             if rostersKept.contains(group) { rostersKept.remove(group) }
             if inboxNeedsYou[group] != nil { inboxNeedsYou[group] = nil }
+            if inboxUnread[group] != nil { inboxUnread[group] = nil }
             if !managerRosterUnsupported.contains(group) { managerRosterUnsupported.insert(group) }
         case .unread:
             roster = managerRosters[group]

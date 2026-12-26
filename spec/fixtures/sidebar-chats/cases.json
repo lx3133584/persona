@@ -389,6 +389,189 @@
           ]
         }
       }
+    },
+    {
+      "name": "a_chat_a_usage_limit_stopped_is_drawn_read",
+      "description": "A chat with an unread reply that a usage limit stopped is drawn read: it is an ordinary chat of Recent and takes none of the places kept for unread ones. The hub's word that a limit stopped it counts whatever the reset says. One without that word whose limit is long over, and one stopped by nothing, are unread.",
+      "input": {
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "limited",
+            "title": "limited",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "unread",
+            "updated_at": "2026-12-01T08:09:00Z",
+            "turn_error": "You've hit your session limit",
+            "turn_error_kind": "usage_limit"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "limited-by-view",
+            "title": "limited-by-view",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "unread",
+            "updated_at": "2026-12-01T08:08:00Z",
+            "turn_error": "You've hit your session limit",
+            "turn_error_kind": "usage_limit",
+            "turn_error_resets_at": "2026-01-01T00:00:00Z",
+            "view": {
+              "phase": "error",
+              "reason": {
+                "kind": "usage_limit"
+              },
+              "rank": 20
+            }
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "limit-over",
+            "title": "limit-over",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "unread",
+            "updated_at": "2026-12-01T08:07:00Z",
+            "turn_error_resets_at": "2026-01-01T00:00:00Z",
+            "turn_error": "You've hit your session limit",
+            "turn_error_kind": "usage_limit"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "unread",
+            "title": "unread",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "unread",
+            "updated_at": "2026-12-01T08:06:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "read",
+            "title": "read",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "idle",
+            "updated_at": "2026-12-01T08:05:00Z"
+          }
+        ]
+      },
+      "expected": {
+        "chats": [
+          "limited",
+          "limited-by-view",
+          "limit-over",
+          "unread",
+          "read"
+        ],
+        "recent": [
+          "limited",
+          "limited-by-view",
+          "read"
+        ],
+        "unread": [
+          "limit-over",
+          "unread"
+        ],
+        "sides": {}
+      }
+    },
+    {
+      "name": "a_limited_chat_leaves_the_kept_places_to_the_others",
+      "description": "Six unread chats, one of them stopped by a usage limit: the five kept places go to the other five, so none is folded away.",
+      "input": {
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "limited",
+            "title": "limited",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "unread",
+            "updated_at": "2026-12-01T08:19:00Z",
+            "turn_error": "You've hit your session limit",
+            "turn_error_kind": "usage_limit"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "unread-1",
+            "title": "unread-1",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "unread",
+            "updated_at": "2026-12-01T08:17:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "unread-2",
+            "title": "unread-2",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "unread",
+            "updated_at": "2026-12-01T08:16:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "unread-3",
+            "title": "unread-3",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "unread",
+            "updated_at": "2026-12-01T08:15:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "unread-4",
+            "title": "unread-4",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "unread",
+            "updated_at": "2026-12-01T08:14:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "unread-5",
+            "title": "unread-5",
+            "cwd": "/home/user/project",
+            "assistant": true,
+            "status": "idle",
+            "state": "unread",
+            "updated_at": "2026-12-01T08:13:00Z"
+          }
+        ]
+      },
+      "expected": {
+        "chats": [
+          "limited",
+          "unread-1",
+          "unread-2",
+          "unread-3",
+          "unread-4",
+          "unread-5"
+        ],
+        "recent": [
+          "limited"
+        ],
+        "unread": [
+          "unread-1",
+          "unread-2",
+          "unread-3",
+          "unread-4",
+          "unread-5"
+        ],
+        "sides": {}
+      }
     }
   ]
 }

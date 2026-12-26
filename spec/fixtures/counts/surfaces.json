@@ -236,10 +236,16 @@
       "shown_on": "the Inbox tab and the drawer's Inbox row",
       "count": ["inbox_unread"],
       "scope": "assistant",
-      "code": [{"file": "apple/Persona/App/InboxStore.swift", "symbol": "InboxStore.unreadCount"}],
-      "tests": [{"file": "apple/PersonaTests/InboxTests.swift", "symbol": "unreadBadgePreservesReadPendingItemsAcrossDecoding"}],
+      "code": [
+        {"file": "apple/Persona/App/InboxStore.swift", "symbol": "InboxStore.badgeCount"},
+        {"file": "apple/Persona/App/InboxStore.swift", "symbol": "InboxStore.unreadCount"}
+      ],
+      "tests": [
+        {"file": "apple/PersonaTests/InboxTests.swift", "symbol": "unreadBadgePreservesReadPendingItemsAcrossDecoding"},
+        {"file": "apple/PersonaTests/InboxCountsFixtureTests.swift", "symbol": "theBadgeIsTheRostersUntilTheListIsRead"}
+      ],
       "status": "matches",
-      "why": "Unread open action items."
+      "why": "Unread open action items; the roster's number of them until the list is read."
     },
     {
       "client": "ios",

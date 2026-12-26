@@ -1388,7 +1388,8 @@ private struct AgentsList: View {
         // stack, the simulator's is 8 MB) overflowed on every launch into Agents. An erased type is the same on every
         // update, so the list keeps its identity and state. `MainPagesStackTests` measures the page.
         observedAgentList(
-            AnyView(agentList(base: base, filtered: filtered, unpinned: unpinned, pinnedAgents: pinnedAgents, stopped: projection.stopped,
+            AnyView(agentList(base: base, filtered: filtered, unpinned: unpinned, pinnedAgents: pinnedAgents,
+                              stopped: projection.stopped, stoppedTitle: projection.stoppedTitle,
                               needsYou: needsYou, unreadShown: unreadShown,
                               agentIntroducedUnreadCount: projection.agentIntroducedUnreadCount,
                               hiddenAgentIntroducedUnreadCount: projection.hiddenAgentIntroducedUnreadCount,
@@ -1475,7 +1476,7 @@ private struct AgentsList: View {
 
     // Opaque helper boundaries keep the same List/modifier tree while allowing
     // the minimum compiler to solve each expression independently.
-    private func agentList(base: [Session], filtered: [Session], unpinned: [Session], pinnedAgents: [Session], stopped: [Session],
+    private func agentList(base: [Session], filtered: [Session], unpinned: [Session], pinnedAgents: [Session], stopped: [Session], stoppedTitle: String,
                            needsYou: [AgentsNeedsYou.Row], unreadShown: [SessionKey], agentIntroducedUnreadCount: Int, hiddenAgentIntroducedUnreadCount: Int,
                            active: [SpaceGroup], quiet: [SpaceGroup],
                            tree: [RepoTree.Host], byHost: Bool, hasSearchResults: Bool, holdsSeen: Bool) -> some View {
@@ -1622,7 +1623,7 @@ private struct AgentsList: View {
                 } else {
                     spaceSections(active: active, quiet: quiet, byHost: byHost)
                 }
-                flatSection(stopped, key: "stopped", title: String(localized: "Recently Stopped"))
+                flatSection(stopped, key: "stopped", title: stoppedTitle)
 
                 if !model.sessionLists.errors.isEmpty {
                     Section {
@@ -3179,7 +3180,7 @@ private struct AgentsList: View {
         }
     }
 
-    /// Agents in one list, whatever their project or computer: Recently Used, and the stopped ones while nothing runs.
+    /// Agents in one list, whatever their project or computer: Recently Used, and the ones that do not run.
     @ViewBuilder private func flatSection(_ sessions: [Session], key: String, title: String) -> some View {
         if !sessions.isEmpty {
             listSection {
@@ -3239,9 +3240,14 @@ private struct AgentsList: View {
     /// The fold ids of the sections By Status / By Machine shows now (Collapse All).
     private func sectionIDs(_ sessions: [Session]) -> [String] { order.sectionIDs(sessions, byMachine: grouping == .machine) }
 
+    /// The computers of this list that are offline: their agents are not in its Working (`AgentListProjection.isAway`).
+    private var offlineMachines: [Machine] {
+        machines.filter { !$0.online && (machineFilter.isEmpty || $0.ref.path == machineFilter) && (!model.isMultiHub || HubFilter.matches(hubFilter, $0.group)) }
+    }
+
     private func stateSectionCount(_ key: String, loaded: Int) -> Int {
         guard model.sessionLists.paged, key == AgentPhaseSection.working.key else { return loaded }
-        return model.sessionLists.stateCounts?[.working] ?? 0
+        return model.sessionLists.working(offline: offlineMachines.map { (machineScope($0), lookup.projection?.awayWorking[$0.ref] ?? 0) })
     }
 
     /// The Needs You section: one row per session that waits for the user, its cards under it (`AgentsNeedsYou`), the
@@ -3294,6 +3300,10 @@ private struct AgentsList: View {
                 } header: {
                     stateSectionHeader(key: b.key, id: id, title: b.title, count: stateSectionCount(b.key, loaded: counted),
                                        tint: b.tint, rows: rows, seen: seen)
+                        .task(id: b.key == AgentPhaseSection.working.key && model.sessionLists.paged ? offlineMachines.map(machineScope) : []) {
+                            guard b.key == AgentPhaseSection.working.key, model.sessionLists.paged else { return }
+                            for machine in offlineMachines { await model.sessionLists.loadCounts(machineScope(machine)) }
+                        }
                 }
                 .listSectionSpacing(isFolded(id) ? .custom(0) : .default)
             }
@@ -3612,7 +3622,8 @@ private struct AgentsList: View {
             let rows = ordered(live.filter { $0.machineRef == m.ref })
             let id = "machine/" + m.ref.path
             let group = SpaceGroup(id: "m-" + m.ref.path, machineID: m.id, spaceID: "-", group: m.group, name: m.title, index: 0, sessions: rows,
-                                   aggregate: model.sessionLists.aggregate(machineScope(m)), bounded: model.sessionLists.isPaged(m.group))
+                                   aggregate: m.online ? model.sessionLists.aggregate(machineScope(m)) : nil,
+                                   bounded: m.online && model.sessionLists.isPaged(m.group))
             listSection(foldable: true) {
                 if !isFolded(id) {
                     if quick == .all {

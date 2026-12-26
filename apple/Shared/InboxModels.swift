@@ -442,6 +442,10 @@ nonisolated struct InboxItem: Codable, Identifiable, Hashable, Sendable {
     /// Listed with part of its chain: the rest is read when it opens.
     var chainCut: Bool { (chainCount ?? 0) > (chain?.count ?? 0) }
     var isLark: Bool { source == "lark" }
+    /// Lark in the filter chips and source groups: the Lark gateway's items and lark-cli's ("Lark · my messages") are one
+    /// "Lark", so the list never shows two Lark sources side by side (the web's `isLarkSource`).
+    var isLarkSource: Bool { isLark || source == Self.larkCLI }
+    static let larkCLI = "larkcli"
     var displaySourceLabel: String? {
         guard let sourceLabel, !sourceLabel.isEmpty else { return nil }
         return sourceLabelName ?? sourceLabel
@@ -477,8 +481,8 @@ nonisolated struct InboxItem: Codable, Identifiable, Hashable, Sendable {
         if let c = connector { return c.label }
         return switch kind {
         case "dm": String(localized: "DMs")
-        // Read elsewhere: the @ is no longer unread, so the row stops flagging it (it stays for its tier).
-        case "mention": read == true ? nil : lark?.atAll == true ? String(localized: "@Everyone") : String(localized: "@Me")
+        // Read or not: it says what the message is, as on the web; the unread badge and the row's weight say what is new.
+        case "mention": lark?.atAll == true ? String(localized: "@Everyone") : String(localized: "@Me")
         case "bot": String(localized: "Bot")
         case "doc": doc?.notice == "comment" || doc?.notice == "reply" ? String(localized: "Comments") : String(localized: "@Me")
         case "moment": moment?.notice?.hasPrefix("atIn") == true ? String(localized: "@Me") : String(localized: "Moments")

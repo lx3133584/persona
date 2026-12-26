@@ -26,6 +26,13 @@
 | 有 status（第一期）时按它分段：进行中排在需要你和知悉即可之间、永远展开；进行中的事项不算需要你（actionCount 不数它）；缺 status 或值不认识时按 tier。 | `docs/assistant/inbox.md`「Events and handling chain」；Android `InboxList.kt` 的 `section` | `status_sections_with_working`、`working_never_folds`、`old_hub_without_status` |
 | 本任务补充同时间按 id 升序的规则，并保留当前 iOS 的对照结果。 | `CLAUDE.md`「Most common pitfalls」；InboxView 的 `shownDone`；AppModel 的 `pendingInteractions` | `equal_times_use_id_extension`、`equal_times_reversed_input` |
 
+`rows.json` 与 `badge.json` 由网页和 Apple 客户端共同回放（`web/src/lib/inbox-rows-fixture.test.ts`、`web/src/lib/inbox-badge-fixture.test.tsx`、`apple/PersonaTests/InboxCountsFixtureTests.swift`）：
+
+- `rows.json`：`tags` 是行上的标签（`at_me`、`at_all`，没有标签是 null；没列出的不检查），读没读过不影响；`groups` 是按来源分组的键和条目，飞书命令行工具（`larkcli`）的条目归在 `lark`；`connectors` 是筛选里另外列出的连接器。
+- `badge.json`：收件箱入口上的数。`list` 是列表的状态（`reading` 还没读完、`read` 读完了、`failed` 最近一次读失败），`items` 是手里的条目，`roster` 是 Hub 名册给的 `inbox_unread_needs_you`，没有时为 null。读完了数自己的，否则用名册的；`badge` 为 null 表示没有 Hub 的数可用，网页不写数，Apple 客户端写手里的条目数。
+
+`bar.json` 里静音的几条：子会话的卡片（`folded_under`，跨电脑时加 `folded_under_machine_id`）按父会话判断有没有静音。
+
 ## JSON 结构
 
 文件顶层为 `{schema_version: 1, operation, cases: [...]}`。用例都有英文 snake_case 的 name、中文 description、出处 source、input、expected，并标 `from_test` 或 `derived: true`。所有业务内容与标识均为编造，时间使用 UTC RFC 3339，缺失或 null 的可选值沿用 iOS 解码语义。

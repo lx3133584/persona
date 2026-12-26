@@ -42,7 +42,7 @@ struct AssistantListsTests {
         struct Fixture: Decodable {
             struct Case: Decodable {
                 struct Input: Decodable { var sessions: [Session] }
-                struct Expected: Decodable { var chats: [String], recent: [String], sides: [String: [String]] }
+                struct Expected: Decodable { var chats: [String], recent: [String], unread: [String]?, sides: [String: [String]] }
                 var name: String, input: Input, expected: Expected
             }
             var cases: [Case]
@@ -56,7 +56,15 @@ struct AssistantListsTests {
             let chats = AssistantSidebarGroups.ordered(open, leaders: [], main: nil, background: nil)
             #expect(chats.map(\.sessionID) == c.expected.chats, Comment(rawValue: c.name))
             let recent = AssistantSidebarGroups.recent(open, leaders: [], main: nil, background: nil)
-            #expect(recent.prefix(AssistantSidebarGroups.recentLimit).map(\.sessionID) == c.expected.recent, Comment(rawValue: c.name))
+            let ordinary = recent.filter { AssistantSidebarGroups.attention(of: $0) == nil } // the others' places are apart
+            #expect(ordinary.prefix(AssistantSidebarGroups.recentLimit).map(\.sessionID) == c.expected.recent, Comment(rawValue: c.name))
+            if let unread = c.expected.unread {
+                #expect(chats.filter { AssistantSidebarGroups.attention(of: $0) == .unread }.map(\.sessionID) == unread, Comment(rawValue: c.name))
+                let sections = AssistantSidebarGroups.sections(open, leaders: [], main: nil, background: nil)
+                #expect(sections.folded.isEmpty && sections.recent.map(\.sessionID) == c.expected.chats, Comment(rawValue: c.name))
+                // Each row draws what it is counted as.
+                #expect(chats.filter { $0.rowState == .unread }.map(\.sessionID) == unread, Comment(rawValue: c.name))
+            }
             // Every side chat is in All Chats (its Archived filter for an archived one) and in search, under its own mark.
             let sides = Set(c.expected.sides.values.joined())
             let found = (open + lists.archived).filter { AutoConversations.source(of: $0, tasks: .none) == .aside }

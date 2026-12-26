@@ -1,0 +1,379 @@
+{
+  "schema_version": 1,
+  "operation": "inbox_badge",
+  "cases": [
+    {
+      "name": "the_rosters_number_until_the_list_is_read",
+      "description": "列表还没读完（手里只有上次留下的 3 条），名册说有 8 条未读待处理：直接写 8，不先写 3。",
+      "input": {
+        "list": "reading",
+        "items": [
+          {
+            "id": "i0",
+            "source": "lark",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "read": false
+          },
+          {
+            "id": "i1",
+            "source": "lark",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "read": false
+          },
+          {
+            "id": "i2",
+            "source": "lark",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "read": false
+          }
+        ],
+        "roster": 8
+      },
+      "expected": {
+        "badge": 8
+      }
+    },
+    {
+      "name": "the_list_once_it_is_read",
+      "description": "列表读完了就数自己的：用户刚看过一条，这台设备先知道，名册的数还没跟上。",
+      "input": {
+        "list": "read",
+        "items": [
+          {
+            "id": "i0",
+            "source": "lark",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "read": false
+          },
+          {
+            "id": "i1",
+            "source": "lark",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "read": false
+          },
+          {
+            "id": "i2",
+            "source": "lark",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "read": false
+          },
+          {
+            "id": "i3",
+            "source": "lark",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "read": false
+          },
+          {
+            "id": "i4",
+            "source": "lark",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "read": false
+          },
+          {
+            "id": "i5",
+            "source": "lark",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "read": false
+          },
+          {
+            "id": "i6",
+            "source": "lark",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "read": false
+          },
+          {
+            "id": "seen",
+            "source": "lark",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "read": true
+          }
+        ],
+        "roster": 8
+      },
+      "expected": {
+        "badge": 7
+      }
+    },
+    {
+      "name": "only_unread_open_action_items_count",
+      "description": "已读的、处理完的、知悉即可的都不算。",
+      "input": {
+        "list": "read",
+        "items": [
+          {
+            "id": "i0",
+            "source": "lark",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "read": false
+          },
+          {
+            "id": "read",
+            "source": "lark",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "read": true
+          },
+          {
+            "id": "done",
+            "source": "lark",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "read": false,
+            "done_at": "2026-01-01T00:59:30Z"
+          },
+          {
+            "id": "fyi",
+            "source": "lark",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "fyi",
+            "status": "fyi",
+            "read": false
+          }
+        ],
+        "roster": 4
+      },
+      "expected": {
+        "badge": 1
+      }
+    },
+    {
+      "name": "the_roster_again_when_the_read_failed",
+      "description": "最近一次读列表失败：手里的条目可能是旧的，用名册的数。",
+      "input": {
+        "list": "failed",
+        "items": [
+          {
+            "id": "i0",
+            "source": "lark",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "read": false
+          },
+          {
+            "id": "i1",
+            "source": "lark",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "read": false
+          }
+        ],
+        "roster": 5
+      },
+      "expected": {
+        "badge": 5
+      }
+    },
+    {
+      "name": "a_roster_that_says_none_waits",
+      "description": "名册说 0 就是 0，不拿手里的旧条目去补。",
+      "input": {
+        "list": "reading",
+        "items": [
+          {
+            "id": "i0",
+            "source": "lark",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "read": false
+          },
+          {
+            "id": "i1",
+            "source": "lark",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "read": false
+          }
+        ],
+        "roster": 0
+      },
+      "expected": {
+        "badge": 0
+      }
+    },
+    {
+      "name": "an_older_hub_gives_no_number",
+      "description": "旧 Hub 的名册没有这个数：列表没读完之前没有 Hub 的数可写。网页不写数，手机写手里已有的条目数。",
+      "input": {
+        "list": "reading",
+        "items": [
+          {
+            "id": "i0",
+            "source": "lark",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "read": false
+          },
+          {
+            "id": "i1",
+            "source": "lark",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "read": false
+          }
+        ],
+        "roster": null
+      },
+      "expected": {
+        "badge": null
+      }
+    }
+  ]
+}

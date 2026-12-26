@@ -852,7 +852,7 @@ private struct TabPage<Page: View>: View, Equatable {
             }
             .equatable()
         }
-        .badge(InboxStore.shared.unreadCount)
+        .badge(InboxStore.shared.badgeCount)
     }
 }
 

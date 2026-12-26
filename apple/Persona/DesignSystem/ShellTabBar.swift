@@ -130,7 +130,7 @@ struct ShellSystemTabs: View {
     /// The dot on More: a page under it waits on the owner. Every card that draws a needs-you count is counted here,
     /// or the dot told the owner about the Inbox and said nothing about the to-dos waiting one tap away (#24865's
     /// review); `MorePage.card` is where a card's count is marked needs-you.
-    private var moreWaits: Bool { InboxStore.shared.unreadCount > 0 || (model.todoNavigationCount ?? 0) > 0 }
+    private var moreWaits: Bool { InboxStore.shared.badgeCount > 0 || (model.todoNavigationCount ?? 0) > 0 }
 }
 
 /// The bar minimises as a list scrolls down (iOS 26 and later, the system's behaviour); earlier it stays as it is.

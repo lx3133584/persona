@@ -245,7 +245,7 @@ struct AutoConversationsView: View {
         let title = named ?? (s.title.isEmpty || s.title == "Claude Code" ? String(localized: "New Chat [Quick Actions ea4b29]") : s.title)
         let from = AutoConversations.source(of: s, tasks: taskChats.known(on: model.api))
         let opener = ConversationOpener.of(s) // the extension that opened it, whose own icon its mark draws when it can (#10358)
-        let detail = [filter == .all ? from?.name : nil, [.working, .needsYou, .unread].contains(s.state) ? s.state.label : s.updatedAt.map { WhenText.text(of: $0) }]
+        let detail = [filter == .all ? from?.name : nil, [.working, .needsYou, .unread].contains(s.rowState) ? s.state.label : s.updatedAt.map { WhenText.text(of: $0) }]
             .compactMap { $0 }.joined(separator: " · ")
         // The hub's built-in background supervisor (#5083) stays listed: no Archive, no Pin.
         let builtIn = model.isBackgroundSupervisor(s.sessionID)
@@ -267,7 +267,7 @@ struct AutoConversationsView: View {
                     }
                 }
                 Spacer(minLength: Theme.Space.xs)
-                RowStateMark(state: s.state)
+                RowStateMark(state: s.rowState)
             }
             .padding(.vertical, Theme.Space.xs)
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -1499,7 +1499,7 @@ struct AssistantSidebar: View {
     /// What a folded Pages heading still says: Inbox's and To-dos' counts (the web's tally).
     @ViewBuilder private var placesTally: some View {
         if placesFolded {
-            let inbox = showsInbox ? InboxStore.shared.unreadCount : 0
+            let inbox = showsInbox ? InboxStore.shared.badgeCount : 0
             let todos = showsTodos ? model.todoNavigation : nil
             HStack(spacing: Theme.Space.xs) {
                 if inbox > 0 { CountBadge(count: inbox, look: .needs, label: String(localized: "Inbox")) }
@@ -2089,7 +2089,7 @@ extension AssistantSidebar {
                 meetingRow
                 publishedPagesRow
                 if showsInbox {
-                    action(String(localized: "Inbox"), Theme.Icon.inbox, id: "sidebar-inbox", count: InboxStore.shared.unreadCount,
+                    action(String(localized: "Inbox"), Theme.Icon.inbox, id: "sidebar-inbox", count: InboxStore.shared.badgeCount,
                            badgeLook: .needs, place: .inbox, run: openInbox)
                 }
                 if let openMessages {
@@ -2167,7 +2167,7 @@ extension AssistantSidebar {
     ) -> some View {
         switch id {
         case SidebarNavigationCatalog.inbox:
-            action(String(localized: "Inbox"), Theme.Icon.inbox, id: "sidebar-inbox", count: InboxStore.shared.unreadCount,
+            action(String(localized: "Inbox"), Theme.Icon.inbox, id: "sidebar-inbox", count: InboxStore.shared.badgeCount,
                    badgeLook: .needs, place: .inbox, run: openInbox)
         case SidebarNavigationCatalog.messages:
             if let openMessages {
@@ -2328,7 +2328,7 @@ extension AssistantSidebar {
             ForEach(places.filter { $0 != .more && showsEntry(ShellTabBar.id($0)) }, id: \.self) { item in
                 if item == .assistant, let tree = model.sidebarConversationTree,
                    let node = tree.secretary(model.assistantMain?.sessionID) {
-                    mainItem(all, tree: tree, node: node, selected: inFront(item, shell: shell)) {
+                    mainItem(all, node: node, selected: inFront(item, shell: shell)) {
                         pickAssistantPlace(shell)
                     }
                 } else {
@@ -2414,25 +2414,25 @@ extension AssistantSidebar {
         let key = model.assistantMain
         let selected = key != nil && key == current
         if let tree = model.sidebarConversationTree, let node = tree.secretary(key?.sessionID) {
-            mainItem(all, tree: tree, node: node, selected: selected)
+            mainItem(all, node: node, selected: selected)
         } else {
             mainButton(all.first { $0.key == key }, key: key, selected: selected)
         }
     }
 
-    private func mainItem(_ all: [Session], tree: DirectionTree, node: DirectionTree.Direction, selected: Bool,
+    private func mainItem(_ all: [Session], node: DirectionTree.Direction, selected: Bool,
                           pick: (() -> Void)? = nil) -> some View {
         let key = model.assistantMain
         let main = all.first { $0.key == key }
         let name = String(localized: "Main Chat")
         let shown = SidebarConversationTaskPresentation.hasChildren(node) ? node : nil
-        let counts = SidebarConversationTaskPresentation.mainCounts(node, conversations: tree.conversations,
-            requests: key.map { model.interactions(for: $0) } ?? [], pending: main?.pendingInteractions ?? 0)
         return AssistantSidebarDirection(direction: shown, id: node.id, name: name, isShell: isShell,
                                          openAgent: openDirectionAgent, selected: selected, selectedFill: Self.selectedFill,
                                          home: .main, openChat: open, fixedHeader: part == .main) { shades in
-            mainButton(main, key: key, selected: selected, drawsShade: shades, treeCounts: counts, treeRunning: node.running,
-                       pick: pick)
+            SidebarMainCounts(node: node, key: key) { counts in
+                mainButton(main, key: key, selected: selected, drawsShade: shades, treeCounts: counts, treeRunning: node.running,
+                           pick: pick)
+            }
         }
     }
 
@@ -2442,7 +2442,7 @@ extension AssistantSidebar {
         let running = treeRunning || main?.state == .working
         let counts = treeCounts.flatMap(SidebarConversationTaskPresentation.attentionLabel)
         let state = main.flatMap { stateWord($0, under: treeRunning) } ?? (treeRunning ? AgentState.working.label : nil)
-        let backgroundActivity = treeRunning && (main?.state == .needsYou || main?.state == .unread)
+        let backgroundActivity = treeRunning && (main?.state == .needsYou || main?.rowState == .unread)
             ? AgentState.working.label : nil
         return Button {
             leaveDrawer {
@@ -2467,8 +2467,8 @@ extension AssistantSidebar {
                 if let treeCounts, let counts {
                     SidebarConversationAttention(counts: treeCounts, label: counts)
                 }
-                if let main, treeCounts == nil || main.state == .unread || (main.state == .needsYou && counts == nil) {
-                    RowStateMark(state: main.state)
+                if let main, treeCounts == nil || main.rowState == .unread || (main.state == .needsYou && counts == nil) {
+                    RowStateMark(state: main.rowState)
                 }
             }
             .padding(.horizontal, Theme.Space.m)
@@ -2989,7 +2989,7 @@ extension AssistantSidebar {
         // under it runs (the tree's `running`, an Agent at work, #6626); the row's own needs-you / unread dot still takes
         // precedence. It is the only way the row says so: no "N working" beside it.
         let leadWorking = conversationNode?.running ?? direction?.running ?? false
-        let backgroundActivity = conversationNode?.running == true && (s.state == .needsYou || s.state == .unread)
+        let backgroundActivity = conversationNode?.running == true && (s.state == .needsYou || s.rowState == .unread)
             ? AgentState.working.label : nil
         // What opened it when Persona did (#5195): the rule All Chats' filters use, so its mark and its filter agree. One
         // an extension opened is marked with that extension's own icon when it can be (#10358).
@@ -3033,9 +3033,9 @@ extension AssistantSidebar {
                         SidebarConversationAttention(counts: conversationCounts, label: counts)
                     }
                     if leadWorking || s.state == .working { WorkingArc() }
-                    if RowStateMark.dot(s.state) != nil { RowStateMark(state: s.state) }
+                    if RowStateMark.dot(s.state) != nil { RowStateMark(state: s.rowState) }
                 } else {
-                    directionStatus(counts, state: s.state, running: leadWorking)
+                    directionStatus(counts, state: s.rowState, running: leadWorking)
                 }
             }
             .padding(.horizontal, Theme.Space.m)
@@ -3180,7 +3180,7 @@ extension AssistantSidebar {
     /// The row's state as VoiceOver says it: its mark's (`RowStateMark`), so a lead that spins for what runs under it
     /// (`under`) says Working too.
     private func stateWord(_ s: Session, under: Bool = false) -> String? {
-        switch s.state {
+        switch s.rowState {
         case .working: s.isBackgroundWorking || s.waitsInBackground ? s.stateLabel : s.state.label
         case .needsYou, .unread: s.state.label
         default: under ? AgentState.working.label : s.updatedAt.map { WhenText.text(of: $0) }
@@ -3585,7 +3585,7 @@ nonisolated enum AssistantSidebarGroups {
         if s.state == .needsYou { return .waiting }
         if case .asks = s.agentView.reason { return .waiting }
         if s.state == .working { return .running }
-        if s.state == .unread { return .unread }
+        if s.showsUnread() { return .unread } // not one a usage limit stopped, drawn read
         return nil
     }
 

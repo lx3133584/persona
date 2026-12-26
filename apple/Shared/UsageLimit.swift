@@ -27,6 +27,18 @@ extension Session {
         return now <= at.addingTimeInterval(Session.usageLimitGrace)
     }
 
+    /// Unread as the rows draw it and the sidebar's places count it (the web's `unreadShown`): a turn a usage limit stopped
+    /// is drawn read, as it goes on once the limit resets.
+    nonisolated func showsUnread(now: Date = Date()) -> Bool {
+        guard state == .unread else { return false }
+        // The hub's own view only: the app's fallback has the reason of a limit long over too.
+        if case .usageLimit = view?.reason { return false }
+        return !isUsageLimited(now: now)
+    }
+
+    /// The state a conversation's row draws and says: its own, but read where `showsUnread` says so.
+    nonisolated var rowState: AgentState { state == .unread && !showsUnread() ? .idle : state }
+
     /// When a limit resets, in the user's time zone: the clock when that is today, the date as well on another day.
     nonisolated static func usageLimitClock(_ at: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
         // rows and cards ask on every redraw: the format style is built once per time and form (docs/apple/performance.md P4)

@@ -426,6 +426,19 @@ final class InboxStore {
     }
     @ObservationIgnored private var unreadMemo: (revision: UInt64, scope: AssistantScope?, count: Int)?
 
+    /// The number on the Inbox's entries (the sidebar's row and tally, the tab, More): once the hub's list is here its unread
+    /// open items, which carry this device's own marks too. Until then, and while the last read of it failed, the number
+    /// the hub's roster gives (`inbox_unread_needs_you`): what is on disk is a list from before. The web's `useInboxBadge`.
+    var badgeCount: Int {
+        Self.badge(loaded: listed && error == nil, own: unreadCount, roster: AppModel.shared.rosterInboxUnread)
+    }
+
+    /// `badgeCount`'s rule. A hub that gives no number (an older one, or no roster read yet) leaves the app its own.
+    nonisolated static func badge(loaded: Bool, own: @autoclosure () -> Int, roster: @autoclosure () -> Int?) -> Int {
+        if loaded { return own() }
+        return roster() ?? own()
+    }
+
     /// Pulls the list. Opening and reconnecting join a read already in flight.
     func reload() {
         guard let api = AppModel.shared.api else { return }

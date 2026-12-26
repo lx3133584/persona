@@ -326,9 +326,15 @@ nonisolated struct AgentListProjection: Sendable {
     var matching = Set<SessionKey>()
     var unpinned: [Session] = []
     var pinnedAgents: [Session] = []
-    /// With nothing running, the stopped agents no section above lists (`listedStopped`): the list is never blank while
-    /// there are agents to open. Empty while anything runs.
+    /// The agents that do not run, under the sections of the ones that do (`listedStopped`): the ones on a computer that
+    /// is offline (`away`), and with nothing running the stopped ones no section above lists, so the list is never blank
+    /// while there are agents to open.
     var stopped: [Session] = []
+    /// The listed agents whose computer is offline (`isAway`): in no section of what runs and in no quick filter.
+    var away = Set<SessionKey>()
+    /// How many of `away` say they work, by computer: what a paged hub's own Working count has too many of
+    /// (`RuntimeSessionLists.working`).
+    var awayWorking: [MachineRef: Int] = [:]
     var unread: [SessionKey] = []
     /// The rows the list shows as Unread or Just finished now, by that section: what this visit holds once seen
     /// (`AppModel.noteShownUnseen`, #12514).
@@ -366,6 +372,16 @@ nonisolated struct AgentListProjection: Sendable {
     static func keptAfterMatchingChange(_ kept: Set<SessionKey>, matching: Set<SessionKey>,
                                         batchSeenPending: Set<SessionKey>) -> Set<SessionKey> {
         kept.union(matching.lazy.filter { !batchSeenPending.contains($0) })
+    }
+
+    /// The computers the hub says are offline. One it does not list is not known to be: the computers can arrive after
+    /// the agents, and the whole list would move for a moment.
+    static func offline(_ machines: [Machine]) -> Set<MachineRef> { Set(machines.lazy.filter { !$0.online }.map(\.ref)) }
+
+    /// An agent whose computer is offline runs no more, whatever the state it was last in says, but one the hub still
+    /// counts under Needs You (`view.counted`): the web's `splitAgentSessions` (spec/fixtures/agents-running).
+    static func isAway(_ session: Session, offline: Set<MachineRef>) -> Bool {
+        session.state.isLive && session.view?.counted != true && offline.contains(session.machineRef)
     }
 
     static func preparedSessions(_ input: Input) -> [Session] {
@@ -468,7 +484,16 @@ nonisolated struct AgentListProjection: Sendable {
         }
         var counts = Dictionary(uniqueKeysWithValues: AgentFilter.allCases.filter { $0 != .all }.map { ($0, 0) })
         result.filtered.reserveCapacity(result.base.count)
+        let offline = offline(input.machines)
+        if !offline.isEmpty { result.away = Set(result.base.lazy.filter { isAway($0, offline: offline) }.map(\.key)) }
         for session in result.base {
+            if result.away.contains(session.key) {
+                if settings.filter == .all { result.filtered.append(session) }
+                if !session.isNestedSubtask, AgentFilter.working.matches(session, muted: settings.muted(session)) {
+                    result.awayWorking[session.machineRef, default: 0] += 1
+                }
+                continue
+            }
             let muted = settings.muted(session), uncounted = settings.uncounted.contains(session.key)
             let hides = settings.hidesAgentIntroducedUnread(session)
             if !session.isNestedSubtask {
@@ -485,7 +510,16 @@ nonisolated struct AgentListProjection: Sendable {
             }
         }
         result.filterCounts = counts
+        // Recently Used and By App list every agent, running or not; the others only what runs, the rest under it.
+        let listsAll = settings.grouping == "recent" || settings.grouping == "app"
+        let below = listsAll || result.away.isEmpty ? [] : result.filtered.filter {
+            result.away.contains($0.key) && !settings.pinned($0.key) && !inPinnedWorkspace($0)
+        }
         result.unpinned = result.filtered.filter { !settings.pinned($0.key) }
+        if !below.isEmpty {
+            let keys = Set(below.map(\.key))
+            result.unpinned.removeAll { keys.contains($0.key) }
+        }
         result.pinnedAgents = result.filtered.filter { settings.pinned($0.key) }
             .map { (session: $0, rank: settings.preferences[$0.group]?.pins.sessions.firstIndex(of: "\($0.machineID)/\($0.sessionID)") ?? 0) }
             .sorted { $0.rank < $1.rank }.map(\.session)
@@ -495,7 +529,7 @@ nonisolated struct AgentListProjection: Sendable {
             else if session.showsJustFinished(muted: settings.muted(session)) { result.needsSeen[session.key] = .justFinished }
         }
         if !settings.heldSeen.isEmpty || settings.held != nil { result.heldSeen = result.filtered.filter(order.isHeldSeen).map(\.key) }
-        result.byHost = settings.machine.isEmpty && Set(result.base.lazy.filter { $0.state.isLive }.map(\.machineRef)).count > 1
+        result.byHost = settings.machine.isEmpty && Set(result.base.lazy.filter { $0.state.isLive && !result.away.contains($0.key) }.map(\.machineRef)).count > 1
         for machine in input.machines {
             result.scopes["machine/" + machine.ref.path] = settings.scope(machine: machine.id, hub: machine.group)
         }
@@ -518,7 +552,8 @@ nonisolated struct AgentListProjection: Sendable {
                 let scope = aggregateScope(group, settings: settings)
                 result.scopes[group.id] = scope
                 // A folder's own group has no hub scope of its own (its scope would count the whole computer): its rows.
-                group.bounded = settings.pagedGroups.contains(group.group) && group.looseFolder == nil
+                // Nor do the hub's numbers fit an offline computer's: they have its agents that no longer run.
+                group.bounded = settings.pagedGroups.contains(group.group) && group.looseFolder == nil && !offline.contains(group.machineRef)
                 return group
             }
             let pinned = groups.filter { settings.pinned($0) && !settings.muted($0) }
@@ -558,7 +593,7 @@ nonisolated struct AgentListProjection: Sendable {
                     let spaces = SpaceGroup.build(sessions)
                     let counts = SpaceGroup(id: repo.id, machineID: repo.machine.id, spaceID: "-", group: repo.machine.group,
                         name: repo.name, index: 0, sessions: sessions,
-                        bounded: settings.pagedGroups.contains(repo.machine.group))
+                        bounded: settings.pagedGroups.contains(repo.machine.group) && !offline.contains(repo.machine))
                     let quiet = !repo.structured && settings.filter == .all && sessions.allSatisfy { !order.stays($0) }
                     result.repositories[repo.id] = Repository(sessions: sessions,
                         space: spaces.count == 1 && spaces[0].spaceID != "-" ? spaces[0] : nil,
@@ -598,17 +633,26 @@ nonisolated struct AgentListProjection: Sendable {
         } else if settings.grouping != "recent" && settings.grouping != "todo" && settings.grouping != "direction" {
             result.menuSections = order.sectionIDs(result.unpinned, byMachine: settings.grouping == "machine")
         }
-        result.stopped = result.listedStopped(settings, cards: input.cards)
+        result.stopped = result.listedStopped(settings, away: below, cards: input.cards)
         return result
     }
 
     /// The groupings list what runs, so with nothing running they drew an empty page over the stopped agents the app has;
     /// the web's directory lists them. Recently Used and By App list every agent themselves, and Needs You is its own rows.
-    private func listedStopped(_ settings: Settings, cards: [SessionKey: Int]) -> [Session] {
+    /// `away`: the agents on an offline computer, which are listed here whatever runs elsewhere.
+    private func listedStopped(_ settings: Settings, away: [Session], cards: [SessionKey: Int]) -> [Session] {
+        let away = away.filter { $0.archived != true }
         guard settings.grouping != "recent", settings.grouping != "app", settings.filter != .needsYou,
-              !filtered.contains(where: { $0.state.isLive }) else { return [] }
+              !filtered.contains(where: { $0.state.isLive && !self.away.contains($0.key) }) else {
+            return AgentListOrder.stopped(away, cards: cards)
+        }
         let drawn = Set(tree.flatMap(\.sessions).map(\.key)) // a pinned working tree's stopped agents
-        return AgentListOrder.stopped(unpinned.filter { $0.archived != true && !drawn.contains($0.key) }, cards: cards)
+        return AgentListOrder.stopped(away + unpinned.filter { $0.archived != true && !drawn.contains($0.key) }, cards: cards)
+    }
+
+    /// What `stopped` is called: with an agent of an offline computer in it, nothing says that one stopped.
+    var stoppedTitle: String {
+        stopped.contains { away.contains($0.key) } ? String(localized: "Recent (Not Running)") : String(localized: "Recently Stopped")
     }
 
     /// Maps a quiet repository's root rows and every nested subtask they can unfold to that repository.

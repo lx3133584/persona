@@ -211,6 +211,30 @@ struct AssistantBadgesTests {
         #expect(!roster.written)
     }
 
+    /// The unread ones among them are the Inbox badge's while its list is not read: of the assistant picked, and none where
+    /// the hub gives none (an older one, or an assistant that is offline).
+    @Test func theUnreadCountIsKeptForTheAssistantPicked() async throws {
+        let json = { (work: String) in #"""
+        {"default":"assistant","managers":[
+          {"id":"assistant","name":"助手","online":true,"default":true,"builtin":true,"inbox_needs_you":9,"inbox_unread_needs_you":8},
+          {"id":"m-1","name":"工作","online":true\#(work)},{"id":"m-2","name":"家里","online":false}]}
+        """# }
+        let hub = FakeHub()
+        hub.on("GET", "/api/v1/managers", json: json(#","inbox_needs_you":4,"inbox_unread_needs_you":2"#))
+        let model = try model(hub, roster: nil)
+        #expect(model.rosterInboxUnread == nil, "no roster read yet")
+        await model.refreshManagerRoster("")
+        #expect(model.rosterInboxUnread == 8 && model.inboxNeedsYou[""] == ["assistant": 9, "m-1": 4])
+        #expect(model.managerRoster?.managers.allSatisfy { $0.inboxUnread == nil } == true, "the roster carries none")
+        model.selectAssistantManager("m-1")
+        #expect(model.rosterInboxUnread == 2)
+        hub.on("GET", "/api/v1/managers", json: json(""))
+        await model.refreshManagerRoster("")
+        #expect(model.rosterInboxUnread == nil && model.inboxUnread[""] == ["assistant": 8], "an older one gives none")
+        model.selectAssistantManager("m-2")
+        #expect(model.rosterInboxUnread == nil, "offline: none")
+    }
+
     /// Whether something watched was written (told from wherever the write happens).
     private final class Written: @unchecked Sendable {
         var written = false

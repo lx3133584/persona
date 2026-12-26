@@ -234,7 +234,7 @@ struct AutomatedConversationsView: View {
         let source: AutoConversationSource = bucket == .inbox ? .inbox : .task
         let detail = [
             tab == .all ? source.name : nil,
-            [.working, .needsYou, .unread].contains(s.state) ? s.state.label : s.updatedAt.map { WhenText.text(of: $0) },
+            [.working, .needsYou, .unread].contains(s.rowState) ? s.state.label : s.updatedAt.map { WhenText.text(of: $0) },
         ].compactMap { $0 }.joined(separator: " · ")
 
         return Button { open(s.key) } label: {
@@ -261,7 +261,7 @@ struct AutomatedConversationsView: View {
                     }
                 }
                 Spacer(minLength: Theme.Space.xs)
-                RowStateMark(state: s.state)
+                RowStateMark(state: s.rowState)
             }
             .padding(.vertical, Theme.Space.xs)
             .frame(maxWidth: .infinity, alignment: .leading)

@@ -1,0 +1,284 @@
+{
+  "schema_version": 1,
+  "operation": "inbox_rows",
+  "cases": [
+    {
+      "name": "a_mention_keeps_its_tag_once_read",
+      "description": "@ 用户的消息读过以后仍标「@我」，@所有人的仍标「@所有人」。",
+      "input": {
+        "items": [
+          {
+            "id": "unread",
+            "source": "lark",
+            "kind": "mention",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "read": false
+          },
+          {
+            "id": "read",
+            "source": "lark",
+            "kind": "mention",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "read": true
+          },
+          {
+            "id": "all-unread",
+            "source": "lark",
+            "kind": "mention",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "read": false,
+            "lark": {
+              "feed_id": "oc_example",
+              "is_group": true,
+              "at_all": true
+            }
+          },
+          {
+            "id": "all-read",
+            "source": "lark",
+            "kind": "mention",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "read": true,
+            "lark": {
+              "feed_id": "oc_example",
+              "is_group": true,
+              "at_all": true
+            }
+          }
+        ]
+      },
+      "expected": {
+        "tags": {
+          "unread": "at_me",
+          "read": "at_me",
+          "all-unread": "at_all",
+          "all-read": "at_all"
+        },
+        "groups": [
+          {
+            "key": "lark",
+            "ids": [
+              "unread",
+              "read",
+              "all-unread",
+              "all-read"
+            ]
+          }
+        ],
+        "connectors": []
+      }
+    },
+    {
+      "name": "a_plain_message_has_no_mention_tag",
+      "description": "没有 @ 用户的消息，读没读过都不标。",
+      "input": {
+        "items": [
+          {
+            "id": "group-unread",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "read": false
+          },
+          {
+            "id": "group-read",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "read": true
+          }
+        ]
+      },
+      "expected": {
+        "tags": {
+          "group-unread": null,
+          "group-read": null
+        },
+        "groups": [
+          {
+            "key": "lark",
+            "ids": [
+              "group-unread",
+              "group-read"
+            ]
+          }
+        ],
+        "connectors": []
+      }
+    },
+    {
+      "name": "what_the_lark_cli_sent_is_larks",
+      "description": "飞书命令行工具送来的条目归在飞书下，不自成一个来源；别的连接器照旧各是各的。",
+      "input": {
+        "items": [
+          {
+            "id": "cli",
+            "source": "larkcli",
+            "kind": "dm",
+            "account": "larkcli",
+            "account_name": "飞书 CLI",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "connector": {
+              "thread": "oc_example",
+              "label": "飞书 CLI"
+            }
+          },
+          {
+            "id": "own",
+            "source": "lark",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action"
+          },
+          {
+            "id": "ticket",
+            "source": "github",
+            "kind": "other",
+            "account": "github",
+            "account_name": "GitHub",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "connector": {
+              "thread": "example-org/example-repo#12",
+              "label": "Issue"
+            }
+          },
+          {
+            "id": "mail",
+            "source": "mail",
+            "kind": "mail",
+            "account": "acc1",
+            "account_name": "个人邮箱",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action"
+          }
+        ]
+      },
+      "expected": {
+        "tags": {},
+        "groups": [
+          {
+            "key": "lark",
+            "ids": [
+              "cli",
+              "own"
+            ]
+          },
+          {
+            "key": "c:github",
+            "ids": [
+              "ticket"
+            ]
+          },
+          {
+            "key": "mail:acc1",
+            "ids": [
+              "mail"
+            ]
+          }
+        ],
+        "connectors": [
+          "github"
+        ]
+      }
+    },
+    {
+      "name": "the_lark_cli_alone_makes_no_source_of_its_own",
+      "description": "只有飞书命令行工具送来的一条时，来源里没有多出一个。",
+      "input": {
+        "items": [
+          {
+            "id": "cli",
+            "source": "larkcli",
+            "kind": "dm",
+            "account": "larkcli",
+            "account_name": "飞书 CLI",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action",
+            "connector": {
+              "thread": "oc_example",
+              "label": "飞书 CLI"
+            }
+          }
+        ]
+      },
+      "expected": {
+        "tags": {},
+        "groups": [
+          {
+            "key": "lark",
+            "ids": [
+              "cli"
+            ]
+          }
+        ],
+        "connectors": []
+      }
+    }
+  ]
+}

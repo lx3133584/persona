@@ -136344,6 +136344,29 @@
         }
       }
     },
+    "Recent (Not Running)": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recent (Not Running)"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近（停止中）"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近（未运行）"
+          }
+        }
+      }
+    },
     "Reference line at %@": {
       "localizations": {
         "en": {

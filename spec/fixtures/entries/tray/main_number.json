@@ -1,0 +1,999 @@
+{
+  "version": 1,
+  "conversation": "main-chat",
+  "now": "2026-12-23T04:00:00Z",
+  "cases": [
+    {
+      "name": "a task with a conversation of its own is in the number of both places",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "main-chat",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "main-chat",
+            "state": ""
+          }
+        },
+        {
+          "id": "b",
+          "title": "Example b",
+          "origin": "garden-chat",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-b",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "garden-chat",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "needs_you",
+          "status": "blocked",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "title": "Agent b",
+          "cwd": "/work/example",
+          "state": "needs_you",
+          "status": "blocked",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "b",
+            "title": "Example b"
+          }
+        }
+      ],
+      "interactions": [
+        {
+          "id": "ix-a",
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "kind": "question",
+          "created_at": "2026-12-23T03:55:00Z",
+          "session_title": "Example",
+          "title": "Which one?"
+        },
+        {
+          "id": "ix-b",
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "kind": "question",
+          "created_at": "2026-12-23T03:55:00Z",
+          "session_title": "Example",
+          "title": "Which one?"
+        }
+      ],
+      "tree": {
+        "directions": [
+          {
+            "id": "main-chat",
+            "secretary": true,
+            "counts": {
+              "working": 0,
+              "needs_you": 1,
+              "stuck": 0,
+              "review": 0
+            },
+            "tasks": [
+              {
+                "id": "a",
+                "title": "Example a",
+                "state": "needs_you",
+                "agents": [
+                  {
+                    "machine_id": "desk",
+                    "session_id": "s-a",
+                    "title": "Agent a",
+                    "state": "needs_you"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "conversations": [
+          {
+            "id": "garden-chat",
+            "name": "Garden plan",
+            "counts": {
+              "working": 0,
+              "needs_you": 1,
+              "stuck": 0,
+              "review": 0
+            },
+            "tasks": [
+              {
+                "id": "b",
+                "title": "Example b",
+                "state": "needs_you",
+                "agents": [
+                  {
+                    "machine_id": "desk",
+                    "session_id": "s-b",
+                    "title": "Agent b",
+                    "state": "needs_you"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "steps": [
+        {
+          "feed": {
+            "epoch": "run-1",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "needs_you": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a",
+                    "asks": [
+                      "ix-a"
+                    ]
+                  },
+                  {
+                    "key": "task:b",
+                    "asks": [
+                      "ix-b"
+                    ]
+                  }
+                ]
+              },
+              "running": {
+                "n": 0
+              }
+            }
+          },
+          "number": 2
+        }
+      ]
+    },
+    {
+      "name": "a plan and a message the hub lists count in both places",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "main-chat",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "main-chat",
+            "state": ""
+          }
+        },
+        {
+          "id": "b",
+          "title": "Example b",
+          "origin": "garden-chat",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-b",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "garden-chat",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "needs_you",
+          "status": "blocked",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "title": "Agent b",
+          "cwd": "/work/example",
+          "state": "needs_you",
+          "status": "blocked",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "b",
+            "title": "Example b"
+          }
+        }
+      ],
+      "interactions": [
+        {
+          "id": "ix-a",
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "kind": "question",
+          "created_at": "2026-12-23T03:55:00Z",
+          "session_title": "Example",
+          "title": "Which one?"
+        },
+        {
+          "id": "ix-b",
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "kind": "question",
+          "created_at": "2026-12-23T03:55:00Z",
+          "session_title": "Example",
+          "title": "Which one?"
+        }
+      ],
+      "tree": {
+        "directions": [
+          {
+            "id": "main-chat",
+            "secretary": true,
+            "counts": {
+              "working": 0,
+              "needs_you": 1,
+              "stuck": 0,
+              "review": 0
+            },
+            "tasks": [
+              {
+                "id": "a",
+                "title": "Example a",
+                "state": "needs_you",
+                "agents": [
+                  {
+                    "machine_id": "desk",
+                    "session_id": "s-a",
+                    "title": "Agent a",
+                    "state": "needs_you"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "conversations": [
+          {
+            "id": "garden-chat",
+            "name": "Garden plan",
+            "counts": {
+              "working": 0,
+              "needs_you": 1,
+              "stuck": 0,
+              "review": 0
+            },
+            "tasks": [
+              {
+                "id": "b",
+                "title": "Example b",
+                "state": "needs_you",
+                "agents": [
+                  {
+                    "machine_id": "desk",
+                    "session_id": "s-b",
+                    "title": "Agent b",
+                    "state": "needs_you"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "steps": [
+        {
+          "feed": {
+            "epoch": "run-1",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "needs_you": {
+                "n": 3,
+                "rows": [
+                  {
+                    "key": "task:a",
+                    "asks": [
+                      "ix-a"
+                    ]
+                  },
+                  {
+                    "key": "plan:p-example"
+                  },
+                  {
+                    "key": "message:f-example"
+                  }
+                ]
+              },
+              "running": {
+                "n": 0
+              }
+            }
+          },
+          "number": 3
+        }
+      ]
+    },
+    {
+      "name": "the number follows each push, whatever the tree still says",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "main-chat",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "main-chat",
+            "state": ""
+          }
+        },
+        {
+          "id": "b",
+          "title": "Example b",
+          "origin": "garden-chat",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-b",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "garden-chat",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "needs_you",
+          "status": "blocked",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "title": "Agent b",
+          "cwd": "/work/example",
+          "state": "needs_you",
+          "status": "blocked",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "b",
+            "title": "Example b"
+          }
+        }
+      ],
+      "interactions": [
+        {
+          "id": "ix-a",
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "kind": "question",
+          "created_at": "2026-12-23T03:55:00Z",
+          "session_title": "Example",
+          "title": "Which one?"
+        },
+        {
+          "id": "ix-b",
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "kind": "question",
+          "created_at": "2026-12-23T03:55:00Z",
+          "session_title": "Example",
+          "title": "Which one?"
+        }
+      ],
+      "tree": {
+        "directions": [
+          {
+            "id": "main-chat",
+            "secretary": true,
+            "counts": {
+              "working": 0,
+              "needs_you": 1,
+              "stuck": 0,
+              "review": 0
+            },
+            "tasks": [
+              {
+                "id": "a",
+                "title": "Example a",
+                "state": "needs_you",
+                "agents": [
+                  {
+                    "machine_id": "desk",
+                    "session_id": "s-a",
+                    "title": "Agent a",
+                    "state": "needs_you"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "conversations": [
+          {
+            "id": "garden-chat",
+            "name": "Garden plan",
+            "counts": {
+              "working": 0,
+              "needs_you": 1,
+              "stuck": 0,
+              "review": 0
+            },
+            "tasks": [
+              {
+                "id": "b",
+                "title": "Example b",
+                "state": "needs_you",
+                "agents": [
+                  {
+                    "machine_id": "desk",
+                    "session_id": "s-b",
+                    "title": "Agent b",
+                    "state": "needs_you"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "steps": [
+        {
+          "feed": {
+            "epoch": "run-1",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "needs_you": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a",
+                    "asks": [
+                      "ix-a"
+                    ]
+                  },
+                  {
+                    "key": "task:b",
+                    "asks": [
+                      "ix-b"
+                    ]
+                  }
+                ]
+              },
+              "running": {
+                "n": 0
+              }
+            }
+          },
+          "number": 2
+        },
+        {
+          "push": {
+            "epoch": "run-1",
+            "rev": 2,
+            "as_of": 1798000000002,
+            "entries": {
+              "needs_you": {
+                "n": 1,
+                "rows": [
+                  {
+                    "key": "task:a",
+                    "asks": [
+                      "ix-a"
+                    ]
+                  }
+                ]
+              },
+              "running": {
+                "n": 0
+              }
+            }
+          },
+          "number": 1
+        },
+        {
+          "push": {
+            "epoch": "run-1",
+            "rev": 3,
+            "as_of": 1798000000003,
+            "entries": {
+              "needs_you": {
+                "n": 0
+              },
+              "running": {
+                "n": 0
+              }
+            }
+          },
+          "number": 0
+        }
+      ]
+    },
+    {
+      "name": "while the connection is down the hub's last number stays, and the next answer catches it up",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "main-chat",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "main-chat",
+            "state": ""
+          }
+        },
+        {
+          "id": "b",
+          "title": "Example b",
+          "origin": "garden-chat",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-b",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "garden-chat",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "needs_you",
+          "status": "blocked",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        },
+        {
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "title": "Agent b",
+          "cwd": "/work/example",
+          "state": "needs_you",
+          "status": "blocked",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "b",
+            "title": "Example b"
+          }
+        }
+      ],
+      "interactions": [
+        {
+          "id": "ix-a",
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "kind": "question",
+          "created_at": "2026-12-23T03:55:00Z",
+          "session_title": "Example",
+          "title": "Which one?"
+        },
+        {
+          "id": "ix-b",
+          "machine_id": "desk",
+          "session_id": "s-b",
+          "kind": "question",
+          "created_at": "2026-12-23T03:55:00Z",
+          "session_title": "Example",
+          "title": "Which one?"
+        }
+      ],
+      "tree": {
+        "directions": [
+          {
+            "id": "main-chat",
+            "secretary": true,
+            "counts": {
+              "working": 0,
+              "needs_you": 1,
+              "stuck": 0,
+              "review": 0
+            },
+            "tasks": [
+              {
+                "id": "a",
+                "title": "Example a",
+                "state": "needs_you",
+                "agents": [
+                  {
+                    "machine_id": "desk",
+                    "session_id": "s-a",
+                    "title": "Agent a",
+                    "state": "needs_you"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "conversations": [
+          {
+            "id": "garden-chat",
+            "name": "Garden plan",
+            "counts": {
+              "working": 0,
+              "needs_you": 1,
+              "stuck": 0,
+              "review": 0
+            },
+            "tasks": [
+              {
+                "id": "b",
+                "title": "Example b",
+                "state": "needs_you",
+                "agents": [
+                  {
+                    "machine_id": "desk",
+                    "session_id": "s-b",
+                    "title": "Agent b",
+                    "state": "needs_you"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      },
+      "steps": [
+        {
+          "feed": {
+            "epoch": "run-1",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "needs_you": {
+                "n": 2,
+                "rows": [
+                  {
+                    "key": "task:a",
+                    "asks": [
+                      "ix-a"
+                    ]
+                  },
+                  {
+                    "key": "task:b",
+                    "asks": [
+                      "ix-b"
+                    ]
+                  }
+                ]
+              },
+              "running": {
+                "n": 0
+              }
+            }
+          },
+          "number": 2
+        },
+        {
+          "offline": true,
+          "number": 2
+        },
+        {
+          "reconnect": {
+            "epoch": "run-1",
+            "rev": 5,
+            "as_of": 1798000000005,
+            "entries": {
+              "needs_you": {
+                "n": 3,
+                "rows": [
+                  {
+                    "key": "task:a",
+                    "asks": [
+                      "ix-a"
+                    ]
+                  },
+                  {
+                    "key": "task:b",
+                    "asks": [
+                      "ix-b"
+                    ]
+                  },
+                  {
+                    "key": "plan:p-example"
+                  }
+                ]
+              },
+              "running": {
+                "n": 0
+              }
+            }
+          },
+          "number": 3
+        }
+      ]
+    },
+    {
+      "name": "an older hub gives no number: both places write the app's own, the same",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "main-chat",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "main-chat",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "needs_you",
+          "status": "blocked",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        }
+      ],
+      "interactions": [
+        {
+          "id": "ix-a",
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "kind": "question",
+          "created_at": "2026-12-23T03:55:00Z",
+          "session_title": "Example",
+          "title": "Which one?"
+        },
+        {
+          "id": "ix-own",
+          "machine_id": "desk",
+          "session_id": "main-chat",
+          "kind": "question",
+          "created_at": "2026-12-23T03:55:00Z",
+          "session_title": "Example",
+          "title": "Which one?"
+        }
+      ],
+      "tree": {
+        "directions": [
+          {
+            "id": "main-chat",
+            "secretary": true,
+            "counts": {
+              "working": 0,
+              "needs_you": 1,
+              "stuck": 0,
+              "review": 0
+            },
+            "tasks": [
+              {
+                "id": "a",
+                "title": "Example a",
+                "state": "needs_you",
+                "agents": [
+                  {
+                    "machine_id": "desk",
+                    "session_id": "s-a",
+                    "title": "Agent a",
+                    "state": "needs_you"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "conversations": []
+      },
+      "steps": [
+        {
+          "feed": null,
+          "number": 2
+        }
+      ]
+    },
+    {
+      "name": "a hub that does not sort Needs you leaves it to the app, the same in both places",
+      "todos": [
+        {
+          "id": "a",
+          "title": "Example a",
+          "origin": "main-chat",
+          "created_at": "2026-12-23T03:00:00Z",
+          "updated_at": "2026-12-23T03:50:00Z",
+          "agents": [
+            {
+              "machine_id": "desk",
+              "session_id": "s-a",
+              "linked_at": "2026-12-23T03:00:00Z"
+            }
+          ],
+          "supervision": {
+            "supervisor": "main-chat",
+            "state": ""
+          }
+        }
+      ],
+      "sessions": [
+        {
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "title": "Agent a",
+          "cwd": "/work/example",
+          "state": "needs_you",
+          "status": "blocked",
+          "state_since": "2026-12-23T03:55:00Z",
+          "updated_at": "2026-12-23T03:55:00Z",
+          "todo": {
+            "id": "a",
+            "title": "Example a"
+          }
+        }
+      ],
+      "interactions": [
+        {
+          "id": "ix-a",
+          "machine_id": "desk",
+          "session_id": "s-a",
+          "kind": "question",
+          "created_at": "2026-12-23T03:55:00Z",
+          "session_title": "Example",
+          "title": "Which one?"
+        },
+        {
+          "id": "ix-own",
+          "machine_id": "desk",
+          "session_id": "main-chat",
+          "kind": "question",
+          "created_at": "2026-12-23T03:55:00Z",
+          "session_title": "Example",
+          "title": "Which one?"
+        }
+      ],
+      "tree": {
+        "directions": [
+          {
+            "id": "main-chat",
+            "secretary": true,
+            "counts": {
+              "working": 0,
+              "needs_you": 1,
+              "stuck": 0,
+              "review": 0
+            },
+            "tasks": [
+              {
+                "id": "a",
+                "title": "Example a",
+                "state": "needs_you",
+                "agents": [
+                  {
+                    "machine_id": "desk",
+                    "session_id": "s-a",
+                    "title": "Agent a",
+                    "state": "needs_you"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "conversations": []
+      },
+      "steps": [
+        {
+          "feed": {
+            "epoch": "run-1",
+            "rev": 1,
+            "as_of": 1798000000001,
+            "entries": {
+              "running": {
+                "n": 0
+              }
+            }
+          },
+          "number": 2
+        }
+      ]
+    }
+  ]
+}

@@ -86,7 +86,7 @@ struct RowMarksTests {
         let source = try String(contentsOf: file, encoding: .utf8)
         #expect(source.range(of: #"id: "sidebar-starred", count: count,\s+badgeLook: \.neutral"#,
                              options: .regularExpression) != nil)
-        #expect(source.range(of: #"id: "sidebar-inbox", count: InboxStore.shared.unreadCount,\s+badgeLook: \.needs"#,
+        #expect(source.range(of: #"id: "sidebar-inbox", count: InboxStore.shared.badgeCount,\s+badgeLook: \.needs"#,
                              options: .regularExpression) != nil)
         // To-dos' number says what it counts; Inbox's, what is unread, stays a number.
         #expect(source.range(of: #"id: "sidebar-todos", count: model.todoNavigationCount,\s+badgeLook: \.needs, saysNeedsYou: model\.todoNavigation\?\.needsYou == true"#,

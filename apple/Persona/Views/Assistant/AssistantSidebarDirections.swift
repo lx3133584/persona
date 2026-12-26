@@ -412,12 +412,26 @@ struct SidebarConversationAttention: View {
     }
 }
 
-nonisolated enum SidebarConversationTaskPresentation {
-    private struct RequestID: Hashable {
-        let manager: String
-        let id: String
-    }
+/// Main Chat's row with its counts (`SidebarConversationTaskPresentation.mainCounts`). A view of its own: a tray or a card
+/// draws this row again and not the whole sidebar.
+struct SidebarMainCounts<Row: View>: View {
+    var node: DirectionTree.Direction
+    var key: SessionKey?
+    @ViewBuilder var row: (DirectionTree.Counts) -> Row
 
+    /// The tray is read once for the row: with the chat open its feed brings it, else nothing has asked for it yet.
+    private struct Read: Hashable { var key: SessionKey?, unread: Bool }
+
+    var body: some View {
+        row(SidebarConversationTaskPresentation.mainCounts(node, key: key))
+            .task(id: Read(key: key, unread: key.map { TasksStore.shared.tray(for: $0.sessionID) == nil } ?? false)) {
+                guard let key, let api = AppModel.shared.api(key.group) else { return }
+                TasksStore.shared.watchTray(key.sessionID, api: api)
+            }
+    }
+}
+
+nonisolated enum SidebarConversationTaskPresentation {
     static func hasChildren(_ node: DirectionTree.Direction) -> Bool {
         !node.tasks.isEmpty || !node.foldedTasks.isEmpty || node.foldedCount > 0 || !node.sessions.isEmpty
     }
@@ -445,35 +459,22 @@ nonisolated enum SidebarConversationTaskPresentation {
         return counts
     }
 
-    /// The hub gives each task one home. A request from a listed Agent contributes through that home, including
-    /// when the request also appears in Main. Mirror cards share the authoritative request's identity.
-    static func mainCounts(_ main: DirectionTree.Direction, conversations: [DirectionTree.Direction],
-                           requests: [Interaction], pending: Int) -> DirectionTree.Counts {
-        var counts = countsWithLooseRequests(main)
-        guard !requests.isEmpty else {
-            counts.needsYou = max(counts.needsYou, pending)
-            return counts
-        }
-        var represented = Set(agentIDs(main.tasks.filter { $0.state == .needsYou }))
-        represented.formUnion(main.sessions.filter { $0.ownState == .needsYou }.map(\.id))
-        for conversation in conversations {
-            represented.formUnion(agentIDs(conversation.tasks))
-            represented.formUnion(conversation.sessions.map(\.id))
-        }
-        var alreadyCounted = Set<RequestID>()
-        for request in requests where represented.contains(request.machineID + "/" + request.sessionID) {
-            alreadyCounted.insert(requestID(request))
-        }
-        for request in requests where Supervision.directUserRequest(request) {
-            if alreadyCounted.insert(requestID(request)).inserted {
-                counts.needsYou += 1
-            }
-        }
-        return counts
+    /// Main Chat's counts: what needs you there is what the strip over that chat writes, by the one function that makes the
+    /// strip (`AssistantActionBar.collapsedSummary`): the hub's number, and where the hub gave none (an older one, or none
+    /// read in this run) the app's own, the same in both places.
+    @MainActor static func mainCounts(_ main: DirectionTree.Direction, key: SessionKey?, now: Date = .now, store: TasksStore = .shared,
+                                      model: AppModel = .shared, viewStore: AssistantViewsStore = .shared) -> DirectionTree.Counts {
+        mainCounts(main, needsYou: key.map {
+            AssistantActionBar.collapsedSummary($0.sessionID, key: $0, main: $0.sessionID, now: now, store: store, model: model,
+                                                viewStore: viewStore).needsYouCount
+        })
     }
 
-    private static func requestID(_ request: Interaction) -> RequestID {
-        RequestID(manager: request.manager ?? "", id: request.isDisplayMirror ? request.mirrorOf ?? request.id : request.id)
+    /// The rest is the tree's. Before the conversation is known there is no strip, and the tree says all.
+    static func mainCounts(_ main: DirectionTree.Direction, needsYou: Int?) -> DirectionTree.Counts {
+        var counts = countsWithLooseRequests(main)
+        if let needsYou { counts.needsYou = needsYou }
+        return counts
     }
 
     private static func agentIDs(_ tasks: [DirectionTree.TaskNode]) -> [String] {

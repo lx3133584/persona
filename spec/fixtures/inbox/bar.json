@@ -2983,6 +2983,481 @@
         "shown_sections": [],
         "empty": "section"
       }
+    },
+    {
+      "name": "a_muted_agents_child_card_is_hidden_with_it",
+      "description": "静音了一个 Agent，它的子会话发来的卡片跟着它静音：不进需要你，也不算数；另一个没静音的 Agent 的子会话照常算。",
+      "source": [
+        "web/src/lib/inbox.ts: interactionMuted",
+        "docs/assistant/inbox.md: Section bar (#9053)"
+      ],
+      "derived": true,
+      "input": {
+        "items": [],
+        "interactions": [
+          {
+            "id": "p1",
+            "machine_id": "machine-a",
+            "session_id": "child",
+            "kind": "permission",
+            "created_at": "2026-01-01T00:10:00Z",
+            "session_title": "示例会话",
+            "title": "Claude 等你批准",
+            "folded_under": "parent",
+            "folded_as": "subtask"
+          },
+          {
+            "id": "p2",
+            "machine_id": "machine-a",
+            "session_id": "other-child",
+            "kind": "permission",
+            "created_at": "2026-01-01T00:10:00Z",
+            "session_title": "示例会话",
+            "title": "Claude 等你批准",
+            "folded_under": "other",
+            "folded_as": "subtask"
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "machine-a",
+            "session_id": "parent",
+            "title": "示例会话",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "idle",
+            "space_id": "space-a",
+            "space_name": "示例项目"
+          },
+          {
+            "machine_id": "machine-a",
+            "session_id": "other",
+            "title": "示例会话",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "idle",
+            "space_id": "space-a",
+            "space_name": "另一个项目"
+          }
+        ],
+        "mutes": {
+          "spaces": [],
+          "sessions": [
+            "machine-a/parent"
+          ],
+          "allowed": []
+        },
+        "settings": {
+          "source": "",
+          "kind": "",
+          "query": "",
+          "chosen": "action"
+        }
+      },
+      "expected": {
+        "bar": [
+          {
+            "id": "action",
+            "count": 1,
+            "tone": "needs"
+          },
+          {
+            "id": "all",
+            "count": null,
+            "tone": null
+          }
+        ],
+        "shown_sections": [
+          "action"
+        ],
+        "empty": null
+      }
+    },
+    {
+      "name": "nothing_waits_once_the_only_card_is_a_muted_agents_childs",
+      "description": "只有这一张卡时，需要你是 0，页面说都看完了。",
+      "source": [
+        "web/src/lib/inbox.ts: interactionMuted",
+        "docs/assistant/inbox.md: Section bar (#9053)"
+      ],
+      "derived": true,
+      "input": {
+        "items": [],
+        "interactions": [
+          {
+            "id": "p1",
+            "machine_id": "machine-a",
+            "session_id": "child",
+            "kind": "permission",
+            "created_at": "2026-01-01T00:10:00Z",
+            "session_title": "示例会话",
+            "title": "Claude 等你批准",
+            "folded_under": "parent",
+            "folded_as": "subtask"
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "machine-a",
+            "session_id": "parent",
+            "title": "示例会话",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "idle",
+            "space_id": "space-a",
+            "space_name": "示例项目"
+          }
+        ],
+        "mutes": {
+          "spaces": [],
+          "sessions": [
+            "machine-a/parent"
+          ],
+          "allowed": []
+        },
+        "settings": {
+          "source": "",
+          "kind": "",
+          "query": "",
+          "chosen": "action"
+        }
+      },
+      "expected": {
+        "bar": [
+          {
+            "id": "action",
+            "count": 0,
+            "tone": "needs"
+          },
+          {
+            "id": "all",
+            "count": null,
+            "tone": null
+          }
+        ],
+        "shown_sections": [],
+        "empty": "caught_up"
+      }
+    },
+    {
+      "name": "a_muted_agents_child_on_another_computer_is_hidden_with_it",
+      "description": "子会话在另一台电脑上时，按父会话所在的电脑找它有没有静音。",
+      "source": [
+        "web/src/lib/inbox.ts: interactionMuted",
+        "docs/assistant/inbox.md: Section bar (#9053)"
+      ],
+      "derived": true,
+      "input": {
+        "items": [],
+        "interactions": [
+          {
+            "id": "p1",
+            "machine_id": "machine-b",
+            "session_id": "child",
+            "kind": "permission",
+            "created_at": "2026-01-01T00:10:00Z",
+            "session_title": "示例会话",
+            "title": "Claude 等你批准",
+            "folded_under": "parent",
+            "folded_under_machine_id": "machine-a",
+            "folded_as": "subtask"
+          },
+          {
+            "id": "p2",
+            "machine_id": "machine-a",
+            "session_id": "own",
+            "kind": "permission",
+            "created_at": "2026-01-01T00:10:00Z",
+            "session_title": "示例会话",
+            "title": "Claude 等你批准"
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "machine-a",
+            "session_id": "parent",
+            "title": "示例会话",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "idle",
+            "space_id": "space-a",
+            "space_name": "示例项目"
+          }
+        ],
+        "mutes": {
+          "spaces": [],
+          "sessions": [
+            "machine-a/parent"
+          ],
+          "allowed": []
+        },
+        "settings": {
+          "source": "",
+          "kind": "",
+          "query": "",
+          "chosen": "action"
+        }
+      },
+      "expected": {
+        "bar": [
+          {
+            "id": "action",
+            "count": 1,
+            "tone": "needs"
+          },
+          {
+            "id": "all",
+            "count": null,
+            "tone": null
+          }
+        ],
+        "shown_sections": [
+          "action"
+        ],
+        "empty": null
+      }
+    },
+    {
+      "name": "a_muted_spaces_child_card_is_hidden_with_it",
+      "description": "静音的是父会话所在的项目时，子会话的卡片也跟着静音；单独打开了通知的父会话除外。",
+      "source": [
+        "web/src/lib/inbox.ts: interactionMuted",
+        "docs/assistant/inbox.md: Section bar (#9053)"
+      ],
+      "derived": true,
+      "input": {
+        "items": [],
+        "interactions": [
+          {
+            "id": "p1",
+            "machine_id": "machine-a",
+            "session_id": "child",
+            "kind": "permission",
+            "created_at": "2026-01-01T00:10:00Z",
+            "session_title": "示例会话",
+            "title": "Claude 等你批准",
+            "folded_under": "parent",
+            "folded_as": "subtask"
+          },
+          {
+            "id": "p2",
+            "machine_id": "machine-a",
+            "session_id": "child-2",
+            "kind": "permission",
+            "created_at": "2026-01-01T00:10:00Z",
+            "session_title": "示例会话",
+            "title": "Claude 等你批准",
+            "folded_under": "allowed",
+            "folded_as": "subtask"
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "machine-a",
+            "session_id": "parent",
+            "title": "示例会话",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "idle",
+            "space_id": "space-a",
+            "space_name": "示例项目"
+          },
+          {
+            "machine_id": "machine-a",
+            "session_id": "allowed",
+            "title": "示例会话",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "idle",
+            "space_id": "space-a",
+            "space_name": "示例项目"
+          }
+        ],
+        "mutes": {
+          "spaces": [
+            "machine-a/示例项目"
+          ],
+          "sessions": [],
+          "allowed": [
+            "machine-a/allowed"
+          ]
+        },
+        "settings": {
+          "source": "",
+          "kind": "",
+          "query": "",
+          "chosen": "action"
+        }
+      },
+      "expected": {
+        "bar": [
+          {
+            "id": "action",
+            "count": 1,
+            "tone": "needs"
+          },
+          {
+            "id": "all",
+            "count": null,
+            "tone": null
+          }
+        ],
+        "shown_sections": [
+          "action"
+        ],
+        "empty": null
+      }
+    },
+    {
+      "name": "a_mute_on_the_child_itself_does_not_hide_its_card",
+      "description": "静音只看父会话：子会话没有自己的行，记在它自己名下的静音不算。",
+      "source": [
+        "web/src/lib/inbox.ts: interactionMuted",
+        "docs/assistant/inbox.md: Section bar (#9053)"
+      ],
+      "derived": true,
+      "input": {
+        "items": [],
+        "interactions": [
+          {
+            "id": "p1",
+            "machine_id": "machine-a",
+            "session_id": "child",
+            "kind": "permission",
+            "created_at": "2026-01-01T00:10:00Z",
+            "session_title": "示例会话",
+            "title": "Claude 等你批准",
+            "folded_under": "parent",
+            "folded_as": "subtask"
+          }
+        ],
+        "sessions": [
+          {
+            "machine_id": "machine-a",
+            "session_id": "parent",
+            "title": "示例会话",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "idle",
+            "space_id": "space-a",
+            "space_name": "示例项目"
+          }
+        ],
+        "mutes": {
+          "spaces": [],
+          "sessions": [
+            "machine-a/child"
+          ],
+          "allowed": []
+        },
+        "settings": {
+          "source": "",
+          "kind": "",
+          "query": "",
+          "chosen": "action"
+        }
+      },
+      "expected": {
+        "bar": [
+          {
+            "id": "action",
+            "count": 1,
+            "tone": "needs"
+          },
+          {
+            "id": "all",
+            "count": null,
+            "tone": null
+          }
+        ],
+        "shown_sections": [
+          "action"
+        ],
+        "empty": null
+      }
+    },
+    {
+      "name": "the_lark_filter_has_what_the_cli_sent",
+      "description": "筛飞书时，飞书命令行工具送来的条目也在里面，和飞书自己的一起数；邮件不在。",
+      "source": [
+        "web/src/lib/inbox.ts: isLarkSource",
+        "docs/assistant/inbox.md: Section bar (#9053)"
+      ],
+      "derived": true,
+      "input": {
+        "items": [
+          {
+            "id": "a1",
+            "source": "lark",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action"
+          },
+          {
+            "id": "c1",
+            "source": "larkcli",
+            "kind": "dm",
+            "account": "larkcli",
+            "account_name": "飞书 CLI",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action"
+          },
+          {
+            "id": "m1",
+            "source": "mail",
+            "kind": "mail",
+            "account": "acc1",
+            "account_name": "个人邮箱",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-01-01T00:59:00Z",
+            "tier": "action",
+            "status": "action"
+          }
+        ],
+        "interactions": [],
+        "sessions": [],
+        "mutes": {
+          "spaces": [],
+          "sessions": [],
+          "allowed": []
+        },
+        "settings": {
+          "source": "feishu",
+          "kind": "",
+          "query": "",
+          "chosen": "action"
+        }
+      },
+      "expected": {
+        "bar": [
+          {
+            "id": "action",
+            "count": 2,
+            "tone": "needs"
+          },
+          {
+            "id": "all",
+            "count": null,
+            "tone": null
+          }
+        ],
+        "shown_sections": [
+          "action"
+        ],
+        "empty": null
+      }
     }
   ]
 }

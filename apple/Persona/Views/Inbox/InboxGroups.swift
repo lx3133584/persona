@@ -81,6 +81,7 @@ nonisolated enum InboxGroups {
 
     /// An item's source group: Lark, each mail account, each connector or extension source (by its account), else its source.
     static func sourceKey(_ it: InboxItem) -> String {
+        if it.isLarkSource { return "lark" } // lark-cli's items group with Lark's
         if it.connector != nil { return "c:\(it.account)" }
         if it.source == "mail" { return "mail:\(it.account)" }
         return it.source

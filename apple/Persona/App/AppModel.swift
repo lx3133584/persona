@@ -3800,6 +3800,9 @@ final class AppModel {
     /// the hub told none for is not in it. Apart from `managerRosters`, which every page that names a manager reads: these
     /// move with every change of an inbox, and only the switcher shows them.
     var inboxNeedsYou: [String: [String: Int]] = [:]
+    /// The unread ones among them (`HubManager.inboxUnread`), kept the same way: the Inbox badge while the list is not read
+    /// (`InboxStore.badgeCount`).
+    var inboxUnread: [String: [String: Int]] = [:]
     /// The agents waiting for the user at each assistant of the hub-level group's hub, by manager id
     /// (`AssistantBadges.waiting`), as this app counts them where a hub or an assistant is from before counts views
     /// (`ownWaiting`): counted with the tab badges, set only when a number changes.
@@ -7929,6 +7932,7 @@ final class AppModel {
             sessionLists.forget(group)
             forgetChildren(group) // before the sessions: a side read for an open chat would be listed on its own
             inboxNeedsYou[group] = nil
+            inboxUnread[group] = nil
             if managerRosters[group] != nil { rostersKept.insert(group) }
             StateCache.removeInWriteOrder(Self.snapshotName(group), in: stateFolder)
         }

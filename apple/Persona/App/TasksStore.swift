@@ -116,6 +116,9 @@ final class TasksStore {
     /// a read fails it is repeated: how many times so far.
     @ObservationIgnored private var undecidedTrays: [String: Int] = [:]
     @ObservationIgnored private(set) var trayRetries: [String: Task<Void, Never>] = [:]
+    /// Conversations whose tray a row outside the chat writes (`watchTray`), with the connection it is read over.
+    @ObservationIgnored private var trayWatches: [String: APIClient] = [:]
+    @ObservationIgnored private(set) var trayReads: [String: Task<Void, Never>] = [:]
     /// The waits before an undecided push's read is repeated, no more often than there are waits (the web's `TRAY_RETRY_MS`).
     @ObservationIgnored var trayRetryDelays: [Duration] = [.milliseconds(200), .seconds(1), .seconds(3), .seconds(10), .seconds(30), .seconds(60)]
     // Fine-grained observable cells (P5): isolate per-plan, per-conversation plan scope, per-todo plan task,
@@ -213,6 +216,9 @@ final class TasksStore {
         undecidedTrays = [:]
         for task in trayRetries.values { task.cancel() }
         trayRetries = [:]
+        trayWatches = [:]
+        for task in trayReads.values { task.cancel() }
+        trayReads = [:]
         browsing = []
         needsFullRead = []
         tailSizes = [:]
@@ -355,6 +361,8 @@ final class TasksStore {
         feedCursors[conversation] = nil
         needsFullRead.insert(conversation)
         trimIdle(conversation)
+        // The chat was left before its read said what the hub's tray is: the row that writes its number asks itself.
+        if asksTray(conversation) { readTray(conversation) }
     }
 
     private func cancelFeed(_ conversation: String) {
@@ -903,7 +911,10 @@ final class TasksStore {
         if trays[conversation]?.epoch != tray.epoch, readTrays.contains(conversation) {
             for fence in reads.values { fence.undecidedTrays.insert(conversation) }
             undecidedTrays[conversation] = 0
-            guard readers[conversation]?.isEmpty == false else { return }
+            guard readers[conversation]?.isEmpty == false else {
+                if trayReads[conversation] == nil { readTray(conversation) }
+                return
+            }
             if loading[conversation] != nil { again.insert(conversation) } else { load(conversation, refreshTodos: false) }
             return
         }
@@ -931,9 +942,57 @@ final class TasksStore {
     /// A resumed connection brings what was missed, but not a second time the push whose reads failed while the hub was
     /// away: the feeds open with one are read again.
     func resumed() {
-        for conversation in undecidedTrays.keys where readers[conversation]?.isEmpty == false {
-            load(conversation, refreshTodos: false)
+        for conversation in undecidedTrays.keys {
+            if readers[conversation]?.isEmpty == false { load(conversation, refreshTodos: false) } else { readTray(conversation) }
         }
+    }
+
+    /// Keeps the tray of a conversation whose chat may not be open, for the row that writes its number (the sidebar's Main
+    /// Chat). The hub pushes a tray as it changes, so only the first one, and the one after a reconnect, is asked for;
+    /// while the chat is open its own reads bring it.
+    @discardableResult
+    func watchTray(_ conversation: String, api: APIClient) -> Task<Void, Never>? {
+        guard !conversation.isEmpty else { return nil }
+        trayWatches[conversation] = api.currentAssistantSettings()
+        return asksTray(conversation) && trayReads[conversation] == nil ? readTray(conversation) : nil
+    }
+
+    /// Whether a watched conversation's tray has still to be asked for: the hub has not said what it is, nor that it has none
+    /// (an older hub: no row asks it twice), or a push came that the last answer does not place, with no one reading then.
+    private func asksTray(_ conversation: String) -> Bool {
+        trays[conversation] == nil && !readTrays.contains(conversation) || undecidedTrays[conversation] != nil
+    }
+
+    /// Reads a watched conversation's tray, and nothing else of its feed. A push that this read cannot place has it read
+    /// again after a wait, as the chat's reads do (`retryTray`); any other read that fails leaves what is shown until the
+    /// next push or reconnect.
+    @discardableResult
+    private func readTray(_ conversation: String) -> Task<Void, Never>? {
+        guard let api = trayWatches[conversation], readers[conversation]?.isEmpty != false else { return nil }
+        trayReads[conversation]?.cancel()
+        let ticket = generation, waits = [Duration.zero] + trayRetryDelays
+        let task = Task {
+            defer { if !Task.isCancelled, ticket == generation { trayReads[conversation] = nil } }
+            for wait in waits {
+                if wait > .zero { try? await Task.sleep(for: wait) }
+                guard rowReads(conversation, ticket) else { return }
+                let fence = beginRead()
+                defer { reads[fence.id] = nil }
+                let page = try? await api.feed(conversation: conversation, read: .tail(1))
+                guard rowReads(conversation, ticket) else { return }
+                if let page {
+                    answered(tray: page.tray, conversation: conversation, api: api, fence: fence)
+                    again.remove(conversation) // set for a chat's read to repeat; this one repeats itself
+                }
+                if undecidedTrays[conversation] == nil { return }
+            }
+        }
+        trayReads[conversation] = task
+        return task
+    }
+
+    private func rowReads(_ conversation: String, _ ticket: UInt) -> Bool {
+        !Task.isCancelled && ticket == generation && readers[conversation]?.isEmpty != false
     }
 
     /// The tray of a feed answer. Every answer of a hub that has one carries it, so one without takes the kept tray away:
@@ -992,7 +1051,7 @@ final class TasksStore {
             guard readers[conversation]?.isEmpty == false || (api != nil && readers[conversation] == nil) else { return nil }
             if loading[conversation] != nil { again.insert(conversation) }
             return load(conversation, refreshTodos: false, api: api ?? feedAPIs[conversation])
-        }
+        } + trayWatches.keys.compactMap { readTray($0) }
     }
 
     func received(_ item: FeedItem, group: String = "") {

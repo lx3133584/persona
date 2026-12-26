@@ -8,19 +8,33 @@ import UIKit
 /// Replays spec/fixtures/entries/tray/number.json, which the web replays too (assistant-tray-number-fixture.test.tsx): the
 /// In Progress number over the composer is the hub's while trays arrive with the feed and as pushes, across a dropped
 /// connection, a restarted hub, answers and pushes that arrive late, and the device's own rows with a hub without trays.
-/// Only the hub is faked.
+/// main_number.json is the same for the main conversation's Needs You, which the sidebar's Main Chat writes too, with the
+/// chat open or not. Only the hub is faked.
 @MainActor
 struct RunningTrayNumberTests {
     private struct Fixture: Decodable {
         var conversation: String
         var now: String
         var cases: [Case]
+
+        /// The cases with a conversation of this name, as their JSON says it.
+        static func read(_ name: String) throws -> Self {
+            let repo = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+            return try JSON.decoder.decode(Self.self, from: Data(contentsOf: repo.appending(path: "spec/fixtures/entries/tray/" + name)))
+        }
+    }
+
+    /// Who reads the feed: the chat, whole (an older manager) or its tail, or the sidebar's Main Chat with no chat open.
+    enum Reader: CaseIterable, Sendable { case whole, tail, sidebar
     }
 
     struct Case: Decodable, CustomTestStringConvertible {
         var name: String
         var todos: [TodoItem]
         var sessions: [Session]
+        var interactions: [Interaction]?
+        /// The sidebar's tree in main_number.json, as `GET /assistant/directions` has it.
+        var tree: DirectionTree?
         var steps: [Step]
         var testDescription: String { name }
     }
@@ -60,19 +74,45 @@ struct RunningTrayNumberTests {
         }
     }
 
-    private static func fixture() throws -> Fixture {
-        let repo = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        return try JSON.decoder.decode(Fixture.self, from: Data(contentsOf: repo.appending(path: "spec/fixtures/entries/tray/number.json")))
-    }
-
     private func object(_ tray: ConversationTray) throws -> Any { try JSONSerialization.jsonObject(with: JSONEncoder().encode(tray)) }
 
-    /// The whole feed, as an older manager answers it, and its tail.
-    @Test(arguments: [false, true])
-    func everyCaseWritesTheHubsNumber(_ tail: Bool) async throws {
-        let fixture = try Self.fixture()
+    @Test(arguments: Reader.allCases)
+    func everyCaseWritesTheHubsNumber(_ reader: Reader) async throws {
+        let fixture = try Fixture.read("number.json")
         #expect(fixture.cases.count >= 24)
-        for c in fixture.cases { try await replay(c, tail: tail, conversation: fixture.conversation, now: #require(JSON.parseDate(fixture.now))) }
+        for c in fixture.cases { try await replay(c, by: reader, conversation: fixture.conversation, now: #require(JSON.parseDate(fixture.now))) }
+    }
+
+    @Test(arguments: Reader.allCases)
+    func mainChatWritesTheNumberOverItsChat(_ reader: Reader) async throws {
+        let fixture = try Fixture.read("main_number.json")
+        #expect(fixture.cases.count >= 6)
+        for c in fixture.cases { try await replay(c, by: reader, conversation: fixture.conversation, now: #require(JSON.parseDate(fixture.now))) }
+    }
+
+    /// A hub started again while neither the chat nor the sidebar was open: its push cannot be placed after what the chat
+    /// read, and nobody reads then. The sidebar asks as it opens, instead of writing the number from before.
+    @Test func theSidebarAsksForATrayPushedWhileNothingWasOpen() async throws {
+        func tray(_ epoch: String, _ n: Int) throws -> ConversationTray {
+            try JSON.decoder.decode(ConversationTray.self, from: Data(#"{"epoch":"\#(epoch)","rev":1,"as_of":1,"entries":{"needs_you":{"n":\#(n)}}}"#.utf8))
+        }
+        let conversation = "main-chat", hub = FakeHub(), feed = Feed(), page = UUID()
+        hub.onAsync("GET", "/api/v1/assistant/conversations/\(conversation)/feed") { _ in
+            feed.asked += 1
+            return try JSONSerialization.data(withJSONObject: ["items": [], "watermark": "2026-12-23T04:00:00Z", "tray": object(#require(feed.tray))])
+        }
+        let todoStore = TodoStore(cachedTodos: [], cacheWriter: nil, hubListChanged: {})
+        defer { todoStore.forget() }
+        let tasks = TasksStore(todoStore: todoStore, toast: { _ in })
+        feed.tray = try tray("before", 1)
+        await tasks.showFeed(conversation, owner: page, api: hub.client, main: true, tail: true, refreshTodos: false)?.value
+        tasks.hideFeed(conversation, owner: page)
+        feed.tray = try tray("after", 3)
+        tasks.received(tray: try tray("after", 3), conversation: conversation)
+        #expect(feed.asked == 1 && tasks.tray(for: conversation)?.entries.needsYou?.n == 1)
+        await tasks.watchTray(conversation, api: hub.client)?.value
+        #expect(feed.asked == 2 && tasks.tray(for: conversation)?.entries.needsYou?.n == 3)
+        #expect(tasks.watchTray(conversation, api: hub.client) == nil, "asked once: the pushes keep it")
     }
 
     /// The bar itself on screen, not the values it is made from: what its entry and its open tray's header say.
@@ -142,7 +182,7 @@ struct RunningTrayNumberTests {
         var asked = 0
     }
 
-    private func replay(_ c: Case, tail: Bool, conversation: String, now: Date) async throws {
+    private func replay(_ c: Case, by reader: Reader, conversation: String, now: Date) async throws {
         let hub = FakeHub()
         let feed = Feed()
         hub.onAsync("GET", "/api/v1/assistant/conversations/\(conversation)/feed") { _ in
@@ -166,11 +206,17 @@ struct RunningTrayNumberTests {
         tasks.trayRetryDelays = tasks.trayRetryDelays.map { _ in .zero }
         let model = AppModel()
         model.applySessions([MachineRef(group: "", id: "desk"): c.sessions])
+        model.replaceInteractions("", c.interactions ?? [])
         let views = AssistantViewsStore()
         let page = UUID()
+        let key = SessionKey(machineID: "desk", sessionID: conversation), main = c.tree == nil ? nil : key
 
         func read() -> Task<Void, Never>? {
-            tasks.showFeed(conversation, owner: page, api: hub.client, main: false, tail: tail, refreshTodos: false)
+            guard reader != .sidebar else {
+                // A tray it has is kept by the pushes: only a new connection asks again.
+                return tasks.watchTray(conversation, api: hub.client) ?? tasks.reconnected().first
+            }
+            return tasks.showFeed(conversation, owner: page, api: hub.client, main: main != nil, tail: reader == .tail, refreshTodos: false)
         }
         func push(_ tray: ConversationTray) throws {
             let frame = try JSONSerialization.data(withJSONObject: ["type": "assistant_tray", "conversation": conversation, "tray": object(tray)])
@@ -185,14 +231,14 @@ struct RunningTrayNumberTests {
             var asked = -1
             while asked != feed.asked {
                 asked = feed.asked
-                while let retry = tasks.trayRetries[conversation] { await retry.value }
+                while let retry = tasks.trayRetries[conversation] ?? tasks.trayReads[conversation] { await retry.value }
                 for _ in 0..<50 { await Task.yield() }
             }
         }
 
         for (i, step) in c.steps.enumerated() {
             feed.fails = step.fails
-            let before = feed.asked
+            let before = feed.asked, had = tasks.tray(for: conversation) != nil
             switch step.kind {
             case .feed(let tray):
                 feed.tray = tray
@@ -222,16 +268,25 @@ struct RunningTrayNumberTests {
                 answer.finish()
                 await reading?.value
             }
+            // The row asks once more as its tray turns up (`SidebarMainCounts`).
+            if reader == .sidebar, !had, tasks.tray(for: conversation) != nil { tasks.watchTray(conversation, api: hub.client) }
             await settled()
             // A hub that stays away is asked a few times more, not for ever.
             #expect(feed.asked - before < 10 && (step.fails == 0 || feed.asked - before > 1), "\(c.name), step \(i + 1): \(feed.asked - before) reads")
-            let folded = AssistantActionBar.collapsedSummary(conversation, now: now, store: tasks, model: model, viewStore: views)
-            let open = AssistantActionBar.content(conversation, now: now, store: tasks, model: model, viewStore: views)
+            let entry = main == nil ? ActionTray.running : .needsYou
+            let folded = AssistantActionBar.collapsedSummary(conversation, key: main, main: main?.sessionID, now: now, store: tasks, model: model, viewStore: views)
+            let open = AssistantActionBar.content(conversation, key: main, main: main?.sessionID, now: now, store: tasks, model: model, viewStore: views)
             // The words drawn: the entry's digits, and the open tray's after its title.
             let digits = step.number > 0 ? String(step.number) : nil
-            #expect(folded.count(.running) == step.number, "\(c.name), step \(i + 1): the entry")
-            #expect(AssistantActionBar.entryText(folded.count(.running)) == digits, "\(c.name), step \(i + 1): the entry")
-            #expect(AssistantActionBar.headerText(open.count(.running)) == (digits.map { " · \($0)" } ?? ""), "\(c.name), step \(i + 1): the open tray's header")
+            #expect(folded.count(entry) == step.number, "\(c.name), step \(i + 1): the entry")
+            #expect(AssistantActionBar.entryText(folded.count(entry)) == digits, "\(c.name), step \(i + 1): the entry")
+            #expect(AssistantActionBar.headerText(open.count(entry)) == (digits.map { " · \($0)" } ?? ""), "\(c.name), step \(i + 1): the open tray's header")
+            if let node = c.tree?.secretary(conversation) {
+                let row = SidebarConversationTaskPresentation.mainCounts(node, key: key, now: now, store: tasks, model: model, viewStore: views)
+                #expect(row.needsYou == step.number, "\(c.name), step \(i + 1): the sidebar's Main Chat")
+            } else {
+                #expect(main == nil, "\(c.name): no Main Chat in its tree")
+            }
         }
     }
 }

@@ -191,6 +191,13 @@ extension AppModel {
         return AssistantBadges.counts(roster: roster, waiting: waiting, inbox: inboxNeedsYou[group] ?? [:])
     }
 
+    /// The unread open items of the current assistant's inbox as the hub's roster last told them (`inbox_unread_needs_you`);
+    /// nil where it told none: an older hub or assistant, one that is offline, or no roster read in this run.
+    var rosterInboxUnread: Int? {
+        guard let group = hub?.group, let unread = inboxUnread[group], let roster = managerRosters[group] else { return nil }
+        return unread[assistantScope?.current ?? roster.defaultID]
+    }
+
     /// Whether an assistant other than the current one has something waiting: the mark on the sidebar's head.
     var othersWaiting: Bool {
         guard let current = currentAssistant?.id else { return false }

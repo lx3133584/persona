@@ -18,6 +18,11 @@ final class InboxProjection {
         var mentionLabel = String(localized: "@Me")
 
         static let sourceLabelPrefix = "label:"
+        /// The Lark chip: the gateway's items and lark-cli's (`InboxItem.isLarkSource`).
+        static let lark = "feishu"
+
+        /// A source kept from before lark-cli's items joined Lark: its own chip is gone, so it is Lark's now.
+        static func current(source: String) -> String { source == InboxItem.larkCLI ? lark : source }
 
         var sourceLabel: String? {
             source.hasPrefix(Self.sourceLabelPrefix) ? String(source.dropFirst(Self.sourceLabelPrefix.count)) : nil
@@ -26,7 +31,7 @@ final class InboxProjection {
         func matchesWithoutFolder(_ item: InboxItem) -> Bool {
             if let sourceLabel {
                 if item.sourceLabel != sourceLabel { return false }
-            } else if !source.isEmpty && item.account != source && item.source != source {
+            } else if !source.isEmpty && item.account != source && item.source != source && !(source == Self.lark && item.isLarkSource) {
                 return false
             }
             if !kind.isEmpty && !(item.kind == kind || kind == "group" && item.kind == "bot" || kind == "mention" && (item.kind == "doc" || item.kind == "moment" && item.kindLabel == mentionLabel)) { return false }
@@ -81,7 +86,7 @@ final class InboxProjection {
         var seenLabels = Set<String>()
         for item in items where filter.scope.has(item.manager) {
             // Source chips include archived and currently filtered-out items, first occurrence wins.
-            if item.connector != nil && seen.insert(item.account).inserted {
+            if item.connector != nil && !item.isLarkSource && seen.insert(item.account).inserted {
                 sources.append(Source(id: item.account, name: item.accountName))
             }
             if let label = item.sourceLabel, let name = item.displaySourceLabel, seenLabels.insert(label).inserted {

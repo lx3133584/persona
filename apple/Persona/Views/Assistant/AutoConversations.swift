@@ -183,5 +183,5 @@ nonisolated struct AutoConversations: Equatable, Sendable {
     /// How many of them wait for the user.
     var needsYou: Int { auto.count { $0.state == .needsYou } }
     var working: Bool { auto.contains { $0.state == .working } }
-    var unread: Int { auto.count { $0.state == .unread } }
+    var unread: Int { auto.count { $0.showsUnread() } }
 }

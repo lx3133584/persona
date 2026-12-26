@@ -291,6 +291,14 @@ import Observation
         return result
     }
 
+    /// The Working number of a paged hub without the agents whose computer is offline: the hub counts the state an agent
+    /// was last in, whatever its computer. `offline`: the computers of the list that are, with how many of their agents
+    /// the list has that say they work, for one whose own counts are not read yet.
+    func working(offline: [(scope: Scope, loaded: Int)]) -> Int {
+        Self.working(total: stateCounts?[.working] ?? 0, offline: offline.map { aggregate($0.scope)?.state["working"] ?? $0.loaded })
+    }
+    nonisolated static func working(total: Int, offline: [Int]) -> Int { max(0, total - offline.reduce(0, +)) }
+
     func select(_ query: SessionListQuery, hub: String?, model: AppModel) async {
         if selected != query || hubFilter != hub {
             sections.values.forEach { $0.cancel() }

@@ -65,8 +65,8 @@ struct InboxTests {
         #expect(!chat.isTriaged && chat.triage == .action) // not triaged yet: shown as needing you
         #expect(chat.kindLabel == "@我")
         var read = chat
-        read.read = true // read in Feishu while it still needs me: no @ flag
-        #expect(read.kindLabel == nil)
+        read.read = true // read in Feishu: it still mentions me, as the web's row says
+        #expect(read.kindLabel == "@我")
         let conv = try #require(chat.larkConversation)
         #expect(conv.id == "f1" && conv.isGroup && conv.focus == "11" && conv.unread == 3)
 

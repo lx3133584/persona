@@ -1,0 +1,363 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "one_working_agent_on_an_offline_computer",
+      "description": "The computer went offline while its one Agent worked: nothing runs, and the Agent is under Recent.",
+      "input": {
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "a",
+            "title": "a",
+            "cwd": "/home/user/project",
+            "status": "working",
+            "state": "working",
+            "updated_at": "2026-12-01T08:01:00Z"
+          }
+        ],
+        "machines": [
+          {
+            "id": "studio",
+            "name": "Studio",
+            "kind": "node",
+            "online": false
+          }
+        ]
+      },
+      "expected": {
+        "running": [],
+        "recent": [
+          "studio/a"
+        ],
+        "working": 0
+      }
+    },
+    {
+      "name": "the_other_computers_agents_go_on",
+      "description": "Only the offline computer's Agents leave what runs, whatever state they were last in; the latest comes first.",
+      "input": {
+        "sessions": [
+          {
+            "machine_id": "laptop",
+            "session_id": "a",
+            "title": "a",
+            "cwd": "/home/user/project",
+            "status": "working",
+            "state": "working",
+            "updated_at": "2026-12-01T08:01:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "b",
+            "title": "b",
+            "cwd": "/home/user/project",
+            "status": "working",
+            "state": "working",
+            "updated_at": "2026-12-01T08:02:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "c",
+            "title": "c",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "unread",
+            "updated_at": "2026-12-01T08:04:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "d",
+            "title": "d",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "idle",
+            "updated_at": "2026-12-01T08:03:00Z"
+          },
+          {
+            "machine_id": "laptop",
+            "session_id": "e",
+            "title": "e",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "idle",
+            "updated_at": "2026-12-01T08:05:00Z"
+          }
+        ],
+        "machines": [
+          {
+            "id": "laptop",
+            "name": "Laptop",
+            "kind": "node",
+            "online": true
+          },
+          {
+            "id": "studio",
+            "name": "Studio",
+            "kind": "node",
+            "online": false
+          }
+        ]
+      },
+      "expected": {
+        "running": [
+          "laptop/a",
+          "laptop/e"
+        ],
+        "recent": [
+          "studio/c",
+          "studio/d",
+          "studio/b"
+        ],
+        "working": 1
+      }
+    },
+    {
+      "name": "needs_you_the_hub_still_counts_stays",
+      "description": "The hub counts a card of an offline computer's Agent under Needs you: that Agent stays where it is listed, the working one beside it does not.",
+      "input": {
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "a",
+            "title": "a",
+            "cwd": "/home/user/project",
+            "status": "blocked",
+            "state": "needs_you",
+            "updated_at": "2026-12-01T08:01:00Z",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "question"
+              },
+              "rank": 1,
+              "counted": true
+            }
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "b",
+            "title": "b",
+            "cwd": "/home/user/project",
+            "status": "working",
+            "state": "working",
+            "updated_at": "2026-12-01T08:02:00Z",
+            "view": {
+              "phase": "working",
+              "reason": {
+                "kind": "working"
+              },
+              "rank": 30
+            }
+          }
+        ],
+        "machines": [
+          {
+            "id": "studio",
+            "name": "Studio",
+            "kind": "node",
+            "online": false
+          }
+        ]
+      },
+      "expected": {
+        "running": [
+          "studio/a"
+        ],
+        "recent": [
+          "studio/b"
+        ],
+        "working": 0
+      }
+    },
+    {
+      "name": "needs_you_the_hub_no_longer_counts_goes",
+      "description": "One the hub lists without counting goes to Recent with the rest.",
+      "input": {
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "a",
+            "title": "a",
+            "cwd": "/home/user/project",
+            "status": "blocked",
+            "state": "needs_you",
+            "updated_at": "2026-12-01T08:01:00Z",
+            "view": {
+              "phase": "needs_you",
+              "reason": {
+                "kind": "question"
+              },
+              "rank": 1,
+              "counted": false
+            }
+          },
+          {
+            "machine_id": "laptop",
+            "session_id": "b",
+            "title": "b",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "idle",
+            "updated_at": "2026-12-01T08:02:00Z"
+          }
+        ],
+        "machines": [
+          {
+            "id": "laptop",
+            "name": "Laptop",
+            "kind": "node",
+            "online": true
+          },
+          {
+            "id": "studio",
+            "name": "Studio",
+            "kind": "node",
+            "online": false
+          }
+        ]
+      },
+      "expected": {
+        "running": [
+          "laptop/b"
+        ],
+        "recent": [
+          "studio/a"
+        ],
+        "working": 0
+      }
+    },
+    {
+      "name": "everything_online_stays",
+      "description": "With every computer online nothing moves.",
+      "input": {
+        "sessions": [
+          {
+            "machine_id": "laptop",
+            "session_id": "a",
+            "title": "a",
+            "cwd": "/home/user/project",
+            "status": "working",
+            "state": "working",
+            "updated_at": "2026-12-01T08:01:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "b",
+            "title": "b",
+            "cwd": "/home/user/project",
+            "status": "working",
+            "state": "working",
+            "updated_at": "2026-12-01T08:02:00Z"
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "c",
+            "title": "c",
+            "cwd": "/home/user/project",
+            "status": "idle",
+            "state": "idle",
+            "updated_at": "2026-12-01T08:03:00Z"
+          }
+        ],
+        "machines": [
+          {
+            "id": "laptop",
+            "name": "Laptop",
+            "kind": "node",
+            "online": true
+          },
+          {
+            "id": "studio",
+            "name": "Studio",
+            "kind": "node",
+            "online": true
+          }
+        ]
+      },
+      "expected": {
+        "running": [
+          "laptop/a",
+          "studio/b",
+          "studio/c"
+        ],
+        "recent": [],
+        "working": 2
+      }
+    },
+    {
+      "name": "back_online",
+      "description": "The computer is back: its Agent works again.",
+      "input": {
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "a",
+            "title": "a",
+            "cwd": "/home/user/project",
+            "status": "working",
+            "state": "working",
+            "updated_at": "2026-12-01T08:01:00Z"
+          }
+        ],
+        "machines": [
+          {
+            "id": "studio",
+            "name": "Studio",
+            "kind": "node",
+            "online": true
+          }
+        ]
+      },
+      "expected": {
+        "running": [
+          "studio/a"
+        ],
+        "recent": [],
+        "working": 1
+      }
+    },
+    {
+      "name": "persona_conversations_are_not_agents",
+      "description": "Persona's own conversations are in neither list.",
+      "input": {
+        "sessions": [
+          {
+            "machine_id": "studio",
+            "session_id": "chat",
+            "title": "chat",
+            "cwd": "/home/user/project",
+            "status": "working",
+            "state": "working",
+            "updated_at": "2026-12-01T08:01:00Z",
+            "assistant": true
+          },
+          {
+            "machine_id": "studio",
+            "session_id": "a",
+            "title": "a",
+            "cwd": "/home/user/project",
+            "status": "working",
+            "state": "working",
+            "updated_at": "2026-12-01T08:02:00Z"
+          }
+        ],
+        "machines": [
+          {
+            "id": "studio",
+            "name": "Studio",
+            "kind": "node",
+            "online": false
+          }
+        ]
+      },
+      "expected": {
+        "running": [],
+        "recent": [
+          "studio/a"
+        ],
+        "working": 0
+      }
+    }
+  ]
+}

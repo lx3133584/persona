@@ -48,31 +48,18 @@ struct AssistantTopBarTests {
         #expect(!SidebarConversationTaskPresentation.hasChildren(.init(id: "empty")))
     }
 
-    @Test func mainAttentionUnionsRequestsWithTaskHomesAndSeparatesReviewSubset() {
-        let mainAgent = DirectionTree.AgentNode(machineID: "machine", sessionID: "main-agent")
-        let otherAgent = DirectionTree.AgentNode(machineID: "machine", sessionID: "other-agent")
-        let main = DirectionTree.Direction(id: "main", secretary: true,
-            counts: .init(needsYou: 1, stuck: 2, review: 3, userCheck: 2),
-            tasks: [.init(id: "1", state: .needsYou, agents: [mainAgent])])
-        let other = DirectionTree.Direction(id: "other", tasks: [.init(id: "2", state: .needsYou, agents: [otherAgent])])
-        func ask(_ id: String, session: String, manager: String = "one", mirror: String? = nil) -> Interaction {
-            var request = Interaction(id: id, machineID: "machine", sessionID: session, kind: .question)
-            request.manager = manager
-            request.mirrorOf = mirror
-            return request
-        }
-        let counts = SidebarConversationTaskPresentation.mainCounts(main, conversations: [other], requests: [
-            ask("main-request", session: mainAgent.sessionID), ask("copy-covered", session: "main", mirror: "main-request"),
-            ask("other-request", session: otherAgent.sessionID), ask("main-own", session: "main"),
-            ask("copy-own", session: "main", mirror: "main-own"), ask("main-own", session: "main", manager: "two")
-        ], pending: 99)
+    /// What needs you on Main Chat's row is the number over that chat; the rest is the tree's, its review apart from what is
+    /// to verify. With no conversation to have a number, the tree says all.
+    @Test func mainAttentionIsTheChatsNumberAndSeparatesReviewSubset() {
+        let main = DirectionTree.Direction(id: "main", secretary: true, counts: .init(needsYou: 1, stuck: 2, review: 3, userCheck: 2))
+        let counts = SidebarConversationTaskPresentation.mainCounts(main, needsYou: 3)
         #expect(counts.needsYou == 3)
         #expect(counts.stuck == 2)
         #expect(counts.userCheck == 2)
         #expect(SidebarConversationTaskPresentation.reviewing(counts) == 1)
         #expect(SidebarConversationTaskPresentation.attentionTotal(counts) == 8)
-        #expect(SidebarConversationTaskPresentation.mainCounts(main, conversations: [other], requests: [], pending: 1).needsYou == 1)
-        #expect(SidebarConversationTaskPresentation.mainCounts(main, conversations: [other], requests: [], pending: 4).needsYou == 4)
+        #expect(SidebarConversationTaskPresentation.mainCounts(main, needsYou: 0).needsYou == 0)
+        #expect(SidebarConversationTaskPresentation.mainCounts(main, needsYou: nil).needsYou == 1)
     }
 
     @MainActor @Test func workingSubtitleRequiresAnOnlineWorkingConversation() {

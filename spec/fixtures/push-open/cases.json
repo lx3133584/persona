@@ -1,0 +1,307 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "a conversation",
+      "push": {
+        "machine_id": "mac-1",
+        "session_id": "s-1"
+      },
+      "opens": "/s/mac-1/s-1"
+    },
+    {
+      "name": "a card in a conversation opens the conversation",
+      "push": {
+        "machine_id": "mac-1",
+        "session_id": "s-1",
+        "interaction_id": "ix-1"
+      },
+      "opens": "/s/mac-1/s-1",
+      "next": [
+        "/requests/ix-1"
+      ]
+    },
+    {
+      "name": "a card of no conversation",
+      "push": {
+        "machine_id": "mac-1",
+        "session_id": "",
+        "interaction_id": "ix-1"
+      },
+      "opens": "/requests/ix-1"
+    },
+    {
+      "name": "a card with no computer either",
+      "push": {
+        "interaction_id": "ix-1"
+      },
+      "opens": "/requests/ix-1"
+    },
+    {
+      "name": "a to-do of no conversation",
+      "push": {
+        "todo_id": "todo_1"
+      },
+      "opens": "/todos/todo_1"
+    },
+    {
+      "name": "a to-do about a computer, no conversation",
+      "push": {
+        "machine_id": "mac-1",
+        "todo_id": "todo_1"
+      },
+      "opens": "/todos/todo_1"
+    },
+    {
+      "name": "a to-do in a conversation opens the conversation",
+      "push": {
+        "machine_id": "mac-1",
+        "session_id": "s-1",
+        "todo_id": "todo_1"
+      },
+      "opens": "/s/mac-1/s-1",
+      "next": [
+        "/todos/todo_1"
+      ]
+    },
+    {
+      "name": "a card before a to-do",
+      "push": {
+        "interaction_id": "ix-1",
+        "todo_id": "todo_1"
+      },
+      "opens": "/requests/ix-1",
+      "next": [
+        "/todos/todo_1"
+      ]
+    },
+    {
+      "name": "a session without its computer is no conversation",
+      "push": {
+        "session_id": "s-1",
+        "todo_id": "todo_1"
+      },
+      "opens": "/todos/todo_1"
+    },
+    {
+      "name": "a link alone",
+      "push": {
+        "link": "/machines/mac-1"
+      },
+      "opens": "/machines/mac-1"
+    },
+    {
+      "name": "a link to an Inbox item",
+      "push": {
+        "link": "/inbox/m1"
+      },
+      "opens": "/inbox/m1"
+    },
+    {
+      "name": "a link before the conversation",
+      "push": {
+        "machine_id": "mac-1",
+        "session_id": "s-1",
+        "link": "/machines/mac-1"
+      },
+      "opens": "/machines/mac-1",
+      "next": [
+        "/s/mac-1/s-1"
+      ]
+    },
+    {
+      "name": "a link before everything else",
+      "push": {
+        "machine_id": "mac-1",
+        "session_id": "s-1",
+        "interaction_id": "ix-1",
+        "todo_id": "todo_1",
+        "link": "/kb"
+      },
+      "opens": "/kb",
+      "next": [
+        "/s/mac-1/s-1",
+        "/requests/ix-1",
+        "/todos/todo_1"
+      ]
+    },
+    {
+      "name": "a link to a page only the web has",
+      "push": {
+        "machine_id": "mac-1",
+        "session_id": "s-1",
+        "link": "/review-center/rev-70"
+      },
+      "opens": "/review-center/rev-70",
+      "next": [
+        "/s/mac-1/s-1"
+      ]
+    },
+    {
+      "name": "a link of 200 characters",
+      "push": {
+        "link": "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "opens": "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    },
+    {
+      "name": "a link with a trailing slash",
+      "push": {
+        "link": "/machines/"
+      },
+      "opens": "/machines/"
+    },
+    {
+      "name": "a link that is no app path is not there: another site",
+      "push": {
+        "machine_id": "mac-1",
+        "session_id": "s-1",
+        "link": "https://example.com/x"
+      },
+      "opens": "/s/mac-1/s-1"
+    },
+    {
+      "name": "a link that is no app path is not there: another host",
+      "push": {
+        "machine_id": "mac-1",
+        "session_id": "s-1",
+        "link": "//example.com/x"
+      },
+      "opens": "/s/mac-1/s-1"
+    },
+    {
+      "name": "a link that is no app path is not there: a parent segment",
+      "push": {
+        "machine_id": "mac-1",
+        "session_id": "s-1",
+        "link": "/reviews/../settings"
+      },
+      "opens": "/s/mac-1/s-1"
+    },
+    {
+      "name": "a link that is no app path is not there: a parent segment at the end",
+      "push": {
+        "machine_id": "mac-1",
+        "session_id": "s-1",
+        "link": "/reviews/.."
+      },
+      "opens": "/s/mac-1/s-1"
+    },
+    {
+      "name": "a link that is no app path is not there: a dot segment",
+      "push": {
+        "machine_id": "mac-1",
+        "session_id": "s-1",
+        "link": "/reviews/./rev-70"
+      },
+      "opens": "/s/mac-1/s-1"
+    },
+    {
+      "name": "a link that is no app path is not there: a dot segment at the end",
+      "push": {
+        "machine_id": "mac-1",
+        "session_id": "s-1",
+        "link": "/reviews/."
+      },
+      "opens": "/s/mac-1/s-1"
+    },
+    {
+      "name": "a link that is no app path is not there: an empty segment",
+      "push": {
+        "machine_id": "mac-1",
+        "session_id": "s-1",
+        "link": "/reviews//rev-70"
+      },
+      "opens": "/s/mac-1/s-1"
+    },
+    {
+      "name": "a link that is no app path is not there: a query",
+      "push": {
+        "machine_id": "mac-1",
+        "session_id": "s-1",
+        "link": "/todos?id=1"
+      },
+      "opens": "/s/mac-1/s-1"
+    },
+    {
+      "name": "a link that is no app path is not there: an escape",
+      "push": {
+        "machine_id": "mac-1",
+        "session_id": "s-1",
+        "link": "/inbox/a%2Fb"
+      },
+      "opens": "/s/mac-1/s-1"
+    },
+    {
+      "name": "a link that is no app path is not there: no leading slash",
+      "push": {
+        "machine_id": "mac-1",
+        "session_id": "s-1",
+        "link": "machines/mac-1"
+      },
+      "opens": "/s/mac-1/s-1"
+    },
+    {
+      "name": "a link that is no app path is not there: only a slash",
+      "push": {
+        "machine_id": "mac-1",
+        "session_id": "s-1",
+        "link": "/"
+      },
+      "opens": "/s/mac-1/s-1"
+    },
+    {
+      "name": "a link that is no app path is not there: 201 characters",
+      "push": {
+        "machine_id": "mac-1",
+        "session_id": "s-1",
+        "link": "/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "opens": "/s/mac-1/s-1"
+    },
+    {
+      "name": "a link that is no app path is not there: empty",
+      "push": {
+        "machine_id": "mac-1",
+        "session_id": "s-1",
+        "link": ""
+      },
+      "opens": "/s/mac-1/s-1"
+    },
+    {
+      "name": "a link that is no app path is not there: another alphabet",
+      "push": {
+        "machine_id": "mac-1",
+        "session_id": "s-1",
+        "link": "/写"
+      },
+      "opens": "/s/mac-1/s-1"
+    },
+    {
+      "name": "a link that is no app path, and a to-do",
+      "push": {
+        "todo_id": "todo_1",
+        "link": "//example.com/x"
+      },
+      "opens": "/todos/todo_1"
+    },
+    {
+      "name": "nothing to open",
+      "push": {
+        "id": "a-1"
+      },
+      "opens": "/"
+    },
+    {
+      "name": "empty ids are nothing",
+      "push": {
+        "machine_id": "",
+        "session_id": "",
+        "interaction_id": "",
+        "todo_id": "",
+        "link": ""
+      },
+      "opens": "/"
+    }
+  ]
+}

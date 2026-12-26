@@ -586,13 +586,13 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                                             withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         let info = PushCrypto.notificationInfo(notification.request.content.userInfo)
         let ref = info.flatMap(Self.sessionRef)
+        let tap = info.map(PushTap.init)
         nonisolated(unsafe) let content = notification.request.content.copy() as! UNNotificationContent
         nonisolated(unsafe) let done = completionHandler
         // Time-sensitive: the hub's level for an approval an agent is blocked on (#18008); the relay's pushes get it
         // from the notification service extension (PushCrypto.apply).
         let urgent = content.interruptionLevel == .timeSensitive
         let words = ForegroundPresentation.words(title: content.title, body: content.body)
-        let opensLatest = info?["interaction_id"] == nil
         Task { @Sendable in
             await ExtensionNotificationActions.register(content: content)
             DispatchQueue.main.async {
@@ -603,10 +603,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                     let shown = ForegroundPresentation.of(key: key, visible: model.visibleSession,
                                                           quiet: key.map(model.isQuiet) ?? false, urgent: urgent)
                     // Another chat's, not urgent: a light banner in the app instead of the system's banner and sound.
-                    if shown == .inApp, let ref, !words.isEmpty, ForegroundPresentation.mayReplace(model.toast) {
-                        model.toast = .foreground(words) {
-                            model.openExternal(machineID: ref.machine, sessionID: ref.session, group: ref.sourceGroup(model), latestAnswer: opensLatest)
-                        }
+                    if shown == .inApp, let tap, !words.isEmpty, ForegroundPresentation.mayReplace(model.toast) {
+                        model.toast = .foreground(words) { model.openPush(tap) }
                     }
                     return shown
                 }
@@ -679,6 +677,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             ? WorkspaceRoute.notification(info) : nil
         #endif
         let pushedLink = PushLink.url(info) // the page the push opens (#19126)
+        let tap = PushTap.opened(info, action: action)
         let noteID = response.notification.request.identifier
         let event = ExtensionNotificationEvent(id: response.notification.request.identifier, info: info,
                                               category: response.notification.request.content.categoryIdentifier,
@@ -741,8 +740,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                     return
                 }
                 #endif
-                // A push that names its page (#19126): the module that claims it opens it; else, and from a hub that
-                // doesn't name one, the session the push names, as before.
+                // A plain tap opens what the push is about, as the web does: the page it names (#19126), its session, its
+                // card or its to-do.
+                if let tap {
+                    AppModel.shared.openPush(tap)
+                    done()
+                    return
+                }
+                // A button that did not settle its card (a supervisor holds it) opens the module's page or the session.
                 if let pushedLink, ixID == nil, action != UNNotificationDismissActionIdentifier, Modules.registry.handle(pushedLink) {
                     done()
                     return

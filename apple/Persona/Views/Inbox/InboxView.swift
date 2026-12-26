@@ -370,7 +370,7 @@ struct InboxPage: View {
                 // A plugin enabled or set up since: its sources' items open as it draws them.
                 .task(id: extensionSource) { await InboxItemSlots.shared.reload(for: extensionSource) }
                 .task(id: "\(model.assistantSwitches)/\(model.hubFeatures.contains("inbox_source_labels"))") { await loadSourceOptions() }
-                // A link to one item (`/inbox/<id>`, #9926, HubPage.inboxItem): it opens once it is listed.
+                // A link to one item (`/inbox/<id>`, #9926, HubPage.inboxItem): it opens, listed or not.
                 .task(id: model.inboxToOpen) { await openLinkedItem() }
                 .task {
                     store.reload()
@@ -586,7 +586,8 @@ struct InboxPage: View {
     private func doneAll(_ listed: [InboxItem]) -> [InboxItem] {
         let have = Set(listed.map(\.key))
         let filter = InboxProjection.Filter(source: source, kind: kind, query: query, folder: activeFolder)
-        let older = store.history.filter { $0.isDone && !have.contains($0.key) && filter.matches($0) }
+        let scope = model.assistantScope // an item a link opened can be another assistant's
+        let older = store.history.filter { $0.isDone && !have.contains($0.key) && scope.has($0.manager) && filter.matches($0) }
         return older.isEmpty ? listed : (listed + older).sorted { ($0.doneAt ?? .distantPast) > ($1.doneAt ?? .distantPast) }
     }
 
@@ -1263,21 +1264,28 @@ struct InboxPage: View {
         bar.pick(choice)
     }
 
-    /// Where an item opened from outside the list puts it (docs/assistant/inbox.md "Section bar"): the item's choice.
-    /// Opens the item a link asked for, as a tap on its row does; a link to an item no longer listed leaves the Inbox as is.
+    /// Opens the item a link asked for, as a tap on its row does; one the list does not hold is read from the hub, and the
+    /// user is told when that brings none.
     private func openLinkedItem() async {
         guard let request = model.inboxToOpen else { return }
-        let key = InboxItem.key(id: request.id, manager: request.manager)
-        for _ in 0..<20 where !store.items.contains(where: { $0.key == key }) {
-            try? await Task.sleep(for: .milliseconds(500))
-            if Task.isCancelled { return }
-        }
+        let found = await store.linkedItem(request, in: model)
+        guard !Task.isCancelled else { return }
         model.inboxToOpen = nil
-        guard let item = store.items.first(where: { $0.key == key }) else { return }
-        land(on: item)
-        path = NavigationPath([item])
+        switch found {
+        case .found(let item)?:
+            land(on: item)
+            path = NavigationPath([item])
+        case .gone?:
+            model.toast = Toast(String(localized: "This item is no longer in the Inbox"), style: .error)
+        case .unread?:
+            model.toast = Toast(String(localized: "Couldn’t open this Inbox item"), style: .error, action: Toast.Action(title: String(localized: "Try Again")) {
+                model.inboxToOpen = InboxOpenRequest(id: request.id, manager: request.manager)
+            })
+        case nil: break
+        }
     }
 
+    /// Where an item opened from outside the list puts it (docs/assistant/inbox.md "Section bar"): the item's choice.
     private func land(on item: InboxItem) {
         bar.pick(InboxBar.landing(item))
     }

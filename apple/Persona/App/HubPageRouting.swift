@@ -235,17 +235,20 @@ enum ChatLinkOpen: Equatable {
     case here(item: String?)
 }
 
-/// A page a link opens over the screen it was tapped on: a to-do, a knowledge entry, a computer.
+/// A page a link opens over the screen it was tapped on: a to-do, a knowledge entry, a computer; and the card of no
+/// conversation a notification opens (`openPush`).
 enum HubLinkSheet: Identifiable, Hashable {
     case todo(String)
     case knowledge(KBEntry)
     case machine(MachineRef)
+    case card(id: String, group: String)
 
     var id: String {
         switch self {
         case .todo(let id): "todo/" + id
         case .knowledge(let e): "kb/" + e.kind + "/" + e.id
         case .machine(let ref): "machine/" + ref.path
+        case .card(let id, let group): "card/" + group + "/" + id
         }
     }
 }
@@ -285,6 +288,21 @@ extension AppModel {
         case .opened?: .opened
         case .sheet(let sheet)?: .sheet(sheet)
         case nil: nil
+        }
+    }
+
+    /// Opens `page` of `group` for something tapped outside the app, as `onOpenURL` does for a link: over the app, or in
+    /// it. False when `openHubPage` has nowhere to go.
+    func openOutsidePage(_ page: HubPage, group: String, elsewhere: (@MainActor () -> Void)? = nil) -> Bool {
+        #if os(iOS)
+        if page.navigationPage != nil, openNavigationLink(page, group: group) != nil { return true }
+        #endif
+        switch openHubPage(page, group: group, elsewhere: elsewhere) {
+        case .sheet(let sheet)?:
+            presentLinkSheet(sheet)
+            return true
+        case .opened?: return true
+        case nil: return false
         }
     }
 

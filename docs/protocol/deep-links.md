@@ -191,9 +191,14 @@ checks; none of them is ever written by the hub's link builder.
   card as before (#9928). A to-do, a knowledge entry or a computer opened from outside the app rises over it as a sheet.
   A link on that sheet, or the next one from outside, opens in the app too: another such page takes its place, and any
   other page closes it first. While text on it is not saved, or another sheet is open over it, it stays, and the link
-  opens when the user closes it. The web sign-in page's `persona://browser-login` code, read by the Camera app, only says where to scan it (the Settings-root **Scan to sign in on the web** row, #26595; the Devices page keeps the same entry, #10293); approving a browser happens only in that scanner.
+  opens when the user closes it. A link to an Inbox item the list no longer holds reads that one item from the hub; when
+  there is none, or the hub cannot be reached, the app says so. The web sign-in page's `persona://browser-login` code, read by the Camera app, only says where to scan it (the Settings-root **Scan to sign in on the web** row, #26595; the Devices page keeps the same entry, #10293); approving a browser happens only in that scanner.
 - **Web**: links to its own hub go through the router's own `parse` and open in place; app links and older forms in
   messages and cards open the same pages (#9930).
+- **A tapped push** (the web's service worker and the iPhone, `spec/fixtures/push-open`): the page its `link` names, else its
+  conversation, the card of no conversation (`interaction_id`), the to-do. A `link` that is not an app path counts as
+  absent. The web has a page for each. The iPhone passes over a page it has none for (it does not open the web card here)
+  and says so when nothing is left; the page opens as a link from outside the app does, and the hub on screen stays.
 - **The hub**: one builder writes every path in the table, and the web link from `public_url` (#9927). Push payloads
   keep their typed keys (`machine_id`, `session_id`, `todo`, …), which each app maps to the same pages.
 

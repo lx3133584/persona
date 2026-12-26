@@ -666,8 +666,10 @@ final class AppModel {
     let pageVisibility = HubPageVisibility()
     @ObservationIgnored var deferredNavigationEntry: (page: HubPage, group: String)?
     #endif
-    /// A to-do, knowledge entry or computer a link opened where no screen handles links itself (`HubLinkSheet`), over
-    /// everything.
+    /// A push tapped before the pairings could be read (`openPush`).
+    @ObservationIgnored var deferredPush: PushTap?
+    /// A to-do, knowledge entry or computer a link opened where no screen handles links itself (`HubLinkSheet`), or a card a
+    /// notification did, over everything.
     var linkSheet: HubLinkSheet? { didSet { if oldValue == nil { unsavedTodoNotes = [] } } }
     /// A root `HubLinkSheet` queued while `shellSettings` is dismissing so UIKit doesn't drop the presentation (#14617), or
     /// until the user closes the page on screen (`linkPageHeld`).
@@ -1281,6 +1283,7 @@ final class AppModel {
         #if os(iOS)
         defer { resumeNavigationEntry() }
         #endif
+        defer { resumePush() }
         registryUnreadable = false
         registry = r
         buildLinks()

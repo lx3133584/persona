@@ -180,7 +180,23 @@ extension AppModel {
     /// alert or another page is open over it.
     private var linkPageHeld: Bool {
         (linkSheet != nil && !unsavedTodoNotes.isEmpty) || (templateLink != nil && templateTyped)
-            || ((linkSheet != nil || templateLink != nil) && Self.sheetOverSheet)
+            || ((linkSheet != nil || templateLink != nil) && Self.sheetOverSheet) || cardTyped
+    }
+
+    /// The card's page holds words in a field: an answer not sent yet. Its forms are many, each with its own state; what
+    /// they show is the one thing they share.
+    private var cardTyped: Bool {
+        guard case .card? = linkSheet else { return false }
+        return Self.presentingRoots.contains { $0.presentedViewController.map { Self.hasTypedText($0.view) } == true }
+    }
+
+    /// Whether an editable field in `view` holds text.
+    static func hasTypedText(_ view: UIView) -> Bool {
+        switch view {
+        case let field as UITextField: field.isEnabled && field.text?.isEmpty == false
+        case let text as UITextView: text.isEditable && !text.text.isEmpty
+        default: view.subviews.contains(where: hasTypedText)
+        }
     }
 
     private func tellLinkWaits() {
@@ -189,10 +205,15 @@ extension AppModel {
 
     /// Something is up over the sheet at the app's root (not one going away).
     private static var sheetOverSheet: Bool {
-        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows).contains {
-            guard $0.isKeyWindow, let over = $0.rootViewController?.presentedViewController?.presentedViewController else { return false }
+        presentingRoots.contains {
+            guard let over = $0.presentedViewController?.presentedViewController else { return false }
             return !over.isBeingDismissed
         }
+    }
+
+    private static var presentingRoots: [UIViewController] {
+        UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+            .filter(\.isKeyWindow).compactMap(\.rootViewController)
     }
 }
 

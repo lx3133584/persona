@@ -235,7 +235,7 @@ nonisolated enum NotificationWithdrawal {
 
     /// To-do id carried by a decision or needs-user push: top-level `todo_id`, or `todo.id` on a decision push from
     /// an older hub before #13916.
-    private static func todoID(in info: [AnyHashable: Any]) -> String? {
+    static func todoID(in info: [AnyHashable: Any]) -> String? {
         if let id = info["todo_id"] as? String {
             let trimmed = id.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty { return trimmed }

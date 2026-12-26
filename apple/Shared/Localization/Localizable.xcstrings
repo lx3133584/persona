@@ -74315,6 +74315,52 @@
         }
       }
     },
+    "Couldn’t open this Inbox item": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t open this Inbox item"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この受信トレイの項目を開けませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打不开这条收件箱消息"
+          }
+        }
+      }
+    },
+    "Couldn’t open what this notification is about": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t open what this notification is about"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この通知の内容を開けませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打不开这条通知对应的内容"
+          }
+        }
+      }
+    },
     "Couldn’t Read This Archive": {
       "localizations": {
         "en": {
@@ -74446,6 +74492,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "没能读到被拦推送。检查连接后重试。"
+          }
+        }
+      }
+    },
+    "Couldn’t load this request": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t load this request"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このリクエストを読み込めませんでした"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法加载此请求"
           }
         }
       }
@@ -247379,6 +247448,29 @@
         }
       }
     },
+    "This item is no longer in the Inbox": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This item is no longer in the Inbox"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この項目は受信トレイにありません"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该条目已不在收件箱中"
+          }
+        }
+      }
+    },
     "This Item Is No Longer in the Inbox": {
       "localizations": {
         "en": {
@@ -255502,6 +255594,29 @@
           "stringUnit": {
             "state": "translated",
             "value": "此请求无法跳过。若要阻止运行，请选择「拒绝」。"
+          }
+        }
+      }
+    },
+    "This request is no longer pending": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This request is no longer pending"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このリクエストは終了しました"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此请求已结束"
           }
         }
       }

@@ -3208,23 +3208,33 @@ struct SessionlessCardSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                InteractionPanel(interaction: interaction)
-                    .disabled(!model.canAnswer(interaction))
-                    .padding(.horizontal, Theme.Space.page)
-                    .padding(.vertical, Theme.Space.l)
-            }
-            .themedPage()
-            .navigationTitle(interaction.sessionlessPlace ?? String(localized: "Script"))
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                SheetClose { dismiss() }
-            }
+            SessionlessCardPage(interaction: interaction)
+                .toolbar {
+                    SheetClose { dismiss() }
+                }
         }
         .presentationDetents([.medium, .large])
         .onChange(of: model.pendingInteractions.contains { $0.uid == interaction.uid }) { _, pending in
             if !pending { dismiss() }
         }
+    }
+}
+
+/// The card itself, in whichever sheet shows it.
+struct SessionlessCardPage: View {
+    @Environment(AppModel.self) private var model
+    var interaction: Interaction
+
+    var body: some View {
+        ScrollView {
+            InteractionPanel(interaction: interaction)
+                .disabled(!model.canAnswer(interaction))
+                .padding(.horizontal, Theme.Space.page)
+                .padding(.vertical, Theme.Space.l)
+        }
+        .themedPage()
+        .navigationTitle(interaction.sessionlessPlace ?? String(localized: "Script"))
+        .navigationBarTitleDisplayMode(.inline)
     }
 }
 

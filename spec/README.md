@@ -50,6 +50,7 @@ spec/
     todo-push/        a decision's push: what the manager sends → its category, mutable-content and todo, schema/wire/todo-view
     provider-import-link/ provider import links: what the web builds and what the hub reads
     deep-links/       links to Persona's pages: the hub's paths and what each client opens for a link
+    push-open/        what tapping a push opens, first to last, checked by the web's service worker and iOS
     agent-names/      what every client calls each coding agent (names.json)
     model-names/      a model id as people read it, its context window, and whether a reply's model is the one picked (names.json)
     permission-modes/ what every client calls each permission mode, in en, zh-Hans and ja (names.json)
@@ -125,6 +126,7 @@ spec/
 | input-clip | [README](fixtures/input-clip/README.md): the hub and runtime SDK's third tool-input pass, bounding encoded objects by dropping array tails and then object fields (#2907) |
 | provider-import-link | [README](fixtures/provider-import-link/README.md): provider import links (cindy v1), the payload and fragment the web builds for a provider and what the hub reads from a link, checked by Go, the mock hub and the web app (#5420) |
 | deep-links | [README](fixtures/deep-links/README.md): the route table of `docs/protocol/deep-links.md` (#9926): the paths the hub's builder writes, and the page each client opens for a web link to a paired hub, an app link (`persona://open<path>`) or an older form, checked by the hub, iOS, the web and the desktop app (Android with #9932) |
+| push-open | [README](fixtures/push-open/README.md): the page a tapped push opens: the link it names, its conversation, the card of no conversation, the to-do; which links are no app path, checked by the web's service worker and iOS |
 | star-prompt | [README](fixtures/star-prompt/README.md): when the GitHub star prompts show, the empty Agents pill, the milestone card after enough Agents started and the onboarding toast, checked by the web app and Android (#5761; iOS with #5910) |
 | meeting-echo | [README](fixtures/meeting-echo/README.md): which transcript lines of a meeting are Persona's own answer heard by the microphone (they overlap a stretch it spoke in and their words match what it said; a stretch saved without text keeps the time rule), checked by the hub and the iOS app (#5905) |
 | meeting-transcription-problems | [README](fixtures/meeting-transcription-problems/README.md): why the hub isn't transcribing a meeting (#13446): the transcription contribution's error code, the `problem` code the manager passes on (refused, busy, unreachable, failed) and what the phone's fallback notice makes of it, checked by the hub and the iOS app |

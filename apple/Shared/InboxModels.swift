@@ -729,7 +729,9 @@ extension APIClient {
     // (`URL.appending(path:)` would encode an escaped id a second time).
 
     /// One item with its conversation text.
-    func inboxItem(_ id: String) async throws -> InboxItem { try await get("/api/v1/inbox/" + id) }
+    func inboxItem(_ id: String, timeout: TimeInterval = 30) async throws -> InboxItem {
+        try JSON.decoder.decode(InboxItem.self, from: try await request("GET", "/api/v1/inbox/" + id, timeout: timeout))
+    }
 
     /// An item's Thread (#2128): what it hangs under and what hangs under it. Older hubs answer 404.
     func inboxTree(_ kind: String, _ id: String) async throws -> InboxTree {

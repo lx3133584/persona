@@ -190,14 +190,21 @@ final class InboxStore {
                 let page = try await asked.api.inboxDone(after: historyNext, connectors: Self.drawsConnectors)
                 guard epoch == historyEpoch else { return }
                 let items = Self.stamped(page.items, manager: asked.manager)
-                let known = Set(history.map(\.key))
-                history += items.filter { !known.contains($0.key) }
+                addHistory(items)
                 historyNext = page.next
                 historyMore = page.next != nil
             } catch let e as APIError where e.status == 404 || e.status == 405 {
                 if epoch == historyEpoch { historyMore = false } // a hub from before the history: Done shows what the list has
             } catch {}
         }
+    }
+
+    /// A page of the history. Its copy of an item replaces the open one a link brought before the item was done.
+    private func addHistory(_ page: [InboxItem]) {
+        let paged = Set(page.map(\.key))
+        history.removeAll { !$0.isDone && paged.contains($0.key) }
+        let known = Set(history.map(\.key))
+        history += page.filter { !known.contains($0.key) }
     }
 
     /// History items of the manager asked, stamped as the merged list stamps them, so an item in both is one key.
@@ -209,6 +216,61 @@ final class InboxStore {
             it.manager = manager
             return it
         }
+    }
+
+    /// What a link to one item leads to (`linkedItem`).
+    enum LinkedItem: Equatable {
+        case found(InboxItem)
+        /// The hub has no such item.
+        case gone
+        /// The hub did not say: it could not be reached, or refused.
+        case unread
+    }
+
+    /// The item a link names, wherever it is: the list's copy, else Done's history's, else the hub's own. The list carries
+    /// only the newest done items, so an older one is read by itself and kept with the history, as the web keeps it
+    /// (`loadRoutedItem`, web/src/lib/inbox.ts). A passing failure (just launched, no network yet) is tried again for
+    /// `seconds`, and the list may bring the item meanwhile. Nil: the page went away, or another hub is on screen.
+    func linkedItem(_ request: InboxOpenRequest, in model: AppModel, for seconds: TimeInterval = 10) async -> LinkedItem? {
+        let visit = hubVisit, end = Date.now.addingTimeInterval(seconds)
+        while true {
+            let defaultID = model.managerRoster?.defaultID ?? ManagerRoster.assistant
+            if let item = Self.linked(request.id, manager: request.manager, defaultID: defaultID, in: items)
+                ?? Self.linked(request.id, manager: request.manager, defaultID: defaultID, in: history) { return .found(item) }
+            let left = end.timeIntervalSinceNow
+            guard left > 0 else { return .unread }
+            if let api = model.api?.manager(model.itemManager(request.manager)) {
+                do {
+                    let read = try await api.inboxItem(request.id, timeout: left)
+                    guard visit == hubVisit, !Task.isCancelled else { return nil }
+                    return keepLinked(read, request, defaultID: defaultID, several: model.assistantScope != nil)
+                } catch {
+                    guard visit == hubVisit, !Task.isCancelled else { return nil }
+                    if (error as? APIError)?.status == 404 { return .gone }
+                    guard error.isPassing else { return .unread }
+                }
+            }
+            try? await Task.sleep(for: .milliseconds(500))
+            guard visit == hubVisit, !Task.isCancelled else { return nil }
+        }
+    }
+
+    /// The item of a link among `items`, as the web finds it (`routedItem`, web/src/views/inbox/Inbox.tsx; both replay
+    /// spec/fixtures/inbox/linked_item.json): its id of its manager. A link that names no manager opens the default's copy,
+    /// else the one manager's that has it.
+    nonisolated static func linked(_ id: String, manager: String?, defaultID: String, in items: [InboxItem]) -> InboxItem? {
+        let same = items.filter { $0.id == id }
+        return same.first { ($0.manager ?? defaultID) == (manager ?? defaultID) } ?? (manager == nil ? same.first : nil)
+    }
+
+    /// The hub's answer for a link, stamped as the list stamps it: with one assistant, an item names none.
+    private func keepLinked(_ read: InboxItem, _ request: InboxOpenRequest, defaultID: String, several: Bool) -> LinkedItem {
+        let owner = request.manager ?? read.manager ?? defaultID
+        guard read.id == request.id, (read.manager ?? owner) == owner else { return .gone }
+        let item = Self.stamped([read], manager: several || owner != defaultID ? owner : nil)[0]
+        if let listed = (items + history).first(where: { $0.key == item.key }) { return .found(listed) }
+        history.append(item)
+        return .found(item)
     }
 
     /// Another assistant is current, or the hub's roster came or went (`AppModel.followScope`): Done's history and its
@@ -251,7 +313,7 @@ final class InboxStore {
             } catch let e as APIError where e.status == 404 || e.status == 405 || e.status == 400 {
                 guard epoch == historyEpoch else { return }
                 doneDays = nil
-                if history.isEmpty { loadOlderDone() }
+                if historyNext == nil { loadOlderDone() } // no page yet: `history` may hold an item a link opened
             } catch {}
         }
     }
@@ -274,8 +336,7 @@ final class InboxStore {
                 if items.last?.doneAt == nil { complete = true }
                 groupNext[key] = complete ? nil : page.next
                 if complete { groupComplete.insert(key) }
-                let known = Set(history.map(\.key))
-                history += items.filter { !known.contains($0.key) }
+                addHistory(items)
             } catch {}
         }
     }

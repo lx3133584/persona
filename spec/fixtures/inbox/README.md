@@ -113,6 +113,20 @@ These files are the contract of `docs/assistant/inbox.md` ("Following up") for t
 
 Who may change what: the keys, sections and words are fixed with the contract; a lane that needs a different input (how the manager marks a muted item, say) changes the case's input and says so in its PR.
 
+## A link to one item (`linked_item.json`)
+
+`inbox_linked_item` is what a link or a notification to `/inbox/<id>` opens (`docs/protocol/deep-links.md`), on the web
+(`routedItem`, `loadRoutedItem`) and the iPhone (`InboxStore.linkedItem`). The default assistant is `assistant`. The list
+carries only the newest done items, so one that neither `list` nor `history` has is read from the hub by itself.
+
+| Key | Meaning |
+| --- | --- |
+| `link` | The item's `id`, and its `manager` when the link names one |
+| `list`, `history` | What the client holds: the hub's list, and Done's history |
+| `hub` | The hub's answer about the one item: `item`, or the `status` it fails with. Absent: the client must not ask |
+| `opens` | The item opened, with the manager it is stamped with; `null`: none |
+| `says` | What the iPhone tells the user when none opens: `gone` (no such item), `unread` (the hub did not say). The web's page says the item is no longer in the Inbox for both, and does not read it |
+
 ## Section bar: choices, counts, landing and search (#9053)
 
 These three files are the contract of `docs/assistant/inbox.md` ("Section bar") for web, iOS / iPadOS and Android; each client replays all three. The data is made up and the expected values come from the rules below, not from a client.

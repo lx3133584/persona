@@ -1,0 +1,294 @@
+{
+  "schema_version": 1,
+  "operation": "inbox_linked_item",
+  "cases": [
+    {
+      "name": "listed",
+      "link": {
+        "id": "m1"
+      },
+      "list": [
+        {
+          "id": "m2"
+        },
+        {
+          "id": "m1"
+        }
+      ],
+      "history": [],
+      "opens": {
+        "id": "m1"
+      }
+    },
+    {
+      "name": "in Done's history",
+      "link": {
+        "id": "m1"
+      },
+      "list": [
+        {
+          "id": "m2"
+        }
+      ],
+      "history": [
+        {
+          "id": "m1"
+        }
+      ],
+      "opens": {
+        "id": "m1"
+      }
+    },
+    {
+      "name": "the list's copy before the history's",
+      "link": {
+        "id": "m1"
+      },
+      "list": [
+        {
+          "id": "m1",
+          "manager": "assistant"
+        }
+      ],
+      "history": [
+        {
+          "id": "m1",
+          "manager": "work"
+        }
+      ],
+      "opens": {
+        "id": "m1",
+        "manager": "assistant"
+      }
+    },
+    {
+      "name": "done long ago: read from the hub",
+      "link": {
+        "id": "m1"
+      },
+      "list": [
+        {
+          "id": "m2"
+        }
+      ],
+      "history": [],
+      "hub": {
+        "item": {
+          "id": "m1"
+        }
+      },
+      "opens": {
+        "id": "m1"
+      }
+    },
+    {
+      "name": "nothing listed yet: read from the hub",
+      "link": {
+        "id": "m1"
+      },
+      "list": [],
+      "history": [],
+      "hub": {
+        "item": {
+          "id": "m1"
+        }
+      },
+      "opens": {
+        "id": "m1"
+      }
+    },
+    {
+      "name": "another assistant's, named by the link",
+      "link": {
+        "id": "m1",
+        "manager": "work"
+      },
+      "list": [
+        {
+          "id": "m1",
+          "manager": "assistant"
+        },
+        {
+          "id": "m1",
+          "manager": "work"
+        }
+      ],
+      "history": [],
+      "opens": {
+        "id": "m1",
+        "manager": "work"
+      }
+    },
+    {
+      "name": "a link without an assistant opens the default's",
+      "link": {
+        "id": "m1"
+      },
+      "list": [
+        {
+          "id": "m1",
+          "manager": "work"
+        },
+        {
+          "id": "m1",
+          "manager": "assistant"
+        }
+      ],
+      "history": [],
+      "opens": {
+        "id": "m1",
+        "manager": "assistant"
+      }
+    },
+    {
+      "name": "a link without an assistant opens the only one's",
+      "link": {
+        "id": "m1"
+      },
+      "list": [
+        {
+          "id": "m1",
+          "manager": "work"
+        }
+      ],
+      "history": [],
+      "opens": {
+        "id": "m1",
+        "manager": "work"
+      }
+    },
+    {
+      "name": "a link that names the default finds an item that names none",
+      "link": {
+        "id": "m1",
+        "manager": "assistant"
+      },
+      "list": [
+        {
+          "id": "m1"
+        }
+      ],
+      "history": [],
+      "opens": {
+        "id": "m1"
+      }
+    },
+    {
+      "name": "the named assistant's is not listed, another's is: read from the hub",
+      "link": {
+        "id": "m1",
+        "manager": "work"
+      },
+      "list": [
+        {
+          "id": "m1",
+          "manager": "assistant"
+        }
+      ],
+      "history": [],
+      "hub": {
+        "item": {
+          "id": "m1",
+          "manager": "work"
+        }
+      },
+      "opens": {
+        "id": "m1",
+        "manager": "work"
+      }
+    },
+    {
+      "name": "the hub's answer names no assistant: it is the one asked",
+      "link": {
+        "id": "m1",
+        "manager": "work"
+      },
+      "list": [],
+      "history": [],
+      "hub": {
+        "item": {
+          "id": "m1"
+        }
+      },
+      "opens": {
+        "id": "m1",
+        "manager": "work"
+      }
+    },
+    {
+      "name": "the hub has no such item",
+      "link": {
+        "id": "m1"
+      },
+      "list": [
+        {
+          "id": "m2"
+        }
+      ],
+      "history": [],
+      "hub": {
+        "status": 404
+      },
+      "opens": null,
+      "says": "gone"
+    },
+    {
+      "name": "the hub answers with another item",
+      "link": {
+        "id": "m1"
+      },
+      "list": [],
+      "history": [],
+      "hub": {
+        "item": {
+          "id": "m9"
+        }
+      },
+      "opens": null,
+      "says": "gone"
+    },
+    {
+      "name": "the hub answers with another assistant's",
+      "link": {
+        "id": "m1",
+        "manager": "work"
+      },
+      "list": [],
+      "history": [],
+      "hub": {
+        "item": {
+          "id": "m1",
+          "manager": "assistant"
+        }
+      },
+      "opens": null,
+      "says": "gone"
+    },
+    {
+      "name": "the hub refuses",
+      "link": {
+        "id": "m1"
+      },
+      "list": [],
+      "history": [],
+      "hub": {
+        "status": 403
+      },
+      "opens": null,
+      "says": "unread"
+    },
+    {
+      "name": "the hub fails",
+      "link": {
+        "id": "m1"
+      },
+      "list": [],
+      "history": [],
+      "hub": {
+        "status": 500
+      },
+      "opens": null,
+      "says": "unread"
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 import SwiftUI
 
 /// A page a link to one of Persona's pages opens over the screen it was tapped on (`HubLinkSheet`, #9926): a to-do, a
-/// knowledge entry or a computer, the way a chat's own link to a to-do opens (#2696).
+/// knowledge entry or a computer, the way a chat's own link to a to-do opens (#2696); or the card a notification is about.
 extension View {
     /// Where the link was tapped: a sheet on a phone, pushed into the detail column in regular width
     /// (`detailPresentation`).
@@ -48,6 +48,7 @@ extension HubLinkSheet {
         case .todo(let id): TodoDetailView(todoID: id)
         case .knowledge(let entry): KnowledgeDetailView(entry: entry)
         case .machine(let ref): MachineDetailView(ref: ref)
+        case .card(let id, let group): LinkedCardPage(id: id, group: group)
         }
     }
 }

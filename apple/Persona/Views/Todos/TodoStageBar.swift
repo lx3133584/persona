@@ -47,7 +47,7 @@ struct TodoStageBar: View {
     private var namedSteps: some View {
         let steps = self.steps
         return EqualColumns(spacing: .zero, fallbackColumns: steps.count) {
-            ForEach(steps.indices, id: \.self) { index in
+            builtForEach(steps.indices, id: { $0 }) { index in
                 VStack(spacing: Theme.Space.xs) {
                     dotWithLines(at: index, of: steps.count)
                     Text(steps[index].label)
@@ -68,7 +68,7 @@ struct TodoStageBar: View {
         let steps = self.steps
         return VStack(alignment: .leading, spacing: Theme.Space.xs) {
             HStack(spacing: .zero) {
-                ForEach(steps.indices, id: \.self) { index in
+                builtForEach(steps.indices, id: { $0 }) { index in
                     dotWithLines(at: index, of: steps.count)
                         .accessibilityElement(children: .ignore)
                         .accessibilityLabel(Self.dotLabel(steps[index].label, number: index + 1, of: steps.count, current: current + 1))

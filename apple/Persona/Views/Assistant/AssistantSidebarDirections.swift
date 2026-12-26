@@ -109,7 +109,7 @@ struct AssistantSidebarDirection<Head: View>: View {
     private func conversationChildren(_ direction: DirectionTree.Direction) -> some View {
         Group {
             taskRows(direction.tasks)
-            ForEach(SidebarConversationTaskPresentation.looseAgents(direction)) { agent in
+            builtForEach(SidebarConversationTaskPresentation.looseAgents(direction), id: \.id) { agent in
                 let node = DirectionTree.AgentNode(machineID: agent.machineID, sessionID: agent.sessionID,
                                                   title: agent.title, state: agent.state)
                 DirectionAgentRow(line: .init(node: node, depth: 0), inset: taskInset, unfolded: false,
@@ -143,7 +143,7 @@ struct AssistantSidebarDirection<Head: View>: View {
             .accessibilityValue(foldedOpen ? String(localized: "Expanded") : String(localized: "Collapsed [Assistant Sidebar e64447]"))
             .accessibilityIdentifier("sidebar-direction-folded-toggle")
             if foldedOpen {
-                ForEach(direction.foldedTasks) { task in
+                builtForEach(direction.foldedTasks, id: \.id) { task in
                     DirectionTaskRow(task: task, inset: taskInset + Theme.Space.s, unfolded: false,
                                      toggle: {}, open: { shownTodo = TodoDetailRoute(id: task.id) })
                 }
@@ -170,7 +170,7 @@ struct AssistantSidebarDirection<Head: View>: View {
     }
 
     @ViewBuilder private func taskRows(_ tasks: [DirectionTree.TaskNode]) -> some View {
-        ForEach(tasks) { task in
+        builtForEach(tasks, id: \.id) { task in
             if let shortcut = SidebarConversationTaskPresentation.singleAgent(task) {
                 DirectionAgentRow(line: .init(node: shortcut, depth: 0), inset: taskInset, unfolded: false,
                                   toggle: {}, open: onOpenAgent, backingTask: task,
@@ -180,7 +180,7 @@ struct AssistantSidebarDirection<Head: View>: View {
                                  toggle: { openTasks.formSymmetricDifference([task.id]) },
                                  open: { shownTodo = TodoDetailRoute(id: task.id) })
                 if openTasks.contains(task.id) {
-                    ForEach(task.agentLines(opened: openAgents)) { line in
+                    builtForEach(task.agentLines(opened: openAgents), id: \.id) { line in
                         DirectionAgentRow(line: line, inset: taskInset, unfolded: openAgents.contains(line.id),
                                           toggle: { openAgents.formSymmetricDifference([line.id]) }, open: onOpenAgent)
                     }

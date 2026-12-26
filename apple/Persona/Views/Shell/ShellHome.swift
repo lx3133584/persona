@@ -405,7 +405,7 @@ struct ShellNeedsYou: View {
     /// BeautifulUI's list card: a heading with how many wait, then one row per thing (its mark, who, what, a chevron).
     private func beautiful(_ all: [Line], shown: Int) -> some View {
         BUIListSection(StateName.needsYou.text, count: all.count) {
-            ForEach(all.prefix(shown)) { line in beautifulRow(line) }
+            builtForEach(all.prefix(shown), id: \.id) { beautifulRow($0) }
             if all.count > shown {
                 let rest = more(all.dropFirst(shown), noneShown: shown == 0)
                 Button(action: rest.open) {
@@ -476,7 +476,7 @@ struct ShellNeedsYou: View {
                     .accessibilityIdentifier("shell-needs-more")
                 }
             } else {
-                ForEach(all.prefix(shown)) { line in row(line) }
+                builtForEach(all.prefix(shown), id: \.id) { row($0) }
             }
             if !folded, all.count > shown {
                 let rest = more(all.dropFirst(shown), noneShown: shown == 0)

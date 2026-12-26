@@ -940,7 +940,7 @@ private struct MessagePinnedActions: View {
 
     private func buttons(_ actions: [MessageActionBar.Action]) -> some View {
         HStack(spacing: Theme.Space.flush) {
-            ForEach(actions) { action in
+            builtForEach(actions, id: \.id) { action in
                 Button {
                     if action.closes { menu.close() }
                     action.perform()

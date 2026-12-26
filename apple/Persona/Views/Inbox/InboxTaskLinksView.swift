@@ -241,9 +241,7 @@ struct InboxTaskLinksView: View {
                 if !confirmed.isEmpty {
                     VStack(alignment: .leading, spacing: Theme.Space.s) {
                         InboxBlockTitle(title: String(localized: "Linked tasks [Inbox Task Links]"))
-                        ForEach(confirmed) { task in
-                            confirmedTaskCard(task)
-                        }
+                        builtForEach(confirmed, id: \.id) { confirmedTaskCard($0) }
                     }
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("inbox.taskLinks.confirmed")
@@ -251,18 +249,14 @@ struct InboxTaskLinksView: View {
                 if !suggested.isEmpty {
                     VStack(alignment: .leading, spacing: Theme.Space.s) {
                         InboxBlockTitle(title: String(localized: "Possibly related [Inbox Task Links]"))
-                        ForEach(suggested) { task in
-                            suggestedTaskCard(task)
-                        }
+                        builtForEach(suggested, id: \.id) { suggestedTaskCard($0) }
                     }
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("inbox.taskLinks.suggested")
                 }
                 if !todos.isEmpty {
                     VStack(alignment: .leading, spacing: Theme.Space.xs) {
-                        ForEach(todos) { todo in
-                            personalTodoRow(todo)
-                        }
+                        builtForEach(todos, id: \.id) { personalTodoRow($0) }
                     }
                     .accessibilityElement(children: .contain)
                     .accessibilityIdentifier("inbox.taskLinks.personalTodos")

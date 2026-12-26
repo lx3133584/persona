@@ -38,6 +38,20 @@ import Testing
         }
     }
 
+    /// The views whose candidates change on screen write no `ForEach` of their own (`docs/lessons/ios.md`): one that comes
+    /// back in a merge compiles, draws the same and only sometimes stops the app.
+    @Test(arguments: [("Shell/ShellHome.swift", "ShellNeedsYou"), ("Chat/MessageMenu.swift", "MessagePinnedActions"),
+                      ("Inbox/InboxTaskLinksView.swift", "InboxTaskLinksView"), ("Todos/TodoStageBar.swift", "TodoStageBar"),
+                      ("Assistant/AssistantSidebarDirections.swift", "AssistantSidebarDirection<"),
+                      ("Settings/ExtensionTiles.swift", "ExtensionGridItem")])
+    func aCandidateWritesNoForEach(file: String, view: String) throws {
+        let views = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appending(path: "Persona/Views")
+        let source = try String(contentsOf: views.appending(path: file), encoding: .utf8)
+        let start = try #require(source.range(of: "struct \(view)")), rest = source[start.lowerBound...]
+        let end = try #require(rest.range(of: "\n}\n"))
+        #expect(rest[..<end.lowerBound].firstRange(of: /\bForEach\(/) == nil)
+    }
+
     private func png(_ v: some View, width: CGFloat) throws -> Data {
         let r = ImageRenderer(content: v.frame(width: width, alignment: .leading).background(Color.white))
         r.scale = 2

@@ -29,7 +29,7 @@ spec/
     reply-language/   the language of a reply the hub sends (text_lang) and whether each app offers Translate under it
     dashboards/       Dashboards watch pages (#13020): how the manager draws a watch, when its alert rule trips and pushes
     schedule-skip/    when a scheduled task's next run can be skipped or a skip taken back, what its row and page say, also when it ends before another run, what today and a Cron preview still list, what a save sends for the next run and what a tap sends and tells the owner, checked by the web and iOS
-    schedule-list/    what a scheduled task is called, how its interval and its end are said, how its last run ended, which tasks a tag keeps on the list, checked by the web and iOS, and the tags a save leaves, checked by the hub too
+    schedule-list/    what a scheduled task is called, how its interval and its end are said, how its last run ended, which tasks a tag keeps on the list, which ones come up next, checked by the web and iOS, and the tags a save leaves, checked by the hub too
     graph-layout/     an extension graph's layout, reading order and folds, checked by the web, iOS, Android and the hub
     input-clip/       the whole-input bound after the hub and runtime SDK's two string passes
     attention/        Persona Link's "Needs you" summary against the web badge
@@ -106,10 +106,13 @@ spec/
 | needs-you-counted | [README](fixtures/needs-you-counted/README.md): every place that shows the Agents that need the user reads the hub's own answer (`view.counted`), checked by iOS and the web |
 | sidebar-chats | [README](fixtures/sidebar-chats/README.md): which chats the sidebar has, which five Recent lists, and the order and groups they are drawn in, checked by iOS and the web |
 | task-paging | [README](fixtures/task-paging/README.md): what a client has of a long task list once it is paged to its end, and that every open task on the board has its title, checked by iOS and the web |
-| machine-status | [README](fixtures/machine-status/README.md): what a computer's card says while an update restarts it, after one failed, when its launchers fail and when its values stopped coming, and which cards come first, checked by iOS and the web |
+| machine-status | [README](fixtures/machine-status/README.md): what a computer's card says while an update restarts it, after one failed, when its launchers fail, when its memory runs full and when its values stopped coming, and which cards come first, checked by iOS and the web |
 | accept-verifications | [README](fixtures/accept-verifications/README.md): which finished tasks "Accept all" takes for the owner, and which it leaves (Don't handle, a delivery that waits for approval), checked by iOS and the web |
 | kb-recent | [README](fixtures/kb-recent/README.md): which knowledge base entries Overview counts as added or changed in the last day, checked by iOS and the web |
 | relay-fold | [README](fixtures/relay-fold/README.md): when "Fold routine replies from other chats" can be changed, checked by iOS and the web |
+| hosted-assistants | [README](fixtures/hosted-assistants/README.md): which assistants run on a computer, and which wait to restart or are older than Persona there, checked by iOS and the web |
+| hub-notice | [README](fixtures/hub-notice/README.md): the line about a Hub update over the Agents list, and what closing it remembers, checked by iOS and the web |
+| kb-selection | [README](fixtures/kb-selection/README.md): one change on the Knowledge Selection page saves the whole document with nothing else changed, checked by iOS and the web |
 | triage | [README](fixtures/triage/README.md): the To-dos page's sections (the status SOP), related rows and counts, checked by the web app and the hub (#3483) |
 | todo-view | [README](fixtures/todo-view/README.md): the view the manager works out for each to-do (phase, section, reason, line 2, times, marks, asks, steps) by the redesign's decision table, held to `schema/wire/todo-view.schema.json`, answered by the manager's projection (`server/internal/assistant/todo/projection`, `fixtures_test.go`) and read back by the generated Go, Kotlin and Swift types (#10226) |
 | todo-counts | [README](fixtures/todo-counts/README.md): a To-dos list's counts (N, open, in progress, rows per section), its places (All, Today, Upcoming, projects) and the order within each section, with the same schema and readers (#10226); its counting rules are replayed by the iOS app's `TodoCountsFallback` (#10465) |

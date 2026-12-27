@@ -613,7 +613,7 @@ struct AssistantProfileView: View {
     private static let reachApprovalFooter = String(localized: "Anything that acts on your behalf, like sending Lark messages, sending email, or creating events, asks you on your phone first.")
 
     private var upcoming: [AssistantUpcoming] {
-        AssistantUpcoming.merge(tasks ?? []).prefix(3).map { $0 }
+        AssistantUpcoming.next(tasks ?? [])
     }
 
     /// Saved prompts (#9436): how many, once the list is read; nothing on an assistant without them.
@@ -705,6 +705,9 @@ struct AssistantUpcoming: Identifiable, Hashable {
     var routine: Bool
     var detail: String
     var key: SessionKey?
+
+    /// The first few of them, wherever a page lists what comes up (the web's `upcoming`).
+    static func next(_ tasks: [APIClient.ScheduledTask]) -> [AssistantUpcoming] { Array(merge(tasks).prefix(3)) }
 
     /// Soonest first; what is switched off, or marked to skip its next run, is not coming up (as on the web's Up next).
     static func merge(_ tasks: [APIClient.ScheduledTask]) -> [AssistantUpcoming] {

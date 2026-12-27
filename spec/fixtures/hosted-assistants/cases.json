@@ -1,0 +1,128 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "one waits to restart",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "hostname": "studio.local", "machine_uid": "UID-1", "node_version": "main-abc1234-202612240900"},
+      "roster": {"default": "a", "managers": [
+        {"id": "a", "name": "A", "online": true, "host": "studio.local", "machine_uid": "uid-1", "version": "main-abc1234-202612240900", "pending_restart": true}
+      ]},
+      "says": [{"id": "a", "attention": "pending_restart"}]
+    },
+    {
+      "name": "one is older than the computer's Persona",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "hostname": "studio.local", "machine_uid": "UID-1", "node_version": "main-abc1234-202612240900"},
+      "roster": {"default": "a", "managers": [
+        {"id": "a", "name": "A", "online": true, "host": "studio.local", "machine_uid": "uid-1", "version": "main-0000000-202612230900"}
+      ]},
+      "says": [{"id": "a", "attention": "version_lag"}]
+    },
+    {
+      "name": "one is both: the restart is what it waits for",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "hostname": "studio.local", "machine_uid": "UID-1", "node_version": "main-abc1234-202612240900"},
+      "roster": {"default": "a", "managers": [
+        {"id": "a", "name": "A", "online": true, "host": "studio.local", "machine_uid": "uid-1", "version": "main-0000000-202612230900", "pending_restart": true}
+      ]},
+      "says": [{"id": "a", "attention": "pending_restart"}]
+    },
+    {
+      "name": "one is up to date, and one is newer",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "hostname": "studio.local", "machine_uid": "UID-1", "node_version": "main-abc1234-202612240900"},
+      "roster": {"default": "a", "managers": [
+        {"id": "a", "name": "A", "online": true, "host": "studio.local", "machine_uid": "uid-1", "version": "main-abc1234-202612240900"},
+        {"id": "b", "name": "B", "online": true, "host": "studio.local", "machine_uid": "uid-1", "version": "main-fff0000-202612250900"}
+      ]},
+      "says": [{"id": "a", "attention": null}, {"id": "b", "attention": null}]
+    },
+    {
+      "name": "one is offline: its last version is not judged, a restart it waits for is",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "hostname": "studio.local", "machine_uid": "UID-1", "node_version": "main-abc1234-202612240900"},
+      "roster": {"default": "a", "managers": [
+        {"id": "a", "name": "A", "online": false, "host": "studio.local", "machine_uid": "uid-1", "version": "main-0000000-202612230900"},
+        {"id": "b", "name": "B", "online": false, "host": "studio.local", "machine_uid": "uid-1", "version": "main-abc1234-202612240900", "pending_restart": true}
+      ]},
+      "says": [{"id": "a", "attention": null}, {"id": "b", "attention": "pending_restart"}]
+    },
+    {
+      "name": "version numbers, by number and not by letter",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "hostname": "studio.local", "machine_uid": "UID-1", "node_version": "v0.10.0"},
+      "roster": {"default": "a", "managers": [
+        {"id": "a", "name": "A", "online": true, "host": "studio.local", "machine_uid": "uid-1", "version": "v0.9.0"},
+        {"id": "b", "name": "B", "online": true, "host": "studio.local", "machine_uid": "uid-1", "version": "0.10.1"},
+        {"id": "c", "name": "C", "online": true, "host": "studio.local", "machine_uid": "uid-1", "version": "v0.10.0"},
+        {"id": "d", "name": "D", "online": true, "host": "studio.local", "machine_uid": "uid-1", "version": "v0.10.0-rc1"}
+      ]},
+      "says": [{"id": "a", "attention": "version_lag"}, {"id": "b", "attention": null}, {"id": "c", "attention": null}, {"id": "d", "attention": "version_lag"}]
+    },
+    {
+      "name": "versions with neither a time nor a number: another one is not the computer's",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "hostname": "studio.local", "machine_uid": "UID-1", "node_version": "sha-new"},
+      "roster": {"default": "a", "managers": [
+        {"id": "a", "name": "A", "online": true, "host": "studio.local", "machine_uid": "uid-1", "version": "sha-old"},
+        {"id": "b", "name": "B", "online": true, "host": "studio.local", "machine_uid": "uid-1", "version": "sha-new"}
+      ]},
+      "says": [{"id": "a", "attention": "version_lag"}, {"id": "b", "attention": null}]
+    },
+    {
+      "name": "no version to compare: a development build, an older hub",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "hostname": "studio.local", "machine_uid": "UID-1", "node_version": "main-abc1234-202612240900"},
+      "roster": {"default": "a", "managers": [
+        {"id": "a", "name": "A", "online": true, "host": "studio.local", "machine_uid": "uid-1", "version": "dev"},
+        {"id": "b", "name": "B", "online": true, "host": "studio.local", "machine_uid": "uid-1"},
+        {"id": "c", "name": "C", "online": true, "host": "studio.local", "machine_uid": "uid-1", "version": "unknown"}
+      ]},
+      "says": [{"id": "a", "attention": null}, {"id": "b", "attention": null}, {"id": "c", "attention": null}]
+    },
+    {
+      "name": "the computer does not say its version",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "hostname": "studio.local", "machine_uid": "UID-1"},
+      "roster": {"default": "a", "managers": [
+        {"id": "a", "name": "A", "online": true, "host": "studio.local", "machine_uid": "uid-1", "version": "main-0000000-202612230900"}
+      ]},
+      "says": [{"id": "a", "attention": null}]
+    },
+    {
+      "name": "the default first, then the roster's order; one still being installed is none",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "hostname": "studio.local", "machine_uid": "UID-1", "node_version": "main-abc1234-202612240900"},
+      "roster": {"default": "b", "managers": [
+        {"id": "a", "name": "A", "online": true, "host": "studio.local", "machine_uid": "uid-1", "version": "main-0000000-202612230900"},
+        {"id": "b", "name": "B", "online": true, "host": "studio.local", "machine_uid": "uid-1", "version": "main-0000000-202612230900"},
+        {"id": "c", "name": "C", "online": true, "host": "studio.local", "machine_uid": "uid-1", "version": "main-0000000-202612230900", "installing": "2099-01-01T00:00:00Z"}
+      ]},
+      "says": [{"id": "b", "attention": "version_lag"}, {"id": "a", "attention": "version_lag"}]
+    },
+    {
+      "name": "two machine IDs that differ are two computers, whatever the names say",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "hostname": "studio.local", "machine_uid": "UID-1", "node_version": "main-abc1234-202612240900"},
+      "roster": {"default": "a", "managers": [
+        {"id": "a", "name": "A", "online": true, "host": "studio.local", "machine_uid": "uid-2", "version": "main-0000000-202612230900"}
+      ]},
+      "says": []
+    },
+    {
+      "name": "without a machine ID on one side the host name tells, in any case",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "hostname": "studio.local", "machine_uid": "UID-1", "node_version": "main-abc1234-202612240900"},
+      "roster": {"default": "a", "managers": [
+        {"id": "a", "name": "A", "online": true, "host": "Studio.LOCAL ", "version": "main-0000000-202612230900"},
+        {"id": "b", "name": "B", "online": true, "host": "other.local", "version": "main-0000000-202612230900"}
+      ]},
+      "says": [{"id": "a", "attention": "version_lag"}]
+    },
+    {
+      "name": "a computer that says no host name goes by its ID",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "node_version": "main-abc1234-202612240900"},
+      "roster": {"default": "a", "managers": [
+        {"id": "a", "name": "A", "online": true, "host": "studio", "version": "main-0000000-202612230900"}
+      ]},
+      "says": [{"id": "a", "attention": "version_lag"}]
+    },
+    {
+      "name": "one that says no host is nowhere",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "hostname": "studio.local", "machine_uid": "UID-1", "node_version": "main-abc1234-202612240900"},
+      "roster": {"default": "a", "managers": [
+        {"id": "a", "name": "A", "online": true, "version": "main-0000000-202612230900"}
+      ]},
+      "says": []
+    }
+  ]
+}

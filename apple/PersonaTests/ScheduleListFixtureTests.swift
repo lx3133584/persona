@@ -4,8 +4,8 @@ import Testing
 @testable import Persona
 
 /// Replays spec/fixtures/schedule-list/cases.json: what a scheduled task is called, how its interval and its end are said,
-/// what the tags filter, how its last run ended, and what a save leaves a task's tags as. The web replays the same cases
-/// (Routines.list.fixture.test.tsx), and the hub the writes.
+/// what the tags filter, which tasks come up next, how its last run ended, and what a save leaves a task's tags as. The web
+/// replays the same cases (Routines.list.fixture.test.tsx), and the hub the writes.
 @MainActor struct ScheduleListFixtureTests {
     private typealias Task = APIClient.ScheduledTask
     private typealias Editor = AssistantTaskEditor.EditorState
@@ -37,6 +37,11 @@ import Testing
             var active: String
             var lists: [String]
         }
+        struct ComingUp: Decodable {
+            var name: String
+            var tasks: JSONValue
+            var lists: [String]
+        }
         struct Write: Decodable {
             var name: String
             var saved: [String]
@@ -57,9 +62,10 @@ import Testing
         var rows: [Row]
         var ends: [End]
         var filters: [Filter]
+        var comingUp: [ComingUp]
         var writes: [Write]
         var lastRuns: [LastRun]
-        enum CodingKeys: String, CodingKey { case titles, intervals, rows, ends, filters, writes, lastRuns = "last_runs" }
+        enum CodingKeys: String, CodingKey { case titles, intervals, rows, ends, filters, writes, lastRuns = "last_runs", comingUp = "coming_up" }
     }
 
     private static let fixture: Fixture = {
@@ -137,6 +143,16 @@ import Testing
             }
             #expect(said == c.says, "\(c.name)")
             if last?.failed == true { #expect(last?.error == c.error, "\(c.name)") }
+        }
+    }
+
+    @Test func whatComesUpIsWhatTheWebLists() async throws {
+        #expect(Self.fixture.comingUp.count >= 4)
+        for c in Self.fixture.comingUp {
+            let page = try Self.page(FakeHub(), listing: .object(["tasks": c.tasks]))
+            await page.load()
+            #expect(page.upcoming.map(\.id) == c.lists.map { "t-" + $0 }, "\(c.name)")
+            #expect(AssistantUpcoming.next(page.tasks).map(\.id) == c.lists.map { "t-" + $0 }, "\(c.name)") // the assistant's own page
         }
     }
 

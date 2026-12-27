@@ -84,7 +84,7 @@ struct MachineDetailView: View {
         let system = data?.system ?? machine?.system
         let online = machine?.online ?? data?.online ?? false
         // Its values now: none while it is offline or has only sent those from before it went away (`MachineStatus.sample`).
-        let live = online && data?.online == true ? data?.latest : nil
+        let live = online && data?.online == true ? data?.latest?.fillingMemory(MachineStatus.memory(machine, data)) : nil
         ScrollViewReader { scroller in
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.Space.section) {
@@ -520,7 +520,7 @@ struct MachineDetailView: View {
         let request = metricsRequest
         do {
             let fresh = try await api.machineMetrics(machineID, range: r)
-            let total = Double(fresh.latest?.memTotal ?? fresh.system?.memory ?? model.machine(ref)?.system?.memory ?? 0)
+            let total = MachineStatus.memoryTotal(model.machine(ref), fresh)
             let definitions: [(MetricSeriesKey, String)] = [
                 (.cpu, "CPU"), (.memory(total: total), String(localized: "Memory [Machine Detail View 7d8f8c]")),
                 (.down, String(localized: "Down")), (.up, String(localized: "Up")), (.load, String(localized: "Load")),
@@ -625,8 +625,9 @@ struct MachineDetailView: View {
             let end = chartEnd
             let domain = end.addingTimeInterval(-r.seconds)...end
             let step: TimeInterval = r == .hour ? 10 : r == .sixHours ? 60 : 240
-            let memTotal = Double(data.latest?.memTotal ?? system?.memory ?? 0)
-            let live = data.online ? data.latest : nil
+            let machine = model.machine(ref)
+            let memTotal = MachineStatus.memoryTotal(machine, data)
+            let live = data.online ? data.latest?.fillingMemory(MachineStatus.memory(machine, data)) : nil
             let cores = Double(system?.cores ?? 0)
             Group {
                 MetricChart(title: "CPU", points: data.points, series: [ChartSeries(name: "CPU", color: MetricColor.cpu, key: .cpu) { $0.cpu }],
@@ -634,7 +635,7 @@ struct MachineDetailView: View {
                             now: [live?.cpu], prepared: preparedCharts[.cpu].map { [$0] }, formatKey: "percent",
                             selectionSnapshot: selection, selection: $selection).equatable()
                 MetricChart(title: memTotal > 0 ? String(localized: "Memory (\(MetricFormat.bytes(memTotal)) total)") : String(localized: "Memory [Machine Detail View 7d8f8c]"), points: data.points,
-                            series: [ChartSeries(name: String(localized: "Memory [Machine Detail View 7d8f8c]"), color: MetricColor.mem, key: .memory(total: memTotal)) { p in p.mem.map { memTotal > 0 ? 100 * $0 / memTotal : 0 } }],
+                            series: [ChartSeries(name: String(localized: "Memory [Machine Detail View 7d8f8c]"), color: MetricColor.mem, key: .memory(total: memTotal)) { MetricSeriesKey.memory(total: memTotal).value($0) }],
                             domain: domain, step: step, yDomain: 0...100, format: { MetricFormat.percent($0) },
                             now: [live?.memPercent], prepared: preparedCharts[.memory(total: memTotal)].map { [$0] }, formatKey: "percent",
                             selectionSnapshot: selection, selection: $selection).equatable()
@@ -697,7 +698,7 @@ private struct NowGrid: View {
         LazyVGrid(columns: cols, spacing: 10) {
             tile("CPU", MetricFormat.percent(sample.cpu), detail: nil, fraction: sample.cpu.map { $0 / 100 }, color: MetricColor.cpu,
                  level: MetricLevel.of(sample.cpu, warn: 75, crit: 90))
-            tile(String(localized: "Memory [Machine Detail View 7d8f8c]"), MetricFormat.percent(sample.memPercent), detail: MetricFormat.bytes(sample.memUsed) + " / " + MetricFormat.bytes(sample.memTotal),
+            tile(String(localized: "Memory [Machine Detail View 7d8f8c]"), MetricFormat.percent(sample.memPercent), detail: MetricFormat.usedOfTotal(sample.memUsed, sample.memTotal),
                  fraction: sample.memPercent.map { $0 / 100 }, color: MetricColor.mem, level: MetricLevel.of(sample.memPercent, warn: 80, crit: 90))
             tile(String(localized: "Network"), "↓ " + MetricFormat.rate(sample.netRx), detail: "↑ " + MetricFormat.rate(sample.netTx), fraction: nil, color: MetricColor.rx, level: .normal)
             // The raw load average with load per core under it: the card's and the alert's figure (#12519).

@@ -1756,16 +1756,20 @@ hub; what each rule and per-item setting means is in `docs/assistant/knowledge.m
   section per priority level. A rule's row shows On / Off or its days and opens its options in a sheet (store what matches, days for text and attachments,
   whether an @all counts for mentions, the messages kept around your own); a level's menu in its header moves the level up or down, merges a rule into the
   level above, or gives a rule of a shared level one of its own.
+- **Rules for one source**: a rule the document has under `messages.sources` stands in a section of its source, called what the hub's list of
+  connectors calls it (as on the web), below the chat rules. It opens in the same
+  sheet; a swipe or its menu puts the source back under the general rule, with Undo. One is added on the web, which lists the hub's sources.
 - **Per-item settings**: Add Chat… / Add Document… list what the knowledge base already has (`/api/v1/kb/chats`, `/api/v1/kb/docs`); picking one reads
   its detail for the source identity (`meta.source` with `meta.source_id` for a chat, `meta.id` for a document) and opens its setting: Don't Read, the
   rules (a chat: only mentions and your own messages), or Store Everything with optional days. Mail, issues and pull requests are refused (always stored),
   and so is an entry without a recorded source. Chats a connector has not stored anything of yet are added on the web (`/api/v1/kb/selection/candidates`).
 - **Saving**: there is no Save for the page. A change shows at once, then the page reads the hub's document again, applies the change to that (edits name
   rules and items, never positions, so another device's change in between is kept) and puts the whole document; a failed save puts the old value back and
-  says why at the top. A hub without the route (404) and a document with a version or field this app does not know (`KBSelection.read` compares what it
-  would send back with what it received) both show a notice and nothing to edit. History import settings (`history`) are sent back as read.
+  says why at the top. Whatever this app does not know in the document (a field at any depth, a rule, an item of another kind) and the history import
+  settings (`history`) go back as they came (`rest`, `otherItems`), and a note at the top says that some settings can only be changed on the web. A hub
+  without the route (404) and a document of another version both show a notice and nothing to edit.
 - **Code**: `KBSelection` (`apple/Shared/KnowledgeSelection.swift`), `KnowledgeSelectionModel` and `KnowledgeSelectionView`
-  (`apple/Persona/Views/Settings/`), `KnowledgeSelectionTests`. Screenshots: the mock hub answers the routes (`MOCK_KB_SELECTION=missing|future|fail` for
+  (`apple/Persona/Views/Settings/`), `KnowledgeSelectionTests`, `KnowledgeSelectionFixtureTests` (`spec/fixtures/kb-selection`, which the web replays too). Screenshots: the mock hub answers the routes (`MOCK_KB_SELECTION=missing|future|fail` for
   an old hub, an unknown field and a refused save); `-tab settings -openKnowledgeSelection YES` opens the page, `rule`, `chat` or `doc` instead of `YES`
   with that sheet up. Demo Mode keeps the document in memory.
 

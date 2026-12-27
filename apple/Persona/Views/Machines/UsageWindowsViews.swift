@@ -358,12 +358,14 @@ nonisolated struct UsageProtectZone: Shape {
     }
 }
 
-/// One account, window by window: its name and the sample's age, plan and sources, what the gateway could not read,
-/// then a row per window (length, used, pace, reset, bar).
+/// One account, window by window: its name and the sample's age, what a quota board says of its seat, plan and sources,
+/// how it is used now (#34632), what the gateway could not read, then a row per window (length, used, pace, reset, bar).
 struct UsageAccountBlock: View {
     var account: UsageAccount
     var scale: UsageWindows.PercentScale
     var now: Date
+    /// How many accounts in this provider card carry a `use` reading; a lone standby account stays quiet.
+    var accountsWithUse: Int = 0
 
     var body: some View {
         #if DEBUG || PERF_SIGNPOST
@@ -373,6 +375,7 @@ struct UsageAccountBlock: View {
         let from = UsageWindows.sourceNames(a)
         let plan = UsageWindows.planNote(a)
         let problem = UsageWindows.problemText(a)
+        let useLine = UsageWindows.accountUseLine(a.use, accountsWithUse: accountsWithUse, now: now)
         VStack(alignment: .leading, spacing: Theme.Space.s) {
             VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                 let age = Text(UsageWindows.ageLabel(a, now: now)).font(Theme.Font.label.monospacedDigit())
@@ -391,10 +394,18 @@ struct UsageAccountBlock: View {
                         age
                     }
                 }
+                if let seat = a.board, seat.state != nil || seat.resetCredits != nil { UsageSeatChips(seat: seat) }
                 let note = ([plan] + [from.joined(separator: " · ")]).filter { !$0.isEmpty }.joined(separator: " · ")
                 if !note.isEmpty {
                     Text(note).font(Theme.Font.label).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
                         .accessibilityLabel(from.isEmpty ? note : Self.sourceLabel(plan: plan, from: from))
+                }
+                if let useLine {
+                    UsageAccountUseRow(line: useLine)
+                }
+                let selected = UsageWindows.selectedOn(a, use: useLine)
+                if !selected.isEmpty {
+                    Text(selected).font(Theme.Font.label).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 if !problem.isEmpty {
                     Text(problem).font(Theme.Font.label).foregroundStyle(Theme.cautionText).fixedSize(horizontal: false, vertical: true)
@@ -405,6 +416,7 @@ struct UsageAccountBlock: View {
             }
             if a.isBalance { UsageBalanceRow(balance: a.balance, stale: a.stale) }
             ForEach(UsageWindows.cardWindows(a), id: \.key) { w in UsageWindowRow(name: a.name, window: w, scale: scale, stale: a.stale, now: now) }
+            ForEach(UsageWindows.missingWindows(a), id: \.label) { UsageMissingWindowRow(window: $0) }
         }
         .opacity(a.stale ? 0.6 : 1)
         .accessibilityElement(children: .contain)
@@ -414,6 +426,73 @@ struct UsageAccountBlock: View {
     static func sourceLabel(plan: String, from: [String]) -> String {
         let names = from.joined(separator: "、")
         return plan.isEmpty ? String(localized: "Source: \(names)") : String(localized: "\(plan), source: \(names)")
+    }
+}
+
+/// The current-use line under an Antigravity account (#34632): a decorative dot in the state's tone followed by
+/// plain-language status text, matching the web and Android rows. The dot carries no accessibility label; the text
+/// is the whole label. The text may wrap so a large-font reset time is never clipped.
+struct UsageAccountUseRow: View {
+    let line: UsageWindows.UseLine
+
+    var body: some View {
+        HStack(alignment: .center, spacing: Theme.Space.s) {
+            Circle()
+                .fill(Self.dotColor(line.tone))
+                .scaledFrame(width: Theme.Size.dotS, height: Theme.Size.dotS)
+                .accessibilityHidden(true)
+            Text(line.text)
+                .font(Theme.Font.label)
+                .foregroundStyle(Color.secondary)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private static func dotColor(_ tone: UsageWindows.UseTone) -> Color {
+        switch tone {
+        case .active: Theme.positive
+        case .cooling: Theme.caution
+        case .standby: Color.secondary
+        }
+    }
+}
+
+/// What a gateway's quota board says of an account: whether it can be used now, and the resets it has left to spend.
+struct UsageSeatChips: View {
+    let seat: UsageBoardSeat
+
+    var body: some View {
+        FlowLayoutRow(spacing: Theme.Space.xs) {
+            if let state = seat.state { Chip(text: UsageWindows.seatLabel(state), look: Self.look(state)) }
+            if let credits = seat.resetCredits { Chip(text: UsageWindows.resetCreditsLabel(credits)) }
+        }
+    }
+
+    private static func look(_ state: UsageBoardSeat.State) -> Chip.Look {
+        switch state {
+        case .active: .tint(Theme.positive)
+        case .cooling: .tint(Theme.accent)
+        case .fiveExhausted: .tint(Theme.caution.opacity(0.14), text: Theme.cautionText)
+        case .weekExhausted, .down: .tint(Theme.danger)
+        }
+    }
+}
+
+/// A window the board says the account does not have, in the place of its row: 5h without a limit, one that is not
+/// reported, or one the plan does not include.
+struct UsageMissingWindowRow: View {
+    let window: UsageWindows.MissingWindow
+
+    var body: some View {
+        HStack(alignment: .firstTextBaseline, spacing: Theme.Space.s) {
+            Text(window.label).font(Theme.Font.label.monospacedDigit())
+            Spacer(minLength: Theme.Space.s)
+            Text(window.text).font(Theme.Font.label).multilineTextAlignment(.trailing)
+        }
+        .foregroundStyle(.secondary)
+        .accessibilityElement(children: .combine)
     }
 }
 
@@ -587,10 +666,12 @@ struct UsageProviderCard: View {
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(.isHeader)
             LazyVStack(alignment: .leading, spacing: Theme.Space.m) {
+                // How many accounts carry a current-use reading decides whether a lone standby account stays quiet (#34632).
+                let accountsWithUse = group.accounts.filter { $0.use != nil }.count
                 ForEach(group.accounts) { account in
                     VStack(alignment: .leading, spacing: Theme.Space.m) {
                         if account.id != group.accounts.first?.id { Divider() }
-                        UsageAccountBlock(account: account, scale: scale, now: now)
+                        UsageAccountBlock(account: account, scale: scale, now: now, accountsWithUse: accountsWithUse)
                     }
                 }
             }

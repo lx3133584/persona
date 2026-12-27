@@ -1369,8 +1369,10 @@ The journal stays on the installation when an upgrade snapshot is restored.
   3. Updating: e.g. "Hub updating: waiting for 2 busy chats to finish";
   4. Rolled back: reason, × to dismiss (remembered for this version);
   5. First-time notice: "The hub updates itself when idle", with **Turn Off** (disables automatic updates) and **OK**; tapping either makes the hub record `auto_notice_seen`, and it does not appear again;
-  6. New version with automatic updates off: "Hub update available: X", with **Update** and × (not shown again for this version). Not shown with automatic updates on; it will install itself;
+  6. Automatic updates paused because apps in use would lose the new version (`client_compat_warning`): "Auto-update paused · 2 apps need update" (the newly incompatible ones, else the listed devices; without a number "Auto-update paused · update apps"), with **Review**, which opens the hub page with the affected apps, and ×. It comes back when the version or the number changes;
+  7. New version with automatic updates off or held back: "Hub update available: X", with **Update** and × (not shown again for this version; for a development build, which comes out many times a day, not again that local day). Not shown with automatic updates on; it will install itself;
      Docker hubs show "New hub image: X", with only ×. After dismissing one, the next appears as usual; the App remembers the most recently dismissed notices.
+     The web and the App replay `spec/fixtures/hub-notice/cases.json` for 6 and 7.
   Tapping elsewhere in the row opens the hub page (sheet). No popup or blocked interaction; button labels stay single-line, and each button handles only its own action (`.borderless`, `HubNoticeUITests`).
   On the web, the notice sits directly below Settings in the sidebar's Pages group. Folding Pages hides both rows.
   Reopening it reads the current status. In the phone drawer the notice spans the width beneath the grid row containing Settings.

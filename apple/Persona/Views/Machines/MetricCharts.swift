@@ -47,7 +47,7 @@ nonisolated enum MetricSeriesKey: Hashable, Sendable {
     func value(_ point: MetricPoint) -> Double? {
         switch self {
         case .cpu: point.cpu
-        case .memory(let total): point.mem.map { total > 0 ? 100 * $0 / total : 0 }
+        case .memory(let total): total > 0 ? point.mem.map { 100 * $0 / total } : nil
         case .down: point.rx
         case .up: point.tx
         case .load: point.load

@@ -3915,7 +3915,8 @@ final class AppModel {
     }
     /// The lines over the Agents list the user closed (`HubNotice.dismissKey`), the last few. Written only on a tap.
     private(set) var hubNoticeDismissed: [String] = UserDefaults.standard.stringArray(forKey: "hubNotice.dismissed") ?? []
-    func dismissHubNotice(_ key: String) {
+    func dismissHubNotice(_ notice: HubNotice) {
+        guard let key = notice.dismissKey() else { return } // read at the tap: a development build's key is the day's
         hubNoticeDismissed = Array((hubNoticeDismissed.filter { $0 != key } + [key]).suffix(8))
         UserDefaults.standard.set(hubNoticeDismissed, forKey: "hubNotice.dismissed")
     }

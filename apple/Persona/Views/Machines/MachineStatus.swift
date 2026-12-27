@@ -22,10 +22,22 @@ nonisolated struct MachineStatus: Equatable, Sendable {
     }
 
     /// Its values now; nil while it is offline, or online again with the values from before it went away
-    /// (`metrics.online` false): what it last sent says nothing about now.
+    /// (`metrics.online` false): what it last sent says nothing about now. A sample without the memory's total takes the
+    /// computer's, as the web's `readings` does.
     static func sample(_ m: Machine, _ metrics: MachineMetrics?) -> MetricSample? {
         guard m.online, let metrics, metrics.online else { return nil }
-        return metrics.latest
+        return metrics.latest?.fillingMemory(memory(m, metrics))
+    }
+
+    /// The memory the computer has, from its metrics or else the list; nil when neither says.
+    static func memory(_ m: Machine?, _ metrics: MachineMetrics?) -> Int64? {
+        [metrics?.system?.memory, m?.system?.memory].compactMap { $0 }.first { $0 > 0 }
+    }
+
+    /// The total its memory charts are shares of: the last sample's own, else the computer's; 0 while neither is known.
+    static func memoryTotal(_ m: Machine?, _ metrics: MachineMetrics?) -> Double {
+        let own = metrics?.latest?.memTotal ?? 0
+        return Double(own > 0 ? own : memory(m, metrics) ?? 0)
     }
 }
 

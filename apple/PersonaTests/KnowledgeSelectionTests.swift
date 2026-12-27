@@ -76,25 +76,92 @@ import PersonaWire
         #expect(((out["history"] as? [String: Any])?["lark"] as? [String: Any])?["back_days"] as? Int == 60)
     }
 
-    /// A PUT replaces the whole document: one this version cannot send back whole is not opened for editing.
-    @Test func refusesADocumentItWouldNotSendBackWhole() throws {
+    /// Another version, or a document not made as this one is, is not opened for editing.
+    @Test func refusesADocumentItCannotRead() throws {
         let newer = Self.defaults.replacingOccurrences(of: #""version":1"#, with: #""version":2"#)
         #expect(throws: KBSelectionUnsupported.self) { try KBSelection.read(Data(newer.utf8)) }
-        let extraField = Self.defaults.replacingOccurrences(of: #""items":[]"#, with: #""items":[],"sources":{"lark":{"on":true}}"#)
-        #expect(throws: KBSelectionUnsupported.self) { try KBSelection.read(Data(extraField.utf8)) }
-        let extraOption = Self.defaults.replacingOccurrences(of: #""context":50"#, with: #""context":50,"threads":true"#)
-        #expect(throws: KBSelectionUnsupported.self) { try KBSelection.read(Data(extraOption.utf8)) }
         #expect(throws: KBSelectionUnsupported.self) { try KBSelection.read(Data(#"{"items":[],"tags":[]}"#.utf8)) }
-        let nullField = Self.defaults.replacingOccurrences(of: #""items":[]"#, with: #""items":[],"sources":null"#)
-        #expect(throws: KBSelectionUnsupported.self) { try KBSelection.read(Data(nullField.utf8)) }
-        let nullOption = Self.defaults.replacingOccurrences(of: #""context":50"#, with: #""context":50,"threads":null"#)
-        #expect(throws: KBSelectionUnsupported.self) { try KBSelection.read(Data(nullOption.utf8)) }
-        let nullItemOption = Self.defaults.replacingOccurrences(
-            of: #""items":[]"#,
-            with: #""items":[{"source":"lark","kind":"chat","id":"oc_1","read":true,"store":false,"later":null}]"#)
-        #expect(throws: KBSelectionUnsupported.self) { try KBSelection.read(Data(nullItemOption.utf8)) }
-        let nullHistoryOption = Self.defaults.replacingOccurrences(of: #""history":{}"#, with: #""history":{"lark":{"back_days":null,"days":null}}"#)
-        #expect(throws: KBSelectionUnsupported.self) { try KBSelection.read(Data(nullHistoryOption.utf8)) }
+        let words = Self.defaults.replacingOccurrences(of: #""context":50"#, with: #""context":"fifty""#)
+        #expect(throws: KBSelectionUnsupported.self) { try KBSelection.read(Data(words.utf8)) }
+    }
+
+    /// A PUT replaces the whole document: what this version does not know, wherever it is and null or not, goes back as it came.
+    @Test func sendsBackWhatItDoesNotKnow() throws {
+        func whole(_ text: String, _ comment: Comment) throws {
+            let read = try KBSelection.read(Data(text.utf8))
+            #expect(read.isValid, comment)
+            let sent = try JSON.decoder.decode(JSONValue.self, from: JSON.encoder.encode(read))
+            let came = try JSON.decoder.decode(JSONValue.self, from: Data(text.utf8))
+            // Known options that are null are left out; an unknown null stays.
+            #expect(sent == Self.without(["days", "attachment_days", "back_days"], came), comment)
+        }
+        try whole(Self.defaults, "nothing unknown")
+        func with(_ part: String, _ more: String) -> String { Self.defaults.replacingOccurrences(of: part, with: more) }
+        try whole(with(#""items":[]"#, #""items":[],"labels":{"lark":{"on":true}},"later":null"#), "at the top")
+        try whole(with(#""context":50"#, #""context":50,"threads":null"#), "in a rule")
+        try whole(with(#""docs":{"order""#, #""docs":{"mode":"strict","order""#), "beside the rules")
+        try whole(with(#""items":[]"#, #""items":[{"source":"lark","kind":"chat","id":"oc_1","read":true,"store":false,"later":null}]"#), "in an item")
+        try whole(with(#""items":[]"#, #""items":[{"source":"lark","kind":"thread","id":"om_1","mute":true}]"#), "an item of another kind")
+        let chats = ["1", "2"].map { #"{"source":"lark","kind":"chat","id":"oc_\#($0)","read":true,"store":false}"# }
+        let threads = ["1", "2", "3", "4"].map { #"{"source":"lark","kind":"thread","id":"om_\#($0)"}"# }
+        let list = [threads[0], chats[0], threads[1], threads[2], chats[1], threads[3]].joined(separator: ",")
+        try whole(with(#""items":[]"#, "\"items\":[\(list)]"), "items of another kind among the ones it knows, in their order")
+        try whole(with(#""history":{}"#, #""history":{"lark":{"back_days":30,"messages":{"order":[["dm"]]}}}"#), "in the history")
+        try whole(with(#"["done"]]"#, #"["done"],["threads"]]"#).replacingOccurrences(of: #""rules":{"mentions":{"on":true,"days":null,"a"#, with: #""rules":{"threads":{"on":true},"mentions":{"on":true,"days":null,"a"#), "a rule")
+        try whole(with(#""include_all":true"#, #""include_all":true,"context":3"#), "the messages around a mention")
+    }
+
+    private static func without(_ keys: Set<String>, _ v: JSONValue) -> JSONValue {
+        switch v {
+        case .object(let o): .object(o.filter { !(keys.contains($0.key) && $0.value == .null) }.mapValues { without(keys, $0) })
+        case .array(let a): .array(a.map { without(keys, $0) })
+        default: v
+        }
+    }
+
+    /// An open sheet holds a rule as it was: saving it does not undo what another device did to an option the sheet lacks.
+    @Test func aSheetSavesOnlyItsOwnFields() throws {
+        let opened = try #require(try selection().messages.rules["mentions"])
+        var now = try selection()
+        now.messages.rules["mentions"]?.rest = ["ignore_bot_senders": .bool(true)]
+        var draft = opened
+        draft.days = 30
+        now.setRule("mentions", in: .messages, to: draft)
+        #expect(now.messages.rules["mentions"]?.days == 30 && now.messages.rules["mentions"]?.rest == ["ignore_bot_senders": .bool(true)])
+        // The messages around a mention have no field in the sheet either; the ones around yours do.
+        now.messages.rules["mentions"]?.context = 7
+        draft.context = 3
+        now.setRule("mentions", in: .messages, to: draft)
+        #expect(now.messages.rules["mentions"]?.context == 7)
+        var mine = try #require(now.messages.rules["mine"])
+        mine.context = 20
+        now.setRule("mine", in: .messages, to: mine)
+        #expect(now.messages.rules["mine"]?.context == 20)
+    }
+
+    /// Adding or removing one setting leaves the others where they were, the ones of a kind this version does not know too.
+    @Test func aRemovedSettingLeavesTheOthersInOrder() throws {
+        let list = [("chat", "a"), ("thread", "x"), ("chat", "b"), ("thread", "y")].map { #"{"source":"lark","kind":"\#($0)","id":"\#($1)","read":true,"store":false}"# }
+        let text = Self.defaults.replacingOccurrences(of: #""items":[]"#, with: "\"items\":[\(list.joined(separator: ","))]")
+        func ids(_ edit: (inout KBSelection) -> Void) throws -> [String] {
+            var s = try KBSelection.read(Data(text.utf8))
+            edit(&s)
+            let sent = try JSON.decoder.decode(JSONValue.self, from: JSON.encoder.encode(s))
+            return (sent["items"]?.array ?? []).compactMap { $0["id"]?.string }
+        }
+        func chat(_ id: String) -> KBSelectionItem { KBSelectionItem(source: "lark", kind: .chat, id: id, read: true, store: true) }
+        #expect(try ids { $0.removeItem(key: chat("a").key) } == ["x", "b", "y"])
+        #expect(try ids { $0.removeItem(key: chat("b").key) } == ["a", "x", "y"])
+        #expect(try ids { $0.setItem(chat("b")) } == ["a", "x", "b", "y"])
+        #expect(try ids { $0.setItem(chat("c")) } == ["a", "x", "b", "y", "c"])
+    }
+
+    /// The note at the top of the page is for what the page has no control for, not for the hub's defaults.
+    @Test func saysWhenThereIsMore() throws {
+        #expect(try !selection().hasMore)
+        for more in [#""context":50,"threads":true"#, #""context":50,"threads":null"#] {
+            #expect(try KBSelection.read(Data(Self.defaults.replacingOccurrences(of: #""context":50"#, with: more).utf8)).hasMore)
+        }
     }
 
     @Test func validatesWhatTheHubWould() throws {
@@ -120,8 +187,17 @@ import PersonaWire
             $0.items = [item, item]
         })
         #expect(invalid { $0.history = ["lark": KBSelectionHistory(backDays: 0)] })
+        #expect(invalid { $0.messages.sources = ["lark": [:]] }) // the hub wants the source gone instead
+        #expect(invalid { $0.messages.sources = ["lark": ["dm": KBSelectionRule(on: true, days: 0)]] })
+        #expect(invalid { $0.docs.sources = ["lark": ["viewed": KBSelectionRule(on: true)]] })
+        #expect(!invalid { $0.messages.sources = ["lark": ["dm": KBSelectionRule(on: true, days: 9)]] })
+        #expect(!invalid { $0.messages.rules["mentions"]?.context = 5 })
         #expect(!invalid { $0.messages.rules["mine"]?.context = 0 })
         #expect(!invalid { $0.messages.rules["dm"]?.days = 36500 })
+        // What a rule only a newer hub knows may have is for that hub to say.
+        let newer = KBSelectionRule(on: true, days: 0, includeAll: true, context: 500)
+        #expect(!invalid { $0.messages.sources = ["lark": ["threads": newer]] })
+        #expect(!invalid { $0.messages.order.append(["threads"]); $0.messages.rules["threads"] = newer })
     }
 
     // MARK: Priority levels
@@ -233,6 +309,54 @@ import PersonaWire
         let now = try #require(saved.last)
         #expect(now.messages.rules["bot"]?.on == true && now.items?.count == 1)
         #expect(Array(now.messages.order.prefix(3)) == [["mentions", "mine"], ["group"], ["dm"]] && m.selection == now)
+    }
+
+    /// Undo puts back what was removed, not what this page had read before another device changed it.
+    @Test func undoPutsBackWhatTheHubHad() async throws {
+        var hub = try selection()
+        let read = KBSelectionItem(source: "lark", kind: .chat, id: "a", read: true, store: false)
+        hub.setItem(read)
+        hub.messages.sources = ["lark": ["mentions": KBSelectionRule(on: true, context: 3)]]
+        let m = KnowledgeSelectionModel(deps: .init(load: { hub }, save: { hub = $0; return $0 }, entries: { _ in [] }, meta: { _, _ in nil }))
+        await m.load()
+        var newer = KBSelectionRule(on: true, context: 7)
+        newer.rest = ["ignore_bot_senders": .bool(true)]
+        hub.messages.sources = ["lark": ["mentions": newer]]
+        hub.items?[0].days = 30
+        let was = hub
+        let rule = try #require(await m.removeRule("mentions", source: "lark"))
+        let item = try #require(await m.removeItem(read))
+        #expect(hub.messages.sources == nil && hub.items?.isEmpty == true)
+        #expect(await m.setRule("mentions", in: .messages, source: "lark", to: rule))
+        #expect(await m.setItem(item))
+        #expect(hub == was)
+        #expect(await m.removeItem(KBSelectionItem(source: "lark", kind: .doc, id: "z", read: true, store: false)) == nil)
+    }
+
+    /// A source's rules are titled with the hub's name for it, as on the web, and never with its id while there is a name.
+    /// The names are only read when a source has rules; when they can't be, the page is no worse for it.
+    @Test func aSourceIsCalledWhatTheHubCallsIt() async throws {
+        var ruled = try selection()
+        ruled.messages.sources = ["imessage": ["group": KBSelectionRule(on: true)], "lark": ["group": KBSelectionRule(on: true)]]
+        var reads = 0
+        var answer: Result<[HubConnector], Error> = .success([HubConnector(id: "imessage", name: "iMessage", status: "connected")])
+        func page(_ start: KBSelection) -> KnowledgeSelectionModel {
+            KnowledgeSelectionModel(deps: .init(load: { start }, save: { $0 }, entries: { _ in [] }, meta: { _, _ in nil },
+                                                connectors: { reads += 1; return try answer.get() }))
+        }
+        let m = page(ruled)
+        await m.load()
+        #expect(m.sourceName("imessage") == "iMessage")
+        #expect(m.sourceName("lark") == SentText.connectorName("lark"))
+        answer = .failure(APIError(status: 502, message: "bad gateway"))
+        await m.load()
+        #expect(m.sourceName("imessage") == "iMessage" && m.error == nil)
+        let unread = page(ruled)
+        await unread.load()
+        #expect(unread.sourceName("imessage") == "imessage" && unread.selection != nil && unread.error == nil)
+        #expect(reads == 3)
+        await page(try selection()).load()
+        #expect(reads == 3)
     }
 
     @Test func aLateRefreshCannotReplaceANewerSave() async throws {

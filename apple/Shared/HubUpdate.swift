@@ -367,6 +367,10 @@ nonisolated struct HubUpdateStatus: Codable, Equatable, Sendable {
     var hasClientCompatWarning: Bool {
         !isHardBlocked && upgrade?.risk == .clientCompatWarning
     }
+    /// Auto-update is on and waits only because apps in use would lose the newer hub (the web's `isAutoUpdatePausedForClients`).
+    var autoPausedForClients: Bool {
+        auto && channel != "docker" && latest?.newer == true && latest?.bad != true && hasClientCompatWarning
+    }
     /// A newer release the user could install now.
     var installable: Bool { canUpdate && !isHardBlocked && latest?.newer == true }
 
@@ -555,24 +559,42 @@ nonisolated enum HubNotice: Equatable, Sendable {
     case hubTooOld
     case updating(String) // what it is doing
     case rolledBack(String, build: Int64) // why, until dismissed
+    /// Auto-update waits because `count` apps would lose this hub (0: the hub did not say how many).
+    case clientCompatPaused(version: String, build: Int64, count: Int, candidateID: String?)
     case autoOn // tell once that it updates itself
     case available(version: String, build: Int64)
     case newImage(version: String) // a Docker hub: the user pulls it
 
-    /// What closing the line remembers, so this one does not come back (nil: it cannot be closed).
-    var dismissKey: String? {
+    /// What closing the line remembers, so this one does not come back (nil: it cannot be closed). A development build
+    /// comes out many times a day, so closing it holds for the rest of the local day; a paused auto-update comes back when
+    /// more or fewer apps are affected. The web's `hubNoticeKey` (spec/fixtures/hub-notice).
+    func dismissKey(now: Date = .now, calendar: Calendar = .current) -> String? {
         switch self {
         case .hubTooOld: "hubTooOld"
         case .rolledBack(_, let build): "rolledBack:\(build)"
-        case .available(_, let build): "build:\(build)"
+        case .clientCompatPaused(_, let build, let count, let candidate):
+            "compatPaused:\(candidate.flatMap { $0.isEmpty ? nil : $0 } ?? String(build)):\(count)"
+        case .available(let version, let build):
+            version.hasPrefix("web-dev-") ? "webdev-day:" + Self.day(now, calendar) : "build:\(build)"
         case .newImage(let version): "image:" + version
         case .appTooOld, .updating, .autoOn: nil
         }
     }
 
+    /// The local calendar day, `YYYY-MM-DD` in the Gregorian calendar whatever calendar the phone shows.
+    private static func day(_ now: Date, _ calendar: Calendar) -> String {
+        var gregorian = Calendar(identifier: .gregorian)
+        gregorian.timeZone = calendar.timeZone
+        let d = gregorian.dateComponents([.year, .month, .day], from: now)
+        return String(format: "%04d-%02d-%02d", d.year ?? 0, d.month ?? 0, d.day ?? 0)
+    }
+
     /// `dismissed`: the `dismissKey`s of the lines the user closed.
-    static func of(_ status: HubUpdateStatus?, compat: HubCompat, dismissed: [String]) -> HubNotice? {
-        candidates(status, compat: compat).first { n in n.dismissKey.map { !dismissed.contains($0) } ?? true }
+    static func of(_ status: HubUpdateStatus?, compat: HubCompat, dismissed: [String],
+                   now: Date = .now, calendar: Calendar = .current) -> HubNotice? {
+        candidates(status, compat: compat).first { n in
+            n.dismissKey(now: now, calendar: calendar).map { !dismissed.contains($0) } ?? true
+        }
     }
 
     private static func candidates(_ status: HubUpdateStatus?, compat: HubCompat) -> [HubNotice] {
@@ -590,7 +612,11 @@ nonisolated enum HubNotice: Equatable, Sendable {
         if let l = s.latest, l.newer {
             if s.channel == "docker" {
                 out.append(.newImage(version: l.version))
-            } else if s.installable, !s.auto || l.held != nil || s.hasClientCompatWarning, !l.bad { // held or client compat warning: auto-update paused
+            } else if s.autoPausedForClients {
+                // The hub leaves the new count out when it is 0: the devices it listed, else no number.
+                let count = s.upgrade.map { $0.newlyIncompatibleCount > 0 ? $0.newlyIncompatibleCount : $0.affectedClients.count } ?? 0
+                out.append(.clientCompatPaused(version: l.version, build: l.build, count: count, candidateID: s.upgrade?.candidateID))
+            } else if s.installable, !s.auto || l.held != nil, !l.bad { // held: auto-update will not install it by itself either
                 out.append(.available(version: l.version, build: l.build))
             }
         }

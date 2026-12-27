@@ -1,0 +1,109 @@
+{
+  "version": 1,
+  "document": {
+    "version": 1,
+    "messages": {
+      "order": [["mentions", "mine"], ["dm"], ["group"], ["bot"], ["official"], ["muted"], ["collapsed"], ["done"]],
+      "rules": {
+        "mentions": {
+          "on": true,
+          "days": null,
+          "attachment_days": null,
+          "include_all": true,
+          "ignore_bot_senders": true
+        },
+        "mine": {
+          "on": true,
+          "days": null,
+          "attachment_days": null,
+          "context": 50
+        },
+        "dm": {
+          "on": true,
+          "days": null,
+          "attachment_days": null
+        },
+        "group": {
+          "on": false,
+          "days": null,
+          "attachment_days": null,
+          "threads": true
+        },
+        "bot": {
+          "on": false,
+          "days": null,
+          "attachment_days": null
+        },
+        "official": {
+          "on": false,
+          "days": null,
+          "attachment_days": null
+        },
+        "muted": {
+          "on": false,
+          "days": null,
+          "attachment_days": null
+        },
+        "collapsed": {
+          "on": false,
+          "days": null,
+          "attachment_days": null
+        },
+        "done": {
+          "on": false,
+          "days": null,
+          "attachment_days": null
+        }
+      },
+      "sources": {
+        "lark": {
+          "mentions": {"on": true, "days": 30, "attachment_days": null, "include_all": false, "ignore_bot_senders": true},
+          "group": {"on": true, "days": 90, "attachment_days": 7}
+        },
+        "imessage": {
+          "dm": {"on": false, "days": null, "attachment_days": null}
+        }
+      }
+    },
+    "docs": {
+      "order": [["mentions", "comment_mentions"], ["authored"], ["viewed"]],
+      "rules": {
+        "mentions": {
+          "on": true,
+          "days": null
+        },
+        "comment_mentions": {
+          "on": true,
+          "days": null
+        },
+        "authored": {
+          "on": true,
+          "days": null
+        },
+        "viewed": {
+          "on": true,
+          "days": null
+        }
+      }
+    },
+    "items": [{"source": "lark", "kind": "chat", "id": "oc_1", "name": "Example chat", "read": true, "store": true, "days": 14, "snoozed": true}],
+    "history": {
+      "lark": {
+        "back_days": 90,
+        "messages": {
+          "order": [["mentions", "mine"], ["dm"], ["group"], ["bot"], ["official"], ["muted"], ["collapsed"], ["done"]],
+          "rules": {"mentions": {"on": true, "days": null, "attachment_days": null, "include_all": true, "ignore_bot_senders": true}, "mine": {"on": true, "days": null, "attachment_days": null, "context": 50}, "dm": {"on": true, "days": null, "attachment_days": null}, "group": {"on": false, "days": null, "attachment_days": null}, "bot": {"on": false, "days": null, "attachment_days": null}, "official": {"on": false, "days": null, "attachment_days": null}, "muted": {"on": false, "days": null, "attachment_days": null}, "collapsed": {"on": false, "days": null, "attachment_days": null}, "done": {"on": false, "days": null, "attachment_days": null}}
+        }
+      }
+    },
+    "labels": ["example"]
+  },
+  "source_rules": [{"source": "imessage", "rules": ["dm"]}, {"source": "lark", "rules": ["mentions", "group"]}],
+  "edits": [
+    {"name": "a general rule", "do": {"rule": "group", "on": true}, "changes": {"messages/rules/group/on": true}},
+    {"name": "a general rule that only the hub knows more of", "do": {"rule": "mentions", "on": false}, "changes": {"messages/rules/mentions/on": false}},
+    {"name": "one source's own rule", "do": {"source": "lark", "rule": "mentions", "on": false}, "changes": {"messages/sources/lark/mentions/on": false}},
+    {"name": "the source follows the general rule again", "do": {"source": "lark", "rule": "group", "remove": true}, "changes": {"messages/sources/lark/group": null}},
+    {"name": "the last rule of a source: the source goes with it", "do": {"source": "imessage", "rule": "dm", "remove": true}, "changes": {"messages/sources/imessage": null}}
+  ]
+}

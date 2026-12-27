@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// Settings › Knowledge Selection (`KnowledgeSelectionModel`): the chats and documents with a setting of their own
-/// first (they come before every rule), then the chat rules and the document rules, a section per priority level.
+/// first (they come before every rule), then the chat rules, a section per priority level, the ones a source has of its
+/// own, and the document rules.
 /// A row opens its options in a sheet; a level's menu reorders it. Every change is saved at once.
 struct KnowledgeSelectionView: View {
     @Environment(AppModel.self) private var app
@@ -24,9 +25,13 @@ struct KnowledgeSelectionView: View {
             case nil: EmptyView()
             }
             if let selection = model?.selection {
+                if selection.hasMore {
+                    notice(String(localized: "Some settings here can only be changed on the web. What you change here leaves them as they are."))
+                }
                 Group {
                     itemsSection(selection)
                     levels(.messages, selection)
+                    sources(selection)
                     levels(.docs, selection)
                 }
                 .disabled(model?.saving == true)
@@ -39,8 +44,9 @@ struct KnowledgeSelectionView: View {
         .sheet(item: $editingRule) { ref in
             if let model {
                 NavigationStack {
-                    KnowledgeRuleEditor(part: ref.part, name: ref.name, opened: ref.rule, problem: editorProblem) {
-                        await model.setRule(ref.name, in: ref.part, to: $0)
+                    KnowledgeRuleEditor(part: ref.part, name: ref.name, source: ref.source.map(model.sourceName), opened: ref.rule,
+                                        problem: editorProblem) {
+                        await model.setRule(ref.name, in: ref.part, source: ref.source, to: $0)
                     }
                 }
             }
@@ -97,14 +103,14 @@ struct KnowledgeSelectionView: View {
         let meta: (KBSelectionItem.Kind, String) async throws -> JSONValue? = { kind, id in
             try await connected().kbDetail(kind == .chat ? KBKind.chats.rawValue : KBKind.docs.rawValue, id: id).detail.meta
         }
-        return .init(load: load, save: save, entries: entries, meta: meta)
+        return .init(load: load, save: save, entries: entries, meta: meta, connectors: { try await connected().connectors() })
     }
 
     /// Removing a setting is undone from the toast: it goes back as it was.
     private func remove(_ item: KBSelectionItem) async {
-        guard let model, await model.removeItem(item) else { return }
+        guard let model, let gone = await model.removeItem(item) else { return }
         app.toast = Toast(String(localized: "Setting removed"), style: .success, action: Toast.Action(title: String(localized: "Undo")) {
-            Task { _ = await model.setItem(item) }
+            Task { _ = await model.setItem(gone) }
         })
     }
 
@@ -173,15 +179,9 @@ struct KnowledgeSelectionView: View {
         }
         .foregroundStyle(.primary)
         .accessibilityIdentifier("knowledge-selection-item-\(item.id)")
-        .swipeActions(edge: .trailing) {
-            Button(role: .destructive) { Task { await remove(item) } } label: {
-                Label(String(localized: "Remove Setting"), systemImage: Theme.Icon.delete)
-            }
-        }
+        .swipeActions(edge: .trailing) { removeButton(String(localized: "Remove Setting")) { await remove(item) } }
         .contextMenu {
-            Button(role: .destructive) { Task { await remove(item) } } label: {
-                Label(String(localized: "Remove Setting"), systemImage: Theme.Icon.delete)
-            }
+            removeButton(String(localized: "Remove Setting")) { await remove(item) }
         }
     }
 
@@ -251,8 +251,44 @@ struct KnowledgeSelectionView: View {
         }
     }
 
-    private func ruleRow(_ part: KBSelection.Part, _ name: String, _ rule: KBSelectionRule) -> some View {
-        Button { editingRule = RuleRef(part: part, name: name, rule: rule) } label: {
+    /// The rules a source has of its own, a section per source. One is added on the web, which lists the hub's sources.
+    private func sources(_ selection: KBSelection) -> some View {
+        ForEach(selection.sourceRules) { source in
+            Section {
+                ForEach(source.names, id: \.self) { name in
+                    if let rule = selection.messages.sources?[source.id]?[name] {
+                        ruleRow(.messages, name, rule, source: source.id)
+                            .swipeActions(edge: .trailing) { followGeneral(name, source: source.id) }
+                            .contextMenu { followGeneral(name, source: source.id) }
+                    }
+                }
+            } header: {
+                KnowledgeSourceTitle(name: model?.sourceName(source.id) ?? source.id)
+            } footer: {
+                if source.id == selection.sourceRules.last?.id {
+                    Text(String(localized: "These replace the chat rules above for one source only; the priority order stays the same. Remove one to follow the general rule again. Add one on the web."))
+                }
+            }
+        }
+    }
+
+    private func followGeneral(_ name: String, source: String) -> some View {
+        removeButton(String(localized: "Follow the General Rule")) { await remove(name, source: source) }
+    }
+
+    private func removeButton(_ title: String, remove: @escaping () async -> Void) -> some View {
+        Button(role: .destructive) { Task { await remove() } } label: { Label(title, systemImage: Theme.Icon.delete) }
+    }
+
+    private func remove(_ name: String, source: String) async {
+        guard let model, let gone = await model.removeRule(name, source: source) else { return }
+        app.toast = Toast(String(localized: "Setting removed"), style: .success, action: Toast.Action(title: String(localized: "Undo")) {
+            Task { _ = await model.setRule(name, in: .messages, source: source, to: gone) }
+        })
+    }
+
+    private func ruleRow(_ part: KBSelection.Part, _ name: String, _ rule: KBSelectionRule, source: String? = nil) -> some View {
+        Button { editingRule = RuleRef(part: part, name: name, source: source, rule: rule) } label: {
             HStack(spacing: Theme.Space.m) {
                 VStack(alignment: .leading, spacing: Theme.Space.xxs) {
                     Text(KnowledgeSelectionText.ruleTitle(name, in: part))
@@ -266,7 +302,8 @@ struct KnowledgeSelectionView: View {
             .contentShape(.rect)
         }
         .foregroundStyle(.primary)
-        .accessibilityIdentifier("knowledge-selection-\(part.rawValue)-\(name)")
+        .disabled(!part.ruleNames.contains(name)) // a newer hub's rule: shown, and sent back as it is
+        .accessibilityIdentifier("knowledge-selection-\(source ?? part.rawValue)-\(name)")
     }
 
     private func footer(_ part: KBSelection.Part) -> String {
@@ -282,9 +319,11 @@ struct KnowledgeSelectionView: View {
 private struct RuleRef: Identifiable, Hashable {
     var part: KBSelection.Part
     var name: String
+    /// The source whose own rule it is; nil for the general one.
+    var source: String?
     /// Keep the opened rule so an unsupported response cannot turn the presented sheet into an empty page.
     var rule: KBSelectionRule
-    var id: String { part.rawValue + "/" + name }
+    var id: String { [part.rawValue, source ?? "", name].joined(separator: "/") }
 }
 
 private struct ItemRef: Identifiable, Hashable {
@@ -317,12 +356,20 @@ private struct KnowledgeNumberField: View {
     }
 }
 
+/// The title over a source's own rules. Not in capitals, as a section's title is by itself: "GitHub", not "GITHUB".
+private struct KnowledgeSourceTitle: View {
+    let name: String
+
+    var body: some View { Text(String(localized: "Chat Rules for \(name) Only")).textCase(nil) }
+}
+
 /// One rule's options: whether it stores what it matches, for how many days, and what only it has (mentions: whether
 /// an @all counts; your messages: how many around each are kept with it). Nothing is saved until Save.
 private struct KnowledgeRuleEditor: View {
     @Environment(\.dismiss) private var dismiss
     let part: KBSelection.Part
     let name: String
+    let source: String?
     let opened: KBSelectionRule
     let problem: String?
     var save: (KBSelectionRule) async -> Bool
@@ -333,10 +380,11 @@ private struct KnowledgeRuleEditor: View {
     @State private var context: String
     @State private var saving = false
 
-    init(part: KBSelection.Part, name: String, opened: KBSelectionRule, problem: String?,
+    init(part: KBSelection.Part, name: String, source: String?, opened: KBSelectionRule, problem: String?,
          save: @escaping (KBSelectionRule) async -> Bool) {
         self.part = part
         self.name = name
+        self.source = source
         self.opened = opened
         self.problem = problem
         self.save = save
@@ -374,6 +422,8 @@ private struct KnowledgeRuleEditor: View {
             Section {
                 Toggle(String(localized: "Store What Matches"), isOn: $on)
                     .accessibilityIdentifier("knowledge-rule-on")
+            } header: {
+                if let source { KnowledgeSourceTitle(name: source) }
             } footer: {
                 Text(KnowledgeSelectionText.ruleDetail(name, in: part) ?? "")
             }

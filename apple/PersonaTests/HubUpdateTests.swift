@@ -481,7 +481,7 @@ struct HubUpdateTests {
         let avail = try JSON.decoder.decode(HubUpdateStatus.self, from: Data(Self.available.utf8))
         let offered = HubNotice.available(version: "v2-202611021700", build: 202611021700)
         #expect(HubNotice.of(avail, compat: .ok, dismissed: []) == offered)
-        #expect(HubNotice.of(avail, compat: .ok, dismissed: [offered.dismissKey!]) == nil) // closed for this build
+        #expect(HubNotice.of(avail, compat: .ok, dismissed: [offered.dismissKey()!]) == nil) // closed for this build
         var auto = avail
         auto.auto = true
         #expect(HubNotice.of(auto, compat: .ok, dismissed: []) == nil) // it will install by itself
@@ -497,10 +497,10 @@ struct HubUpdateTests {
         let wentBack = HubNotice.rolledBack("更新到 v2 没成功，已回到 v1：box 没连回来", build: 202611021700)
         #expect(HubNotice.of(back, compat: .ok, dismissed: []) == wentBack)
         // Closing one line lets the next one through, and closing that does not bring the first back.
-        #expect(HubNotice.of(back, compat: .ok, dismissed: [wentBack.dismissKey!]) == offered)
-        #expect(HubNotice.of(back, compat: .ok, dismissed: [wentBack.dismissKey!, offered.dismissKey!]) == nil)
+        #expect(HubNotice.of(back, compat: .ok, dismissed: [wentBack.dismissKey()!]) == offered)
+        #expect(HubNotice.of(back, compat: .ok, dismissed: [wentBack.dismissKey()!, offered.dismissKey()!]) == nil)
         #expect(HubNotice.of(nil, compat: .appTooOld, dismissed: []) == .appTooOld)
-        #expect(HubNotice.appTooOld.dismissKey == nil) // cannot be closed
+        #expect(HubNotice.appTooOld.dismissKey() == nil) // cannot be closed
         #expect(HubNotice.of(nil, compat: .hubTooOld, dismissed: []) == .hubTooOld)
         #expect(HubNotice.of(nil, compat: .hubTooOld, dismissed: ["hubTooOld"]) == nil)
         var bad = avail
@@ -522,6 +522,16 @@ struct HubUpdateTests {
         var hiddenBack = back
         hiddenBack.hideUpdateNotice = true
         #expect(HubNotice.of(hiddenBack, compat: .ok, dismissed: []) == wentBack)
+    }
+
+    /// Auto-update that waits for apps has a line of its own, in the warning's look, whose button opens the page with them.
+    @Test func thePausedLineIsAWarningToReview() {
+        let paused = HubNotice.clientCompatPaused(version: "v2.0.0", build: 200, count: 2, candidateID: nil)
+        #expect(HubNoticeRow.isWarning(paused) && HubNoticeRow.actionKind(paused) == .review)
+        #expect(HubNoticeRow.symbol(paused) == Theme.Icon.error)
+        let offered = HubNotice.available(version: "v2.0.0", build: 200)
+        #expect(!HubNoticeRow.isWarning(offered) && HubNoticeRow.actionKind(offered) == .update)
+        #expect(HubNoticeRow.actionKind(.autoOn) == .autoOn && HubNoticeRow.actionKind(.newImage(version: "0.4.0")) == .none)
     }
 
     @Test func hideUpdateNoticeRoundTripsAndSaves() async throws {
@@ -1005,7 +1015,9 @@ struct HubUpdateTests {
         #expect(warningStatus.hasClientCompatWarning && !warningStatus.isHardBlocked && warningStatus.installable)
         let warningBanner = try #require(HubUpdatePresentation.upgradeRiskBanner(for: warningStatus))
         #expect(warningBanner.kind == .clientCompatWarning && warningBanner.autoPausedMessage != nil)
-        #expect(HubNotice.of(warningStatus, compat: .ok, dismissed: []) == .available(version: "v2.0.0", build: 200))
+        let paused = HubNotice.clientCompatPaused(version: "v2.0.0", build: 200, count: warningStatus.upgrade?.newlyIncompatibleCount ?? 0,
+                                                  candidateID: warningStatus.upgrade?.candidateID)
+        #expect(HubNotice.of(warningStatus, compat: .ok, dismissed: []) == paused)
 
         let hub = FakeHub()
         var reported: [Error] = []

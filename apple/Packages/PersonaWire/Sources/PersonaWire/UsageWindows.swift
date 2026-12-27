@@ -17,16 +17,19 @@ public nonisolated struct UsageWindow: Decodable, Hashable, Sendable {
     public var protectPercent: Double?
     /// The hub's pick of the account's one window to look at (`UsageWindows.tightestWindow`); an older hub marks none.
     public var tightest: Bool
+    /// Which window a gateway's quota board says it is; nil off a board, and from an older hub.
+    public var board: UsageBoardWindow?
 
     public enum CodingKeys: String, CodingKey {
-        case label, model, tightest
+        case label, model, tightest, board
         case windowMinutes = "window_minutes", usedPercent = "used_percent", resetsAt = "resets_at"
         case protectPercent = "protect_percent"
     }
 
-    public init(label: String, windowMinutes: Int, usedPercent: Double, resetsAt: Date?, model: String? = nil, protectPercent: Double? = nil, tightest: Bool = false) {
+    public init(label: String, windowMinutes: Int, usedPercent: Double, resetsAt: Date?, model: String? = nil, protectPercent: Double? = nil, tightest: Bool = false, board: UsageBoardWindow? = nil) {
         self.protectPercent = protectPercent
         self.tightest = tightest
+        self.board = board
         self.label = label
         self.windowMinutes = windowMinutes
         self.usedPercent = usedPercent
@@ -44,6 +47,7 @@ public nonisolated struct UsageWindow: Decodable, Hashable, Sendable {
         model = m?.isEmpty == false ? m : nil
         protectPercent = (try? c.decodeIfPresent(Double.self, forKey: .protectPercent)).flatMap { $0 }.flatMap { (0...100).contains($0) ? $0 : nil }
         tightest = (try? c.decodeIfPresent(Bool.self, forKey: .tightest)) ?? false
+        board = try? c.decodeIfPresent(UsageBoardWindow.self, forKey: .board)
     }
 
     /// Unique within an account (the same length may come twice: the plan's and one model's).
@@ -64,16 +68,70 @@ public nonisolated struct UsageBalance: Decodable, Hashable, Sendable {
     public var text: String { [currency, amount].filter { !$0.isEmpty }.joined(separator: " ") }
 }
 
-/// An account on a gateway's quota board: the gateway's latest snapshot of it, kept with its age until the gateway drops it.
-public nonisolated struct UsageBoardSeat: Decodable, Hashable, Sendable {
-    public var isStale: Bool
+/// How an Antigravity account is used now (#34632): active on the named computers, cooling until its
+/// quota recovers, or waiting in standby. Additive and absent from older responses; a state from a newer
+/// response decodes to `State.unknown(raw)` and renders no line rather than failing decoding.
+public nonisolated struct UsageAccountUse: Decodable, Hashable, Sendable {
+    /// The closed set of account-use states (docs/architecture/evolution-guide.md "A strongly typed core").
+    /// A value the hub adds later decodes to `.unknown(raw)`; callers handle it exhaustively.
+    public enum State: Codable, Hashable, Sendable {
+        case active
+        case cooling
+        case standby
+        /// A state this build does not know, preserving the hub's raw wire value.
+        case unknown(String)
 
-    public init(isStale: Bool = false) { self.isStale = isStale }
+        /// The exact wire string this state encodes as.
+        public var rawValue: String {
+            switch self {
+            case .active: return "active"
+            case .cooling: return "cooling"
+            case .standby: return "standby"
+            case .unknown(let raw): return raw
+            }
+        }
 
-    enum CodingKeys: String, CodingKey { case isStale = "is_stale" }
+        public init(from decoder: Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            let raw = (try? container.decode(String.self)) ?? ""
+            switch raw {
+            case "active": self = .active
+            case "cooling": self = .cooling
+            case "standby": self = .standby
+            default: self = .unknown(raw)
+            }
+        }
+
+        public func encode(to encoder: Encoder) throws {
+            var container = encoder.singleValueContainer()
+            try container.encode(rawValue)
+        }
+    }
+
+    public var state: State
+    /// Display names of the computers running on this account while active.
+    public var activeOn: [String]
+    /// Earliest recovery time while cooling; nil when the response omits it.
+    public var coolingUntil: Date?
+
+    public enum CodingKeys: String, CodingKey {
+        case state
+        case activeOn = "active_on"
+        case coolingUntil = "cooling_until"
+    }
+
+    public init(state: State, activeOn: [String] = [], coolingUntil: Date? = nil) {
+        self.state = state
+        self.activeOn = activeOn
+        self.coolingUntil = coolingUntil
+    }
 
     public init(from decoder: Decoder) throws {
-        isStale = (try? decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(Bool.self, forKey: .isStale)) ?? false
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        state = (try? c.decodeIfPresent(State.self, forKey: .state)) ?? .unknown("")
+        activeOn = (try? c.decodeIfPresent([String].self, forKey: .activeOn)) ?? []
+        coolingUntil = (try? c.decodeIfPresent(String.self, forKey: .coolingUntil))
+            .flatMap { $0.flatMap(JSON.parseDate) }
     }
 }
 
@@ -103,11 +161,13 @@ public nonisolated struct UsageAccount: Decodable, Hashable, Sendable, Identifia
     public var headline: String?
     public var notice: String?
     public var board: UsageBoardSeat?
+    /// How an Antigravity account is used now (#34632); absent for other providers and from older responses.
+    public var use: UsageAccountUse?
     /// "rollout": read from a saved Codex session, not from the account itself.
     public var readingSource: String?
 
     public enum CodingKeys: String, CodingKey {
-        case id, provider, name, plan, windows, stale, local, sources, machines, problem, balance, headline, notice, board
+        case id, provider, name, plan, windows, stale, local, sources, machines, problem, balance, headline, notice, board, use
         case readingSource = "reading_source"
         case sampledAt = "sampled_at"
         case staleAt = "stale_at"
@@ -117,7 +177,7 @@ public nonisolated struct UsageAccount: Decodable, Hashable, Sendable, Identifia
     public init(id: String, provider: String, name: String, plan: String? = nil, windows: [UsageWindow], sampledAt: Date?,
          stale: Bool = false, staleAt: Date? = nil, local: Bool = false, sources: [String] = [], machines: [String] = [],
          machineLaunchers: [String: [String]] = [:], problem: String? = nil, balance: UsageBalance? = nil,
-         headline: String? = nil, notice: String? = nil, board: UsageBoardSeat? = nil, readingSource: String? = nil) {
+         headline: String? = nil, notice: String? = nil, board: UsageBoardSeat? = nil, use: UsageAccountUse? = nil, readingSource: String? = nil) {
         self.id = id
         self.provider = provider
         self.name = name
@@ -135,6 +195,7 @@ public nonisolated struct UsageAccount: Decodable, Hashable, Sendable, Identifia
         self.headline = headline
         self.notice = notice
         self.board = board
+        self.use = use
         self.readingSource = readingSource
     }
 
@@ -161,6 +222,8 @@ public nonisolated struct UsageAccount: Decodable, Hashable, Sendable, Identifia
         headline = try line(.headline)
         notice = try line(.notice)
         board = try? c.decodeIfPresent(UsageBoardSeat.self, forKey: .board)
+        // A malformed `use` must not cost the whole account row: older and newer hubs both keep decoding the rest.
+        use = try? c.decodeIfPresent(UsageAccountUse.self, forKey: .use)
         readingSource = try c.decodeIfPresent(String.self, forKey: .readingSource)
     }
 
@@ -570,6 +633,55 @@ public nonisolated enum UsageWindows {
         case "unreachable": kept ? String(localized: "Couldn't reach DeepSeek; this is the last known balance") : String(localized: "Couldn't reach DeepSeek")
         case nil, "": ""
         default: kept ? String(localized: "Couldn't read the balance; this is the last known amount") : String(localized: "Couldn't read the balance")
+        }
+    }
+
+    /// The semantic dot colour of an account's current-use line, matching the web popover's green / amber / grey dots.
+    public enum UseTone: Equatable, Sendable { case active, cooling, standby }
+
+    /// One account's current-use status line (#34632): its tone (for the dot) and the plain-language text.
+    public struct UseLine: Equatable, Sendable {
+        public var tone: UseTone
+        public var text: String
+
+        public init(tone: UseTone, text: String) {
+            self.tone = tone
+            self.text = text
+        }
+    }
+
+    /// The one line under an Antigravity account saying how it is used now (#34632), matching the web and Android
+    /// wording: where it works, that its used-up quota is cooling down, or that it stands by. `accountsWithUse`
+    /// is how many accounts in the same provider card carry a `use`, so a lone standby account stays quiet.
+    /// An unknown state, an active row without a machine name, or a cooling row without a recovery time says nothing.
+    public static func accountUseLine(_ use: UsageAccountUse?, accountsWithUse: Int, now: Date = .now,
+                                      calendar: Calendar = .current) -> UseLine? {
+        guard let use else { return nil }
+        let reset: String? = {
+            guard let at = use.coolingUntil else { return nil }
+            let label = resetLabel(at, now: now, calendar: calendar)
+            return label.isEmpty ? nil : label
+        }()
+        switch use.state {
+        case .active:
+            let machines = use.activeOn
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+                .joined(separator: ", ")
+            guard !machines.isEmpty else { return nil }
+            if let reset {
+                return UseLine(tone: .active, text: String(localized: "In use on \(machines) · quota used up · \(reset)"))
+            }
+            return UseLine(tone: .active, text: String(localized: "In use on \(machines)"))
+        case .cooling:
+            guard let reset else { return nil }
+            return UseLine(tone: .cooling, text: String(localized: "Quota used up · \(reset)"))
+        case .standby:
+            guard accountsWithUse > 1 else { return nil }
+            return UseLine(tone: .standby, text: String(localized: "Standby"))
+        case .unknown:
+            // A state this build does not know says nothing rather than guessing.
+            return nil
         }
     }
 

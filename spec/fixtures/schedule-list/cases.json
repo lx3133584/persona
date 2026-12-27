@@ -761,6 +761,161 @@
       ]
     }
   ],
+  "coming_up": [
+    {
+      "name": "five are due: the first three, soonest first",
+      "tasks": [
+        {
+          "id": "e",
+          "title": "e",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "09:00",
+          "enabled": true,
+          "next_run": "2099-01-01T09:00:00Z"
+        },
+        {
+          "id": "c",
+          "title": "c",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "07:00",
+          "enabled": true,
+          "next_run": "2099-01-01T07:00:00Z"
+        },
+        {
+          "id": "a",
+          "title": "a",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "05:00",
+          "enabled": true,
+          "next_run": "2099-01-01T05:00:00Z"
+        },
+        {
+          "id": "d",
+          "title": "d",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "08:00",
+          "enabled": true,
+          "next_run": "2099-01-01T08:00:00Z"
+        },
+        {
+          "id": "b",
+          "title": "b",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "06:00",
+          "enabled": true,
+          "next_run": "2099-01-01T06:00:00Z"
+        }
+      ],
+      "lists": [
+        "a",
+        "b",
+        "c"
+      ]
+    },
+    {
+      "name": "one that is off, and one that skips its next run, take no place",
+      "tasks": [
+        {
+          "id": "a",
+          "title": "a",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "05:00",
+          "enabled": false,
+          "next_run": "2099-01-01T05:00:00Z"
+        },
+        {
+          "id": "b",
+          "title": "b",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "06:00",
+          "enabled": true,
+          "next_run": "2099-01-01T06:00:00Z",
+          "skip_next_at": "2099-01-01T06:00:00Z"
+        },
+        {
+          "id": "c",
+          "title": "c",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "07:00",
+          "enabled": true,
+          "next_run": "2099-01-01T07:00:00Z"
+        },
+        {
+          "id": "d",
+          "title": "d",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "08:00",
+          "enabled": true,
+          "next_run": "2099-01-01T08:00:00Z"
+        },
+        {
+          "id": "e",
+          "title": "e",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "09:00",
+          "enabled": true,
+          "next_run": "2099-01-01T09:00:00Z"
+        }
+      ],
+      "lists": [
+        "c",
+        "d",
+        "e"
+      ]
+    },
+    {
+      "name": "two are due",
+      "tasks": [
+        {
+          "id": "b",
+          "title": "b",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "06:00",
+          "enabled": true,
+          "next_run": "2099-01-01T06:00:00Z"
+        },
+        {
+          "id": "a",
+          "title": "a",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "05:00",
+          "enabled": true,
+          "next_run": "2099-01-01T05:00:00Z"
+        }
+      ],
+      "lists": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "name": "none is",
+      "tasks": [
+        {
+          "id": "a",
+          "title": "a",
+          "prompt": "x",
+          "repeat": "daily",
+          "time": "05:00",
+          "enabled": false,
+          "next_run": "2099-01-01T05:00:00Z"
+        }
+      ],
+      "lists": []
+    }
+  ],
   "writes": [
     {
       "name": "only something else is changed",

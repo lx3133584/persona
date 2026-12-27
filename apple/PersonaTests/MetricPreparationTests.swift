@@ -45,6 +45,13 @@ struct MetricPreparationTests {
         }
     }
 
+    /// Without the computer's memory there is no share of it: no line, instead of one at 0%.
+    @Test @MainActor func memoryWithoutATotalHasNoLine() {
+        let points = [MetricPoint(t: 0, mem: 20), MetricPoint(t: 10, mem: 80)]
+        #expect(PreparedMetricSeries.build(points, key: .memory(total: 0), name: "Memory").values.isEmpty)
+        #expect(PreparedMetricSeries.build(points, key: .memory(total: 100), name: "Memory").values.map(\.value) == [20, 80])
+    }
+
     @Test @MainActor func densePlotInputsKeepEverySampleAndSeparateGapSegments() {
         var points: [MetricPoint] = (0..<1_729).map { MetricPoint(t: Int64($0) * 50, cpu: Double($0 % 100)) }
         points.insert(MetricPoint(t: 43_200, gap: true), at: 864)

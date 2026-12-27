@@ -34,7 +34,7 @@ struct MachineMetricsTests {
 
     @Test func alertsWorstFirst() {
         var s = MetricSample(t: 0, cpu: 95, load: 20, memUsed: 85, memTotal: 100, swapUsed: 0, swapTotal: 0, diskUsed: 10, diskTotal: 100)
-        #expect(MetricAlert.of(s, cores: 16).map(\.label) == ["CPU 高", "内存紧张", "负载高"])
+        #expect(MetricAlert.of(s, cores: 16).map(\.label) == ["CPU 高", "内存占用 · 85%", "负载高"])
         #expect(MetricAlert.of(s, cores: 16).first?.level == .critical)
         s.cpu = 40; s.memUsed = 50; s.load = 4
         #expect(MetricAlert.of(s, cores: 16).isEmpty)

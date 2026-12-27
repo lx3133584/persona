@@ -4,8 +4,8 @@ import Testing
 @testable import Persona
 
 /// Replays spec/fixtures/machine-status/cases.json, which the web's Machines page (`Machines.fixture.test.tsx`) replays too:
-/// what a computer's card says while an update restarts it, after one failed, when its launchers fail and when its values
-/// stopped coming, and which cards come first. What only the app does is under it.
+/// what a computer's card says while an update restarts it, after one failed, when its launchers fail, when its memory
+/// runs full and when its values stopped coming, and which cards come first. What only the app does is under it.
 @MainActor struct MachineStatusFixtureTests {
     private struct Fixture: Decodable {
         struct Order: Decodable { var hub: [String], page: [String] }
@@ -21,8 +21,9 @@ import Testing
             var chips: [String]
             var launchersFailing: Int
             var concern: String?
+            var memory: Int?
             private enum CodingKeys: String, CodingKey {
-                case returning, reconnect, chips, concern
+                case returning, reconnect, chips, concern, memory
                 case awaitsYou = "awaits_you", updateRow = "update_row", updateFailed = "update_failed", launchersFailing = "launchers_failing"
             }
         }
@@ -106,6 +107,7 @@ import Testing
             let status = c.status(at: f.now)
             #expect(status.alerts.map { Self.word($0.kind) } == c.want.chips, "\(c.name)")
             #expect(Self.word(c.concern(at: f.now)) == c.want.concern, "\(c.name)")
+            if let memory = c.want.memory { #expect(status.alerts.first { $0.kind == .memory }?.label == "内存占用 · \(memory)%", "\(c.name)") }
             if c.want.launchersFailing > 1, c.want.chips.contains("launcher") {
                 #expect(status.alerts.last?.label == "启动器异常 · \(c.want.launchersFailing)", "\(c.name)")
             }
@@ -148,7 +150,7 @@ import Testing
     /// Those tiles name a computer as busy when its card has a chip for the same value: not on values that stopped coming.
     @Test func theTilesCountOnlyValuesThatStillCome() throws {
         for c in try Self.fixture().cards where c.machine.online && !c.machine.isPending {
-            let m = ResourcesFleetMachine(id: c.machine.id, name: c.machine.name, online: true, cores: c.machine.system?.cores, metrics: c.metrics)
+            let m = ResourcesFleetMachine(id: c.machine.id, name: c.machine.name, online: true, cores: c.machine.system?.cores, memory: c.machine.system?.memory, metrics: c.metrics)
             let busy = c.want.chips.contains { $0 == "cpu" || $0 == "memory" }
             #expect(ResourcesFleetSummary.compute([m]).busyCount == (busy ? 1 : 0), "\(c.name)")
         }

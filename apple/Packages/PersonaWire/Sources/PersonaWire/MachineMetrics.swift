@@ -194,6 +194,14 @@ public nonisolated struct MetricSample: Codable, Hashable, Sendable {
     public var date: Date { Date(timeIntervalSince1970: TimeInterval(t)) }
     public var memPercent: Double? { memTotal > 0 ? 100 * Double(memUsed) / Double(memTotal) : nil }
     public var diskPercent: Double? { diskTotal > 0 ? 100 * Double(diskUsed) / Double(diskTotal) : nil }
+    /// The sample with the computer's memory (`system`) where it did not say its own total, so its share can still be told.
+    /// One that measured no memory at all (none used either) stays without a share: 0% would be a number nobody read.
+    public func fillingMemory(_ system: Int64?) -> MetricSample {
+        guard memTotal <= 0, memUsed > 0, let system, system > 0 else { return self }
+        var s = self
+        s.memTotal = system
+        return s
+    }
     public var swapPercent: Double? { swapTotal > 0 ? 100 * Double(swapUsed) / Double(swapTotal) : nil }
 
     public init(t: Int64, cpu: Double? = nil, cores: [Double]? = nil, load: Double? = nil, memUsed: Int64, memTotal: Int64, swapUsed: Int64, swapTotal: Int64, netRx: Double? = nil, netTx: Double? = nil, diskUsed: Int64, diskTotal: Int64, batteryPercent: Double? = nil, batteryCharging: Bool? = nil, tempC: Double? = nil, problems: [MachineProblem]? = nil) {
@@ -355,7 +363,7 @@ public nonisolated struct MetricAlert: Hashable, Sendable {
         case .processes: String(localized: "Too many processes")
         case .openFiles: String(localized: "Too many open files")
         case .cpu: String(localized: "High CPU")
-        case .memory: String(localized: "Low memory")
+        case .memory: String(localized: "Memory used")
         case .disk: String(localized: "Disk almost full")
         case .load: String(localized: "High load")
         case .launcher: String(localized: "Launcher failing")
@@ -381,7 +389,7 @@ public nonisolated struct MetricAlert: Hashable, Sendable {
         let cpu = MetricLevel.of(s.cpu, warn: 75, crit: 90)
         if cpu > .normal { out.append(.init(label: title(.cpu), level: cpu, kind: .cpu)) }
         let mem = MetricLevel.of(s.memPercent, warn: 80, crit: 90)
-        if mem > .normal { out.append(.init(label: title(.memory), level: mem, kind: .memory)) }
+        if mem > .normal { out.append(.init(label: title(.memory) + " · " + MetricFormat.percent(s.memPercent), level: mem, kind: .memory)) }
         if let disk = problems[.disk] {
             // The node's own floor, per disk: the percentage of every disk added together hides one full disk among
             // large empty ones.
@@ -419,6 +427,9 @@ public nonisolated enum MetricFormat {
     }
 
     public static func bytes(_ v: Int64) -> String { bytes(Double(v)) }
+
+    /// "24.3 GB / 32.0 GB"; "24.3 GB / —" while the total is not known.
+    public static func usedOfTotal(_ used: Int64, _ total: Int64) -> String { bytes(used) + " / " + (total > 0 ? bytes(total) : "—") }
 
     /// A rate: "1.2 MB/s".
     public static func rate(_ v: Double?) -> String { v.map { bytes($0) + "/s" } ?? "—" }

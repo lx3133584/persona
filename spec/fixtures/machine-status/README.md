@@ -13,7 +13,8 @@ Machines page. The web's rules are the reference (`web/src/lib/machine-alerts.ts
   it offers Reconnect. `want.update_row`: the update has its row; `want.update_failed`: the row says the update failed.
 - `want.awaits_you`, only where it is true: the computer has joined and waits for the owner to say it is theirs, and the
   card's state says that, not Online.
-- `want.chips`: the alert tags' kinds, in order. `want.launchers_failing`: how many launchers count as failing at `now`.
+- `want.memory`, where there is one: the percent the memory tag says (`mem_used` of `mem_total`, or of the computer's
+  memory where the values have no total). `want.chips`: the alert tags' kinds, in order. `want.launchers_failing`: how many launchers count as failing at `now`.
 - `want.concern`: what ranks the card (`pending`, `offline`, `critical`, `warning`, `needs_you`, `mismatch`, null).
   `order.hub` names the cards in the hub's order, `order.page` in the page's.
 - An update that never ends: the server gives it up after its wait for the node, clears the stage and sets

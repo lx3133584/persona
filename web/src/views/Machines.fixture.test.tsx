@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // Replays spec/fixtures/machine-status/cases.json on the Machines page, which the iPhone app (`MachineStatusFixtureTests`)
-// replays too: what a computer's card says while an update restarts it, after one failed, when its launchers fail and when
-// its values stopped coming, and which cards come first.
+// replays too: what a computer's card says while an update restarts it, after one failed, when its launchers fail, when
+// its memory runs full and when its values stopped coming, and which cards come first.
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -21,7 +21,7 @@ interface Card {
   launchers?: LauncherHealthRecord[];
   needs_you?: number;
   manager_offline?: boolean;
-  want: { awaits_you?: boolean; returning: boolean; reconnect: boolean; update_row: boolean; update_failed: boolean; chips: string[]; launchers_failing: number; concern: string | null };
+  want: { awaits_you?: boolean; returning: boolean; reconnect: boolean; update_row: boolean; update_failed: boolean; chips: string[]; launchers_failing: number; concern: string | null; memory?: number };
 }
 const cases = fixture as unknown as { now: string; cards: Card[]; order: { hub: string[]; page: string[] } };
 
@@ -101,6 +101,7 @@ describe("a computer's card, as the shared cases have it", () => {
         chips: [...el.querySelectorAll("[data-alert]")].map((b) => b.getAttribute("data-alert")).filter((k) => k !== "offline"),
       }, name).toEqual({ returning: want.returning, reconnect: want.reconnect, update_row: want.update_row, chips: want.chips });
       if (want.update_failed) expect(el.textContent, name).toContain("上次部署失败");
+      if (want.memory) expect(el.querySelector("[data-alert=memory]")!.textContent, name).toBe(`内存占用 · ${want.memory}%`);
       if (want.launchers_failing > 1 && want.chips.includes("launcher")) expect(el.querySelector("[data-alert=launcher]")!.textContent, name).toBe(`启动器异常 · ${want.launchers_failing}`);
     }
   });

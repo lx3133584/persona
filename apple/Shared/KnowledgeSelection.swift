@@ -4,7 +4,8 @@ import PersonaWire
 /// The knowledge base's selection (docs/assistant/knowledge.md "Selection"): the one document that decides what the hub
 /// reads and stores from chats and documents, and for how many days (`GET` / `PUT /api/v1/kb/selection`, the whole
 /// document each way). A per-item setting comes first; then the first priority level with a matching rule decides.
-/// Optional values are left out when nil, which the hub reads as null.
+/// Optional values are left out when nil, which the hub reads as null. A PUT replaces the whole document, so what this
+/// version does not know at any place in it is kept as it came (`rest`, `otherItems`) and sent back with every change.
 nonisolated struct KBSelection: Codable, Hashable, Sendable {
     static let supportedVersion = 1
     /// Days of a rule, a per-item setting or a history import: 1…36500, or nil for the hub's retention setting.
@@ -18,6 +19,54 @@ nonisolated struct KBSelection: Codable, Hashable, Sendable {
     var items: [KBSelectionItem]?
     /// How far back each source's history import goes. This page does not edit it; it is sent back as read.
     var history: [String: KBSelectionHistory]?
+    /// The items of a kind this version does not know, by how many of `items` stand before them in the hub's list.
+    var otherItems: [Int: [JSONValue]] = [:]
+    var rest: [String: JSONValue] = [:]
+
+    enum CodingKeys: String, CodingKey { case version, messages, docs, items, history }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        version = try c.decode(Int.self, forKey: .version)
+        messages = try c.decode(KBSelectionRules.self, forKey: .messages)
+        docs = try c.decode(KBSelectionRules.self, forKey: .docs)
+        history = try c.decodeIfPresent([String: KBSelectionHistory].self, forKey: .history)
+        rest = try unread(decoder, besides: CodingKeys.self)
+        guard let all = try c.decodeIfPresent([ReadItem].self, forKey: .items) else { return }
+        var known: [KBSelectionItem] = []
+        for item in all {
+            if let own = item.known { known.append(own) } else { otherItems[known.count, default: []].append(item.raw) }
+        }
+        items = known
+    }
+
+    private struct ReadItem: Decodable {
+        var known: KBSelectionItem?
+        var raw: JSONValue
+        init(from decoder: Decoder) throws {
+            raw = try JSONValue(from: decoder)
+            let kind = raw["kind"]?.string ?? ""
+            known = KBSelectionItem.Kind(rawValue: kind) == nil && !kind.isEmpty ? nil : try KBSelectionItem(from: decoder)
+        }
+    }
+
+    func encode(to encoder: Encoder) throws {
+        try rest.encode(to: encoder)
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(version, forKey: .version)
+        try c.encode(messages, forKey: .messages)
+        try c.encode(docs, forKey: .docs)
+        try c.encodeIfPresent(history, forKey: .history)
+        guard items != nil || !otherItems.isEmpty else { return }
+        var list = c.nestedUnkeyedContainer(forKey: .items)
+        for (place, item) in (items ?? []).enumerated() {
+            for other in otherItems[place] ?? [] { try list.encode(other) }
+            try list.encode(item)
+        }
+        for (place, others) in otherItems.sorted(by: { $0.key < $1.key }) where place >= items?.count ?? 0 {
+            for other in others { try list.encode(other) }
+        }
+    }
 
     /// The rules for chat messages or the ones for documents.
     nonisolated enum Part: String, CaseIterable, Sendable {
@@ -37,25 +86,27 @@ nonisolated struct KBSelection: Codable, Hashable, Sendable {
         set { if part == .messages { messages = newValue } else { docs = newValue } }
     }
 
-    /// The hub's answer, refused when this version cannot send it back whole: another version, or a field these
-    /// types do not know (re-encoding would drop it, and a PUT replaces the whole document).
+    /// The hub's answer, refused when it is of another version or not made as this one is.
     static func read(_ data: Data) throws -> KBSelection {
-        let selection: KBSelection
-        do {
-            selection = try JSON.decoder.decode(KBSelection.self, from: data)
-        } catch {
-            throw KBSelectionUnsupported()
-        }
-        let raw = try JSON.decoder.decode(JSONValue.self, from: data)
-        let back = try JSON.decoder.decode(JSONValue.self, from: JSON.encoder.encode(selection))
-        guard raw.hasKnownSelectionFields, selection.version == supportedVersion, raw.withoutNulls == back.withoutNulls else {
+        guard let selection = try? JSON.decoder.decode(KBSelection.self, from: data), selection.version == supportedVersion else {
             throw KBSelectionUnsupported()
         }
         return selection
     }
 
+    /// Whether the document decides something the page does not show: an option, a rule or an item of a newer hub.
+    var hasMore: Bool {
+        if !rest.isEmpty || !otherItems.isEmpty || (items ?? []).contains(where: { !$0.rest.isEmpty }) { return true }
+        return Part.allCases.contains { part in
+            let rules = self[part]
+            let own = Array(rules.rules.values) + (rules.sources ?? [:]).values.flatMap(\.values)
+            return !rules.rest.isEmpty || own.contains { !$0.rest.isEmpty } || !Set(rules.rules.keys).isSubset(of: part.ruleNames)
+        }
+    }
+
     /// What the hub's validation accepts (`kb.Selection.Validate`): checked before every save, so a refused document
-    /// is caught here with a sentence the user can act on.
+    /// is caught here with a sentence the user can act on. A rule only a newer hub knows may be there; every one this
+    /// version knows has to be.
     var isValid: Bool {
         guard version == Self.supportedVersion else { return false }
         for part in Part.allCases {
@@ -63,15 +114,11 @@ nonisolated struct KBSelection: Codable, Hashable, Sendable {
             let rules = self[part]
             let flat = rules.order.flatMap { $0 }
             guard !rules.order.isEmpty, !rules.order.contains(where: \.isEmpty),
-                  flat.count == names.count, Set(flat) == Set(names), Set(rules.rules.keys) == Set(names) else { return false }
-            for (name, rule) in rules.rules {
-                guard Self.validDays(rule.days), Self.validDays(rule.attachmentDays) else { return false }
-                if part == .docs, rule.attachmentDays != nil { return false }
-                if rule.includeAll != nil, part != .messages || name != "mentions" { return false }
-                if let context = rule.context {
-                    guard part == .messages, name == "mine", Self.contextRange.contains(context) else { return false }
-                }
-            }
+                  flat.count == Set(flat).count, Set(flat).isSuperset(of: names), Set(rules.rules.keys) == Set(flat) else { return false }
+            guard rules.rules.allSatisfy({ Self.valid($1, named: $0, in: part) }) else { return false }
+            guard (rules.sources ?? [:]).allSatisfy({ source, own in
+                part == .messages && !source.isEmpty && !own.isEmpty && own.allSatisfy { Self.valid($1, named: $0, in: part) }
+            }) else { return false }
         }
         var seen = Set<String>()
         for item in items ?? [] {
@@ -82,6 +129,54 @@ nonisolated struct KBSelection: Codable, Hashable, Sendable {
     }
 
     static func validDays(_ days: Int?) -> Bool { days.map(dayRange.contains) ?? true }
+
+    /// A rule this version does not know is the hub's to judge.
+    private static func valid(_ rule: KBSelectionRule, named name: String, in part: Part) -> Bool {
+        guard part.ruleNames.contains(name) else { return true }
+        guard validDays(rule.days), validDays(rule.attachmentDays) else { return false }
+        if part == .docs, rule.attachmentDays != nil { return false }
+        if rule.includeAll != nil, part != .messages || name != "mentions" { return false }
+        guard let context = rule.context else { return true }
+        return part == .messages && ["mine", "mentions"].contains(name) && contextRange.contains(context)
+    }
+
+    // MARK: One source's own rules
+
+    /// A source and its own rules, each in the place of the general one for that source's chats only.
+    struct SourceRules: Identifiable, Hashable, Sendable {
+        /// The source's id: `lark`, `imessage`.
+        var id: String
+        /// By the page's order of the rules, one a newer hub added last.
+        var names: [String]
+    }
+
+    var sourceRules: [SourceRules] {
+        let known = Part.messages.ruleNames
+        return (messages.sources ?? [:]).sorted { $0.key < $1.key }.map { source, own in
+            SourceRules(id: source, names: known.filter { own[$0] != nil } + own.keys.filter { !known.contains($0) }.sorted())
+        }
+    }
+
+    /// Puts a rule in, a general one or one source's own, with what the document has there now and the page has no control
+    /// for: what this version does not know, and the messages around a mention.
+    mutating func setRule(_ name: String, in part: Part, source: String? = nil, to rule: KBSelectionRule) {
+        let now = source.map { self[part].sources?[$0]?[name] } ?? self[part].rules[name]
+        var rule = rule
+        if let now {
+            rule.rest = now.rest
+            if name != "mine" { rule.context = now.context }
+        }
+        if let source { self[part].sources = (self[part].sources ?? [:]).merging([source: [name: rule]]) { $0.merging($1) { $1 } } }
+        else { self[part].rules[name] = rule }
+    }
+
+    /// The source follows the general rule again. The hub refuses a source without rules.
+    mutating func removeRule(_ name: String, source: String) {
+        guard var sources = messages.sources, sources[source] != nil else { return }
+        sources[source]?[name] = nil
+        if sources[source]?.isEmpty == true { sources[source] = nil }
+        messages.sources = sources.isEmpty ? nil : sources
+    }
 
     // MARK: Priority levels
 
@@ -116,12 +211,20 @@ nonisolated struct KBSelection: Codable, Hashable, Sendable {
     /// Puts a per-item setting in, replacing the one of the same source, kind and id.
     mutating func setItem(_ item: KBSelectionItem) {
         var list = items ?? []
-        if let i = list.firstIndex(where: { $0.key == item.key }) { list[i] = item } else { list.append(item) }
+        if let i = list.firstIndex(where: { $0.key == item.key }) {
+            var item = item
+            item.rest = list[i].rest
+            list[i] = item
+        } else {
+            list.append(item)
+        }
         items = list
     }
 
     mutating func removeItem(key: String) {
-        items?.removeAll { $0.key == key }
+        guard let i = items?.firstIndex(where: { $0.key == key }) else { return }
+        items?.remove(at: i)
+        otherItems = Dictionary(otherItems.sorted { $0.key < $1.key }.map { ($0 > i ? $0 - 1 : $0, $1) }, uniquingKeysWith: +)
     }
 }
 
@@ -132,21 +235,67 @@ nonisolated struct KBSelectionRules: Codable, Hashable, Sendable {
     /// The levels, highest priority first; every rule is in exactly one.
     var order: [[String]]
     var rules: [String: KBSelectionRule]
+    /// Rules of one source's own, by source and rule (messages only); the order stays the one above.
+    var sources: [String: [String: KBSelectionRule]]?
+    var rest: [String: JSONValue] = [:]
+
+    enum CodingKeys: String, CodingKey { case order, rules, sources }
+}
+
+nonisolated extension KBSelectionRules {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        order = try c.decode([[String]].self, forKey: .order)
+        rules = try c.decode([String: KBSelectionRule].self, forKey: .rules)
+        sources = try c.decodeIfPresent([String: [String: KBSelectionRule]].self, forKey: .sources)
+        rest = try unread(decoder, besides: CodingKeys.self)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        try rest.encode(to: encoder)
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(order, forKey: .order)
+        try c.encode(rules, forKey: .rules)
+        try c.encodeIfPresent(sources, forKey: .sources)
+    }
 }
 
 /// One rule. `attachmentDays` only on message rules (the hub refuses it on a document rule), `includeAll` only on
-/// mentions, `context` only on mine.
+/// mentions, `context` on mine, and on mentions, where the page has no field for it.
 nonisolated struct KBSelectionRule: Codable, Hashable, Sendable {
     var on: Bool
     var days: Int?
     var attachmentDays: Int?
     var includeAll: Bool?
     var context: Int?
+    var rest: [String: JSONValue] = [:]
 
     enum CodingKeys: String, CodingKey {
         case on, days, context
         case attachmentDays = "attachment_days"
         case includeAll = "include_all"
+    }
+}
+
+nonisolated extension KBSelectionRule {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        on = try c.decode(Bool.self, forKey: .on)
+        days = try c.decodeIfPresent(Int.self, forKey: .days)
+        attachmentDays = try c.decodeIfPresent(Int.self, forKey: .attachmentDays)
+        includeAll = try c.decodeIfPresent(Bool.self, forKey: .includeAll)
+        context = try c.decodeIfPresent(Int.self, forKey: .context)
+        rest = try unread(decoder, besides: CodingKeys.self)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        try rest.encode(to: encoder)
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(on, forKey: .on)
+        try c.encodeIfPresent(days, forKey: .days)
+        try c.encodeIfPresent(attachmentDays, forKey: .attachmentDays)
+        try c.encodeIfPresent(includeAll, forKey: .includeAll)
+        try c.encodeIfPresent(context, forKey: .context)
     }
 }
 
@@ -166,6 +315,9 @@ nonisolated struct KBSelectionItem: Codable, Hashable, Sendable {
     var read: Bool
     var store: Bool
     var days: Int?
+    var rest: [String: JSONValue] = [:]
+
+    enum CodingKeys: String, CodingKey { case source, kind, id, name, read, store, days }
 
     /// Its identity in the document: one setting per source, kind and id.
     var key: String { [source, kind.rawValue, id].joined(separator: "\u{1F}") }
@@ -180,59 +332,55 @@ nonisolated struct KBSelectionItem: Codable, Hashable, Sendable {
     }
 }
 
+nonisolated extension KBSelectionItem {
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        source = try c.decode(String.self, forKey: .source)
+        kind = try c.decode(Kind.self, forKey: .kind)
+        id = try c.decode(String.self, forKey: .id)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        read = try c.decode(Bool.self, forKey: .read)
+        store = try c.decode(Bool.self, forKey: .store)
+        days = try c.decodeIfPresent(Int.self, forKey: .days)
+        rest = try unread(decoder, besides: CodingKeys.self)
+    }
+
+    func encode(to encoder: Encoder) throws {
+        try rest.encode(to: encoder)
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(source, forKey: .source)
+        try c.encode(kind, forKey: .kind)
+        try c.encode(id, forKey: .id)
+        try c.encodeIfPresent(name, forKey: .name)
+        try c.encode(read, forKey: .read)
+        try c.encode(store, forKey: .store)
+        try c.encodeIfPresent(days, forKey: .days)
+    }
+}
+
+/// One source's history import. `rest` holds the rules of its own a source may have for it (`messages`).
 nonisolated struct KBSelectionHistory: Codable, Hashable, Sendable {
     var backDays: Int?
+    var rest: [String: JSONValue] = [:]
     enum CodingKeys: String, CodingKey { case backDays = "back_days" }
 }
 
-private extension JSONValue {
-    /// Unknown members stay significant even when their value is null: a later PUT must never silently delete them.
-    nonisolated var hasKnownSelectionFields: Bool {
-        guard hasOnly(["version", "messages", "docs", "items", "history"]) else { return false }
-        for part in ["messages", "docs"] {
-            if let rules = self[part], rules != .null, !rules.hasKnownRuleContainerFields { return false }
-        }
-        if let items = self["items"], items != .null {
-            guard case .array(let list) = items, list.allSatisfy({ $0.hasKnownItemFields }) else { return false }
-        }
-        if let history = self["history"], history != .null {
-            guard case .object(let entries) = history, entries.values.allSatisfy({ $0.hasKnownHistoryFields }) else { return false }
-        }
-        return true
+nonisolated extension KBSelectionHistory {
+    init(from decoder: Decoder) throws {
+        backDays = try decoder.container(keyedBy: CodingKeys.self).decodeIfPresent(Int.self, forKey: .backDays)
+        rest = try unread(decoder, besides: CodingKeys.self)
     }
 
-    nonisolated var hasKnownRuleContainerFields: Bool {
-        guard hasOnly(["order", "rules"]) else { return false }
-        guard let rawRules = self["rules"], rawRules != .null else { return true }
-        guard case .object(let rules) = rawRules else { return false }
-        return rules.values.allSatisfy { $0.hasKnownRuleFields }
+    func encode(to encoder: Encoder) throws {
+        try rest.encode(to: encoder)
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(backDays, forKey: .backDays)
     }
+}
 
-    nonisolated var hasKnownRuleFields: Bool {
-        hasOnly(["on", "days", "attachment_days", "include_all", "context"])
-    }
-
-    nonisolated var hasKnownItemFields: Bool {
-        hasOnly(["source", "kind", "id", "name", "read", "store", "days"])
-    }
-
-    nonisolated var hasKnownHistoryFields: Bool {
-        hasOnly(["back_days"])
-    }
-
-    nonisolated func hasOnly(_ keys: Set<String>) -> Bool {
-        guard case .object(let object) = self else { return false }
-        return Set(object.keys).isSubset(of: keys)
-    }
-
-    /// Without null members, so a field left out compares equal to one sent as null.
-    nonisolated var withoutNulls: JSONValue {
-        switch self {
-        case .object(let o): .object(o.compactMapValues { $0 == .null ? nil : $0.withoutNulls })
-        case .array(let a): .array(a.map(\.withoutNulls))
-        default: self
-        }
-    }
+/// The object's members `Key` does not name, as the hub sent them: they go back with the ones it does.
+private nonisolated func unread<Key: CodingKey>(_ decoder: Decoder, besides _: Key.Type) throws -> [String: JSONValue] {
+    try [String: JSONValue](from: decoder).filter { Key(stringValue: $0.key) == nil }
 }
 
 extension APIClient {

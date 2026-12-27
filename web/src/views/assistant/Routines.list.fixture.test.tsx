@@ -10,7 +10,7 @@ import { t } from "../../i18n";
 import { setToken } from "../../lib/api";
 import { resetManagerChoice } from "../../lib/manager-choice";
 import { agendaRows } from "../../lib/morning";
-import { latestRuns, momentLabel, nextText, parseTime, ruleText, type Run, runStatusWord, type Task, taskTitle, untilText } from "../../lib/routines";
+import { latestRuns, momentLabel, nextText, parseTime, ruleText, type Run, runStatusWord, type Task, taskTitle, untilText, upcoming } from "../../lib/routines";
 import { Routines } from "./Routines";
 import { TaskEditor } from "./TaskEditor";
 import { Today } from "../overview/MorningStory";
@@ -152,6 +152,12 @@ describe("what a tag keeps on the list (spec/fixtures/schedule-list/cases.json)"
     const on = chips().filter((chip) => chip.getAttribute("aria-pressed") === "true").map((chip) => chip.textContent);
     expect(on).toEqual(offers.length ? [active || t("assistant-routines.all_tags")] : []);
     expect(rows().map((row) => row.textContent![0])).toEqual(lists);
+  });
+});
+
+describe("which tasks come up next (spec/fixtures/schedule-list/cases.json)", () => {
+  it.each(fixture.coming_up)("$name", ({ tasks, lists }) => {
+    expect(upcoming(tasks as unknown as Task[]).map((next) => next.id)).toEqual(lists);
   });
 });
 

@@ -1,0 +1,138 @@
+{
+  "version": 1,
+  "now": "2026-12-26T06:00:00Z",
+  "timezone": "Asia/Shanghai",
+  "scenes": [
+    {
+      "name": "three Antigravity accounts: one at work on two computers, one used up, one waiting",
+      "accounts": [
+        {"id": "a", "provider": "antigravity", "name": "Example one", "sampled_at": "2026-12-26T05:59:00Z", "sources": ["Example gateway"], "windows": [{"label": "5h", "window_minutes": 300, "used_percent": 20, "resets_at": "2026-12-26T09:00:00Z", "model": "Gemini"}], "use": {"state": "active", "active_on": ["Desk", "Laptop"]}},
+        {"id": "b", "provider": "antigravity", "name": "Example two", "sampled_at": "2026-12-26T05:59:00Z", "sources": ["Example gateway"], "windows": [{"label": "5h", "window_minutes": 300, "used_percent": 20, "resets_at": "2026-12-26T09:00:00Z", "model": "Gemini"}], "use": {"state": "cooling", "cooling_until": "2026-12-27T08:00:00Z"}},
+        {"id": "c", "provider": "antigravity", "name": "Example three", "sampled_at": "2026-12-26T05:59:00Z", "sources": ["Example gateway"], "windows": [{"label": "5h", "window_minutes": 300, "used_percent": 20, "resets_at": "2026-12-26T09:00:00Z", "model": "Gemini"}], "use": {"state": "standby"}}
+      ],
+      "says": {
+        "a": {"use": {"state": "active", "text": "正在 Desk, Laptop 上使用"}},
+        "b": {"use": {"state": "cooling", "text": "额度已用完 · 1 天 2 小时后重置"}},
+        "c": {"use": {"state": "standby", "text": "待命"}}
+      }
+    },
+    {
+      "name": "the one at work is used up too",
+      "accounts": [
+        {"id": "a", "provider": "antigravity", "name": "Example one", "sampled_at": "2026-12-26T05:59:00Z", "sources": ["Example gateway"], "windows": [{"label": "5h", "window_minutes": 300, "used_percent": 20, "resets_at": "2026-12-26T09:00:00Z", "model": "Gemini"}], "use": {"state": "active", "active_on": ["Desk"], "cooling_until": "2026-12-26T06:45:00Z"}}
+      ],
+      "says": {
+        "a": {"use": {"state": "active", "text": "正在 Desk 上使用 · 额度已用完 · 45 分钟后重置"}}
+      }
+    },
+    {
+      "name": "the only account waits: nothing to tell it from",
+      "accounts": [
+        {"id": "a", "provider": "antigravity", "name": "Example one", "sampled_at": "2026-12-26T05:59:00Z", "sources": ["Example gateway"], "windows": [{"label": "5h", "window_minutes": 300, "used_percent": 20, "resets_at": "2026-12-26T09:00:00Z", "model": "Gemini"}], "use": {"state": "standby"}}
+      ],
+      "says": {
+        "a": {}
+      }
+    },
+    {
+      "name": "what cannot be said is left out: a state of a newer hub, no computer, no time",
+      "accounts": [
+        {"id": "a", "provider": "antigravity", "name": "Example one", "sampled_at": "2026-12-26T05:59:00Z", "sources": ["Example gateway"], "windows": [{"label": "5h", "window_minutes": 300, "used_percent": 20, "resets_at": "2026-12-26T09:00:00Z", "model": "Gemini"}], "use": {"state": "resting", "active_on": ["Desk"]}},
+        {"id": "b", "provider": "antigravity", "name": "Example two", "sampled_at": "2026-12-26T05:59:00Z", "sources": ["Example gateway"], "windows": [{"label": "5h", "window_minutes": 300, "used_percent": 20, "resets_at": "2026-12-26T09:00:00Z", "model": "Gemini"}], "use": {"state": "active"}},
+        {"id": "c", "provider": "antigravity", "name": "Example three", "sampled_at": "2026-12-26T05:59:00Z", "sources": ["Example gateway"], "windows": [{"label": "5h", "window_minutes": 300, "used_percent": 20, "resets_at": "2026-12-26T09:00:00Z", "model": "Gemini"}], "use": {"state": "cooling"}}
+      ],
+      "says": {
+        "a": {},
+        "b": {},
+        "c": {}
+      }
+    },
+    {
+      "name": "the time it comes back has passed and no newer answer came",
+      "accounts": [
+        {"id": "a", "provider": "antigravity", "name": "Example one", "sampled_at": "2026-12-26T05:59:00Z", "sources": ["Example gateway"], "windows": [{"label": "5h", "window_minutes": 300, "used_percent": 20, "resets_at": "2026-12-26T09:00:00Z", "model": "Gemini"}], "use": {"state": "cooling", "cooling_until": "2026-12-26T05:59:00Z"}}
+      ],
+      "says": {
+        "a": {"use": {"state": "cooling", "text": "额度已用完 · 即将重置"}}
+      }
+    },
+    {
+      "name": "an out-of-date reading keeps the use the hub gave with it",
+      "accounts": [
+        {"id": "a", "provider": "antigravity", "name": "Example one", "sampled_at": "2026-12-25T06:00:00Z", "sources": ["Example gateway"], "windows": [{"label": "5h", "window_minutes": 300, "used_percent": 20, "resets_at": "2026-12-26T09:00:00Z", "model": "Gemini"}], "stale": true, "use": {"state": "active", "active_on": ["Desk"]}}
+      ],
+      "says": {
+        "a": {"use": {"state": "active", "text": "正在 Desk 上使用"}}
+      }
+    },
+    {
+      "name": "an older hub, which says neither",
+      "accounts": [
+        {"id": "a", "provider": "antigravity", "name": "Example one", "sampled_at": "2026-12-26T05:59:00Z", "sources": ["Example gateway"], "windows": [{"label": "5h", "window_minutes": 300, "used_percent": 20, "resets_at": "2026-12-26T09:00:00Z", "model": "Gemini"}]},
+        {"id": "b", "provider": "codex", "name": "Example Codex", "sampled_at": "2026-12-26T05:59:00Z", "sources": ["Example gateway"], "windows": [{"label": "5h", "window_minutes": 300, "used_percent": 100, "resets_at": "2026-12-26T09:00:00Z"}, {"label": "7d", "window_minutes": 10080, "used_percent": 40, "resets_at": "2026-12-29T06:00:00Z"}]}
+      ],
+      "says": {
+        "a": {},
+        "b": {}
+      }
+    },
+    {
+      "name": "a quota board: every state of a seat, and the resets left",
+      "accounts": [
+        {"id": "a", "provider": "claude", "name": "Example A", "sampled_at": "2026-12-26T05:59:00Z", "sources": ["Example gateway"], "windows": [{"label": "5h", "window_minutes": 300, "used_percent": 40, "resets_at": "2026-12-26T09:00:00Z", "board": {"role": "five_hour", "pool_group": "account"}}, {"label": "7d", "window_minutes": 10080, "used_percent": 40, "resets_at": "2026-12-29T06:00:00Z", "board": {"role": "weekly", "pool_group": "account"}}], "board": {"seat_state": "active", "reset_credits": 2}},
+        {"id": "b", "provider": "claude", "name": "Example B", "sampled_at": "2026-12-26T05:59:00Z", "sources": ["Example gateway"], "windows": [{"label": "5h", "window_minutes": 300, "used_percent": 40, "resets_at": "2026-12-26T09:00:00Z", "board": {"role": "five_hour", "pool_group": "account"}}, {"label": "7d", "window_minutes": 10080, "used_percent": 40, "resets_at": "2026-12-29T06:00:00Z", "board": {"role": "weekly", "pool_group": "account"}}], "board": {"seat_state": "cooling"}},
+        {"id": "c", "provider": "claude", "name": "Example C", "sampled_at": "2026-12-26T05:59:00Z", "sources": ["Example gateway"], "windows": [{"label": "5h", "window_minutes": 300, "used_percent": 100, "resets_at": "2026-12-26T09:00:00Z", "board": {"role": "five_hour", "pool_group": "account"}}, {"label": "7d", "window_minutes": 10080, "used_percent": 40, "resets_at": "2026-12-29T06:00:00Z", "board": {"role": "weekly", "pool_group": "account"}}], "board": {"seat_state": "five_exhausted", "reset_credits": 1}},
+        {"id": "d", "provider": "claude", "name": "Example D", "sampled_at": "2026-12-26T05:59:00Z", "sources": ["Example gateway"], "windows": [{"label": "5h", "window_minutes": 300, "used_percent": 40, "resets_at": "2026-12-26T09:00:00Z", "board": {"role": "five_hour", "pool_group": "account"}}, {"label": "7d", "window_minutes": 10080, "used_percent": 100, "resets_at": "2026-12-29T06:00:00Z", "board": {"role": "weekly", "pool_group": "account"}}], "board": {"seat_state": "week_exhausted", "reset_credits": 0}},
+        {"id": "e", "provider": "claude", "name": "Example E", "sampled_at": "2026-12-26T05:59:00Z", "sources": ["Example gateway"], "windows": [{"label": "7d", "window_minutes": 10080, "used_percent": 40, "resets_at": "2026-12-29T06:00:00Z", "board": {"role": "weekly", "pool_group": "account"}}], "board": {"seat_state": "down", "reset_credits": 0.4}},
+        {"id": "f", "provider": "claude", "name": "Example F", "sampled_at": "2026-12-26T05:59:00Z", "sources": ["Example gateway"], "windows": [{"label": "7d", "window_minutes": 10080, "used_percent": 40, "resets_at": "2026-12-29T06:00:00Z", "board": {"role": "weekly", "pool_group": "account"}}], "board": {"seat_state": "parked", "reset_credits": 3}}
+      ],
+      "says": {
+        "a": {"seat": {"state": "active", "text": "可用"}, "credits": "重置点数 2"},
+        "b": {"seat": {"state": "cooling", "text": "冷却中"}},
+        "c": {"seat": {"state": "five_exhausted", "text": "5h 用尽"}, "credits": "重置点数 1"},
+        "d": {"seat": {"state": "week_exhausted", "text": "周额度用尽"}},
+        "e": {"seat": {"state": "down", "text": "异常"}, "credits": "重置点数 0"},
+        "f": {"credits": "重置点数 3"}
+      }
+    },
+    {
+      "name": "windows the board says are not there",
+      "accounts": [
+        {"id": "a", "provider": "claude", "name": "Example A", "sampled_at": "2026-12-26T05:59:00Z", "sources": ["Example gateway"], "windows": [{"label": "7d", "window_minutes": 10080, "used_percent": 40, "resets_at": "2026-12-29T06:00:00Z", "board": {"role": "weekly", "pool_group": "account"}}], "board": {"five_hour_policy": "unlimited", "fable_missing_reason": "none"}},
+        {"id": "b", "provider": "claude", "name": "Example B", "sampled_at": "2026-12-26T05:59:00Z", "sources": ["Example gateway"], "windows": [{"label": "5h", "window_minutes": 300, "used_percent": 40, "resets_at": "2026-12-26T09:00:00Z", "board": {"role": "five_hour", "pool_group": "account"}}], "board": {"five_hour_policy": "metered", "weekly_missing_reason": "unreported", "fable_missing_reason": "unreported"}},
+        {"id": "c", "provider": "claude", "name": "Example C", "sampled_at": "2026-12-26T05:59:00Z", "sources": ["Example gateway"], "windows": [{"label": "5h", "window_minutes": 300, "used_percent": 40, "resets_at": "2026-12-26T09:00:00Z", "board": {"role": "five_hour", "pool_group": "account"}}], "board": {"weekly_missing_reason": "none"}}
+      ],
+      "says": {
+        "a": {"missing": [["5h", "5h 不限"], ["Fable", "不含"]]},
+        "b": {"missing": [["7d", "未上报"], ["Fable", "未上报"]]},
+        "c": {}
+      }
+    },
+    {
+      "name": "the window came all the same",
+      "accounts": [
+        {"id": "a", "provider": "claude", "name": "Example A", "sampled_at": "2026-12-26T05:59:00Z", "sources": ["Example gateway"], "windows": [{"label": "5h", "window_minutes": 300, "used_percent": 40, "resets_at": "2026-12-26T09:00:00Z", "board": {"role": "five_hour", "pool_group": "account"}}, {"label": "7d", "window_minutes": 10080, "used_percent": 40, "resets_at": "2026-12-29T06:00:00Z", "board": {"role": "weekly", "pool_group": "account"}}, {"label": "7d", "window_minutes": 10080, "used_percent": 40, "resets_at": "2026-12-29T06:00:00Z", "model": "Fable", "board": {"role": "weekly_fable", "pool_group": "fable"}}], "board": {"five_hour_policy": "unlimited", "weekly_missing_reason": "unreported", "fable_missing_reason": "unreported"}},
+        {"id": "b", "provider": "claude", "name": "Example B", "sampled_at": "2026-12-26T05:59:00Z", "sources": ["Example gateway"], "windows": [{"label": "5h", "window_minutes": 300, "used_percent": 40, "resets_at": "2026-12-26T09:00:00Z"}, {"label": "7d", "window_minutes": 10080, "used_percent": 40, "resets_at": "2026-12-29T06:00:00Z"}, {"label": "7d", "window_minutes": 10080, "used_percent": 40, "resets_at": "2026-12-29T06:00:00Z", "model": "Claude Fable"}], "board": {"five_hour_policy": "unlimited", "weekly_missing_reason": "unreported", "fable_missing_reason": "none"}}
+      ],
+      "says": {
+        "a": {},
+        "b": {}
+      }
+    },
+    {
+      "name": "the computers an Antigravity seat is picked on, unless its use names them",
+      "accounts": [
+        {"id": "a", "provider": "antigravity", "name": "Example one", "sampled_at": "2026-12-26T05:59:00Z", "sources": ["Example gateway"], "windows": [{"label": "5h", "window_minutes": 300, "used_percent": 20, "resets_at": "2026-12-26T09:00:00Z", "model": "Gemini"}], "board": {"selected_on": ["node-a", " node-b ", ""]}},
+        {"id": "b", "provider": "antigravity", "name": "Example two", "sampled_at": "2026-12-26T05:59:00Z", "sources": ["Example gateway"], "windows": [{"label": "5h", "window_minutes": 300, "used_percent": 20, "resets_at": "2026-12-26T09:00:00Z", "model": "Gemini"}], "board": {"selected_on": ["node-a"]}, "use": {"state": "active", "active_on": ["Desk"]}},
+        {"id": "c", "provider": "antigravity", "name": "Example three", "sampled_at": "2026-12-26T05:59:00Z", "sources": ["Example gateway"], "windows": [{"label": "5h", "window_minutes": 300, "used_percent": 20, "resets_at": "2026-12-26T09:00:00Z", "model": "Gemini"}], "board": {"selected_on": ["node-c"]}, "use": {"state": "standby"}},
+        {"id": "d", "provider": "codex", "name": "Example Codex", "sampled_at": "2026-12-26T05:59:00Z", "sources": ["Example gateway"], "windows": [{"label": "7d", "window_minutes": 10080, "used_percent": 40, "resets_at": "2026-12-29T06:00:00Z"}], "board": {"selected_on": ["node-a"]}}
+      ],
+      "says": {
+        "a": {"selected": "用于 node-a · node-b"},
+        "b": {"use": {"state": "active", "text": "正在 Desk 上使用"}},
+        "c": {"use": {"state": "standby", "text": "待命"}, "selected": "用于 node-c"},
+        "d": {}
+      }
+    }
+  ]
+}

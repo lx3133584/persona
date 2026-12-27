@@ -405,6 +405,30 @@ struct DotLabel: LabelStyle {
     }
 }
 
+/// An assistant that runs on the computer and needs a look: it waits to restart, or it is older than Persona there. One that
+/// is up to date has no row.
+struct HostedManagerRow: View {
+    let name: String
+    let attention: HostedManagerAttention
+    /// On the computer's own page, with why and what to do.
+    var explains = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+            HStack(spacing: Theme.Space.sm) {
+                ThemedIcon(Theme.Icon.managers).font(Theme.Font.label).foregroundStyle(Theme.cautionText).accessibilityHidden(true)
+                Text("Assistant · \(name)").font(Theme.Font.label).foregroundStyle(Color.primary).lineLimit(1)
+                Chip(text: attention.title, look: .review(.caution))
+            }
+            if explains {
+                Text(attention.hint).font(Theme.Font.label).foregroundStyle(Color.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("machine.assistant.\(attention.rawValue)")
+    }
+}
+
 /// One machine: on Machines with its numbers, and at the top of its page without them (the page has the charts).
 struct MachineCard: View {
     @Environment(AppModel.self) private var model
@@ -494,6 +518,14 @@ struct MachineCard: View {
                     Text(lines.line).font(Theme.Font.label).foregroundStyle(Color.secondary).lineLimit(lines.detail == nil ? 2 : 3)
                     if let detail = lines.detail {
                         Text(detail).font(Theme.Font.caption).foregroundStyle(.tertiary).lineLimit(1)
+                    }
+                }
+            }
+            // Not from the roster kept since the app last ran: what it says of a restart may be long over.
+            if !model.rostersKept.contains(machine.group), let roster = model.managerRosters[machine.group] {
+                ForEach(roster.hosted(on: machine)) { manager in
+                    if let attention = HostedManagerAttention.of(manager, nodeVersion: machine.nodeVersion) {
+                        HostedManagerRow(name: manager.name, attention: attention, explains: !showsName)
                     }
                 }
             }
@@ -599,11 +631,11 @@ struct MachineCard: View {
             Sparkline(points: points, series: [ChartSeries(name: "CPU", color: MetricColor.cpu) { $0.cpu }], domain: domain, yMax: 100)
         }
         MetricCell(title: String(localized: "Memory [Machine Detail View 7d8f8c]"), value: MetricFormat.percent(s?.memPercent),
-                   detail: s.map { MetricFormat.bytes($0.memUsed) + " / " + MetricFormat.bytes($0.memTotal) },
+                   detail: s.map { MetricFormat.usedOfTotal($0.memUsed, $0.memTotal) },
                    level: MetricLevel.of(s?.memPercent, warn: 80, crit: 90)) {
-            let total = Double(s?.memTotal ?? metrics?.system?.memory ?? 0)
-            Sparkline(points: points, series: [ChartSeries(name: String(localized: "Memory [Machine Detail View 7d8f8c]"), color: MetricColor.mem) { p in
-                p.mem.map { total > 0 ? 100 * $0 / total : 0 }
+            let total = MachineStatus.memoryTotal(machine, metrics)
+            Sparkline(points: points, series: [ChartSeries(name: String(localized: "Memory [Machine Detail View 7d8f8c]"), color: MetricColor.mem) {
+                MetricSeriesKey.memory(total: total).value($0)
             }], domain: domain, yMax: 100)
         }
         MetricCell(title: String(localized: "Network"), value: s == nil ? "—" : "↓ " + MetricFormat.rate(s?.netRx),

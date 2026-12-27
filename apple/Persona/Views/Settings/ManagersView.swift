@@ -106,6 +106,7 @@ private struct ManagerRow: View {
                     if manager.isDefault { Chip(text: String(localized: "Default [Prompt Composer 844b8c]"), look: .tint(Theme.accent)) }
                     // Out of the switcher now (#9055); its page has the switch.
                     if manager.hidden { Chip(text: String(localized: "Hidden"), look: .neutral) }
+                    if manager.pendingRestart { Chip(text: HostedManagerAttention.pendingRestart.title, look: .review(.caution)) }
                 }
                 HStack(spacing: Theme.Space.sm) {
                     managerDot(status.tone)
@@ -213,7 +214,7 @@ struct ManagerDetailView: View {
         let place = ManagersText.whereItRuns(m, computerNames: app.managerComputerNames)
         Section {
             Group {
-                statusRow(status)
+                statusRow(status, pendingRestart: m.pendingRestart)
                 if m.isDefault { info(String(localized: "Default Assistant"), String(localized: "Yes [V N C Pi P Diagnostics b5141d]")) }
                 if !place.isEmpty { info(String(localized: "Runs On"), place) }
                 if let v = m.version, !v.isEmpty { info(String(localized: "Version"), v, code: true) }
@@ -221,6 +222,10 @@ struct ManagerDetailView: View {
                 if !m.online, let at = m.lastSeen { info(String(localized: "Last Synced"), at.formatted(.relative(presentation: .named, unitsStyle: .wide))) }
             }
             .bareListRow()
+        } footer: {
+            if m.pendingRestart {
+                Text("Its personad binary was updated on disk. This assistant will restart automatically once idle.").foregroundStyle(Theme.cautionText)
+            }
         }
     }
 
@@ -288,12 +293,19 @@ struct ManagerDetailView: View {
     }
 
     /// The status with its dot, drawn like the other facts rows in either style.
-    @ViewBuilder private func statusRow(_ status: (text: String, tone: ManagersText.Tone)) -> some View {
+    @ViewBuilder private func statusRow(_ status: (text: String, tone: ManagersText.Tone), pendingRestart: Bool) -> some View {
+        let restart = pendingRestart ? Chip(text: HostedManagerAttention.pendingRestart.title, look: .review(.caution)) : nil
         if AppStyle.current.usesBeautifulUI {
-            BUIListRow(String(localized: "Status"), value: status.text) { EmptyView() } trailing: { managerDot(status.tone) }
+            BUIListRow(String(localized: "Status"), value: status.text) { EmptyView() } trailing: {
+                HStack(spacing: Theme.Space.sm) {
+                    restart
+                    managerDot(status.tone)
+                }
+            }
         } else {
             LabeledContent(String(localized: "Status")) {
                 HStack(spacing: Theme.Space.sm) {
+                    restart
                     managerDot(status.tone)
                     Text(status.text).font(Theme.Font.body).lineLimit(1)
                 }

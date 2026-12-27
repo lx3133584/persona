@@ -38,6 +38,19 @@ at"). A scene's `accounts` are the answer; the rest is what must come of it, by 
 Run: `cd server && go test ./internal/devices/ -run TestUsageAccountsFixture`, `cd web && npx vitest run
 src/views/usage-accounts-fixture.test.tsx` and, on Apple, `UsageAccountsFixtureTests` in `PersonaTests`.
 
+## How an account is used, and its seat
+
+`seats.json` pins what a card says of an account beside its windows, read at `now` in `timezone`, in Simplified Chinese
+(`docs/server/usage-windows.md`, "Antigravity accounts in use" and the quota board). A scene's `accounts` are the answer;
+`says` is what each one's card has, by account ID, and what is left out there must not be on it:
+
+- `use`: the state its dot shows and the line beside it. `seat`: the state and the words of its badge. `credits`: the badge
+  of the resets it has left. `selected`: the computers its seat is picked on.
+- `missing`: a row, with why, for each window the board says the account does not have.
+
+Run: `cd web && npx vitest run src/views/usage-seats-fixture.test.tsx` and, on Apple, `UsageSeatsFixtureTests` in
+`PersonaTests`.
+
 ## A launcher's one number
 
 `launchers.json` pins the window picked for a launcher (`docs/integrations/launchers.md`, "Quota"):

@@ -13,13 +13,15 @@ import PersonaWire
         var entries: (KBSelectionItem.Kind) async throws -> [KBEntry]
         /// What the knowledge base keeps of one of them (`KBDetail.meta`), where its source identity is.
         var meta: (KBSelectionItem.Kind, String) async throws -> JSONValue?
+        /// The hub's connectors, for the names of the sources with rules of their own.
+        var connectors: () async throws -> [HubConnector] = { [] }
     }
 
     /// Why the page has nothing to edit.
     nonisolated enum Unsupported: Equatable, Sendable {
         /// The hub has no `/api/v1/kb/selection` (404): it is older than the selection.
         case hub
-        /// The hub's document has a version or a field this app does not know: saving it would drop them.
+        /// The hub's document is of a version this app does not know, or not made as one it does.
         case document
     }
 
@@ -29,6 +31,8 @@ import PersonaWire
     /// Why the document could not be read or the last change did not save.
     private(set) var error: String?
     private(set) var unsupported: Unsupported?
+    /// What the hub calls its connectors, by id.
+    private var connectorNames: [String: String] = [:]
     @ObservationIgnored private let deps: Deps
     /// Reads and edits are independent Tasks. Only the latest read may draw, and an edit retires every read around it.
     @ObservationIgnored private var generation = 0
@@ -62,6 +66,15 @@ import PersonaWire
                 self.error = String(localized: "Couldn't load: \(why)")
             }
         }
+        // Only a title needs them, so a failure says nothing and keeps the names already read.
+        if selection?.sourceRules.isEmpty == false, let connectors = try? await deps.connectors() {
+            connectorNames = Dictionary(connectors.filter { !$0.name.isEmpty }.map { ($0.id, $0.name) }) { first, _ in first }
+        }
+    }
+
+    /// A source by the hub's name for it, as the web has it ("Messages", not "imessage"); without one, the app's own word.
+    func sourceName(_ id: String) -> String {
+        connectorNames[id] ?? SentText.connectorName(id)
     }
 
     /// Applies `edit` to the hub's document as it is now, not to the copy this page read: another device may have
@@ -121,9 +134,20 @@ import PersonaWire
         await change { $0[part].rules[name]?.on = on }
     }
 
-    /// The rule's options from its sheet. `rule` carries only what a rule of that part and name may have.
-    func setRule(_ name: String, in part: KBSelection.Part, to rule: KBSelectionRule) async -> Bool {
-        await change { $0[part].rules[name] = rule }
+    /// The rule's options from its sheet, the general rule's or one `source`'s own. `rule` carries only what a rule of that
+    /// part and name may have.
+    func setRule(_ name: String, in part: KBSelection.Part, source: String? = nil, to rule: KBSelectionRule) async -> Bool {
+        await change { $0.setRule(name, in: part, source: source, to: rule) }
+    }
+
+    /// The source follows the general rule again. The rule as the hub had it, for Undo; nil when none was removed.
+    func removeRule(_ name: String, source: String) async -> KBSelectionRule? {
+        var gone: KBSelectionRule?
+        let saved = await change {
+            gone = $0.messages.sources?[source]?[name]
+            $0.removeRule(name, source: source)
+        }
+        return saved ? gone : nil
     }
 
     func moveLevel(of rule: String, in part: KBSelection.Part, by delta: Int) async {
@@ -138,9 +162,15 @@ import PersonaWire
         await change { $0.setItem(item) }
     }
 
+    /// The setting as the hub had it, for Undo; nil when none was removed.
     @discardableResult
-    func removeItem(_ item: KBSelectionItem) async -> Bool {
-        await change { $0.removeItem(key: item.key) }
+    func removeItem(_ item: KBSelectionItem) async -> KBSelectionItem? {
+        var gone: KBSelectionItem?
+        let saved = await change {
+            gone = $0.item(key: item.key)
+            $0.removeItem(key: item.key)
+        }
+        return saved ? gone : nil
     }
 
     // MARK: Picking a chat or document

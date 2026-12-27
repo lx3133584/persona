@@ -31,7 +31,8 @@ import PersonaWire
                                           overdue: TodosLogic.isOverdue($0, now: now, calendar: calendar), project: $0.project)
         }
         let computers = model.machines.map { m in
-            let latest = metrics.metrics[m.ref]?.latest
+            let own = metrics.metrics[m.ref]
+            let latest = own?.latest?.fillingMemory(MachineStatus.memory(m, own))
             return CarPlayOverviewInput.Computer(id: m.ref.group + "/" + m.id, name: m.name, online: m.online,
                                                  cpu: latest?.cpu, memory: latest?.memPercent, disk: latest?.diskPercent)
         }

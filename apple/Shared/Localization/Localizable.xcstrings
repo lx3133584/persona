@@ -76504,6 +76504,340 @@
       },
       "extractionState": "manual"
     },
+    "In use on %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In use on %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ で使用中"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在 %1$@ 上使用"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "In use on %@ · quota used up · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In use on %1$@ · quota used up · %2$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ で使用中 · 上限に到達 · %2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在 %1$@ 上使用 · 额度已用完 · %2$@"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Quota used up · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quota used up · %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上限に到達 · %1$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "额度已用完 · %1$@"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Standby": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Standby"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待機中"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待命"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Active on %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Active on %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ で使用中"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "用于 %1$@"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Available [Usage Seat]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Available"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "利用可能"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可用"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Cooling [Usage Seat]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cooling"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "クールダウン"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "冷却中"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "5h exhausted": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "5h exhausted"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "5h 上限"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "5h 用尽"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Weekly exhausted": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weekly exhausted"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "週間上限"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "周额度用尽"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Unavailable [Usage Seat]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unavailable"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "異常"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "异常"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "%lld reset credits": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld reset credit"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$lld reset credits"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リセット枠 %1$lld"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重置点数 %1$lld"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "5h unlimited": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "5h unlimited"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "5h 無制限"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "5h 不限"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Unreported [Usage Seat]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unreported"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未取得"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未上报"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Not included [Usage Seat]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not included"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "対象外"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不含"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Cooling [Quota Board]": {
       "extractionState": "manual",
       "localizations": {
@@ -109126,6 +109460,87 @@
         }
       }
     },
+    "Auto-update paused · %lld apps need update": {
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Auto-update paused · %1$lld app needs update"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "Auto-update paused · %1$lld apps need update"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動更新を一時停止・%1$lld台のアプリ更新が必要"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动更新已暂停 · %1$lld 台设备需更新 App"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Auto-update paused · update apps": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Auto-update paused · update apps"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自動更新を一時停止・アプリ更新が必要"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动更新已暂停 · 需先更新 App"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Review [Hub Update Views]": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Review"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "確認"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "查看"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Hub update available: %@": {
       "localizations": {
         "en": {
@@ -127687,24 +128102,24 @@
         }
       }
     },
-    "Low memory": {
+    "Memory used": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Low memory"
+            "value": "Memory used"
           }
         },
         "ja": {
           "stringUnit": {
             "state": "translated",
-            "value": "メモリ不足"
+            "value": "メモリ使用率"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "内存紧张"
+            "value": "内存占用"
           }
         }
       },
@@ -192666,6 +193081,98 @@
         }
       }
     },
+    "Follow the General Rule": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Follow the General Rule"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "共通ルールに戻す"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "改回通用规则"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Chat Rules for %@ Only": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Chat Rules for %1$@ Only"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ だけのチャットルール"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅用于「%1$@」的聊天规则"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "These replace the chat rules above for one source only; the priority order stays the same. Remove one to follow the general rule again. Add one on the web.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These replace the chat rules above for one source only; the priority order stays the same. Remove one to follow the general rule again. Add one on the web."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "これらは対象のソースでだけ上のチャットルールの代わりになります。優先順位は変わりません。削除すると共通ルールに戻ります。追加は Web で行ってください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这些规则只在对应来源里代替上面的聊天规则，优先级顺序不变。移除后改回通用规则；新增请在网页上操作。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Some settings here can only be changed on the web. What you change here leaves them as they are.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Some settings here can only be changed on the web. What you change here leaves them as they are."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ここには Web でしか変更できない設定があります。ここでほかの設定を変えても、それらはそのまま残ります。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有些设置只能在网页上修改。在这里改动其他设置时，它们会原样保留。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
     "Remove Setting": {
       "extractionState": "manual",
       "localizations": {
@@ -212827,6 +213334,144 @@
           "stringUnit": {
             "state": "translated",
             "value": "已设置 · 末 4 位 %1$@"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Assistant · %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Assistant · %1$@"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "アシスタント · %1$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "助手 · %1$@"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Pending restart": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pending restart"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再起動待ち"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "待空闲重启"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Older version": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Older version"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "旧バージョン"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "版本落后"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Binary updated with Redeploy. This assistant will restart automatically once idle.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Binary updated with Redeploy. This assistant will restart automatically once idle."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "再デプロイでバイナリが更新されました。アイドル状態になり次第、自動で再起動して反映されます。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "程序已随重新部署更新，该助手将在空闲后自动重启并生效。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "This assistant is still running an older version than Persona on this computer. Restart its manager service to apply.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This assistant is still running an older version than Persona on this computer. Restart its manager service to apply."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このアシスタントはこのコンピューターの Persona より古いバージョンで動作しています。適用するにはアシスタントサービスを再起動してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该助手仍在运行低于这台电脑上 Persona 的旧版本，请重启其管理服务以应用更新。"
+          }
+        }
+      },
+      "extractionState": "manual"
+    },
+    "Its personad binary was updated on disk. This assistant will restart automatically once idle.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Its personad binary was updated on disk. This assistant will restart automatically once idle."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ディスク上の personad バイナリが更新されました。アイドル状態になり次第、自動で再起動します。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "磁盘上的 personad 程序已更新，该助手将在空闲时自动重启以应用新版本。"
           }
         }
       },

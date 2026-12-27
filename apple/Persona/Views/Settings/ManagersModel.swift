@@ -22,6 +22,8 @@ nonisolated struct HubManager: Codable, Hashable, Identifiable, Sendable {
     /// How it runs, as it reported: "child" (the hub's own), "service", "docker", "external"…
     var deploy: String?
     var version: String?
+    /// Its personad was updated on disk and it still runs the one before (`pending_restart`): it restarts once idle.
+    var pendingRestart: Bool = false
     /// Connected since (online only).
     var since: Date?
     /// Last connected: an offline one's "last synced".
@@ -61,7 +63,7 @@ nonisolated struct HubManager: Codable, Hashable, Identifiable, Sendable {
     enum CodingKeys: String, CodingKey {
         case id, name, online, builtin, host, os, arch, deploy, version, since, installing, hide, hidden
         case isDefault = "default", lastSeen = "last_seen", inboxNeedsYou = "inbox_needs_you", inboxUnread = "inbox_unread_needs_you"
-        case machineUID = "machine_uid"
+        case machineUID = "machine_uid", pendingRestart = "pending_restart"
         case countsView = "counts_view"
         case feedTail = "feed_tail"
         case tasksInbox = "tasks_inbox_v1"
@@ -106,7 +108,8 @@ nonisolated struct HubManager: Codable, Hashable, Identifiable, Sendable {
         tasksContracts = try c.decodeIfPresent(Bool.self, forKey: .tasksContracts)
         capabilitiesCatalogV1 = try c.decodeIfPresent(Bool.self, forKey: .capabilitiesCatalogV1)
         moduleFeatures = try c.decodeIfPresent([String].self, forKey: .moduleFeatures)
-        // Both are left out while false.
+        // All three are left out while false.
+        pendingRestart = try c.decodeIfPresent(Bool.self, forKey: .pendingRestart) ?? false
         hide = try c.decodeIfPresent(Bool.self, forKey: .hide) ?? false
         hidden = try c.decodeIfPresent(Bool.self, forKey: .hidden) ?? false
     }
@@ -200,8 +203,75 @@ nonisolated struct ManagerComputerNames: Equatable {
         return name.flatMap { $0.isEmpty ? nil : $0 } ?? manager.host
     }
 
-    private static func key(_ value: String?) -> String {
+    fileprivate static func key(_ value: String?) -> String {
         value?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() ?? ""
+    }
+}
+
+/// What an assistant that runs on a computer needs there (docs/assistant/managers.md): the web's `hostedManagerAttention`.
+/// spec/fixtures/hosted-assistants holds the cases both replay.
+nonisolated enum HostedManagerAttention: String, Hashable, Sendable {
+    /// The hub says so: its program was updated under it, and it restarts by itself once idle.
+    case pendingRestart = "pending_restart"
+    /// It runs an older build than Persona on its computer.
+    case versionLag = "version_lag"
+
+    static func of(_ manager: HubManager, nodeVersion: String?) -> Self? {
+        if manager.pendingRestart { return .pendingRestart }
+        return lags(manager, nodeVersion: nodeVersion) ? .versionLag : nil
+    }
+
+    /// Build times, else version numbers, say which is older; two builds with neither differ, and that counts. A manager
+    /// that is offline, and a build that says no version, is not judged.
+    private static func lags(_ manager: HubManager, nodeVersion: String?) -> Bool {
+        guard manager.online else { return false }
+        let own = (manager.version ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let node = (nodeVersion ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard own != node, comparable(own), comparable(node) else { return false }
+        if let a = built(own), let b = built(node) { return a < b }
+        if let a = numbers(own), let b = numbers(node), a != b { return a.lexicographicallyPrecedes(b) }
+        return true
+    }
+
+    private static func comparable(_ version: String) -> Bool { !["", "dev", "unknown"].contains(version.lowercased()) }
+
+    /// The build time a version ends in: `…-YYYYMMDDHHMM`.
+    private static func built(_ version: String) -> Substring? { version.firstMatch(of: /-([0-9]{12})$/)?.1 }
+
+    private static func numbers(_ version: String) -> [Int]? {
+        guard let m = version.firstMatch(of: /^v?([0-9]+)\.([0-9]+)\.([0-9]+)/) else { return nil }
+        let parts = [m.1, m.2, m.3].compactMap { Int($0) }
+        return parts.count == 3 ? parts : nil
+    }
+
+    var title: String {
+        switch self {
+        case .pendingRestart: String(localized: "Pending restart")
+        case .versionLag: String(localized: "Older version")
+        }
+    }
+
+    /// Why, and what to do about it, on the computer's own page.
+    var hint: String {
+        switch self {
+        case .pendingRestart: String(localized: "Binary updated with Redeploy. This assistant will restart automatically once idle.")
+        case .versionLag: String(localized: "This assistant is still running an older version than Persona on this computer. Restart its manager service to apply.")
+        }
+    }
+}
+
+extension ManagerRoster {
+    /// The installed managers that run on a computer, the default first: by its machine UID when both have one (two
+    /// different ones never match by name), else by its host name.
+    func hosted(on machine: Machine) -> [HubManager] {
+        let uid = ManagerComputerNames.key(machine.machineUID)
+        let hostname = ManagerComputerNames.key(machine.hostname)
+        let host = hostname.isEmpty ? ManagerComputerNames.key(machine.id) : hostname
+        return installed.filter { m in
+            let own = ManagerComputerNames.key(m.machineUID)
+            if !own.isEmpty, !uid.isEmpty { return own == uid }
+            return !host.isEmpty && ManagerComputerNames.key(m.host) == host
+        }
     }
 }
 

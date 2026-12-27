@@ -235,6 +235,42 @@
       "want": {"returning": false, "reconnect": false, "update_row": false, "update_failed": false, "chips": ["cpu", "launcher"], "launchers_failing": 2, "concern": "critical"}
     },
     {
+      "name": "its memory is 95% used",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}},
+      "metrics": {"machine_id": "studio", "online": true, "points": [], "latest": {"t": 1798264770, "cpu": 12, "load": 2, "mem_used": 32641751450, "mem_total": 34359738368, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000}},
+      "want": {"returning": false, "reconnect": false, "update_row": false, "update_failed": false, "chips": ["memory"], "launchers_failing": 0, "concern": "critical", "memory": 95}
+    },
+    {
+      "name": "its memory is 85% used",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}},
+      "metrics": {"machine_id": "studio", "online": true, "points": [], "latest": {"t": 1798264770, "cpu": 12, "load": 2, "mem_used": 29205777613, "mem_total": 34359738368, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000}},
+      "want": {"returning": false, "reconnect": false, "update_row": false, "update_failed": false, "chips": ["memory"], "launchers_failing": 0, "concern": "warning", "memory": 85}
+    },
+    {
+      "name": "its values leave the memory's total out, and the list has it",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}},
+      "metrics": {"machine_id": "studio", "online": true, "points": [], "latest": {"t": 1798264770, "cpu": 12, "load": 2, "mem_used": 32641751450, "mem_total": 0, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000}},
+      "want": {"returning": false, "reconnect": false, "update_row": false, "update_failed": false, "chips": ["memory"], "launchers_failing": 0, "concern": "critical", "memory": 95}
+    },
+    {
+      "name": "its values leave the memory's total out, and their own system has it",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 0}},
+      "metrics": {"machine_id": "studio", "online": true, "points": [], "latest": {"t": 1798264770, "cpu": 12, "load": 2, "mem_used": 32641751450, "mem_total": 0, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000}, "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}},
+      "want": {"returning": false, "reconnect": false, "update_row": false, "update_failed": false, "chips": ["memory"], "launchers_failing": 0, "concern": "critical", "memory": 95}
+    },
+    {
+      "name": "nothing says how much memory it has",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 0}},
+      "metrics": {"machine_id": "studio", "online": true, "points": [], "latest": {"t": 1798264770, "cpu": 12, "load": 2, "mem_used": 32641751450, "mem_total": 0, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000}},
+      "want": {"returning": false, "reconnect": false, "update_row": false, "update_failed": false, "chips": [], "launchers_failing": 0, "concern": null}
+    },
+    {
+      "name": "its values stopped at 95% memory",
+      "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}},
+      "metrics": {"machine_id": "studio", "online": false, "points": [], "latest": {"t": 1798264770, "cpu": 12, "load": 2, "mem_used": 32641751450, "mem_total": 34359738368, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000}},
+      "want": {"returning": false, "reconnect": false, "update_row": false, "update_failed": false, "chips": [], "launchers_failing": 0, "concern": null}
+    },
+    {
       "name": "it is online and its values stopped at 95% CPU",
       "machine": {"id": "studio", "name": "Studio", "kind": "link", "online": true, "last_seen": "2026-12-26T05:59:30Z", "system": {"os": "linux", "distro": "ubuntu", "name": "Ubuntu 24.04", "cores": 8, "memory": 34359738368}},
       "metrics": {"machine_id": "studio", "online": false, "points": [], "latest": {"t": 1798264770, "cpu": 95, "load": 2, "mem_used": 8589934592, "mem_total": 34359738368, "swap_used": 0, "swap_total": 0, "disk_used": 322122547200, "disk_total": 1073741824000}},

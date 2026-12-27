@@ -70,7 +70,7 @@ struct AssistantDeps {
     /// One-offs, soonest first.
     var oneOff: [Item] { listed.filter { $0.repeats == .once }.sorted { ($0.at ?? .distantFuture) < ($1.at ?? .distantFuture) } }
 
-    var upcoming: [AssistantUpcoming] { Array(AssistantUpcoming.merge(tasks).prefix(4)) }
+    var upcoming: [AssistantUpcoming] { AssistantUpcoming.next(tasks) }
 
     /// Newest recorded run for `taskID` from `/api/v1/assistant/runs` (`run_states` / `runs`), pre-indexed on load.
     func latestRun(for taskID: String) -> APIClient.ScheduleRun? { latestRunsByTask[taskID] }

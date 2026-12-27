@@ -1509,4 +1509,80 @@ struct RewindEditFixturesTests {
         #expect(outboxGoneAtRegistrySave, "outbox must be deleted before the empty registry is saved")
         #expect(!FileManager.default.fileExists(atPath: outboxFile.path))
     }
+
+    /// A flush batch already holding the old ChatStore across a history fetch must not send to a hub paired after unpair.
+    @Test func outboxFlushAcrossUnpairDoesNotSendOldWaitingMessageToNewHub() async throws {
+        let (model, folder) = try pairedDraftModel(groups: [""])
+        model.saveRegistryForTests = { _ in }
+        model.linksUpForTests = true
+        let session = try decodeSession(Self.editSessionJSON)
+        let oldHub = FakeHub(url: "https://old-hub.invalid")
+        model.apiForTests = oldHub.client
+        model.handle(.sessions(machineID: session.machineID, [session]), group: session.group)
+        model.landPendingSessions()
+        let key = session.key
+        let store = model.chat(key)
+        var queued = PendingMessage(text: "old waiting", images: [])
+        queued.state = .waiting
+        store.pending.append(queued)
+
+        let itemsPath = "/api/v1/sessions/hub/conv-1/items"
+        var releaseItems: (() -> Void)?
+        oldHub.onAsync("GET", itemsPath) { _ in
+            await withCheckedContinuation { continuation in
+                releaseItems = { continuation.resume(returning: Data(#"{"items":[],"has_more":false}"#.utf8)) }
+            }
+        }
+
+        model.flushOutbox()
+        for _ in 0..<100 where oldHub.sent("GET", itemsPath).isEmpty {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(!oldHub.sent("GET", itemsPath).isEmpty)
+
+        model.unpair()
+
+        let newHub = FakeHub(url: "https://new-hub.invalid")
+        newHub.on("POST", "/api/v1/sessions/hub/conv-1/messages", json: #"{"delivered":"sent"}"#)
+        model.apiForTests = newHub.client
+        model.handle(.sessions(machineID: session.machineID, [session]), group: session.group)
+        model.landPendingSessions()
+        let newStore = model.chat(key)
+
+        releaseItems?()
+        for _ in 0..<75 where newHub.sent("POST", "/api/v1/sessions/hub/conv-1/messages").isEmpty {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        #expect(newHub.sent("POST", "/api/v1/sessions/hub/conv-1/messages").isEmpty,
+                "the stale flush batch must not send the old waiting message to the new hub")
+        #expect(newStore.pending.isEmpty, "no bubble is rebuilt in the new pairing")
+        _ = folder
+    }
+
+    /// Positive side: without unpair, an outbox flush across its history fetch still sends the waiting message.
+    @Test func outboxFlushWithoutUnpairSendsWaitingMessage() async throws {
+        let (model, _) = try pairedDraftModel(groups: [""])
+        model.saveRegistryForTests = { _ in }
+        model.linksUpForTests = true
+        let session = try decodeSession(Self.editSessionJSON)
+        let hub = FakeHub(url: "https://hub.invalid")
+        hub.on("GET", "/api/v1/sessions/hub/conv-1/items", json: #"{"items":[],"has_more":false}"#)
+        hub.on("POST", "/api/v1/sessions/hub/conv-1/messages", json: #"{"delivered":"sent"}"#)
+        model.apiForTests = hub.client
+        model.handle(.sessions(machineID: session.machineID, [session]), group: session.group)
+        model.landPendingSessions()
+        let key = session.key
+        let store = model.chat(key)
+        var queued = PendingMessage(text: "waiting", images: [])
+        queued.state = .waiting
+        store.pending.append(queued)
+
+        model.flushOutbox()
+        for _ in 0..<100 where hub.sent("POST", "/api/v1/sessions/hub/conv-1/messages").isEmpty {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(hub.sent("POST", "/api/v1/sessions/hub/conv-1/messages").count == 1,
+                "the flush sends when the pairing is unchanged")
+    }
 }

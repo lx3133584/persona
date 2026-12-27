@@ -2064,7 +2064,13 @@ final class AppModel {
         machines = []
         sessionLists.forget()
         muteWhileDesktop = false
-        for chat in chats.values { chat.stopCaching() }
+        for chat in chats.values {
+            chat.stopCaching()
+            // Detach the discarded stores from their old pending messages too: a flush task still holding one across
+            // an await must not find old waiting entries once the next pairing takes the same chat keys.
+            chat.pending.removeAll()
+            chat.held.removeAll()
+        }
         cancelAllItemsAutoRetries()
         OutboundSendersCache.shared.reset()
         chats = [:]

@@ -155,8 +155,7 @@ extension AppModel {
         return .waiting
     }
 
-    private func sendInTurn(_ key: SessionKey, _ msg: PendingMessage) async -> SendOutcome? {
-        let generation = pairingGeneration
+    private func sendInTurn(_ key: SessionKey, _ msg: PendingMessage, pairingGeneration generation: UInt64) async -> SendOutcome? {
         return await sendTurns.run(sendTurns.take(key)) {
             guard pairingStillCurrent(generation) else {
                 if let current = existingChat(key) { current.pending.removeAll { $0.id == msg.id } }
@@ -200,21 +199,30 @@ extension AppModel {
         let batches = OutboxFlush.batches(waiting, ready: { self.isLive($0) }, busy: flushingOutbox)
         for (group, keys) in batches {
             flushingOutbox.insert(group)
+            // Bind the pairing and the stores before any await: a sign-out during a session/history fetch must not
+            // resume this batch against the discarded store or a pairing that came afterwards.
+            let generation = pairingGeneration
             Task {
                 defer { flushingOutbox.remove(group) }
                 for key in keys {
                     let store = chat(key)
-                    guard outboxCanFlush(key, store) else { continue }
+                    @MainActor func current() -> Bool { pairingStillCurrent(generation) && existingChat(key) === store }
+                    guard outboxCanFlush(key, store), current() else { continue }
                     // A paged session list holds only the pages loaded: ask for this chat's row (no-op otherwise).
-                    if session(key) == nil { await refreshSessionDetail(key) }
+                    if session(key) == nil {
+                        await refreshSessionDetail(key)
+                        guard current() else { break }
+                    }
                     if !isSubscribed(key) {
                         if store.loadedOnce { await fill(key) } else { await loadInitial(key) }
+                        guard current() else { break }
                     }
-                    while isLive(group), outboxCanFlush(key, store),
+                    while isLive(group), current(), outboxCanFlush(key, store),
                           let i = store.pending.firstIndex(where: { $0.state == .waiting }) {
                         #if canImport(PersonaAgentSwitch)
                         if store.pending[i].waitsForSwitch == true {
                             guard await prepareWaitingSwitchMessage(key, at: i) else { break }
+                            guard current() else { break }
                             continue
                         }
                         #endif
@@ -224,6 +232,7 @@ extension AppModel {
                                 // until an exact read or a later push confirms the effort.
                                 let id = store.pending[i].id
                                 await refreshSessionDetail(key, force: true)
+                                guard current() else { break }
                                 guard outboxCanFlush(key, store) else { break }
                                 if let message = store.pending.first(where: { $0.id == id && $0.state == .waiting }),
                                    let required = message.requiredEffort, latest(key)?.effort != required {
@@ -239,7 +248,7 @@ extension AppModel {
                         store.pending[i].state = .sending
                         let msg = store.pending[i]
                         store.beginSendFeedback(msg)
-                        let settled = await sendInTurn(key, msg)
+                        let settled = await sendInTurn(key, msg, pairingGeneration: generation)
                         if settled == .waiting || settled == .effortWaiting { break }
                     }
                 }

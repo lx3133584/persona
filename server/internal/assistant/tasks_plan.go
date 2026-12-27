@@ -923,7 +923,7 @@ func (s *Service) applyPlanPrivacy(ctx context.Context, machine, sessionID strin
 		}
 	}
 	policy := s.trackPolicy(ctx, space)
-	confirms, categories := s.handOffConfirm(ctx, out.String(), sessionID, space, func(ctx context.Context, space string) bool {
+	confirms, categories := s.handOffConfirm(ctx, out.String(), sessionID, cmp.Or(space, s.agentCallerSpace(ctx, machine, sessionID)), func(ctx context.Context, space string) bool {
 		return staysInSpace(s, machine, sessionID, a2aRef{}, "")(ctx, space) && !slices.ContainsFunc(tasks, func(t PlanTask) bool {
 			lead, known := s.conversationSpace(ctx, t.Supervisor)
 			return t.Supervisor != "" && (!known || lead != space)

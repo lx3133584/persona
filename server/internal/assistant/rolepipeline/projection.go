@@ -541,9 +541,11 @@ func MergeLaunch(stage assistantwire.RolePipelineStage, tier assistantwire.Model
 	return out
 }
 
-// ReworkedAwaySession reports whether mid/sid is a session that served the latest rework's FROM stage and was
-// rewound away from. Unlike an in-memory fence set this survives a hub restart: the rework record and stage sessions
-// are durable, so a released/unlinked old reviewer cannot interact with the to-do after reload.
+// ReworkedAwaySession reports whether mid/sid served the latest rework's FROM stage and was rewound away from, with
+// no later assignment of that same session. Unlike an in-memory fence set this survives a hub restart: the rework
+// record and stage sessions are durable, so a released/unlinked old reviewer cannot interact with the to-do after
+// reload. A later StageSession binding (or the session currently bound to the active stage) is a new assignment
+// generation and must not be fenced.
 func ReworkedAwaySession(p *assistantwire.RolePipeline, machine, session string) bool {
 	if p == nil || len(p.Reworks) == 0 {
 		return false
@@ -553,12 +555,31 @@ func ReworkedAwaySession(p *assistantwire.RolePipeline, machine, session string)
 		return false
 	}
 	mid, sid := assistantwire.RolePipelineMachineID(machine), assistantwire.RolePipelineSessionID(session)
+	if StageBoundToAgent(p, mid, sid) {
+		return false
+	}
+	found := false
 	for _, ss := range p.StageSessions {
-		if ss.StageIndex == rw.FromStage && ss.MachineID == mid && ss.SessionID == sid && !ss.At.After(rw.At) {
-			return true
+		if ss.MachineID != mid || ss.SessionID != sid {
+			continue
+		}
+		if ss.At.After(rw.At) {
+			return false
+		}
+		if ss.StageIndex == rw.FromStage && !ss.At.After(rw.At) {
+			found = true
 		}
 	}
-	return false
+	return found
+}
+
+// LatestReworkAt returns the timestamp of the newest early rework, used to compare a live todo_agents link's
+// LinkedAt assignment generation.
+func LatestReworkAt(p *assistantwire.RolePipeline) (time.Time, bool) {
+	if p == nil || len(p.Reworks) == 0 {
+		return time.Time{}, false
+	}
+	return p.Reworks[len(p.Reworks)-1].At, true
 }
 
 // Reporter verifies a worker before its stage receipt is applied. Legacy documents

@@ -17,9 +17,11 @@ import (
 type deliveryFixture struct {
 	*testCASStore
 	onLink          func()
+	onRelease       func()
 	call            func(string, any, any) error
 	links, releases int
 	linkErr         error
+	releaseErr      error
 	off             bool
 }
 
@@ -40,7 +42,10 @@ func (h *deliveryFixture) Link(context.Context, assistantwire.RolePipelineStageS
 }
 func (h *deliveryFixture) Release(context.Context, assistantwire.RolePipelineMachineID, assistantwire.RolePipelineSessionID) error {
 	h.releases++
-	return nil
+	if h.onRelease != nil {
+		h.onRelease()
+	}
+	return h.releaseErr
 }
 func (h *deliveryFixture) Logf(string, ...any) {}
 
@@ -212,7 +217,7 @@ func TestStageStartCancelledWhileLinking(t *testing.T) {
 		if restart {
 			want = assistantwire.RolePipelineRunning
 		}
-		if h.releases != 1 || got.State != want || len(got.StageSessions) != 0 {
+		if h.releases != 2 || got.State != want || len(got.StageSessions) != 0 {
 			t.Fatalf("late session leaked: %+v", got)
 		}
 	}
@@ -317,5 +322,92 @@ func TestStageWithdrawalSettlesBlockedTask(t *testing.T) {
 	got, _ := h.load()
 	if got.State != assistantwire.RolePipelineCompleted || got.Delivery != nil || h.links != 0 || h.releases != 1 {
 		t.Fatalf("late receipt reopened accepted task: %+v", got)
+	}
+}
+
+func TestRound4SendStageRejectedIsNotQueued(t *testing.T) {
+	ctx := t.Context()
+	p := testPipeline(t, 2)
+	h := &deliveryFixture{testCASStore: newTestCASStore(p)}
+	h.call = func(_ string, _ any, out any) error {
+		_ = json.Unmarshal([]byte(`{"ok":false}`), out)
+		return nil
+	}
+	target := assistantwire.RolePipelineStageSession{MachineID: "box", SessionID: "worker"}
+	outcome, err := SendStage(ctx, h, p, target, "Investigate", func(error) bool { return false })
+	if err != nil || outcome != SendRejected {
+		t.Fatalf("outcome=%q err=%v, want rejected", outcome, err)
+	}
+	got, _ := h.load()
+	if got.State != assistantwire.RolePipelineNeedsUser || got.Delivery != nil {
+		t.Fatalf("rejection was not persisted as blocked: state=%s delivery=%+v", got.State, got.Delivery)
+	}
+}
+
+func TestRound4SuccessfulFinishReleasesBeforeClearingDelivery(t *testing.T) {
+	ctx, now := t.Context(), time.Now()
+	p := testPipeline(t, 2)
+	p.State = assistantwire.RolePipelineStateRework
+	h := &deliveryFixture{testCASStore: newTestCASStore(p)}
+	var deliveryAtRelease *assistantwire.RoleStageDelivery
+	h.onRelease = func() {
+		cur, err := h.load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		deliveryAtRelease = cur.Delivery
+	}
+	claimed, err := ClaimDelivery(ctx, h, p,
+		assistantwire.RolePipelineStageSession{MachineID: "box"}, "old-reviewer", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := FinishDelivery(ctx, h, claimed.Delivery, "new-worker", "", nil, now); err != nil {
+		t.Fatal(err)
+	}
+	if deliveryAtRelease == nil || deliveryAtRelease.Key != claimed.Delivery.Key {
+		t.Fatalf("Delivery was cleared before old session Release: %+v", deliveryAtRelease)
+	}
+	got, _ := h.load()
+	if got.Delivery != nil || h.releases != 1 {
+		t.Fatalf("after finish delivery=%+v releases=%d", got.Delivery, h.releases)
+	}
+}
+
+func TestRound4ReconcileDoesNotSetNeedsUserBeforeReleaseSucceeds(t *testing.T) {
+	ctx, now := t.Context(), time.Now()
+	p := testPipeline(t, 2)
+	p.State = assistantwire.RolePipelineStateRework
+	h := &deliveryFixture{testCASStore: newTestCASStore(p)}
+	h.releaseErr = errors.New("unlink failed")
+	h.call = func(method string, _ any, out any) error {
+		if method != proto.MethodStartStatus {
+			t.Fatalf("unexpected method %s", method)
+		}
+		*out.(*proto.StartStatus) = proto.StartStatus{State: proto.StartStatusUnknown, RetrySafe: true}
+		return nil
+	}
+	claimed, err := ClaimDelivery(ctx, h, p,
+		assistantwire.RolePipelineStageSession{MachineID: "box"}, "old-reviewer", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := now.Add(6 * time.Minute)
+	if err := ReconcileDelivery(ctx, h, claimed, later); !errors.Is(err, h.releaseErr) {
+		t.Fatalf("first reconcile: %v, want release error", err)
+	}
+	got, _ := h.load()
+	if got.State != assistantwire.RolePipelineStateRework || got.Delivery == nil {
+		t.Fatalf("failed release prematurely settled pipeline: state=%s delivery=%+v", got.State, got.Delivery)
+	}
+
+	h.releaseErr = nil
+	if err := ReconcileDelivery(ctx, h, got, later); err != nil {
+		t.Fatalf("retry reconcile: %v", err)
+	}
+	settled, _ := h.load()
+	if settled.State != assistantwire.RolePipelineNeedsUser || settled.Delivery != nil || h.releases != 2 {
+		t.Fatalf("after successful release: state=%s delivery=%+v releases=%d",
+			settled.State, settled.Delivery, h.releases)
 	}
 }

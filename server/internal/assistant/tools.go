@@ -1040,7 +1040,9 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 				defer ccancel()
 			}
 			if task != nil {
-				task.recheckActiveLink(ctx, s, am.ID, c.SessionID)
+				if err := task.revalidateActiveLinkBeforeSend(ctx, s, self, am, c); err != nil {
+					return "", task.sendFailed(ctx, s, err)
+				}
 			}
 			var sent agentSendReply
 			if handoff != nil {
@@ -1049,11 +1051,10 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 				err = s.call(lctx, am.ID, DeviceSessionSend, params, &sent)
 			}
 			note.sent(lctx, err) // an unknown answer counts for the agent's next turn: it may still arrive
-			if err == nil {
-				// A new active link may have appeared while the node call was in flight; re-resolve before filing.
-				if task != nil {
-					task.recheckActiveLink(ctx, s, am.ID, c.SessionID)
-				}
+			if err == nil && task != nil {
+				// A new active link may have appeared while the node call was in flight. The delivery stays filed under
+				// the pre-send route; do not rebind or mutate the newly discovered task after the fact.
+				task.observeActiveLinkAfterSend(s, am.ID, c.SessionID)
 				s.progressMade(am.ID, c.SessionID, time.Now()) // the supervisor told it something: a new stretch (supervise_progress.go)
 			}
 			if err != nil {

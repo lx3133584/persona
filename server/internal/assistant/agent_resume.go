@@ -337,6 +337,9 @@ func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c p
 		startParams["client_msg_id"], startParams["message_source"] = cmp.Or(id, "agent-resume:"+randomHex(16)), params["message_source"]
 	}
 	if task != nil {
+		if err := task.revalidateActiveLinkBeforeSend(sctx, s, self, am, c); err != nil {
+			return "", task.sendFailed(sctx, s, err)
+		}
 		sctx = context.WithValue(sctx, placementTaskKey{}, task.todo.ID)
 		defer s.fleet.live.trays.Starting(task.todo.ID)()
 	}
@@ -362,6 +365,11 @@ func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c p
 	}
 	compacted := ""
 	if full || goalBeforeText {
+		if task != nil {
+			if err := task.revalidateActiveLinkBeforeSend(sctx, s, self, am, c); err != nil {
+				return "", task.sendFailed(sctx, s, err)
+			}
+		}
 		send := maps.Clone(params)
 		send["session_id"] = c.SessionID
 		send["compact_if_full"] = true
@@ -385,6 +393,9 @@ func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c p
 		}
 	} else {
 		sendNote.sent(sctx, err)
+	}
+	if task != nil {
+		task.observeActiveLinkAfterSend(s, am.ID, c.SessionID)
 	}
 	s.progressMade(am.ID, c.SessionID, time.Now())
 	s.logf("resume %s on %s for %s: %s", short(c.SessionID), am.ID, self, why)

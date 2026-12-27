@@ -103,9 +103,12 @@ func (st *round3UnlinkFailStore) UnlinkTodoAgent(ctx context.Context, todoID, ma
 // After a failed DB unlink and a full service reload, the durable rework record keeps the old reviewer fenced.
 func TestRound3UnlinkFailureSurvivesReload(t *testing.T) {
 	st := &round3UnlinkFailStore{DB: managerDB(t), unlinked: make(chan struct{}, 1)}
-	st.failOnce.Store(true)
 	s, f, todo := newSupervisedServiceOn(t, st)
 	reviewer := reachReviewerRunning(t, s, f, todo)
+	// Arm the failure only after the writer->reviewer handoff has durably released the writer. Arming it earlier
+	// let that release consume the one-shot failure; the reviewer release then succeeded and the fence assertion
+	// became timing-dependent.
+	st.failOnce.Store(true)
 	f.setFailStart(errors.New("round3 writer cannot start"))
 	if _, err := counterRework(t, s, todo.ID); err != nil {
 		t.Fatal(err)
@@ -190,7 +193,8 @@ func TestRound3PipelineLookupUsesStageIndex(t *testing.T) {
 	}
 }
 
-// An active link appearing while the send is in flight must win at the filing boundary.
+// An active link appearing while the send is in flight is detected after delivery but must not rebind or mutate the
+// newly active to-do: the delivered fact stays on the route resolved before the call.
 func TestRound3SendBoundaryRechecksActiveLink(t *testing.T) {
 	s, f, todo := releasedWriterFixture(t)
 	f.setSessions("server", proto.Session{SessionID: "s00000001", MachineID: "server", Cwd: "/wt/app", Agent: "claude",
@@ -212,12 +216,16 @@ func TestRound3SendBoundaryRechecksActiveLink(t *testing.T) {
 	if err != nil {
 		t.Fatalf("agent_send: %v res=%s", err, res)
 	}
-	if !strings.Contains(res, newTodo.ID) || strings.Contains(res, todo.ID) {
-		t.Fatalf("message must file under the active todo %s, got: %s", newTodo.ID, res)
+	if !strings.Contains(res, todo.ID) || strings.Contains(res, newTodo.ID) {
+		t.Fatalf("message must stay filed under the pre-send todo %s, got: %s", todo.ID, res)
 	}
 	old := todoNow(s, todo.ID)
 	if old.ReopenedAt != nil || old.Supervision != nil && old.Supervision.State == reviewUserCheck {
 		t.Fatalf("old todo was mutated: reopened=%v state=%v", old.ReopenedAt, old.Supervision.State)
+	}
+	gotNew := todoNow(s, newTodo.ID)
+	if gotNew.ReopenedAt != nil || gotNew.Supervision != nil {
+		t.Fatalf("newly active todo was reopened or modified without authorization: %+v", gotNew)
 	}
 }
 

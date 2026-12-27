@@ -841,10 +841,36 @@ func (s *Service) handTask(ctx context.Context, self string, am Device, c proto.
 	return &handedTask{todo: todo, self: self, supervisor: supervisor, task: task, run: SessionRef{MachineID: am.ID, SessionID: c.SessionID}, otherWorkNote: otherWorkNote}, nil
 }
 
-// recheckActiveLink is the final ownership check at the send boundary. If a different active to-do bound this
-// session after handTask resolved the historical/pipeline route, rebind the filing to that active to-do before any
-// feed, scope or owner-check mutation runs, so a late link cannot file the message under the old task.
-func (h *handedTask) recheckActiveLink(ctx context.Context, s *Service, mid, sid string) {
+// revalidateActiveLinkBeforeSend is the final ownership check before the node call. If a different active to-do
+// bound this session after handTask resolved the historical/pipeline route, the new generation must pass the same
+// permission and task-title checks as a fresh send; an invalid link refuses the send instead of silently filing it.
+func (h *handedTask) revalidateActiveLinkBeforeSend(ctx context.Context, s *Service, self string, am Device, c proto.Session) error {
+	if h == nil || h.made {
+		return nil
+	}
+	cur, ok := s.openTodoOfAgent(am.ID, c.SessionID)
+	if !ok || cur.ID == h.todo.ID {
+		return nil
+	}
+	if err := s.leadTakeAllowed(ctx, self, am, c); err != nil {
+		return fmt.Errorf("%w; nothing was sent", err)
+	}
+	if err := othersTask(c, cur, self); err != nil && !s.governsSpaceTask(ctx, self, cur) {
+		return fmt.Errorf("%w; nothing was sent", err)
+	}
+	if err := otherWork(c, cur, h.task); err != nil && !s.modelLedOrchestration(ctx) {
+		return fmt.Errorf("%w; nothing was sent", err)
+	}
+	h.todo = cur
+	h.pipelineAttach = false
+	h.otherWorkNote = ""
+	return nil
+}
+
+// observeActiveLinkAfterSend records a link that appeared while the send was in flight but never changes the filing
+// or reopens the newly discovered to-do. The delivered message is a fact tied to the route resolved before the call;
+// mutating another task without re-running authorization would be a cross-task write.
+func (h *handedTask) observeActiveLinkAfterSend(s *Service, mid, sid string) {
 	if h == nil || h.made {
 		return
 	}
@@ -852,9 +878,8 @@ func (h *handedTask) recheckActiveLink(ctx context.Context, s *Service, mid, sid
 	if !ok || cur.ID == h.todo.ID {
 		return
 	}
-	h.todo = cur
-	h.pipelineAttach = false
-	h.otherWorkNote = ""
+	s.logf("agent_send %s/%s delivered under todo %s; active link now belongs to %s, leaving delivery on the resolved todo",
+		mid, sid, h.todo.ID, cur.ID)
 }
 
 // sent: the text went. A task made for it gets its card in the conversation; one it was on already gets task's

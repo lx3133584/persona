@@ -221,7 +221,7 @@ func ReviewReplyFull(note string, checks []assistantwire.ReviewCheck) string {
 			fmt.Fprintf(&b, ": %s", strings.TrimSpace(c.Evidence))
 		}
 		for _, art := range c.Artifacts {
-			id := strings.TrimSpace(cmp.Or(art.URL, art.Path, art.Label, art.HeadOid, string(art.Kind)))
+			id := reviewArtifactLocator(art)
 			if id == "" {
 				continue
 			}
@@ -234,6 +234,40 @@ func ReviewReplyFull(note string, checks []assistantwire.ReviewCheck) string {
 		}
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// reviewArtifactLocator keeps the positioning/version field specific to each artifact kind. In particular a deploy
+// artifact may identify itself only by Build, which the generic URL/path fallback must not replace with its kind.
+func reviewArtifactLocator(art assistantwire.CriterionArtifact) string {
+	join := func(parts ...string) string {
+		kept := make([]string, 0, len(parts))
+		for _, p := range parts {
+			if p = strings.TrimSpace(p); p != "" {
+				kept = append(kept, p)
+			}
+		}
+		return strings.Join(kept, " ")
+	}
+	machine := strings.TrimSpace(string(art.MachineID))
+	switch art.Kind {
+	case assistantwire.CriterionArtifactKindPr:
+		return join(art.URL, art.HeadOid, art.Label)
+	case assistantwire.CriterionArtifactKindFile, assistantwire.CriterionArtifactKindImage:
+		path := cmp.Or(strings.TrimSpace(art.Path), strings.TrimSpace(art.URL), strings.TrimSpace(art.Label))
+		if path == "" {
+			return join(art.HeadOid, art.Build)
+		}
+		if machine != "" {
+			return join(path, "on "+machine)
+		}
+		return path
+	case assistantwire.CriterionArtifactKindURL:
+		return join(art.URL, art.Label)
+	case assistantwire.CriterionArtifactKindDeploy:
+		return join(art.Build, art.HeadOid, art.URL, art.Label)
+	default:
+		return join(art.URL, art.Path, art.Label, art.HeadOid, art.Build)
+	}
 }
 
 // ReworkChecks converts review checks to prompt checks for supervisor rework instructions.

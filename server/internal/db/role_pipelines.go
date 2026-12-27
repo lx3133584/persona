@@ -128,10 +128,16 @@ func putTodoRolePipelineTx(ctx context.Context, tx pgx.Tx, todoID string, write 
 // todo_agents row): the pipeline document is the durable record of which task it served.
 func (d *DB) TodoRolePipelinesBySession(ctx context.Context, machine, session string) ([]string, error) {
 	rows, err := d.pool.Query(ctx,
-		`SELECT todo_id FROM todo_role_pipelines
-		 WHERE EXISTS (
-		   SELECT 1 FROM jsonb_array_elements(pipeline->'stage_sessions') AS ss
-		   WHERE ss->>'machine_id' = $1 AND ss->>'session_id' = $2)`, machine, session)
+		`SELECT p.todo_id
+		 FROM todo_role_pipelines AS p
+		 JOIN todos AS t ON t.id = p.todo_id
+		 WHERE t.done_at IS NULL
+		   AND jsonb_typeof(p.pipeline->'stage_sessions') = 'array'
+		   AND EXISTS (
+		     SELECT 1 FROM jsonb_array_elements(p.pipeline->'stage_sessions') AS ss
+		     WHERE jsonb_typeof(ss) = 'object'
+		       AND ss->>'machine_id' = $1
+		       AND ss->>'session_id' = $2)`, machine, session)
 	if err != nil {
 		return nil, err
 	}

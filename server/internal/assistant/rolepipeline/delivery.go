@@ -99,6 +99,9 @@ func FinishDelivery(ctx context.Context, h DeliveryHost, op *assistantwire.RoleS
 		_, err = h.Save(ctx, p, p.Revision, now)
 		return err
 	}
+	// Link the replacement before detaching the previous stage, but release the previous session before Save clears
+	// Delivery: observers must not see an unclaimed handoff while the old session is still linked, and a failed
+	// release leaves the operation retryable instead of disappearing from the durable document.
 	if target.SessionID == "" {
 		if session == "" || session == op.Previous {
 			return ErrConflict
@@ -109,6 +112,11 @@ func FinishDelivery(ctx context.Context, h DeliveryHost, op *assistantwire.RoleS
 		}
 		if err = h.Link(ctx, target); err != nil {
 			return err
+		}
+	}
+	if op.Previous != "" && op.Previous != target.SessionID {
+		if relErr := h.Release(ctx, target.MachineID, assistantwire.RolePipelineSessionID(op.Previous)); relErr != nil {
+			return relErr
 		}
 	}
 	BindStageSession(p, target, now)
@@ -128,11 +136,6 @@ func FinishDelivery(ctx context.Context, h DeliveryHost, op *assistantwire.RoleS
 		}
 		return err
 	}
-	if op.Previous != "" && op.Previous != target.SessionID {
-		if relErr := h.Release(ctx, target.MachineID, op.Previous); relErr != nil {
-			return relErr
-		}
-	}
 	return nil
 }
 
@@ -144,13 +147,10 @@ func ReconcileDelivery(ctx context.Context, h DeliveryHost, p *assistantwire.Rol
 	}
 	op := p.Delivery
 	target := op.Target
-	if delivering(p) && now.Sub(target.At) > 5*time.Minute {
-		waiting := Clone(p)
-		waiting.State = assistantwire.RolePipelineNeedsUser
-		if _, err := h.Save(ctx, waiting, p.Revision, now); err != nil {
-			return err
-		}
-	}
+	age := now.Sub(target.At)
+	// Never write needs_user directly: FinishDelivery owns the blocked decision and releases the previous session
+	// before Save. A failed Release leaves Delivery claimed, so the next poll can retry instead of observing a lost
+	// handoff.
 	read, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	if target.SessionID != "" {
@@ -162,7 +162,14 @@ func ReconcileDelivery(ctx context.Context, h DeliveryHost, p *assistantwire.Rol
 		if echo.State == proto.EchoSeen {
 			return FinishDelivery(ctx, h, op, target.SessionID, "", nil, now)
 		}
-		if echo.State != proto.EchoKnownUnseen || now.Sub(target.At) < time.Minute {
+		if age >= 5*time.Minute && delivering(p) {
+			if op.Previous != "" {
+				// A rework handoff must detach the old reviewer before the blocked decision is visible.
+				return FinishDelivery(ctx, h, op, "", "", errors.New("the computer did not receive the stage handoff"), now)
+			}
+			return markUnconfirmedNeedsUser(ctx, h, p, now)
+		}
+		if echo.State != proto.EchoKnownUnseen || age < time.Minute {
 			return nil
 		}
 	} else {
@@ -174,20 +181,43 @@ func ReconcileDelivery(ctx context.Context, h DeliveryHost, p *assistantwire.Rol
 		if status.State == proto.StartStatusStarted && status.SessionID != "" {
 			return FinishDelivery(ctx, h, op, assistantwire.RolePipelineSessionID(status.SessionID), "", nil, now)
 		}
-		if status.State != proto.StartStatusUnknown || !status.RetrySafe || now.Sub(target.At) < 5*time.Minute {
+		if age >= 5*time.Minute && delivering(p) {
+			if op.Previous != "" {
+				return FinishDelivery(ctx, h, op, "", "", errors.New("the computer did not receive the stage handoff"), now)
+			}
+			return markUnconfirmedNeedsUser(ctx, h, p, now)
+		}
+		if status.State != proto.StartStatusUnknown || !status.RetrySafe {
 			return nil
 		}
 	}
 	return FinishDelivery(ctx, h, op, "", "", errors.New("the computer did not receive the stage handoff"), now)
 }
 
-// SendStage uses the same operation key for sending and later echo lookup. delivered reports whether the node
-// accepted the prompt for immediate delivery; false with a nil error means it was queued behind a running turn or
-// is waiting on the computer.
-func SendStage(ctx context.Context, h DeliveryHost, p *assistantwire.RolePipeline, target assistantwire.RolePipelineStageSession, text string, unknown func(error) bool) (delivered bool, err error) {
+// markUnconfirmedNeedsUser keeps the operation claimed while the stage may still echo late. It is used for an
+// ordinary queue/start without a previous session to detach; rework handoffs go through FinishDelivery so the old
+// reviewer's Release is durable before the blocked state becomes visible.
+func markUnconfirmedNeedsUser(ctx context.Context, h DeliveryHost, p *assistantwire.RolePipeline, now time.Time) error {
+	waiting := Clone(p)
+	waiting.State = assistantwire.RolePipelineNeedsUser
+	_, err := h.Save(ctx, waiting, p.Revision, now)
+	return err
+}
+
+// SendStage outcomes distinguish a confirmed send, a queued turn, an explicit rejection whose blocked decision was
+// persisted, and an unknown transport result. Unknown keeps the delivery claimed for echo reconciliation.
+const (
+	SendSent     = "sent"
+	SendQueued   = "queued"
+	SendRejected = "rejected"
+	SendUnknown  = "unknown"
+)
+
+// SendStage uses the same operation key for sending and later echo lookup.
+func SendStage(ctx context.Context, h DeliveryHost, p *assistantwire.RolePipeline, target assistantwire.RolePipelineStageSession, text string, unknown func(error) bool) (outcome string, err error) {
 	claimed, err := ClaimDelivery(ctx, h, p, target, "", time.Now())
 	if err != nil {
-		return false, err
+		return SendUnknown, err
 	}
 	op := claimed.Delivery
 	send, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -199,16 +229,25 @@ func SendStage(ctx context.Context, h DeliveryHost, p *assistantwire.RolePipelin
 	}
 	err = h.Call(send, string(target.MachineID), assistantwire.DeviceSessionSend, map[string]any{"session_id": string(target.SessionID), "client_msg_id": string(op.Key), "text": text}, &reply)
 	if err != nil && (unknown(err) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) {
-		return false, err
+		return SendUnknown, err
 	}
 	if err == nil && (reply.Queued || reply.Waits) {
-		return false, nil
+		return SendQueued, nil
 	}
 	if err == nil && !reply.OK {
 		err = errors.New("the computer did not accept the stage handoff")
 	}
 	finErr := FinishDelivery(context.WithoutCancel(ctx), h, op, target.SessionID, "", err, time.Now())
-	return err == nil, finErr
+	if err != nil {
+		if finErr != nil {
+			return SendRejected, finErr
+		}
+		return SendRejected, nil
+	}
+	if finErr != nil {
+		return SendUnknown, finErr
+	}
+	return SendSent, nil
 }
 
 // Outstanding snapshots only unresolved deliveries while the manager holds its cache lock.

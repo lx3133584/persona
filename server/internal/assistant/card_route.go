@@ -223,6 +223,9 @@ func (s *Service) nativeCodexParent(ctx context.Context, ix proto.Interaction) s
 
 // routeCard announces a card after checking fixed routes and standing authorizations.
 func (s *Service) routeCard(ix proto.Interaction) {
+	if s.roleCardSessionFenced(ix.MachineID, ix.SessionID) {
+		return
+	}
 	// The owner answers this in Orca. Do not delegate it, route it to a supervisor, or fold a quiet task's
 	// copy into the main conversation: an answer from there cannot be written back.
 	if orcaOwnerItemCard(ix) {

@@ -1039,6 +1039,9 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 				lctx, ccancel = context.WithTimeout(context.WithoutCancel(ctx), compactSendWait)
 				defer ccancel()
 			}
+			if task != nil {
+				task.recheckActiveLink(ctx, s, am.ID, c.SessionID)
+			}
 			var sent agentSendReply
 			if handoff != nil {
 				err = s.sendTaskHandoff(lctx, handoff, params, &sent)
@@ -1047,6 +1050,10 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			}
 			note.sent(lctx, err) // an unknown answer counts for the agent's next turn: it may still arrive
 			if err == nil {
+				// A new active link may have appeared while the node call was in flight; re-resolve before filing.
+				if task != nil {
+					task.recheckActiveLink(ctx, s, am.ID, c.SessionID)
+				}
 				s.progressMade(am.ID, c.SessionID, time.Now()) // the supervisor told it something: a new stretch (supervise_progress.go)
 			}
 			if err != nil {

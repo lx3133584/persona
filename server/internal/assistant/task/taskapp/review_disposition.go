@@ -198,6 +198,44 @@ func ReviewReply(note string, checks []assistantwire.ReviewCheck) string {
 	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
+// ReviewReplyFull renders the complete rework brief for the producing stage from the ORIGINAL, unclipped review
+// arguments: the full note plus every check (met or not), its full evidence and its key artifact identifiers. The
+// ledger-facing ReviewReply/PrepareReviewChecks remain bounded for storage; this text is only the writer's prompt
+// and must not lose long evidence tails.
+func ReviewReplyFull(note string, checks []assistantwire.ReviewCheck) string {
+	var b strings.Builder
+	if strings.TrimSpace(note) != "" {
+		b.WriteString(strings.TrimSpace(note))
+	}
+	for _, c := range checks {
+		meta := "not met"
+		if c.Met {
+			meta = "met"
+		}
+		line := c.Criterion
+		if line == "" {
+			line = "(check)"
+		}
+		fmt.Fprintf(&b, "\n- %s [%s]", line, meta)
+		if strings.TrimSpace(c.Evidence) != "" {
+			fmt.Fprintf(&b, ": %s", strings.TrimSpace(c.Evidence))
+		}
+		for _, art := range c.Artifacts {
+			id := strings.TrimSpace(cmp.Or(art.URL, art.Path, art.Label, art.HeadOid, string(art.Kind)))
+			if id == "" {
+				continue
+			}
+			kind := string(art.Kind)
+			if kind != "" {
+				fmt.Fprintf(&b, " (artifact %s: %s)", kind, id)
+			} else {
+				fmt.Fprintf(&b, " (artifact: %s)", id)
+			}
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
 // ReworkChecks converts review checks to prompt checks for supervisor rework instructions.
 func ReworkChecks(list []assistantwire.ReviewCheck) []prompts.SuperviseCheck {
 	out := make([]prompts.SuperviseCheck, 0, len(list))

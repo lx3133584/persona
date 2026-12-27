@@ -517,6 +517,10 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			returnedCriteria[i] = criterionView(t, prior)
 		}
 	}
+	// The producing stage gets the reviewer's complete rework brief built from the ORIGINAL arguments: unbounded
+	// note/evidence, every check with Met and artifact ids. PrepareReviewChecks below bounds and enriches the
+	// ledger-facing copy and must not truncate what the writer receives.
+	pipelineReviewNote := taskapp.ReviewReplyFull(a.Note, a.Checks)
 	checks, err := taskapp.PrepareReviewChecks(a.Checks, returnedCriteria, func(artifacts []assistantwire.CriterionArtifact) ([]assistantwire.CriterionArtifact, error) {
 		return cleanCriterionArtifacts(t, toolCallerMachine(ctx), artifacts)
 	})
@@ -524,9 +528,6 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		return "", err
 	}
 	verdict, note := a.Verdict, clip(a.Note, 2000)
-	// The producing stage must receive the complete rework: the opinion plus every check's evidence, not just the
-	// clipped note. The ledger keeps its own bounded note; this composed text travels in the pipeline document.
-	pipelineReviewNote := taskapp.ReviewReply(note, checks)
 	checkSource := scheduledCheckOf(ctx)
 	// A covered-by park is a wait on another task's terminal state, not the supervisor's own date postponement:
 	// #31238 keeps it out of the internal-delay consent card entirely.
@@ -1673,7 +1674,8 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		// was reached or the review session stopped when its start may still fail.
 		stalled := v.stalledReworkRounds()
 		clause := "recorded on the collaboration pipeline, which returned the findings to its previous producing stage; " +
-			"the review session was detached from the task and asked to stop, and any late report from it is refused. " +
+			"the old review session is fenced off and was asked to stop, and its late reports are refused while the " +
+			"producing stage is handed off. " +
 			pipelineReworkDeliveryWords(pipelineDelivery)
 		return reworkescalation.Reply(v.Round, reworkCap, maxTotalReworkRounds, clause,
 			a.ReworkKind, stalled, modelLed), nil

@@ -433,6 +433,10 @@ func (s *Service) InteractionRaised(ctx context.Context, r InteractionRaised) {
 	if !ok || !t.Quiet && t.Supervision == nil {
 		return
 	}
+	if s.roleStageSessionFenced(ctx, t.ID, ix.MachineID, ix.SessionID) {
+		// The review session was rewound away and fenced; its interaction card must not reach the user or supervisor.
+		return
+	}
 	name := ix.MachineID
 	if m, ok := s.device(ctx, ix.MachineID); ok {
 		name = m.Name

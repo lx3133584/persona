@@ -841,6 +841,22 @@ func (s *Service) handTask(ctx context.Context, self string, am Device, c proto.
 	return &handedTask{todo: todo, self: self, supervisor: supervisor, task: task, run: SessionRef{MachineID: am.ID, SessionID: c.SessionID}, otherWorkNote: otherWorkNote}, nil
 }
 
+// recheckActiveLink is the final ownership check at the send boundary. If a different active to-do bound this
+// session after handTask resolved the historical/pipeline route, rebind the filing to that active to-do before any
+// feed, scope or owner-check mutation runs, so a late link cannot file the message under the old task.
+func (h *handedTask) recheckActiveLink(ctx context.Context, s *Service, mid, sid string) {
+	if h == nil || h.made {
+		return
+	}
+	cur, ok := s.openTodoOfAgent(mid, sid)
+	if !ok || cur.ID == h.todo.ID {
+		return
+	}
+	h.todo = cur
+	h.pipelineAttach = false
+	h.otherWorkNote = ""
+}
+
 // sent: the text went. A task made for it gets its card in the conversation; one it was on already gets task's
 func (h *handedTask) sent(ctx context.Context, s *Service, text string) string {
 	if h == nil {
@@ -989,13 +1005,19 @@ func (s *Service) openTodoOfAgent(mid, sid string) (Todo, bool) {
 	return copyTodoLocked(t), true
 }
 
+// rolePipelineSessionLookup finds pipeline documents by a recorded stage session without loading every pipeline.
+type rolePipelineSessionLookup interface {
+	TodoRolePipelinesBySession(ctx context.Context, machine, session string) ([]string, error)
+}
+
 // openPipelineTodoForSession finds an open to-do whose role pipeline recorded mid/sid on a stage, even after the
-// stage handoff unlinked that Agent from the to-do. agent_send with task parameters then files the message under the
-// original to-do instead of adopting a duplicate card; a closed to-do is intentionally not matched.
+// stage handoff unlinked that Agent from the to-do (and even when a space unlink physically removed its todo_agents
+// row). agent_send with task parameters then files the message under the original to-do instead of adopting a
+// duplicate card; a closed to-do is intentionally not matched.
 //
-// Only to-dos whose agent history (including released/dismissed stage links) records this session are candidates, so
-// the pipeline store is queried for that narrow set instead of every open to-do. Multiple hits resolve deterministically:
-// the highest recorded stage index first, then the newest to-do, then the smallest to-do id.
+// The pipeline store is queried once for the bounded candidate set; the in-memory todo list is only filtered for
+// open status. Multiple hits resolve deterministically: the highest recorded StageIndex first, then the newest
+// to-do, then the smallest to-do id.
 func (s *Service) openPipelineTodoForSession(ctx context.Context, mid, sid string) (Todo, bool) {
 	if !s.rolePipelineOn(ctx) || mid == "" || sid == "" {
 		return Todo{}, false
@@ -1003,45 +1025,51 @@ func (s *Service) openPipelineTodoForSession(ctx context.Context, mid, sid strin
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return Todo{}, false
 	}
+	ids := []string{}
+	if lookup, ok := s.rolePipelineStore().(rolePipelineSessionLookup); ok {
+		rows, err := lookup.TodoRolePipelinesBySession(ctx, mid, sid)
+		if err != nil {
+			s.logf("find pipeline for session %s/%s: %v", mid, sid, err)
+			return Todo{}, false
+		}
+		ids = rows
+	} else {
+		// Test/legacy stores without the bounded query: fall back to agent history in the loaded todo cache.
+		s.todos.mu.RLock()
+		for id, t := range s.todos.todos {
+			if t == nil || t.DoneAt != nil {
+				continue
+			}
+			for _, a := range t.Agents {
+				if a.MachineID == mid && a.SessionID == sid {
+					ids = append(ids, id)
+					break
+				}
+			}
+		}
+		s.todos.mu.RUnlock()
+	}
+	if len(ids) == 0 {
+		return Todo{}, false
+	}
 	type candidate struct {
 		id      string
 		updated time.Time
 	}
-	var candidates []candidate
-	s.todos.mu.RLock()
-	for id, t := range s.todos.todos {
-		if t == nil || t.DoneAt != nil {
-			continue
-		}
-		for _, a := range t.Agents {
-			if a.MachineID == mid && a.SessionID == sid {
-				candidates = append(candidates, candidate{id: id, updated: t.UpdatedAt})
-				break
-			}
+	candidates := make([]candidate, 0, len(ids))
+	for _, id := range ids {
+		if t, ok := s.todoNow(id); ok && t.DoneAt == nil {
+			candidates = append(candidates, candidate{id: id, updated: t.UpdatedAt})
 		}
 	}
-	s.todos.mu.RUnlock()
 	if len(candidates) == 0 {
 		return Todo{}, false
 	}
-	slices.SortFunc(candidates, func(a, b candidate) int {
-		if !a.updated.Equal(b.updated) {
-			if a.updated.After(b.updated) {
-				return -1
-			}
-			return 1
-		}
-		return cmp.Compare(a.id, b.id)
-	})
-	ids := make([]string, 0, len(candidates))
-	for _, c := range candidates {
-		ids = append(ids, c.id)
-	}
 	pipelines := make(map[string]*assistantwire.RolePipeline)
 	s.rolePipelines.mu.Lock()
-	for _, id := range ids {
-		if p := s.rolePipelines.byTodo[id]; p != nil {
-			pipelines[id] = p
+	for _, c := range candidates {
+		if p := s.rolePipelines.byTodo[c.id]; p != nil {
+			pipelines[c.id] = p
 		}
 	}
 	s.rolePipelines.mu.Unlock()
@@ -1050,21 +1078,22 @@ func (s *Service) openPipelineTodoForSession(ctx context.Context, mid, sid strin
 			pipelines[id] = p
 		}
 	}
-	var bestID string
-	var bestStage int
+	bestID := ""
+	bestStage := -1
 	bestUpdated := time.Time{}
 	for _, c := range candidates {
 		p := pipelines[c.id]
 		if p == nil {
 			continue
 		}
-		for i, ss := range p.StageSessions {
+		for _, ss := range p.StageSessions {
 			if string(ss.MachineID) != mid || string(ss.SessionID) != sid {
 				continue
 			}
-			if bestID == "" || i > bestStage ||
-				i == bestStage && (c.updated.After(bestUpdated) || c.updated.Equal(bestUpdated) && c.id < bestID) {
-				bestID, bestStage, bestUpdated = c.id, i, c.updated
+			stage := ss.StageIndex // the real stage index, never the slice position
+			if bestID == "" || stage > bestStage ||
+				stage == bestStage && (c.updated.After(bestUpdated) || c.updated.Equal(bestUpdated) && c.id < bestID) {
+				bestID, bestStage, bestUpdated = c.id, stage, c.updated
 			}
 		}
 	}
@@ -1317,7 +1346,7 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 	if !ok {
 		return "Nobody receives this: your work is not a task Persona supervises. Ask the user what you need the usual way.", errNoSupervisor
 	}
-	if s.roleStageSessionFenced(t.ID, machine, session) {
+	if s.roleStageSessionFenced(ctx, t.ID, machine, session) {
 		// An early rework rewound the pipeline and detached this session before its handoff settled; the old
 		// reviewer's late done/blocked/question report must not reach the supervisor.
 		return "Nobody receives this: the collaboration pipeline returned this stage to the producing step; this review session has been detached and its late report is not accepted.", errNoSupervisor

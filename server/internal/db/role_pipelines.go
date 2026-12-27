@@ -123,6 +123,30 @@ func putTodoRolePipelineTx(ctx context.Context, tx pgx.Tx, todoID string, write 
 	return nil
 }
 
+// TodoRolePipelinesBySession returns the ids of pipelines whose recorded stage sessions include machine/session.
+// It is the bounded lookup for an agent that was unlinked from its to-do (a space unlink physically removes the
+// todo_agents row): the pipeline document is the durable record of which task it served.
+func (d *DB) TodoRolePipelinesBySession(ctx context.Context, machine, session string) ([]string, error) {
+	rows, err := d.pool.Query(ctx,
+		`SELECT todo_id FROM todo_role_pipelines
+		 WHERE EXISTS (
+		   SELECT 1 FROM jsonb_array_elements(pipeline->'stage_sessions') AS ss
+		   WHERE ss->>'machine_id' = $1 AND ss->>'session_id' = $2)`, machine, session)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // DeleteTodoRolePipeline removes a to-do's pipeline with the to-do; a missing row is not an error.
 func (d *DB) DeleteTodoRolePipeline(ctx context.Context, todoID string) error {
 	_, err := d.pool.Exec(ctx, `DELETE FROM todo_role_pipelines WHERE todo_id = $1`, todoID)

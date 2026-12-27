@@ -541,6 +541,26 @@ func MergeLaunch(stage assistantwire.RolePipelineStage, tier assistantwire.Model
 	return out
 }
 
+// ReworkedAwaySession reports whether mid/sid is a session that served the latest rework's FROM stage and was
+// rewound away from. Unlike an in-memory fence set this survives a hub restart: the rework record and stage sessions
+// are durable, so a released/unlinked old reviewer cannot interact with the to-do after reload.
+func ReworkedAwaySession(p *assistantwire.RolePipeline, machine, session string) bool {
+	if p == nil || len(p.Reworks) == 0 {
+		return false
+	}
+	rw := p.Reworks[len(p.Reworks)-1]
+	if rw.FromStage < 0 || rw.FromStage >= len(p.Stages) {
+		return false
+	}
+	mid, sid := assistantwire.RolePipelineMachineID(machine), assistantwire.RolePipelineSessionID(session)
+	for _, ss := range p.StageSessions {
+		if ss.StageIndex == rw.FromStage && ss.MachineID == mid && ss.SessionID == sid && !ss.At.After(rw.At) {
+			return true
+		}
+	}
+	return false
+}
+
 // Reporter verifies a worker before its stage receipt is applied. Legacy documents
 // without session bindings still rely on task membership at the reporting tool.
 func Reporter(p *assistantwire.RolePipeline, machine, session string) (assistantwire.CollaborationRoleSlug, error) {

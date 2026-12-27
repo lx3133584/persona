@@ -873,6 +873,10 @@ func (s *Service) settleTurnReporting(ctx context.Context, machine, sid, unheard
 		s.logf("task %s: cancelled or agent %s/%s aborted: skipping turn end", t.ID, machine, sid)
 		return settleRefused
 	}
+	if s.roleStageSessionFenced(ctx, t.ID, machine, sid) {
+		// Rewound-away review session: do not settle its idle/turn end onto the old task after the rework.
+		return settleRefused
+	}
 	rawAgents, reached := s.taskAgentsReached(ctx, t)
 	gone := supersededAgents(t, rawAgents)
 	curRaw := currentTaskAgents(rawAgents, gone)

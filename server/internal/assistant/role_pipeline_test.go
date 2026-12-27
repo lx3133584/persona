@@ -119,6 +119,24 @@ func (s *pipelineTestStore) TodoRolePipelines(_ context.Context, ids []string) (
 	}
 	return out, nil
 }
+func (s *pipelineTestStore) TodoRolePipelinesBySession(_ context.Context, machine, session string) ([]string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var ids []string
+	for id, raw := range s.rows {
+		var p assistantwire.RolePipeline
+		if json.Unmarshal(raw, &p) != nil {
+			continue
+		}
+		for _, ss := range p.StageSessions {
+			if string(ss.MachineID) == machine && string(ss.SessionID) == session {
+				ids = append(ids, id)
+				break
+			}
+		}
+	}
+	return ids, nil
+}
 func (s *pipelineTestStore) PutTodoRolePipeline(_ context.Context, id string, pipeline json.RawMessage, expected int64, at time.Time) (*db.TodoRolePipelineRow, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -652,6 +670,9 @@ func (s *pipelinePlanStore) TodoRolePipeline(ctx context.Context, id string) (*d
 }
 func (s *pipelinePlanStore) TodoRolePipelines(ctx context.Context, ids []string) ([]*db.TodoRolePipelineRow, error) {
 	return s.rp.TodoRolePipelines(ctx, ids)
+}
+func (s *pipelinePlanStore) TodoRolePipelinesBySession(ctx context.Context, machine, session string) ([]string, error) {
+	return s.rp.TodoRolePipelinesBySession(ctx, machine, session)
 }
 func (s *pipelinePlanStore) PutTodoRolePipeline(ctx context.Context, id string, pipeline json.RawMessage, expected int64, at time.Time) (*db.TodoRolePipelineRow, error) {
 	return s.rp.PutTodoRolePipeline(ctx, id, pipeline, expected, at)

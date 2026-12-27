@@ -16,7 +16,7 @@ type DeliveryHost interface {
 	Save(context.Context, *assistantwire.RolePipeline, int64, time.Time) (*assistantwire.RolePipeline, error)
 	Call(context.Context, string, string, any, any) error
 	Link(context.Context, assistantwire.RolePipelineStageSession) error
-	Release(context.Context, assistantwire.RolePipelineMachineID, assistantwire.RolePipelineSessionID)
+	Release(context.Context, assistantwire.RolePipelineMachineID, assistantwire.RolePipelineSessionID) error
 }
 
 // StillClaimed checks cancellation again after slow workspace preparation.
@@ -65,11 +65,13 @@ func FinishDelivery(ctx context.Context, h DeliveryHost, op *assistantwire.RoleS
 	target := op.Target
 	p.Delivery = nil
 	if settled(p) {
-		if target.SessionID == "" && session != "" && session != op.Previous {
-			h.Release(ctx, target.MachineID, session)
-		}
 		if _, err := h.Save(ctx, p, p.Revision, now); err != nil {
 			return err
+		}
+		if target.SessionID == "" && session != "" && session != op.Previous {
+			if relErr := h.Release(ctx, target.MachineID, session); relErr != nil {
+				return relErr
+			}
 		}
 		return ErrConflict
 	}
@@ -86,9 +88,13 @@ func FinishDelivery(ctx context.Context, h DeliveryHost, op *assistantwire.RoleS
 			return err
 		}
 		// Detach the old review session BEFORE saving the blocked decision: a waiter that observes needs_user must
-		// already see the reviewer released, regardless of whether the replacement worker could start.
+		// already see the reviewer released, regardless of whether the replacement worker could start. If the unlink
+		// fails, do not save needs_user and do not clear the fence: the delivery stays claimed for reconciliation,
+		// and the durable rework record keeps the old session out after a restart.
 		if wasRework && op.Previous != "" {
-			h.Release(ctx, target.MachineID, assistantwire.RolePipelineSessionID(op.Previous))
+			if relErr := h.Release(ctx, target.MachineID, assistantwire.RolePipelineSessionID(op.Previous)); relErr != nil {
+				return relErr
+			}
 		}
 		_, err = h.Save(ctx, p, p.Revision, now)
 		return err
@@ -116,12 +122,16 @@ func FinishDelivery(ctx context.Context, h DeliveryHost, op *assistantwire.RoleS
 		// Cancellation can be followed by a replacement while Link is in flight.
 		if cur, e := h.Load(ctx); e == nil && cur != nil && (settled(cur) || !cur.CreatedAt.Equal(p.CreatedAt)) &&
 			op.Target.SessionID == "" && !StageBoundToAgent(cur, target.MachineID, target.SessionID) {
-			h.Release(ctx, target.MachineID, target.SessionID)
+			if relErr := h.Release(ctx, target.MachineID, target.SessionID); relErr != nil {
+				return relErr
+			}
 		}
 		return err
 	}
 	if op.Previous != "" && op.Previous != target.SessionID {
-		h.Release(ctx, target.MachineID, op.Previous)
+		if relErr := h.Release(ctx, target.MachineID, op.Previous); relErr != nil {
+			return relErr
+		}
 	}
 	return nil
 }
@@ -171,11 +181,13 @@ func ReconcileDelivery(ctx context.Context, h DeliveryHost, p *assistantwire.Rol
 	return FinishDelivery(ctx, h, op, "", "", errors.New("the computer did not receive the stage handoff"), now)
 }
 
-// SendStage uses the same operation key for sending and later echo lookup.
-func SendStage(ctx context.Context, h DeliveryHost, p *assistantwire.RolePipeline, target assistantwire.RolePipelineStageSession, text string, unknown func(error) bool) error {
+// SendStage uses the same operation key for sending and later echo lookup. delivered reports whether the node
+// accepted the prompt for immediate delivery; false with a nil error means it was queued behind a running turn or
+// is waiting on the computer.
+func SendStage(ctx context.Context, h DeliveryHost, p *assistantwire.RolePipeline, target assistantwire.RolePipelineStageSession, text string, unknown func(error) bool) (delivered bool, err error) {
 	claimed, err := ClaimDelivery(ctx, h, p, target, "", time.Now())
 	if err != nil {
-		return err
+		return false, err
 	}
 	op := claimed.Delivery
 	send, cancel := context.WithTimeout(ctx, 20*time.Second)
@@ -187,15 +199,16 @@ func SendStage(ctx context.Context, h DeliveryHost, p *assistantwire.RolePipelin
 	}
 	err = h.Call(send, string(target.MachineID), assistantwire.DeviceSessionSend, map[string]any{"session_id": string(target.SessionID), "client_msg_id": string(op.Key), "text": text}, &reply)
 	if err != nil && (unknown(err) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)) {
-		return err
+		return false, err
 	}
 	if err == nil && (reply.Queued || reply.Waits) {
-		return nil
+		return false, nil
 	}
 	if err == nil && !reply.OK {
 		err = errors.New("the computer did not accept the stage handoff")
 	}
-	return FinishDelivery(context.WithoutCancel(ctx), h, op, target.SessionID, "", err, time.Now())
+	finErr := FinishDelivery(context.WithoutCancel(ctx), h, op, target.SessionID, "", err, time.Now())
+	return err == nil, finErr
 }
 
 // Outstanding snapshots only unresolved deliveries while the manager holds its cache lock.

@@ -38,8 +38,9 @@ func (h *deliveryFixture) Link(context.Context, assistantwire.RolePipelineStageS
 	}
 	return h.linkErr
 }
-func (h *deliveryFixture) Release(context.Context, assistantwire.RolePipelineMachineID, assistantwire.RolePipelineSessionID) {
+func (h *deliveryFixture) Release(context.Context, assistantwire.RolePipelineMachineID, assistantwire.RolePipelineSessionID) error {
 	h.releases++
+	return nil
 }
 func (h *deliveryFixture) Logf(string, ...any) {}
 
@@ -116,7 +117,7 @@ func TestStageMessageWaitsForEchoAndRespectsCancellation(t *testing.T) {
 			}
 		}
 		target := assistantwire.RolePipelineStageSession{MachineID: "box", SessionID: "existing"}
-		if err := SendStage(ctx, h, p, target, "Investigate", func(error) bool { return false }); !errors.Is(err, context.DeadlineExceeded) {
+		if _, err := SendStage(ctx, h, p, target, "Investigate", func(error) bool { return false }); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatal(err)
 		}
 		stored, _ := h.load()
@@ -155,7 +156,7 @@ func TestQueuedStageWaitsForProof(t *testing.T) {
 		return nil
 	}
 	target := assistantwire.RolePipelineStageSession{MachineID: "box", SessionID: "worker"}
-	if err := SendStage(ctx, h, p, target, "Investigate", func(error) bool { return false }); err != nil {
+	if _, err := SendStage(ctx, h, p, target, "Investigate", func(error) bool { return false }); err != nil {
 		t.Fatal(err)
 	}
 	stored, _ := h.load()

@@ -303,6 +303,13 @@ extension AppModel {
         outboxWriter.run { [weak self] in self?.writeOutbox() }
     }
 
+    /// Sign-out of every hub (`unpair`): cancel the debounced write and delete the outbox file synchronously, so a kill
+    /// immediately after sign-out cannot restore old pending bubbles into the next pairing that reuses the group/ids.
+    func discardOutboxNow() {
+        outboxWriter.cancel()
+        StateCache.removeNow(Self.outboxName, in: stateFolder)
+    }
+
     /// The chat's row lists the messages the hub keeps to send later (`kept`). Its bubble, with its Delete, covers this
     /// phone's own, which stays: the row also lets go of a message that went in, before the chat has its line. One let go
     /// of is drawn from here for a last minute, as it may have been taken back on another device. By id alone. Not one sent

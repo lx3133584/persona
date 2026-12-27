@@ -223,9 +223,23 @@ final class ChatRewindEditController {
     /// The user types: the app keeps the words too, since this editor goes with its page, and as an older version opens in it.
     func type(_ text: String, model: AppModel) {
         guard var edit = activeEdit else { return }
-        edit.draftText = text
+        let sharedRevision = model.editDraftVersion(edit.key, edit.itemID)
+        var typed = text
+        if edit.revision != sharedRevision {
+            // Another layer wrote while this editor was covered (closing a computer sheet does not re-run this page's
+            // appear). `text` was built on this editor's stale local copy, so adopt the shared draft and keep only the
+            // keystroke suffix: a stale editor must never overwrite the newer words whole.
+            let oldText = edit.draftText
+            let shared = model.editDrafts[edit.key]?[edit.itemID] ?? edit.payload.editableText
+            if text.hasPrefix(oldText), text.count > oldText.count {
+                typed = shared + String(text.dropFirst(oldText.count))
+            } else {
+                typed = shared
+            }
+        }
+        edit.draftText = typed
         edit.revision = model.keepEditDraft(
-            text == edit.payload.editableText ? nil : text,
+            typed == edit.payload.editableText ? nil : typed,
             of: edit.itemID,
             in: edit.key
         )
@@ -328,13 +342,16 @@ final class ChatRewindEditController {
         // text — belongs to that editor and must stay.
         model.clearEditDraft(sentDraft, revision: sentRevision, of: edit.itemID, in: edit.key)
 
-        let (msgID, _) = await model.sendInPlaceEditReplacement(
+        // The same pairing identity is checked again when this turn reaches the head of the send queue: a sign-out
+        // while it waited behind an earlier send must not deliver the replacement to the hub paired afterwards.
+        guard let msgID = await model.sendInPlaceEditReplacement(
             edit.key,
             text: wireText,
             editGroupID: outcome.editGroupID,
             reuseImagesFromItemID: reuseID,
-            clearDraft: outcome.clearDraft
-        )
+            clearDraft: outcome.clearDraft,
+            pairingGeneration: pairingGeneration
+        ) else { return }
         pendingBranchSync = PendingBranchSync(
             key: edit.key,
             clientMsgID: msgID.uuidString,

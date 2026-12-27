@@ -751,7 +751,7 @@ struct RewindEditFixturesTests {
             let controller = ChatRewindEditController()
             controller.beginEdit(key: key, item: item, items: items, session: session, store: store,
                                  eligibility: RewindEditEligibility.evaluate(session: session, item: item, items: items),
-                                 draft: model.editDrafts[key]?[item.id])
+                                 draft: model.editDrafts[key]?[item.id], model: model)
             return controller
         }
         edit(items[0]).type("First, half", model: model)
@@ -1244,5 +1244,134 @@ struct RewindEditFixturesTests {
                 "a late response must not send a replacement to the new pairing")
         #expect(newStore.pending.isEmpty, "no outbox bubble from a dead pairing")
         _ = folder
+    }
+
+    /// The computer sheet closes while the underlying chat stays mounted (no tab-visibility appear): its retained
+    /// editor still shows the old words, but the first keystroke must build on the draft the sheet wrote, not overwrite it.
+    @Test func staleEditorFirstKeystrokeAfterSheetClosesBuildsOnSharedDraft() {
+        let session = try! decodeSession(Self.editSessionJSON)
+        let (model, key, store) = makeModel(with: FakeHub(), session: session, items: editItems())
+        let item = try! #require(editItems().first)
+
+        let underlying = ChatRewindEditController()
+        beginEdit(underlying, key: key, item: item, session: session, store: store, model: model)
+        underlying.type("A", model: model)
+
+        let covered = ChatRewindEditController()
+        beginEdit(covered, key: key, item: item, session: session, store: store, model: model)
+        covered.type("B", model: model)
+
+        // Closing the sheet fires no appear on the retained page. Its field still shows "A"; the keystroke binding
+        // delivers the whole stale text "A!". The entry guard must merge the suffix onto the shared "B".
+        underlying.type("A!", model: model)
+
+        #expect(model.editDrafts[key]?["u1#0"] == "B!")
+        #expect(underlying.activeEdit?.draftText == "B!")
+    }
+
+    /// Holds the conversation's send queue behind a blocker turn, then runs an in-place replacement. The blocker is
+    /// resumed by the test; `unpair` and a fresh pairing happen while the replacement waits.
+    private func queueBlockedEditSubmission(
+        model: AppModel, key: SessionKey, store: ChatStore, session: Session, hub: FakeHub
+    ) async throws -> (task: Task<Void, Never>, releaseBlocker: () -> Void) {
+        var releaseBlocker: (() -> Void)?
+        let blocker = model.sendTurns.take(key)
+        let blockerTask = Task {
+            await model.sendTurns.run(blocker) {
+                await withCheckedContinuation { continuation in
+                    releaseBlocker = { continuation.resume() }
+                }
+            }
+        }
+
+        var releaseRewind: (() -> Void)?
+        hub.onAsync("POST", "/api/v1/sessions/hub/conv-1/rewind") { _ in
+            await withCheckedContinuation { continuation in
+                releaseRewind = { continuation.resume(returning: Data(#"{"branch_group_id":"bg_1"}"#.utf8)) }
+            }
+        }
+
+        let item = try #require(store.items.first)
+        let controller = ChatRewindEditController()
+        beginEdit(controller, key: key, item: item, session: session, store: store, model: model)
+        controller.type("First half", model: model)
+        let task = Task {
+            await controller.submitEdit(model: model, items: store.itemsWithBranchGroups,
+                                        currentHistory: store.history, currentTailID: store.items.last?.id)
+        }
+        // The blocker must be installed and the rewind route reached before the caller proceeds.
+        for _ in 0..<100 where releaseBlocker == nil || releaseRewind == nil {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        releaseRewind?()
+        for _ in 0..<100 where store.pending.isEmpty {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(!store.pending.isEmpty)
+        _ = blockerTask
+        return (task: task, releaseBlocker: { releaseBlocker?() })
+    }
+
+    /// A replacement queued behind an earlier send after `unpair` is dropped at dispatch time: no request reaches the
+    /// freshly paired hub and no old bubble is rebuilt in its chat.
+    @Test func queuedReplacementAfterUnpairIsDroppedBeforeSendToNewHub() async throws {
+        let (model, folder) = try pairedDraftModel(groups: [""])
+        model.saveRegistryForTests = { _ in }
+        let session = try decodeSession(Self.editSessionJSON)
+        let oldHub = FakeHub(url: "https://old-hub.invalid")
+        model.apiForTests = oldHub.client
+        model.handle(.sessions(machineID: session.machineID, [session]), group: session.group)
+        model.landPendingSessions()
+        let key = session.key
+        let store = model.chat(key)
+        store.replace(with: editItems(), hasMore: false, span: ItemSpan(history: "hist-1", from: nil, to: 2))
+
+        let submission = try await queueBlockedEditSubmission(model: model, key: key, store: store,
+                                                          session: session, hub: oldHub)
+        #expect(!oldHub.sent("POST", "/api/v1/sessions/hub/conv-1/rewind").isEmpty)
+        #expect(store.pending.count == 1, "the replacement bubble waits behind the blocker turn")
+
+        model.unpair()
+
+        let newHub = FakeHub(url: "https://new-hub.invalid")
+        newHub.on("POST", "/api/v1/sessions/hub/conv-1/messages", json: #"{"delivered":"sent"}"#)
+        model.apiForTests = newHub.client
+        model.handle(.sessions(machineID: session.machineID, [session]), group: session.group)
+        model.landPendingSessions()
+        let newStore = model.chat(key)
+        newStore.replace(with: editItems(), hasMore: false, span: ItemSpan(history: "hist-1", from: nil, to: 2))
+
+        submission.releaseBlocker()
+        await submission.task.value
+
+        #expect(oldHub.sent("POST", "/api/v1/sessions/hub/conv-1/messages").isEmpty)
+        #expect(newHub.sent("POST", "/api/v1/sessions/hub/conv-1/messages").isEmpty,
+                "the queued replacement must not reach the new pairing")
+        #expect(newStore.pending.isEmpty, "no old bubble is rebuilt in the new pairing")
+        _ = folder
+    }
+
+    /// Positive side of the queue-generation guard: without sign-out, a replacement that waited behind an earlier
+    /// turn is still sent once the queue frees.
+    @Test func queuedReplacementWithoutUnpairStillSendsAfterEarlierTurn() async throws {
+        let (model, _) = try pairedDraftModel(groups: [""])
+        model.saveRegistryForTests = { _ in }
+        let session = try decodeSession(Self.editSessionJSON)
+        let hub = FakeHub(url: "https://hub.invalid")
+        hub.on("POST", "/api/v1/sessions/hub/conv-1/messages", json: #"{"delivered":"sent"}"#)
+        model.apiForTests = hub.client
+        model.handle(.sessions(machineID: session.machineID, [session]), group: session.group)
+        model.landPendingSessions()
+        let key = session.key
+        let store = model.chat(key)
+        store.replace(with: editItems(), hasMore: false, span: ItemSpan(history: "hist-1", from: nil, to: 2))
+
+        let submission = try await queueBlockedEditSubmission(model: model, key: key, store: store,
+                                                          session: session, hub: hub)
+        submission.releaseBlocker()
+        await submission.task.value
+
+        #expect(hub.sent("POST", "/api/v1/sessions/hub/conv-1/messages").count == 1,
+                "the queue still sends the replacement when the pairing is unchanged")
     }
 }

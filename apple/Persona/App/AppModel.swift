@@ -2070,7 +2070,9 @@ final class AppModel {
         // What was picked for a next message goes with the hubs it was for (#2626).
         heldAttachments = [:]
         starterDrafts = [:]
-        saveOutbox()
+        // The outbox is derived from the chats just discarded; cancel its debounced write and remove the file before
+        // returning, mirroring the draft files so a queued replacement cannot survive a kill into the next pairing.
+        discardOutboxNow()
     }
 
     /// The PUT response updates immediately; subsequent machines pushes remain authoritative.
@@ -7138,9 +7140,12 @@ final class AppModel {
     /// Phase 2 of in-place edit (#18238): sends the replacement message carrying `edit_group_id` and optional
     /// `reuse_images_from_item_id`. If sending fails, the message remains in `store.pending` as `.failed` so
     /// Retry send re-attempts ONLY `/messages` without ever repeating `/rewind`.
+    /// Returns the message id, or nil when sign-out happened while the send waited behind an earlier turn: the bubble
+    /// is dropped and nothing is sent to a later pairing.
     @discardableResult
     func sendInPlaceEditReplacement(_ key: SessionKey, text: String, editGroupID: String?,
-                                    reuseImagesFromItemID: String?, clearDraft: String?) async -> (messageID: UUID, outcome: SendOutcome) {
+                                    reuseImagesFromItemID: String?, clearDraft: String?,
+                                    pairingGeneration: UInt64) async -> UUID? {
         var msg = PendingMessage(text: text, images: [])
         msg.editGroupID = editGroupID
         msg.reuseImagesFromItemID = reuseImagesFromItemID
@@ -7149,17 +7154,25 @@ final class AppModel {
         store.pending.append(msg)
         store.beginSendFeedback(msg)
         saveOutbox()
-        let settled = await sendTurns.run(sendTurns.take(key)) {
-            let outcome = await sendPending(key, msg, clearDraft: clearDraft)
-            return settleSend(key, msg.id, outcome) ?? outcome
+        let outcome: SendOutcome? = await sendTurns.run(sendTurns.take(key)) {
+            // Re-check at actual dispatch: the pairing may have changed while this turn waited behind an earlier send.
+            guard pairingGeneration == self.pairingGeneration else {
+                if let current = existingChat(key) {
+                    current.pending.removeAll { $0.id == msg.id }
+                }
+                return nil
+            }
+            let sent = await sendPending(key, msg, clearDraft: clearDraft)
+            return settleSend(key, msg.id, sent) ?? sent
         }
+        guard let settled = outcome else { return nil }
         if settled == .sent {
             Haptics.success()
             Task { await refreshBranchOverlay(key) }
         } else {
             Haptics.error()
         }
-        return (msg.id, settled)
+        return msg.id
     }
 
     /// Fetches a read-only historical branch payload for `key` (#18238), forwarding the session's manager header when set.

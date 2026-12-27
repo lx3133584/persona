@@ -873,6 +873,11 @@ struct ChatView: View {
         // Pushed into the detail column in regular width (iPad, #2816), a sheet otherwise.
         .stackSegment()
         .hubLinkSheet($hubSheet)
+        .onChange(of: hubSheet != nil) { _, open in
+            // Closing a link/computer sheet leaves this chat mounted and fires no tab-visibility appear; reconcile
+            // the draft another layer edited inside the sheet before the retained editor's next keystroke.
+            if !open { editBranches.syncDraftFromModel(model) }
+        }
         .detailPresentation(isPresented: $showTodoDetail) {
             if let s = session, let todoID = s.todo?.id,
                 TodosLogic.isOnTodosHub(sessionGroup: s.key.group, hubGroup: model.hub?.group) {

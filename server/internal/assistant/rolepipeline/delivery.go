@@ -80,9 +80,15 @@ func FinishDelivery(ctx context.Context, h DeliveryHost, op *assistantwire.RoleS
 		return ErrConflict
 	}
 	if refusal != nil {
+		wasRework := p.State == assistantwire.RolePipelineStateRework
 		_, err = Decide(p, assistantwire.RolePipelineReceipt{StageIndex: p.Current, Kind: assistantwire.RoleReceiptBlocked, Summary: refusal.Error()}, now)
 		if err != nil {
 			return err
+		}
+		// Detach the old review session BEFORE saving the blocked decision: a waiter that observes needs_user must
+		// already see the reviewer released, regardless of whether the replacement worker could start.
+		if wasRework && op.Previous != "" {
+			h.Release(ctx, target.MachineID, assistantwire.RolePipelineSessionID(op.Previous))
 		}
 		_, err = h.Save(ctx, p, p.Revision, now)
 		return err

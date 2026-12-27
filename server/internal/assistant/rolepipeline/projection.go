@@ -372,7 +372,7 @@ func ReviewRework(p *assistantwire.RolePipeline) (target int, handled bool, err 
 	if p.Current == 0 {
 		return 0, false, ErrNoReviewReworkTarget
 	}
-	target = PreviousProducingStage(p, p.Current)
+	target = PreviousProducingStageStrict(p, p.Current)
 	if target < 0 {
 		return 0, false, ErrNoReviewReworkTarget
 	}
@@ -411,11 +411,13 @@ func SyncTaskReview(p *assistantwire.RolePipeline, verdict, note string, now tim
 		}
 		from := p.Current
 		p.ReworkRounds++
+		// The old stage's personal turn is retired with the verdict: a late receipt from it must never be accepted
+		// against the rewound document (CheckTurn rejects the old turn id until a new one is claimed).
+		p.PersonalTurn = nil
 		var findings []string
 		if trimmed := strings.TrimSpace(note); trimmed != "" {
-			if len([]rune(trimmed)) > 300 {
-				trimmed = string([]rune(trimmed)[:300])
-			}
+			// The full review text (note plus check evidence) is the writer's findings; do not clip it here, the
+			// prompt renderer applies the stage-wide limits.
 			findings = append(findings, trimmed)
 		}
 		p.Reworks = append(p.Reworks, assistantwire.RolePipelineRework{FromStage: from, ToStage: target, Round: p.ReworkRounds,

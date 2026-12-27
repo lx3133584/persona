@@ -802,18 +802,22 @@ func (s *Service) handTask(ctx context.Context, self string, am Device, c proto.
 	// has no active to-do link; an active link (possibly a later task) keeps the ordinary adoption routing.
 	if _, active := s.openTodoOfAgent(am.ID, c.SessionID); !active {
 		if pt, found := s.openPipelineTodoForSession(ctx, am.ID, c.SessionID); found {
-			if err := othersTask(c, pt, self); err != nil && !s.governsSpaceTask(ctx, self, pt) {
-				return nil, fmt.Errorf("%w; nothing was sent", err)
-			}
-			otherWorkNote := ""
-			if err := otherWork(c, pt, task); err != nil {
-				if !s.modelLedOrchestration(ctx) {
-					return nil, err
+			// Re-check the active link after the historical lookup: another hand-off may have bound this session to
+			// a newer to-do while the pipeline query ran. Active ownership always wins; fall through to adoption.
+			if _, nowActive := s.openTodoOfAgent(am.ID, c.SessionID); !nowActive {
+				if err := othersTask(c, pt, self); err != nil && !s.governsSpaceTask(ctx, self, pt) {
+					return nil, fmt.Errorf("%w; nothing was sent", err)
 				}
-				otherWorkNote = fmt.Sprintf(" Note: %s is already working on your task %s (%q); your message was routed under that task.", agentLabel(c), pt.ID, pt.Title)
+				otherWorkNote := ""
+				if err := otherWork(c, pt, task); err != nil {
+					if !s.modelLedOrchestration(ctx) {
+						return nil, err
+					}
+					otherWorkNote = fmt.Sprintf(" Note: %s is already working on your task %s (%q); your message was routed under that task.", agentLabel(c), pt.ID, pt.Title)
+				}
+				return &handedTask{todo: pt, self: self, supervisor: supervisor, run: SessionRef{MachineID: am.ID, SessionID: c.SessionID},
+					otherWorkNote: otherWorkNote, pipelineAttach: true}, nil
 			}
-			return &handedTask{todo: pt, self: self, supervisor: supervisor, run: SessionRef{MachineID: am.ID, SessionID: c.SessionID},
-				otherWorkNote: otherWorkNote, pipelineAttach: true}, nil
 		}
 	}
 	todo, made, err := s.adoptAgentFor(ctx, self, supervisor, am, c, task.Title, text, text, task.DoneWhen, task.ExpectMinutes, adoptionOptions{govern: true})
@@ -848,6 +852,9 @@ func (h *handedTask) sent(ctx context.Context, s *Service, text string) string {
 		if h.todo.Supervision != nil && h.todo.Supervision.Supervisor != "" && h.todo.Supervision.Supervisor != h.self {
 			s.taskCard(ctx, h.todo.Supervision.Supervisor, h.todo.ID, h.wake)
 		}
+	} else if h.pipelineAttach {
+		// A message to a released pipeline stage session only files the note under the existing to-do. It must not
+		// release decision holds, rescope the brief, or reopen an owner check (reviewUserCheck stays in force).
 	} else {
 		doneWhen, expect := cleanDoneWhen(h.task.DoneWhen), max(0, min(h.task.ExpectMinutes, 24*60))
 		s.releaseHold(ctx, h.todo.ID)                                                          // the supervisor sent its agent on: follow-ups go again (decision.go)
@@ -985,6 +992,10 @@ func (s *Service) openTodoOfAgent(mid, sid string) (Todo, bool) {
 // openPipelineTodoForSession finds an open to-do whose role pipeline recorded mid/sid on a stage, even after the
 // stage handoff unlinked that Agent from the to-do. agent_send with task parameters then files the message under the
 // original to-do instead of adopting a duplicate card; a closed to-do is intentionally not matched.
+//
+// Only to-dos whose agent history (including released/dismissed stage links) records this session are candidates, so
+// the pipeline store is queried for that narrow set instead of every open to-do. Multiple hits resolve deterministically:
+// the highest recorded stage index first, then the newest to-do, then the smallest to-do id.
 func (s *Service) openPipelineTodoForSession(ctx context.Context, mid, sid string) (Todo, bool) {
 	if !s.rolePipelineOn(ctx) || mid == "" || sid == "" {
 		return Todo{}, false
@@ -992,16 +1003,39 @@ func (s *Service) openPipelineTodoForSession(ctx context.Context, mid, sid strin
 	if err := s.ensureTodosLoaded(ctx); err != nil {
 		return Todo{}, false
 	}
+	type candidate struct {
+		id      string
+		updated time.Time
+	}
+	var candidates []candidate
 	s.todos.mu.RLock()
-	ids := make([]string, 0, len(s.todos.todos))
 	for id, t := range s.todos.todos {
-		if t != nil && t.DoneAt == nil {
-			ids = append(ids, id)
+		if t == nil || t.DoneAt != nil {
+			continue
+		}
+		for _, a := range t.Agents {
+			if a.MachineID == mid && a.SessionID == sid {
+				candidates = append(candidates, candidate{id: id, updated: t.UpdatedAt})
+				break
+			}
 		}
 	}
 	s.todos.mu.RUnlock()
-	if len(ids) == 0 {
+	if len(candidates) == 0 {
 		return Todo{}, false
+	}
+	slices.SortFunc(candidates, func(a, b candidate) int {
+		if !a.updated.Equal(b.updated) {
+			if a.updated.After(b.updated) {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Compare(a.id, b.id)
+	})
+	ids := make([]string, 0, len(candidates))
+	for _, c := range candidates {
+		ids = append(ids, c.id)
 	}
 	pipelines := make(map[string]*assistantwire.RolePipeline)
 	s.rolePipelines.mu.Lock()
@@ -1016,17 +1050,29 @@ func (s *Service) openPipelineTodoForSession(ctx context.Context, mid, sid strin
 			pipelines[id] = p
 		}
 	}
-	for id, p := range pipelines {
+	var bestID string
+	var bestStage int
+	bestUpdated := time.Time{}
+	for _, c := range candidates {
+		p := pipelines[c.id]
 		if p == nil {
 			continue
 		}
-		for _, ss := range p.StageSessions {
-			if string(ss.MachineID) == mid && string(ss.SessionID) == sid {
-				if t, ok := s.todoNow(id); ok && t.DoneAt == nil {
-					return t, true
-				}
+		for i, ss := range p.StageSessions {
+			if string(ss.MachineID) != mid || string(ss.SessionID) != sid {
+				continue
+			}
+			if bestID == "" || i > bestStage ||
+				i == bestStage && (c.updated.After(bestUpdated) || c.updated.Equal(bestUpdated) && c.id < bestID) {
+				bestID, bestStage, bestUpdated = c.id, i, c.updated
 			}
 		}
+	}
+	if bestID == "" {
+		return Todo{}, false
+	}
+	if t, ok := s.todoNow(bestID); ok && t.DoneAt == nil {
+		return t, true
 	}
 	return Todo{}, false
 }
@@ -1270,6 +1316,11 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 	}
 	if !ok {
 		return "Nobody receives this: your work is not a task Persona supervises. Ask the user what you need the usual way.", errNoSupervisor
+	}
+	if s.roleStageSessionFenced(t.ID, machine, session) {
+		// An early rework rewound the pipeline and detached this session before its handoff settled; the old
+		// reviewer's late done/blocked/question report must not reach the supervisor.
+		return "Nobody receives this: the collaboration pipeline returned this stage to the producing step; this review session has been detached and its late report is not accepted.", errNoSupervisor
 	}
 	var rejectionKey string
 	var reserved bool

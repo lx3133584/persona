@@ -886,6 +886,10 @@ func (s *Service) updateSupervisionGuardedLockedAtEvent(ctx context.Context, id 
 			if errors.Is(err, db.ErrTodoSupervisionChanged) {
 				s.refreshTodoSupervision(ctx, id)
 			}
+			if errors.Is(err, db.ErrTodoRolePipelineConflict) {
+				// The ledger write and its pipeline CAS share one transaction: nothing was counted or sent.
+				return Supervision{}, false, taskapp.TerminalEvent{}, errRolePipelineConflict
+			}
 			return Supervision{}, false, taskapp.TerminalEvent{}, err
 		}
 	}

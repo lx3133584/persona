@@ -414,6 +414,19 @@ func PreviousProducingStage(p *assistantwire.RolePipeline, current int) int {
 	return 0
 }
 
+// PreviousProducingStageStrict returns the nearest earlier stage that is not a verdict/review/verify step, or -1 when
+// every earlier stage is a reviewer (review→review has no producing step to return to). A custom or personal-agent
+// stage counts as producing even when its contract only records a summary, because it is not another verdict seat.
+func PreviousProducingStageStrict(p *assistantwire.RolePipeline, current int) int {
+	for i := current - 1; i >= 0; i-- {
+		if !stageIsVerdict(p.Stages[i]) {
+			return i
+		}
+	}
+	return -1
+}
+
+// fullCommitID reports whether s is a full 40- or 64-character commit SHA.
 func fullCommitID(s string) bool {
 	if len(s) != 40 && len(s) != 64 {
 		return false

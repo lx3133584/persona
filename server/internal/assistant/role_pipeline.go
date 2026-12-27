@@ -39,6 +39,9 @@ type rolePipelineBook struct {
 	mu       sync.Mutex
 	byTodo   map[string]*assistantwire.RolePipeline
 	starting map[string]bool
+	// fenced maps todo id to "machine/session" keys that an early rework detached at the report boundary. Their
+	// late reports are refused even before the agent link is released (the writer handoff may still be starting).
+	fenced map[string]map[string]bool
 }
 
 type rolePipelineStore interface {
@@ -482,6 +485,14 @@ func (s *Service) rolePipelineBlocksReview(ctx context.Context, t Todo) (bool, s
 
 type rolePipelineReportOutcome = rolepipeline.ReportOutcome
 
+// rolePipelinesStarting reports whether a parallel verification handoff is currently starting its seats for the
+// to-do. A rework must be refused during that window: the document and the seat sessions are mid-handoff.
+func (s *Service) rolePipelinesStarting(todoID string) bool {
+	s.rolePipelines.mu.Lock()
+	defer s.rolePipelines.mu.Unlock()
+	return s.rolePipelines.starting[todoID]
+}
+
 // syncRolePipelineTaskReview makes task_review authoritative over a pipeline that reached pending_review. It reports
 // whether the pipeline took the rework (the caller must not also send the ordinary review text to the review session).
 func (s *Service) syncRolePipelineTaskReview(ctx context.Context, t Todo, verdict, note string, now time.Time) (bool, error) {
@@ -512,6 +523,167 @@ func (s *Service) syncRolePipelineTaskReview(ctx context.Context, t Todo, verdic
 		}
 	}
 	return true, nil
+}
+
+// pipelineReworkWrite is the pipeline document mutation prepared inside the supervision write boundary. Its raw JSON
+// and expected revision ride in the same database transaction as the ledger row.
+type pipelineReworkWrite struct {
+	doc              *assistantwire.RolePipeline
+	raw              json.RawMessage
+	expectedRevision int64
+	fromStage        int
+}
+
+// preparePipelineRework validates the live document and applies the rework to a clone for the write boundary.
+func preparePipelineRework(p *assistantwire.RolePipeline, note string, now time.Time) (*pipelineReworkWrite, error) {
+	doc := rolepipeline.Clone(p)
+	changed, _, err := rolepipeline.SyncTaskReview(doc, reviewRework, note, now)
+	if err != nil {
+		return nil, err
+	}
+	if !changed {
+		return nil, nil
+	}
+	doc.UpdatedAt = now
+	raw, err := json.Marshal(doc)
+	if err != nil {
+		return nil, err
+	}
+	from := -1
+	if n := len(doc.Reworks); n > 0 {
+		from = doc.Reworks[n-1].FromStage
+	}
+	return &pipelineReworkWrite{doc: doc, raw: raw, expectedRevision: p.Revision, fromStage: from}, nil
+}
+
+// cacheRolePipeline replaces the cached pipeline document after a write committed through the ledger transaction.
+func (s *Service) cacheRolePipeline(p *assistantwire.RolePipeline) {
+	s.rolePipelines.mu.Lock()
+	defer s.rolePipelines.mu.Unlock()
+	if s.rolePipelines.byTodo == nil {
+		s.rolePipelines.byTodo = map[string]*assistantwire.RolePipeline{}
+	}
+	s.rolePipelines.byTodo[string(p.TodoID)] = rolepipeline.Clone(p)
+}
+
+// roleStageSessionKey names one node session within a to-do.
+func roleStageSessionKey(machine, session string) string { return machine + "\x00" + session }
+
+// fenceRoleStageSession rejects every report from a session detached by an early rework, until its link is released.
+func (s *Service) fenceRoleStageSession(todoID, machine, session string) {
+	if todoID == "" || machine == "" || session == "" {
+		return
+	}
+	s.rolePipelines.mu.Lock()
+	defer s.rolePipelines.mu.Unlock()
+	if s.rolePipelines.fenced == nil {
+		s.rolePipelines.fenced = map[string]map[string]bool{}
+	}
+	set := s.rolePipelines.fenced[todoID]
+	if set == nil {
+		set = map[string]bool{}
+		s.rolePipelines.fenced[todoID] = set
+	}
+	set[roleStageSessionKey(machine, session)] = true
+}
+
+// roleStageSessionFenced reports whether mid/sid was fenced for todoID.
+func (s *Service) roleStageSessionFenced(todoID, machine, session string) bool {
+	if todoID == "" || machine == "" || session == "" {
+		return false
+	}
+	s.rolePipelines.mu.Lock()
+	defer s.rolePipelines.mu.Unlock()
+	return s.rolePipelines.fenced[todoID][roleStageSessionKey(machine, session)]
+}
+
+// unfenceRoleStageSession clears the report fence once the session link is released.
+func (s *Service) unfenceRoleStageSession(todoID, machine, session string) {
+	if todoID == "" || machine == "" || session == "" {
+		return
+	}
+	s.rolePipelines.mu.Lock()
+	defer s.rolePipelines.mu.Unlock()
+	if set := s.rolePipelines.fenced[todoID]; set != nil {
+		delete(set, roleStageSessionKey(machine, session))
+	}
+}
+
+// interruptRoleStageAgent asks the node to end the previous stage's current turn. It is best effort: the report
+// fence and the released membership reject late receipts even if the interrupt is refused.
+func (s *Service) interruptRoleStageAgent(ctx context.Context, a TodoAgent) {
+	if a.MachineID == "" || a.SessionID == "" {
+		return
+	}
+	cctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	if err := s.call(cctx, a.MachineID, "session.interrupt", map[string]any{"session_id": a.SessionID}, nil); err != nil {
+		s.logf("interrupt previous role stage agent %s/%s: %v", a.MachineID, a.SessionID, err)
+	}
+}
+
+// applyPipelineReworkWrite publishes a committed early rework: refresh the cache, detach and interrupt the old review
+// session immediately (before the new worker starts), release the old stage's verification seats, then hand off to the
+// producing stage. The returned state lets the tool receipt distinguish pending delivery from delivered or failed.
+func (s *Service) applyPipelineReworkWrite(ctx context.Context, t Todo, w *pipelineReworkWrite, at time.Time) string {
+	if w == nil {
+		return roleDispatchIdle
+	}
+	if s.supervisionDB() != nil {
+		// The pipeline row was written in the same ledger transaction; the revision advanced exactly once.
+		w.doc.Revision = w.expectedRevision + 1
+		s.cacheRolePipeline(w.doc)
+	} else {
+		saved, err := s.saveRolePipeline(ctx, w.doc, w.expectedRevision, at)
+		if err != nil {
+			s.logf("task %s: save rework pipeline after ledger commit: %v", t.ID, err)
+			return roleDispatchFailed
+		}
+		w.doc = saved
+	}
+	if cur, ok := s.todoNow(t.ID); ok {
+		// Fence and interrupt the current reviewer immediately (reports are refused even before the link is
+		// released), unless the linked session already owns the target producing stage and will receive the
+		// findings in place. The link itself is released when the writer handoff settles (success or failure);
+		// dispatchRoleStageStatus reports whether that asynchronous handoff was started.
+		var fencedAgent *TodoAgent
+		if agent, active := rolePipelineAgent(cur); active &&
+			!rolepipeline.StageBoundToAgent(w.doc, assistantwire.RolePipelineMachineID(agent.MachineID), assistantwire.RolePipelineSessionID(agent.SessionID)) {
+			s.fenceRoleStageSession(t.ID, agent.MachineID, agent.SessionID)
+			s.interruptRoleStageAgent(ctx, agent)
+			a := agent
+			fencedAgent = &a
+		}
+		if w.fromStage >= 0 && w.fromStage < len(w.doc.Stages) {
+			s.releaseSeats(ctx, t.ID, w.doc.Stages[w.fromStage].VerifySeats)
+		}
+		status := roleDispatchIdle
+		if fresh, ok := s.todoNow(t.ID); ok {
+			status = s.dispatchRoleStageStatus(ctx, fresh, w.doc)
+		}
+		if fencedAgent != nil && (status == roleDispatchIdle || status == roleDispatchFailed) {
+			// No handoff operation owns the previous session (no prior stage binding, or it was rejected before
+			// claim): detach it now so a failed rework never leaves the review session live.
+			s.releaseRoleStageAgent(ctx, t.ID, fencedAgent.MachineID, fencedAgent.SessionID)
+		}
+		return status
+	}
+	return roleDispatchIdle
+}
+
+// pipelineReworkDeliveryWords tells the supervisor exactly what happened to the producing-stage delivery after an
+// early rework: pending handoff, already delivered, or failed. A failed start is recorded as needs_user asynchronously.
+func pipelineReworkDeliveryWords(status string) string {
+	switch status {
+	case roleDispatchSent:
+		return "The findings were delivered to the producing-stage worker"
+	case roleDispatchStarting, roleDispatchParallel, roleDispatchPersonal, roleDispatchIdle, "":
+		return "The producing-stage worker is being handed off (a fresh worker in the existing workspace), so delivery is pending; if it cannot start, the task becomes needs_user and you are told"
+	case roleDispatchFailed:
+		return "The producing-stage handoff could not start; the task is marked needs_user and the failure is reported"
+	default:
+		return "Delivery to the producing stage is pending; if it cannot start, the task becomes needs_user"
+	}
 }
 
 // markRolePipelineReview moves the supervision ledger to pending_review and wakes the supervisor.
@@ -683,6 +855,7 @@ func (s *Service) releaseRoleStageAgent(ctx context.Context, todoID, machine, se
 	if machine == "" || session == "" {
 		return
 	}
+	s.unfenceRoleStageSession(todoID, machine, session)
 	if st := s.todoDB(); st != nil {
 		if err := st.UnlinkTodoAgent(ctx, todoID, machine, session); err != nil {
 			s.logf("task %s: unlink finished stage agent: %v", todoID, err)
@@ -708,8 +881,10 @@ func (s *Service) releaseRoleStageAgent(ctx context.Context, todoID, machine, se
 	s.todosChanged(ctx)
 }
 
-// handoffRoleStage starts a fresh Agent for a stage the live session cannot satisfy.
-func (s *Service) handoffRoleStage(ctx context.Context, t Todo, p *assistantwire.RolePipeline, stageIndex int) {
+// handoffRoleStage starts a fresh Agent for a stage the live session cannot satisfy. It returns the delivery state:
+// sent when an existing session received the prompt synchronously, starting when a worker start is in flight, failed
+// when the handoff was rejected before starting.
+func (s *Service) handoffRoleStage(ctx context.Context, t Todo, p *assistantwire.RolePipeline, stageIndex int) string {
 	agent, active := rolePipelineAgent(t)
 	var prev assistantwire.RolePipelineStageSession
 	if active {
@@ -721,28 +896,32 @@ func (s *Service) handoffRoleStage(ctx context.Context, t Todo, p *assistantwire
 		var found bool
 		prev, found = rolepipeline.PriorStageSession(p, stageIndex)
 		if !found {
-			return
+			return roleDispatchIdle
 		}
 	}
 	stage := p.Stages[stageIndex]
 	stage.Worktree = stage.Worktree && s.taskWorkspacePreference(ctx) != preferNone
+	reworkBack := p.State == assistantwire.RolePipelineStateRework &&
+		len(p.Reworks) > 0 && p.Reworks[len(p.Reworks)-1].ToStage == stageIndex
 	block := func(err error) {
 		s.logf("task %s: stage %d handoff: %v", t.ID, stageIndex+1, err)
 		_, _, _ = s.applyRolePipelineReceipt(ctx, t.ID, assistantwire.RolePipelineReceipt{StageIndex: stageIndex, Kind: assistantwire.RoleReceiptBlocked, Summary: clip(oneLine(err.Error()), 300)}, p.Revision, time.Now())
+		if reworkBack && active {
+			// The handoff was rejected before claiming a delivery: detach the old review session now.
+			s.releaseRoleStageAgent(ctx, t.ID, agent.MachineID, agent.SessionID)
+		}
 	}
 	cwd := cmp.Or(prev.Cwd, agent.Cwd)
 	d := rolepipeline.WorkerDraft(p, stage, string(prev.MachineID), cwd)
 	resolved, pick, err := s.resolveRoleWorker(ctx, t, p, stageIndex, stage, d)
 	if err != nil {
 		block(err)
-		return
+		return roleDispatchFailed
 	}
 	launch := rolepipeline.ResolvedStage(stage, resolved)
 	// A rework returns to an earlier producing stage while the review session is still linked. Only reuse the
 	// linked session when it is that target stage's own worker; otherwise always hand off so the findings never
 	// get delivered back to the review session.
-	reworkBack := p.State == assistantwire.RolePipelineStateRework &&
-		len(p.Reworks) > 0 && p.Reworks[len(p.Reworks)-1].ToStage == stageIndex
 	activeIsTarget := false
 	if reworkBack && active {
 		if target, ok := rolepipeline.StageSessionFor(p, stageIndex); ok &&
@@ -752,7 +931,7 @@ func (s *Service) handoffRoleStage(ctx context.Context, t Todo, p *assistantwire
 	}
 	if active && !rolepipeline.NeedsHandoff(p, prev, launch) && !(reworkBack && !activeIsTarget) {
 		s.sendRoleStageMessage(ctx, t, p, stageIndex)
-		return
+		return roleDispatchSent
 	}
 	go func() {
 		h := personalHost{s, t}
@@ -782,12 +961,17 @@ func (s *Service) handoffRoleStage(ctx context.Context, t Todo, p *assistantwire
 		}
 		c, err := s.startRoleWorker(ctx, t, resolved, pick, s.roleStageMessage(ctx, t, p, stageIndex), t.Title, op.Key)
 		if sendUnknown(err) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || err == nil && c.SessionID == "" {
+			if reworkBack && previous != "" {
+				// The node outcome is unknown: do not leave the old review session live under the rewound pipeline.
+				s.releaseRoleStageAgent(ctx, t.ID, string(prev.MachineID), string(previous))
+			}
 			return
 		}
 		if err := rolepipeline.FinishDelivery(ctx, h, op, assistantwire.RolePipelineSessionID(c.SessionID), c.Agent, err, time.Now()); err != nil {
 			s.logf("task %s: record handoff: %v", t.ID, err)
 		}
 	}()
+	return roleDispatchStarting
 }
 
 func (s *Service) updateRolePipeline(ctx context.Context, todoID string, now time.Time, mutate func(*assistantwire.RolePipeline) (assistantwire.RolePipelineDecision, bool, error)) (*assistantwire.RolePipeline, assistantwire.RolePipelineDecision, error) {
@@ -1118,36 +1302,51 @@ func (s *Service) roleStageMessage(ctx context.Context, t Todo, p *assistantwire
 	return rolepipeline.StageMessage(p, stageIndex, string(s.lang(ctx)), t.Title, t.Notes)
 }
 
+// role-stage delivery states the task_review receipt reports honestly (recorded vs pending vs delivered vs failed).
+const (
+	roleDispatchIdle     = "idle"
+	roleDispatchSent     = "sent"
+	roleDispatchStarting = "starting"
+	roleDispatchParallel = "parallel"
+	roleDispatchPersonal = "personal"
+	roleDispatchFailed   = "failed"
+)
+
 // dispatchRoleStage sends the current stage's prompt to the to-do's working agent. No agent yet is not an error: the
 // document is durable and the app shows the stage waiting. The agent reports back through report_to_supervisor.
 func (s *Service) dispatchRoleStage(ctx context.Context, t Todo, p *assistantwire.RolePipeline) {
+	_ = s.dispatchRoleStageStatus(ctx, t, p)
+}
+
+// dispatchRoleStageStatus is dispatchRoleStage with the delivery state for callers that must report it.
+func (s *Service) dispatchRoleStageStatus(ctx context.Context, t Todo, p *assistantwire.RolePipeline) string {
 	if p == nil || p.Delivery != nil || !s.rolePipelineOn(ctx) || (p.State != assistantwire.RolePipelineRunning && p.State != assistantwire.RolePipelineStateRework) ||
 		p.Current < 0 || p.Current >= len(p.Stages) {
-		return
+		return roleDispatchIdle
 	}
 	if len(p.Stages[p.Current].ParallelRoles) > 0 {
 		go s.dispatchParallelVerify(context.WithoutCancel(ctx), t.ID, p.Current)
-		return
+		return roleDispatchParallel
 	}
 	if rolepipeline.PersonalStage(p) {
 		if _, err := s.beginPersonalStage(ctx, t, p, ""); err != nil {
 			s.logf("task %s: dispatch personal stage: %v", t.ID, err)
+			return roleDispatchFailed
 		}
-		return
+		return roleDispatchPersonal
 	}
 	agent, ok := rolePipelineAgent(t)
 	if !ok {
 		if _, has := rolepipeline.PriorStageSession(p, p.Current); has {
-			go s.handoffRoleStage(context.WithoutCancel(ctx), t, p, p.Current)
-		} else {
-			s.resumeRolePlan(ctx, t, p)
+			return s.handoffRoleStage(context.WithoutCancel(ctx), t, p, p.Current)
 		}
-		return
+		s.resumeRolePlan(ctx, t, p)
+		return roleDispatchIdle
 	}
 	if rolepipeline.StageBoundToAgent(p, assistantwire.RolePipelineMachineID(agent.MachineID), assistantwire.RolePipelineSessionID(agent.SessionID)) {
-		return
+		return roleDispatchSent
 	}
-	s.handoffRoleStage(context.WithoutCancel(ctx), t, p, p.Current)
+	return s.handoffRoleStage(context.WithoutCancel(ctx), t, p, p.Current)
 }
 
 func rolePipelineAgent(t Todo) (TodoAgent, bool) {
@@ -1169,11 +1368,22 @@ func (s *Service) rolePipelineReport(ctx context.Context, t Todo, machine, sessi
 	if err != nil {
 		return rolePipelineReportOutcome{Note: "Collaboration pipeline: could not read its state: " + err.Error(), Handled: true, Refused: true}
 	}
-	if p == nil || (p.State != assistantwire.RolePipelineRunning && p.State != assistantwire.RolePipelineStateRework) {
+	if p == nil {
 		return rolePipelineReportOutcome{}
 	}
-	if rolepipeline.PersonalStage(p) {
-		return rolePipelineReportOutcome{Handled: true, Refused: true, Note: "This stage is assigned to a personal Agent."}
+	// Bind the reporter before any state shortcut: after an early rework or a failed handoff the old review session
+	// may still be in the node listing, and its late done/blocked receipt must be refused (and never fall through to
+	// ordinary supervisor delivery) even though the pipeline already sits in rework/needs_user.
+	if kind == upReportDone || kind == upReportBlocked {
+		if rolepipeline.PersonalStage(p) {
+			return rolePipelineReportOutcome{Handled: true, Refused: true, Note: "This stage is assigned to a personal Agent."}
+		}
+		if _, rerr := rolepipeline.Reporter(p, machine, session); rerr != nil {
+			return rolePipelineReportOutcome{Note: rerr.Error(), Handled: true, Refused: true}
+		}
+	}
+	if p.State != assistantwire.RolePipelineRunning && p.State != assistantwire.RolePipelineStateRework {
+		return rolePipelineReportOutcome{}
 	}
 	if kind != upReportDone && kind != upReportBlocked {
 		return rolePipelineReportOutcome{}

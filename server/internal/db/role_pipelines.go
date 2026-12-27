@@ -96,6 +96,33 @@ func (d *DB) PutTodoRolePipeline(ctx context.Context, todoID string, pipeline js
 	return &TodoRolePipelineRow{TodoID: todoID, Pipeline: pipeline, Revision: revision, UpdatedAt: storedAt}, nil
 }
 
+// putTodoRolePipelineTx commits the same compare-and-set write inside the caller's transaction, so a supervision
+// ledger change and its pipeline revision commit or roll back together.
+func putTodoRolePipelineTx(ctx context.Context, tx pgx.Tx, todoID string, write *TodoRolePipelineWrite) error {
+	if write.ExpectedRevision == 0 {
+		tag, err := tx.Exec(ctx,
+			`INSERT INTO todo_role_pipelines (todo_id, pipeline, revision, updated_at) VALUES ($1, $2, 1, $3)
+			 ON CONFLICT (todo_id) DO NOTHING`, todoID, []byte(write.Pipeline), write.UpdatedAt)
+		if err != nil {
+			return err
+		}
+		if tag.RowsAffected() == 0 {
+			return ErrTodoRolePipelineConflict
+		}
+		return nil
+	}
+	tag, err := tx.Exec(ctx,
+		`UPDATE todo_role_pipelines SET pipeline = $2, revision = revision + 1, updated_at = $3
+		 WHERE todo_id = $1 AND revision = $4`, todoID, []byte(write.Pipeline), write.UpdatedAt, write.ExpectedRevision)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return ErrTodoRolePipelineConflict
+	}
+	return nil
+}
+
 // DeleteTodoRolePipeline removes a to-do's pipeline with the to-do; a missing row is not an error.
 func (d *DB) DeleteTodoRolePipeline(ctx context.Context, todoID string) error {
 	_, err := d.pool.Exec(ctx, `DELETE FROM todo_role_pipelines WHERE todo_id = $1`, todoID)

@@ -161,6 +161,20 @@ type TodoSupervisionGuard struct {
 	DirectionID      *string
 	DirectionIfEmpty bool
 	ExternalRun      *TodoExternalRunReview
+	// RolePipeline writes the collaboration pipeline document in the SAME transaction as the ledger row,
+	// guarded by ExpectedRevision. A pipeline CAS conflict rolls the whole review write back, so a failed
+	// pipeline version never leaves the supervision round counted. It is never serialized into the ledger JSON.
+	RolePipeline *TodoRolePipelineWrite `json:"-"`
+}
+
+// TodoRolePipelineWrite is a compare-and-set pipeline write committed together with its supervision ledger.
+type TodoRolePipelineWrite struct {
+	// Active distinguishes a zero-value holder (the guard was copied before the verdict closure ran) from a
+	// payload the closure attached; the guard pointer itself is shared across that copy boundary.
+	Active           bool
+	Pipeline         json.RawMessage
+	ExpectedRevision int64
+	UpdatedAt        time.Time
 }
 
 func (e todoStateEdit) checkSupervision(prior *time.Time) error {
@@ -215,6 +229,11 @@ func (d *DB) PutTodoSupervision(ctx context.Context, r TodoSupervisionRow) error
 		}
 		if err := edit.write(ctx, tx, change, answer, TodoStateProjection{Todo: edit.row.Legacy, Supervision: &r}); err != nil {
 			return err
+		}
+		if pw := r.StateGuard.RolePipeline; pw != nil && pw.Active {
+			if err := putTodoRolePipelineTx(ctx, tx, r.TodoID, pw); err != nil {
+				return err
+			}
 		}
 		if run := r.StateGuard.ExternalRun; run != nil {
 			if err := putTodoExternalRunReviewTx(ctx, tx, current, *run, r.UpdatedAt); err != nil {

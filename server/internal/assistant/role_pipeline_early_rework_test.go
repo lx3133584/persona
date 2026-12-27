@@ -3,8 +3,14 @@
 package assistant
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
+	"github.com/nwverse/persona/server/internal/db"
+	"github.com/nwverse/persona/server/internal/nodeproto"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -327,4 +333,259 @@ func releasedWriterFixture(t *testing.T) (*Service, *fakeHub, Todo) {
 	s.bindTestRoleStage(t.Context(), todo.ID, 1, "server", "s10000001", "claude", "", "/wt/app", true, false, time.Now())
 	s.releaseRoleStageAgent(t.Context(), todo.ID, "server", "s00000001")
 	return s, f, todoNow(s, todo.ID)
+}
+
+// counterAtomicCASStore injects a concurrent pipeline revision bump at the single ledger transaction boundary.
+// The rework pipeline write now rides inside PutTodoSupervision, so the bump must happen before that transaction;
+// the transaction's pipeline CAS then fails and rolls the supervision ledger write back with it.
+type counterAtomicCASStore struct {
+	*db.DB
+	inject atomic.Bool
+}
+
+func (st *counterAtomicCASStore) PutTodoSupervision(ctx context.Context, row db.TodoSupervisionRow) error {
+	if st.inject.Load() && row.StateGuard.RolePipeline != nil && row.StateGuard.RolePipeline.Active {
+		cur, err := st.DB.TodoRolePipeline(ctx, row.TodoID)
+		if err != nil {
+			return err
+		}
+		// A legal concurrent writer advances the revision after the service loaded its expected one.
+		if _, err := st.DB.PutTodoRolePipeline(ctx, row.TodoID, cur.Pipeline, cur.Revision, time.Now()); err != nil {
+			return err
+		}
+	}
+	return st.DB.PutTodoSupervision(ctx, row)
+}
+
+func counterRework(t *testing.T, s *Service, id string) (string, error) {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{"todo_id": id, "verdict": reviewRework, "note": "counter check: correct the summary"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s.toolTaskReview(t.Context(), "conv1", raw)
+}
+
+func TestCounterReworkConflictMustNotCount(t *testing.T) {
+	st := &counterAtomicCASStore{DB: managerDB(t)}
+	s, f, todo := newSupervisedServiceOn(t, st)
+	reachReviewerRunning(t, s, f, todo)
+	st.inject.Store(true)
+	before := mustRolePipeline(t, s, todo.ID)
+	sentBefore := len(sentToAgent(f))
+	_, err := counterRework(t, s, todo.ID)
+	if !errors.Is(err, errRolePipelineConflict) {
+		t.Fatalf("want CAS conflict, got %v", err)
+	}
+	cur := todoNow(s, todo.ID)
+	got := mustRolePipeline(t, s, todo.ID)
+	if got.ReworkRounds != before.ReworkRounds || len(sentToAgent(f)) != sentBefore {
+		t.Fatal("failed CAS changed pipeline or sent a message")
+	}
+	rows, err := st.ListTodoSupervision(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var durable int
+	for _, r := range rows {
+		if r.TodoID == todo.ID {
+			durable = r.Round
+		}
+	}
+	if cur.Supervision.Round != todo.Supervision.Round || len(cur.Supervision.Reviews) != len(todo.Supervision.Reviews) || durable != todo.Supervision.Round {
+		t.Fatalf("pipeline CAS failed, no message sent, pipeline rounds=%d, but ledger rounds=%d reviews=%d PostgreSQL round=%d", got.ReworkRounds, cur.Supervision.Round, len(cur.Supervision.Reviews), durable)
+	}
+}
+
+func TestCounterFailedWriterStartLeavesOldReviewerActive(t *testing.T) {
+	s, f, todo := newSupervisedServiceOn(t, nil)
+	reviewer := reachReviewerRunning(t, s, f, todo)
+	f.setFailStart(errors.New("counter fixture: writer cannot start"))
+	answer, err := counterRework(t, s, todo.ID)
+	waitFor(t, "writer start failure is recorded", func() bool {
+		p := mustRolePipeline(t, s, todo.ID)
+		return p.Current == 0 && p.Delivery == nil && p.State == assistantwire.RolePipelineNeedsUser
+	})
+	cur := todoNow(s, todo.ID)
+	lateAnswer, lateErr := s.reportToSupervisor(t.Context(), "box", reviewer,
+		json.RawMessage(`{"kind":"blocked","text":"Late reviewer asks for a second opinion","phase":"working"}`), time.Now())
+	active := slicesContainsAgent(cur.Agents, reviewer)
+	t.Logf("review response=%q err=%v; old reviewer active=%v; late blocked response=%q err=%v", answer, err, active, lateAnswer, lateErr)
+	if active || err == nil && strings.Contains(answer, "review session was stopped") || lateErr == nil && !strings.Contains(lateAnswer, "Nobody receives") {
+		t.Fatal("start failed but the old reviewer was not fenced; tool still claims stop/delivery")
+	}
+}
+
+func TestCounterSuccessfulReworkDoesNotStopOldReviewer(t *testing.T) {
+	s, f, todo := newSupervisedServiceOn(t, nil)
+	reviewer := reachReviewerRunning(t, s, f, todo)
+	answer, err := counterRework(t, s, todo.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "old reviewer unlinked", func() bool { return !slicesContainsAgent(todoNow(s, todo.ID).Agents, reviewer) })
+	for _, kind := range []string{"done", "blocked", "question"} {
+		raw, _ := json.Marshal(map[string]string{"kind": kind, "text": "old reviewer after release"})
+		late, err := s.reportToSupervisor(t.Context(), "box", reviewer, raw, time.Now())
+		if !errors.Is(err, errNoSupervisor) {
+			t.Fatalf("late %s: %q %v", kind, late, err)
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, c := range f.calls {
+		if c.Method == "session.interrupt" || c.Method == deviceSessionStop || c.Method == deviceSessionRetire || c.Method == nodeproto.StopIfIdle || c.Method == deviceSessionRetireGuarded {
+			if strings.Contains(string(c.Params), `"`+reviewer+`"`) {
+				return
+			}
+		}
+	}
+	t.Fatalf("old reviewer %s unlinked and its reports rejected, but no node stop/interrupt; response %q", reviewer, answer)
+}
+
+func TestCounterHistoricalTaskSendMustNotRestartOwnerCheck(t *testing.T) {
+	s, f, todo := releasedWriterFixture(t)
+	todo.Agents = append(todo.Agents, TodoAgent{MachineID: "server", SessionID: "s10000001", LinkedAt: time.Now().UTC(), Cwd: "/wt/app", Agent: "claude"})
+	putTodo(s, todo)
+	if _, _, err := s.applyRolePipelineReceipt(t.Context(), todo.ID, assistantwire.RolePipelineReceipt{
+		StageIndex: 1, Kind: assistantwire.RoleReceiptDone, Head: strings.Repeat("a", 40), Verdict: assistantwire.RoleVerdictPass,
+	}, 0, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	putTodoInOwnerUserCheck(t, s, todo.ID)
+	f.setSessions("server", proto.Session{SessionID: "s00000001", MachineID: "server", Cwd: "/wt/app", Agent: "claude", Status: proto.StatusWorking, State: proto.StateWorking, StartedByPersona: true, UpdatedAt: time.Now()})
+	res, err := runJSON(t, s, "conv1", "agent_send", map[string]any{
+		"machine": "server", "session_id": "s00000001", "text": "one note to the previous worker", "task": map[string]any{"title": "Fix it"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cur := todoNow(s, todo.ID)
+	if cur.Supervision.State != reviewUserCheck || cur.ReopenedAt != nil {
+		t.Fatalf("message to historical worker changed owner check to %s, reopened=%v, receipt=%s", cur.Supervision.State, cur.ReopenedAt != nil, res)
+	}
+}
+
+func TestCounterNoProducingStageMustNotReturnToAnotherReviewer(t *testing.T) {
+	p, err := rolepipeline.Normalize("counter", "Reviews only", assistantwire.RolePipelineStartRequest{Stages: []assistantwire.RolePipelineStage{
+		{Role: "@review", Prompt: "first review"}, {Role: "@review", Prompt: "second review"},
+	}}, 2, time.Now(), testCollaborationRoles())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Current, p.State = 1, assistantwire.RolePipelineRunning
+	changed, dispatch, err := rolepipeline.SyncTaskReview(p, reviewRework, "return to the writer", time.Now())
+	if !errors.Is(err, rolepipeline.ErrNoReviewReworkTarget) || changed || dispatch || p.Current != 1 || p.ReworkRounds != 0 {
+		t.Fatalf("no writer exists, yet rework selected review stage %d, changed=%v dispatch=%v rounds=%d err=%v", p.Current, changed, dispatch, p.ReworkRounds, err)
+	}
+}
+
+func TestCounterPersonalStageReworkMustRetireOldTurn(t *testing.T) {
+	p, err := rolepipeline.Normalize("counter", "Personal stages", assistantwire.RolePipelineStartRequest{Stages: []assistantwire.RolePipelineStage{
+		{Role: "@codeinsight", Prompt: "write findings", PersonalAgent: &assistantwire.RolePersonalAgent{AccountID: "writer"}},
+		{Role: "@review", Prompt: "review findings", PersonalAgent: &assistantwire.RolePersonalAgent{AccountID: "reviewer"}},
+	}}, 2, time.Now(), testCollaborationRoles())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Current, p.State = 1, assistantwire.RolePipelineRunning
+	p.PersonalTurn = &assistantwire.RolePersonalTurn{ID: "old-review-turn", SessionKey: "reviewer-chat", StartedAt: time.Now()}
+	changed, dispatch, err := rolepipeline.SyncTaskReview(p, reviewRework, "correct the findings", time.Now())
+	if err != nil || !changed || !dispatch || p.Current != 0 {
+		t.Fatalf("expected rework to writer: %v %v %v %d", changed, dispatch, err, p.Current)
+	}
+	if err := rolepipeline.CheckTurn(p, "old-review-turn"); err == nil || p.PersonalTurn != nil {
+		t.Fatalf("earlier personal producing stage now accepts the old review turn: %+v", p.PersonalTurn)
+	}
+}
+
+func TestCounterReworkMustCarryChecksAndWholeNote(t *testing.T) {
+	s, f, todo := newSupervisedServiceOn(t, nil)
+	reviewer := reachReviewerRunning(t, s, f, todo)
+	raw, _ := json.Marshal(map[string]any{"todo_id": todo.ID, "verdict": reviewRework,
+		"note": strings.Repeat("x", 320) + " note tail marker", "checks": []map[string]any{{"index": 1, "met": false, "evidence": "check evidence marker"}},
+	})
+	before := len(startsOf(f))
+	if reply, err := s.toolTaskReview(t.Context(), "conv1", raw); err != nil {
+		t.Fatalf("tool failed: %v; %q", err, reply)
+	}
+	waitFor(t, "writer delivery", func() bool { cur := todoNow(s, todo.ID); return !slicesContainsAgent(cur.Agents, reviewer) })
+	starts := startsOf(f)
+	if len(starts) != before+1 {
+		t.Fatalf("expected one writer start, got %d", len(starts)-before)
+	}
+	prompt, _ := starts[before]["prompt"].(string)
+	if !strings.Contains(prompt, "note tail marker") || !strings.Contains(prompt, "check evidence marker") {
+		t.Fatalf("writer got the rework prompt but lost note tail=%v and check evidence=%v", !strings.Contains(prompt, "note tail marker"), !strings.Contains(prompt, "check evidence marker"))
+	}
+}
+
+type counterAttachStore struct {
+	*pipelineTestStore
+	onLookup func()
+}
+
+func (st *counterAttachStore) TodoRolePipelines(ctx context.Context, ids []string) ([]*db.TodoRolePipelineRow, error) {
+	if st.onLookup != nil {
+		fn := st.onLookup
+		st.onLookup = nil
+		fn()
+	}
+	return st.pipelineTestStore.TodoRolePipelines(ctx, ids)
+}
+
+func TestCounterActiveLinkChangesDuringHistoricalLookup(t *testing.T) {
+	s, _, oldTodo := releasedWriterFixture(t)
+	mid, sid := "server", "s00000001"
+	newTodo, err := s.createTodo(t.Context(), "Fix it", "New work", "conv1", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	newTodo.Agents = []TodoAgent{{MachineID: mid, SessionID: sid, LinkedAt: time.Now().UTC()}}
+	store := &counterAttachStore{pipelineTestStore: s.store().(*pipelineTestStore)}
+	s.setStore(func() Store { return store })
+	store.onLookup = func() { putTodo(s, newTodo) }
+	if _, ok := s.openTodoOfAgent(mid, sid); ok {
+		t.Fatal("fixture unexpectedly started with an active link")
+	}
+	route, err := s.handTask(t.Context(), "conv1", Device{ID: mid, Name: "Server", Reachable: true},
+		proto.Session{SessionID: sid, Status: proto.StatusWorking}, sendTask{Title: "Fix it"}, "continue")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if current, ok := s.openTodoOfAgent(mid, sid); !ok || current.ID != newTodo.ID {
+		t.Fatal("active link change did not land during lookup")
+	}
+	if route == nil || route.todo.ID != newTodo.ID {
+		if route == nil {
+			t.Fatal("no task route was resolved")
+		}
+		t.Fatalf("new active task exists before routing completes but the message goes under historical task: active=%s route=%s historical=%s", newTodo.ID, route.todo.ID, oldTodo.ID)
+	}
+}
+
+func TestCounterParallelHandoffWindowMustNotCount(t *testing.T) {
+	s, f, todo := newSupervisedServiceOn(t, nil)
+	enablePipelineOffline(t, s)
+	agentTurn(s, f, proto.StatusWorking, "", 0)
+	p := saveTestPipeline(t, s, todo, []assistantwire.RolePipelineStage{
+		{Role: "@dev", Prompt: "write"}, {Role: "@review", Prompt: "review", ParallelRoles: []assistantwire.CollaborationRoleSlug{"@review", "@codeinsight"}},
+	})
+	if _, err := rolepipeline.Decide(p, assistantwire.RolePipelineReceipt{StageIndex: 0, Kind: assistantwire.RoleReceiptDone, Head: strings.Repeat("a", 40)}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.saveRolePipeline(t.Context(), p, p.Revision, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	s.bindTestRoleStage(t.Context(), todo.ID, 0, "box", "s1", "claude", "", "/code/app", false, true, time.Now())
+	// 对应 dispatchParallelVerify 正启动席位但尚未收到节点回执的窗口。
+	s.rolePipelines.mu.Lock()
+	s.rolePipelines.starting = map[string]bool{todo.ID: true}
+	s.rolePipelines.mu.Unlock()
+	before := len(sentToAgent(f))
+	reply, err := counterRework(t, s, todo.ID)
+	cur := todoNow(s, todo.ID)
+	if !errors.Is(err, rolepipeline.ErrReviewHandoffBusy) || cur.Supervision.Round != 0 || len(sentToAgent(f)) != before {
+		t.Fatalf("in-flight parallel handoff was not refused: err=%v ledger round=%d reply=%q", err, cur.Supervision.Round, reply)
+	}
 }

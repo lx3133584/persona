@@ -2,6 +2,8 @@ package assistant
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strings"
 	"time"
 
@@ -25,7 +27,8 @@ const sigCardlessWait = "cardless_wait"
 const ownerWaitCardlessKeyPrefix = "cardless-wait@"
 
 // cardlessSettle is how long a card-less review waits before the supervisor is told, matching decisionSettle: a card
-// being written or an answer on its way is not mistaken for a silent wait.
+// being written or an answer on its way is not mistaken for a silent wait. A review's time begins when the supervisor
+// has the news that the work is finished (reviewTimeStart).
 const cardlessSettle = 10 * time.Minute
 
 // cardlessSince is when the current pending_review round began: the ledger's PendingSince, else its last write.
@@ -38,6 +41,59 @@ func cardlessSince(t Todo) time.Time {
 		return *v.PendingSince
 	}
 	return v.UpdatedAt
+}
+
+// finishNews reports whether g tells the supervisor that the work on its task is finished.
+func (g superviseSignal) finishNews() bool {
+	return g.Kind == sigReview || g.Kind == sigHandoffResult || g.Kind == sigReport && g.Report == upReportDone
+}
+
+// noteFinishTold notes that the supervisor has what signals say of finished work. A turn's signal counts as told on the
+// ledger once a busy conversation's queue has it: it gets the time it arrived, for a manager started again.
+func (s *Service) noteFinishTold(signals []superviseSignal, now time.Time) {
+	for _, g := range signals {
+		if t, ok := s.todoNow(g.Todo); ok && g.finishNews() && t.Supervision != nil && s.supervise.finishTold.Note(t.ID, cardlessSince(t), now) {
+			s.turnReviewArrived(t.ID, now)
+		}
+	}
+}
+
+// reviewTimeStart is when the supervisor's time to review t began: when it had the news that t is finished, or, when no such
+// news is known of, when the round began. ok is false while the news is on its way: in a batch, or in the queue of a busy
+// conversation.
+func (s *Service) reviewTimeStart(ctx context.Context, t Todo) (at time.Time, ok bool) {
+	since := cardlessSince(t)
+	b := &s.supervise
+	if at, ok := b.finishTold.At(t.ID, since); ok {
+		return at, true
+	}
+	news := func(g superviseSignal) bool { return g.Todo == t.ID && g.finishNews() }
+	b.mu.Lock()
+	waits := slices.ContainsFunc(slices.Collect(maps.Values(b.pending)), news)
+	b.mu.Unlock()
+	r := &s.relays
+	r.mu.Lock()
+	if !s.relayLocked(ctx) {
+		r.mu.Unlock()
+		return time.Time{}, false
+	}
+	waits = waits || slices.ContainsFunc(slices.Collect(maps.Values(r.st.SupervisePending)), news)
+	for _, q := range r.st.Queue {
+		for _, msg := range q {
+			if !waits && strings.Contains(msg.Signals, t.ID) {
+				signals, _ := decodeDigestSignals(msg.Signals)
+				waits = slices.ContainsFunc(signals, news)
+			}
+		}
+	}
+	r.mu.Unlock()
+	if waits {
+		return time.Time{}, false
+	}
+	if e, found := s.turnOf(ctx, t.ID); found && e.Signal != nil && e.Signal.Kind == sigReview && e.Signal.Told != nil && e.Signal.Told.After(since) {
+		return *e.Signal.Told, true
+	}
+	return b.finishTold.Unnoted(since), true
 }
 
 // cardlessWorkersStopped says none of the task's active workers still works or holds a card the owner can answer.
@@ -315,6 +371,13 @@ func (s *Service) signalCardlessWait(ctx context.Context, t Todo, agents []proto
 	g, ok := cardlessSignal(t, now)
 	if ctx.Err() != nil || !ok {
 		return
+	}
+	if !ownerWaitCardlessClaim(g) {
+		since, had := s.reviewTimeStart(ctx, t)
+		if !had || now.Sub(since) < cardlessSettle {
+			return
+		}
+		g.Minutes = int(now.Sub(since).Minutes())
 	}
 	// The acceptance book is three-state: "no card found" is not "no card exists". Hold off without stamping so a
 	// later pass retries once the ledger recovers.

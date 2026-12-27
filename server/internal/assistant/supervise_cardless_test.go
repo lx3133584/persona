@@ -21,6 +21,43 @@ import (
 	"github.com/nwverse/persona/server/internal/proto"
 )
 
+// waitsForKnownReview is waitsForReview for a supervisor that was told of the review.
+func waitsForKnownReview(t *testing.T, s *Service, f *fakeHub, todo, reply string) {
+	t.Helper()
+	waitsForReview(t, s, f, todo, reply)
+	s.noteFinishTold([]superviseSignal{{Todo: todo, Kind: sigReview}}, time.Now().UTC())
+}
+
+// A manager started again does not know since when the supervisor knows of a review, when nothing kept says it: the ten minutes
+// count from the start, not from when the work was finished.
+func TestReviewIsNotOverdueRightAfterARestart(t *testing.T) {
+	s, f, todo := newSupervisedService(t)
+	quietDigest(s)
+	holdDigest(s)
+	waitsForReview(t, s, f, todo.ID, "Done.")
+	todo = todoNow(s, todo.ID)
+	if at, ok := s.reviewTimeStart(t.Context(), todo); ok {
+		t.Fatalf("the ten minutes run from %v, before the news is told", at)
+	}
+	s.forgetSupervisePending(todo.ID + "|" + sigReview)
+	s.supervise.mu.Lock()
+	clear(s.supervise.pending)
+	s.supervise.mu.Unlock()
+	s.tasks.turns.mu.Lock()
+	delete(s.tasks.turns.doc.Turns, todo.ID)
+	s.tasks.turns.mu.Unlock()
+	for _, started := range []time.Time{{}, time.Now().Add(20 * time.Minute)} {
+		s.supervise.finishTold.Begin(started)
+		want := cardlessSince(todo)
+		if started.After(want) {
+			want = started
+		}
+		if at, ok := s.reviewTimeStart(t.Context(), todo); !ok || !at.Equal(want) {
+			t.Errorf("started at %v: the ten minutes run from %v (%v), want %v", started, at, ok, want)
+		}
+	}
+}
+
 // A finished, supervised task whose supervisor asked the owner to review or decide only in chat — with no
 // needs_user conclusion, user_check ask, ask_user card or pending worker interaction — must not stay silent: after
 // the settle time the watch hands it back to its supervisor once, naming the card to open (#12648).
@@ -29,7 +66,7 @@ func TestReviewCardlessWaitGoesBackOnce(t *testing.T) {
 	quietDigest(s) // until its message is let go below: the watches' claim stays pending to be read
 	holdDigest(s)
 	ctx := context.Background()
-	waitsForReview(t, s, f, todo.ID, "做完了，你看下要不要这样发布。")
+	waitsForKnownReview(t, s, f, todo.ID, "做完了，你看下要不要这样发布。")
 	if got := todoNow(s, todo.ID).Supervision.State; got != reviewPending {
 		t.Fatalf("state = %q, want pending_review", got)
 	}
@@ -65,7 +102,7 @@ func TestReviewCardlessWaitSkipsPendingCard(t *testing.T) {
 	quietDigest(s)
 	holdDigest(s)
 	ctx := context.Background()
-	waitsForReview(t, s, f, todo.ID, "做完了。")
+	waitsForKnownReview(t, s, f, todo.ID, "做完了。")
 	// The worker comes back with a question of its own: a real pending interaction stands for the owner.
 	agentTurn(s, f, proto.StatusBlocked, "选哪个方案？", 1)
 	s.superviseWatch(ctx, time.Now().Add(cardlessSettle+time.Hour))
@@ -80,7 +117,7 @@ func TestReviewCardlessWaitSkipsOpenAsk(t *testing.T) {
 	quietDigest(s)
 	holdDigest(s)
 	ctx := context.Background()
-	waitsForReview(t, s, f, todo.ID, "做完了。")
+	waitsForKnownReview(t, s, f, todo.ID, "做完了。")
 	// In the fake hub the bot card send fails, but the ask is still kept in the acceptance book (as the undecidable
 	// tests rely on): the book is what the backstop reads.
 	s.askConclusion(ctx, todoNow(s, todo.ID), conclusionInput{Outcome: outcomeDecide, Reason: "要不要发布", Recommend: "发布"})
@@ -99,7 +136,7 @@ func TestReviewCardlessWaitRearmsOnNewRound(t *testing.T) {
 	quietDigest(s)
 	holdDigest(s)
 	ctx := context.Background()
-	waitsForReview(t, s, f, todo.ID, "做完了。")
+	waitsForKnownReview(t, s, f, todo.ID, "做完了。")
 	s.superviseWatch(ctx, time.Now().Add(cardlessSettle+time.Minute))
 	if !slices.Contains(pendingKinds(s, todo.ID), sigCardlessWait) {
 		t.Fatalf("first round not handed back: %v", pendingKinds(s, todo.ID))
@@ -113,7 +150,7 @@ func TestReviewCardlessWaitRearmsOnNewRound(t *testing.T) {
 	}
 	forgetSignals(t, s)
 	holdDigest(s)
-	waitsForReview(t, s, f, todo.ID, "补上了，再看。")
+	waitsForKnownReview(t, s, f, todo.ID, "补上了，再看。")
 	cur := todoNow(s, todo.ID)
 	if cur.Supervision.State != reviewPending || cur.Supervision.CardlessToldAt != nil {
 		t.Fatalf("the new round did not start clean: %+v", cur.Supervision)
@@ -131,7 +168,7 @@ func TestReviewCardlessWaitSurvivesRestart(t *testing.T) {
 	quietDigest(s) // until the claim is let go below: the watch's claim stays pending to be read
 	holdDigest(s)
 	ctx := context.Background()
-	waitsForReview(t, s, f, todo.ID, "做完了。")
+	waitsForKnownReview(t, s, f, todo.ID, "做完了。")
 	s.superviseWatch(ctx, time.Now().Add(cardlessSettle+time.Minute))
 	if !slices.Contains(pendingKinds(s, todo.ID), sigCardlessWait) {
 		t.Fatalf("card-less review not handed back: %v", pendingKinds(s, todo.ID))
@@ -411,7 +448,7 @@ func TestReviewCardlessWaitWaitsForAReachableWorker(t *testing.T) {
 	quietDigest(s)
 	holdDigest(s)
 	ctx := context.Background()
-	waitsForReview(t, s, f, todo.ID, "做完了。")
+	waitsForKnownReview(t, s, f, todo.ID, "做完了。")
 	f.sessionsFail["box"] = 100
 	s.superviseWatch(ctx, time.Now().Add(cardlessSettle+time.Hour))
 	failSupervisionIf(t, slices.Contains(pendingKinds(s, todo.ID), sigCardlessWait), "the hand-back fired while the worker's machine was unreachable")
@@ -431,7 +468,7 @@ func TestCardlessDigestDropsWhenACardAppears(t *testing.T) {
 	quietDigest(s)
 	holdDigest(s)
 	ctx := context.Background()
-	waitsForReview(t, s, f, todo.ID, "做完了。")
+	waitsForKnownReview(t, s, f, todo.ID, "做完了。")
 	s.superviseWatch(ctx, time.Now().Add(cardlessSettle+time.Minute))
 	g := pendingCardlessSignal(t, s, todo.ID)
 	if _, ok := s.digestEntry(ctx, g, ""); !ok {
@@ -453,7 +490,7 @@ func TestCardlessDigestDropsWhenAWorkerResumes(t *testing.T) {
 	quietDigest(s)
 	holdDigest(s)
 	ctx := context.Background()
-	waitsForReview(t, s, f, todo.ID, "做完了。")
+	waitsForKnownReview(t, s, f, todo.ID, "做完了。")
 	s.superviseWatch(ctx, time.Now().Add(cardlessSettle+time.Minute))
 	g := pendingCardlessSignal(t, s, todo.ID)
 	f.setSessions("box", proto.Session{SessionID: "s1", MachineID: "box", Cwd: "/code/app", Agent: "claude",
@@ -472,7 +509,7 @@ func TestReviewCardlessWaitUnderStopWaitsForTheUser(t *testing.T) {
 	s, f, todo := newSupervisedService(t)
 	holdDigest(s)
 	ctx := context.Background()
-	waitsForReview(t, s, f, todo.ID, "做完了，你看下要不要这样发布。")
+	waitsForKnownReview(t, s, f, todo.ID, "做完了，你看下要不要这样发布。")
 	s.markReporter(ctx, "box", todo.Origin)
 	s.setReporterStopped(ctx, todo.Origin, "app")
 	s.superviseWatch(ctx, time.Now().Add(cardlessSettle+time.Minute))
@@ -493,7 +530,7 @@ func TestReviewCardlessWaitHoldsWhenAcceptBookUnreadable(t *testing.T) {
 	s, f, todo := newSupervisedServiceOn(t, st)
 	holdDigest(s)
 	ctx := context.Background()
-	waitsForReview(t, s, f, todo.ID, "做完了。")
+	waitsForKnownReview(t, s, f, todo.ID, "做完了。")
 	s.stopSuperviseTimers()
 	// Force the next acceptance-book read to fail rather than report an empty map.
 	st.fail.Store(true)
@@ -519,7 +556,7 @@ func TestCardlessDigestRetriesWhenAcceptBookUnreadable(t *testing.T) {
 	s, f, todo := newSupervisedServiceOn(t, st)
 	holdDigest(s)
 	ctx := context.Background()
-	waitsForReview(t, s, f, todo.ID, "做完了。")
+	waitsForKnownReview(t, s, f, todo.ID, "做完了。")
 	s.stopSuperviseTimers()
 	s.superviseWatch(ctx, time.Now().Add(cardlessSettle+time.Minute))
 	g := pendingCardlessSignal(t, s, todo.ID)
@@ -787,7 +824,7 @@ func TestCardlessClaimRecoveredPendingDeliversOnce(t *testing.T) {
 			s, f, todo := newSupervisedServiceOn(t, overrideDB(store.DB, store))
 			t.Cleanup(func() { stopCardlessManager(s) })
 			holdDigest(s)
-			waitsForReview(t, s, f, todo.ID, "Ready for review.")
+			waitsForKnownReview(t, s, f, todo.ID, "Ready for review.")
 			legacy := strings.HasPrefix(mode, "legacy_")
 			if legacy {
 				s.todos.mu.Lock()
@@ -873,7 +910,7 @@ func TestCardlessClaimRecoveryRechecksRoundUnderWriteLock(t *testing.T) {
 	s, f, todo := newSupervisedServiceOn(t, overrideDB(store.DB, store))
 	t.Cleanup(func() { stopCardlessManager(s) })
 	holdDigest(s)
-	waitsForReview(t, s, f, todo.ID, "Ready for review.")
+	waitsForKnownReview(t, s, f, todo.ID, "Ready for review.")
 	runCardlessManager(t, s)
 	store.mu.Lock()
 	store.failMarker = true
@@ -921,7 +958,7 @@ func TestCardlessClaimLegacyCompletedMarker(t *testing.T) {
 			runCardlessManager(t, s)
 			t.Cleanup(func() { stopCardlessManager(s) })
 			holdDigest(s)
-			waitsForReview(t, s, f, todo.ID, "Ready for review.")
+			waitsForKnownReview(t, s, f, todo.ID, "Ready for review.")
 			// Finish the review's writes before installing the legacy row
 			// and handing the outbox to the restarted manager.
 			turnsQuiet(t, s, todo.ID)
@@ -968,6 +1005,7 @@ func TestCardlessClaimLegacyRetryDuringRecovery(t *testing.T) {
 	v.PendingSince = nil
 	row := legacyLedgerRow(v, todo.ID, time.Now().Add(-time.Hour).UTC().Truncate(time.Microsecond))
 	s.todos.mu.Unlock()
+	s.supervise.finishTold.Note(todo.ID, row.UpdatedAt, row.UpdatedAt) // as long ago as the round
 	requireSupervisionOK(t, store.DB.PutTodoSupervision(context.Background(), row))
 	store.mu.Lock()
 	store.failMarker = true
@@ -1059,7 +1097,7 @@ func TestCardlessClaimRetrySurvivesDigestAcknowledgment(t *testing.T) {
 				quietDigest(s)
 			}
 			holdDigest(s)
-			waitsForReview(t, s, f, todo.ID, "Ready for review.")
+			waitsForKnownReview(t, s, f, todo.ID, "Ready for review.")
 			runCardlessManager(t, s)
 			store.mu.Lock()
 			store.failMarker = true
@@ -1125,7 +1163,7 @@ func TestCardlessClaimOutboxFailureRetriesAfterRestart(t *testing.T) {
 	runCardlessManager(t, s)
 	t.Cleanup(func() { stopCardlessManager(s) })
 	holdDigest(s)
-	waitsForReview(t, s, f, todo.ID, "Ready for review.")
+	waitsForKnownReview(t, s, f, todo.ID, "Ready for review.")
 	// Drive admission and recovery explicitly. An immediate cardless signal
 	// can otherwise be taken from pending before either assertion.
 	turnsQuiet(t, s, todo.ID)
@@ -1143,6 +1181,7 @@ func TestCardlessClaimOutboxFailureRetriesAfterRestart(t *testing.T) {
 	store.failOutbox = false
 	store.mu.Unlock()
 	again, _ := restartCardlessClaimWithManualDigest(t, store)
+	again.noteFinishTold([]superviseSignal{{Todo: todo.ID, Kind: sigReview}}, time.Now().UTC()) // the supervisor still knows of it
 	again.superviseWatch(context.Background(), now.Add(time.Minute))
 	if !slices.Contains(pendingKinds(again, todo.ID), sigCardlessWait) {
 		t.Fatalf("the failed outbox write permanently spent the review round across restart: ledger=%+v pending=%+v", todoNow(again, todo.ID).Supervision, storedSupervisePending(t, again))
@@ -1155,7 +1194,7 @@ func TestCardlessClaimMarkerFailureKeepsRecoveryRecord(t *testing.T) {
 	runCardlessManager(t, s)
 	t.Cleanup(func() { stopCardlessManager(s) })
 	holdDigest(s)
-	waitsForReview(t, s, f, todo.ID, "Ready for review.")
+	waitsForKnownReview(t, s, f, todo.ID, "Ready for review.")
 	turnsQuiet(t, s, todo.ID)
 	stopCardlessManager(s)
 	store.mu.Lock()

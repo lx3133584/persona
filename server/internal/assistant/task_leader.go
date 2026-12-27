@@ -1390,7 +1390,7 @@ func (s *Service) leaderReview(ctx context.Context, lead TodoAgent, args json.Ra
 	s.forgetSupervisePending(keys...)
 	b.mu.Unlock()
 	if verdict == reviewAccepted || verdict == reviewCancelled {
-		s.dismissAgentSendReplyWaitsForTodo("", t.ID, time.Now(), t.Agents...)
+		s.dismissAgentSendReplyWaitsForTodo("", t.ID, false, time.Now(), t.Agents...)
 	}
 	switch verdict {
 	case reviewAccepted, reviewCancelled:

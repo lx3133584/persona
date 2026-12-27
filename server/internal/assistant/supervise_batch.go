@@ -294,7 +294,7 @@ func (s *Service) releaseDigestBatch(to string, current []superviseSignal, now t
 	defer b.mu.Unlock()
 	var held []superviseSignal
 	for id, g := range b.pending {
-		if g.batchTo != to || signalNotBeforePending(g, now) {
+		if g.loneFor != to && (g.batchTo != to || signalNotBeforePending(g, now)) {
 			continue
 		}
 		held = append(held, g)

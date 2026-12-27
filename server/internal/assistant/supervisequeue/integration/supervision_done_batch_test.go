@@ -32,7 +32,7 @@ func startRestartable(t *testing.T, w *wakeWorld) func() {
 	w.svc = assistant.New(assistant.Options{
 		Hub:     front,
 		Devices: wakeDevices{hub: w.hub, away: &w.away, home: w.home},
-		Store:   func() assistant.Store { return w.st },
+		Store:   func() assistant.Store { return w.store },
 		Modules: []modapi.Module{},
 		Logf: func(format string, args ...any) {
 			t.Logf("%s "+format, append([]any{time.Since(w.now).Round(time.Second)}, args...)...)
@@ -1179,7 +1179,7 @@ func TestZeroBatchMinutesSendsStopsAndCardlessReviewsAtOnce(t *testing.T) {
 				if kind == "idle" {
 					seedPendingSignals(t, w.st, map[string]map[string]any{wakeTodo + "|idle": {"Todo": wakeTodo, "Kind": "idle", "Key": "zero-stop",
 						"At": w.now, "NotBefore": w.now.Add(2 * time.Minute), "Machine": "server", "Session": "worker", "Detail": "zero-stop-detail"}})
-				} else { // the review is told first, and the watch raises this once it has waited ten minutes
+				} else { // the review is told first, and the watch raises this ten minutes after that
 					since := w.now.Add(-8 * time.Minute).UTC().Truncate(time.Microsecond)
 					w.st.supervision[0].State, w.st.supervision[0].UpdatedAt, w.st.supervision[0].PendingSince = "pending_review", since, &since
 				}
@@ -1192,9 +1192,13 @@ func TestZeroBatchMinutesSendsStopsAndCardlessReviewsAtOnce(t *testing.T) {
 				if sent := w.hub.deliveredTo(wakeLead); len(sent) != 1 || strings.Contains(sent[0].Text, "signal="+kind) {
 					t.Fatalf("want one letter about the task before the %s, got %d: %s", kind, len(sent), w.told(wakeLead))
 				}
-				w.at(3 * time.Minute)
-				if n, times := countDeliveredContaining(w, wakeLead, "signal="+kind); n != 1 || times[0] < 2*time.Minute {
-					t.Fatalf("%s was delivered %d time(s) at %v with batching off, want once by 3m: %s", kind, n, times, w.told(wakeLead))
+				from, by := 2*time.Minute, 3*time.Minute
+				if kind == "cardless_wait" {
+					from, by = 10*time.Minute, 12*time.Minute
+				}
+				w.at(by)
+				if n, times := countDeliveredContaining(w, wakeLead, "signal="+kind); n != 1 || times[0] < from {
+					t.Fatalf("%s was delivered %d time(s) at %v with batching off, want once from %v to %v: %s", kind, n, times, from, by, w.told(wakeLead))
 				}
 				w.at(40 * time.Minute)
 				if n, times := countDeliveredContaining(w, wakeLead, "signal="+kind); n != 1 {

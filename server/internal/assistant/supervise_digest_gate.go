@@ -142,7 +142,7 @@ func (s *Service) takePendingBatchWindow(to string, current []superviseSignal, n
 	b.init()
 	var held []superviseSignal
 	for id, g := range b.pending {
-		if g.batchTo != to || g.batchCooling || signalNotBeforePending(g, now) {
+		if g.loneFor != to && (g.batchTo != to || g.batchCooling || signalNotBeforePending(g, now)) {
 			continue
 		}
 		held = append(held, g)
@@ -215,7 +215,7 @@ func splitDigestBatchRetries(list []superviseSignal) (retries, regular []supervi
 }
 
 // releaseDigestBatchDue releases current and merges newer due copies of those same signals.
-// It leaves unrelated pending entries, future deadlines, and explicit NotBefore holds untouched.
+// It leaves unrelated pending entries, future deadlines, and explicit NotBefore holds untouched, but for held answers.
 func (s *Service) releaseDigestBatchDue(to string, current []superviseSignal, now time.Time) []superviseSignal {
 	b := &s.supervise
 	b.mu.Lock()
@@ -227,7 +227,7 @@ func (s *Service) releaseDigestBatchDue(to string, current []superviseSignal, no
 	}
 	var held []superviseSignal
 	for id, g := range b.pending {
-		if !known[id] || g.batchTo != to || g.batchUntil.After(now.Add(time.Second)) || signalNotBeforePending(g, now) {
+		if g.loneFor != to && (!known[id] || g.batchTo != to || g.batchUntil.After(now.Add(time.Second)) || signalNotBeforePending(g, now)) {
 			continue
 		}
 		held = append(held, g)

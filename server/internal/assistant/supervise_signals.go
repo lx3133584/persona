@@ -136,13 +136,14 @@ type mergeTrainTurnWake struct {
 // restarts, partial reads, in-flight retirement, and tried-queue rechecks can identify targets
 // without parsing rendered Detail text.
 type agentSendWakeTarget struct {
-	MachineID string    `json:"machine_id"`
-	SessionID string    `json:"session_id"`
-	Label     string    `json:"label,omitempty"`
-	Outcome   string    `json:"outcome,omitempty"`
-	InputID   string    `json:"input_id,omitempty"`
-	SentAt    time.Time `json:"sent_at,omitzero"`
-	SettledAt time.Time `json:"settled_at,omitzero"`
+	MachineID string          `json:"machine_id"`
+	SessionID string          `json:"session_id"`
+	Label     string          `json:"label,omitempty"`
+	Outcome   string          `json:"outcome,omitempty"`
+	InputID   string          `json:"input_id,omitempty"`
+	SentAt    time.Time       `json:"sent_at,omitzero"`
+	SettledAt time.Time       `json:"settled_at,omitzero"`
+	Answer    agentSendAnswer `json:"answer,omitzero"`
 }
 
 // superviseSignal is one thing about one task the supervisor should know. Key names the stretch of state it is about:
@@ -277,6 +278,7 @@ type superviseSignal struct {
 	batchCooling   bool
 	reviewUrgent   bool
 	batchTier      superviseBatchTier
+	loneFor        string              // a held answer (holdLoneAnswers): the recipient whose next letter takes it along
 	hold           supervisequeue.Hold // a put-back's wait before it is taken again; the same Key raised again keeps it
 	resend         string              // set once a message to a task leader is known not to have gone in: the next one has an ID of its own
 	// digestUrgency is the in-memory fail-open urgency verdict for an optional digest Notice. Empty means not judged;
@@ -576,7 +578,7 @@ func (g superviseSignal) effectiveBatchTier() superviseBatchTier {
 		return g.batchTier // fail-closed: zero means immediate unless verified against live task state
 	case sigNoProgress, sigLoopNoop, sigParkedSummary, sigOverdue, sigStaleTodo, sigDraftPR, sigForegroundStalled,
 		sigReviewNudge, sigLeaderStuck, sigDirectionIdle,
-		sigTodoReady, sigAdmissionWait, sigParentCloseout, sigOwnerWords, sigOwnerPresent, sigBlockersUnblocked:
+		sigTodoReady, sigAdmissionWait, sigParentCloseout, sigCoveredByDone, sigOwnerWords, sigOwnerPresent, sigBlockersUnblocked:
 		return batchTierNotice
 	}
 	if g.plainReply() || g.Kind == sigParkedDue && !g.ParkDateDue || g.Kind == sigStalled && !g.reportedBlock() ||
@@ -591,7 +593,7 @@ func (g superviseSignal) effectiveBatchTier() superviseBatchTier {
 // without a card go at once too, and what does not is only spaced by the recipient's routine cooldown.
 func (g superviseSignal) unbatchedTier() superviseBatchTier {
 	switch g.Kind {
-	case sigIdle, sigCardlessWait:
+	case sigIdle, sigCardlessWait, sigCoveredByDone:
 		return batchTierImmediate
 	case sigReview:
 		if !g.reviewUrgent {
@@ -932,7 +934,8 @@ type superviseBook struct {
 	batchInterval    time.Duration        // last scheduled optional interval, to release it when disabled
 	told             map[string]time.Time // conversation → last accepted supervision message
 	todoTold         map[string]time.Time // conversation + to-do → last wake carrying that to-do's routine news (digest on)
-	matterGrace      truth.GraceTracker   // how long each matter has had nobody at work
+	finishTold       supervisequeue.FinishTold
+	matterGrace      truth.GraceTracker // how long each matter has had nobody at work
 	timer            *time.Timer
 	timerAt          time.Time
 	lastOutageSince  time.Time              // monotonic outage-episode anchor for distinct recovery digest keys (#13158)
@@ -2206,6 +2209,9 @@ func watchSignals(t Todo, agents []proto.Session, now time.Time, groups ...super
 			}
 			return nil
 		}
+		if at := v.CardlessToldAt; at != nil && v.UpdatedAt.Sub(*at) < cardlessSettle {
+			return nil // what moved its key is the note that it is overdue: its supervisor was told of it before (reviewTimeStart)
+		}
 		return []superviseSignal{{Todo: t.ID, Kind: sigReview, Key: reviewKey(v)}}
 	case reviewParked:
 		signals := parkFollowUpSignals(t, now)
@@ -2674,7 +2680,8 @@ func (s *Service) matterReviewActive(t Todo, now time.Time) bool {
 	}
 	switch v.state(t) {
 	case reviewPending:
-		return now.Sub(cardlessSince(t)) < cardlessSettle
+		since, had := s.reviewTimeStart(s.runCtx(), t)
+		return !had || now.Sub(since) < cardlessSettle
 	case reviewRework:
 		return now.Sub(v.UpdatedAt) < superviseAllStoppedAfter
 	case reviewParked:

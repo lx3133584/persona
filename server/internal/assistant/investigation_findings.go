@@ -902,7 +902,7 @@ func (s *Service) reviewInvestigationFindings(ctx context.Context, t Todo, in *f
 		body, err := json.Marshal(report)
 		return string(body), err
 	}
-	s.dismissAgentSendReplyWaitsForTodo(reviewer, t.ID, time.Now(), t.Agents...)
+	s.dismissAgentSendReplyWaitsForTodo(reviewer, t.ID, false, time.Now(), t.Agents...)
 	return fmt.Sprintf("Recorded investigation findings review version %d. The task state stays open for its next review.", in.Version), nil
 }
 

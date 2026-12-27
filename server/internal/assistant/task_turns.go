@@ -873,6 +873,22 @@ func (s *Service) retargetTurnSignalRecipient(ctx context.Context, todoID, recip
 	s.saveTurnsLocked(ctx)
 }
 
+// turnReviewArrived gives the review that todo's turn raised, told already, the time now.
+func (s *Service) turnReviewArrived(todo string, now time.Time) {
+	b := &s.tasks.turns
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	e, ok := b.doc.Turns[todo]
+	if !b.loaded || !ok || e.Signal == nil || e.Signal.Kind != sigReview || e.Signal.Told == nil {
+		return
+	}
+	sig := *e.Signal
+	sig.Told = &now
+	e.Signal = &sig
+	b.doc.Turns[todo] = e
+	_ = s.saveTurnsLocked(s.runCtx())
+}
+
 // turnsTold keeps on the ledger that the turn signals in list need no telling any more: a supervision message carried
 // them (sent, or queued where a restart keeps it), said the same within the deduplication window, or they no longer
 // hold. A manager started again does not tell them a second time; until then it tells them from the ledger. An ordinary

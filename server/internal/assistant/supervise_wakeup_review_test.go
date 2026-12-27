@@ -618,7 +618,7 @@ func TestDecisionHandedOverOutlivesARefusal(t *testing.T) {
 			watch(s)
 		},
 		sigCardlessWait: func(t *testing.T, s *Service, f *fakeHub, todo Todo) {
-			waitsForReview(t, s, f, todo.ID, "Done.")
+			waitsForKnownReview(t, s, f, todo.ID, "Done.")
 			watch(s)
 		},
 		sigDeliveryHold: func(t *testing.T, s *Service, _ *fakeHub, todo Todo) {

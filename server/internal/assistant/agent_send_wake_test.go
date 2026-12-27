@@ -450,7 +450,7 @@ func TestAgentSendReplyWakeFromToolThroughFleetToSendingSideConversation(t *test
 	e.s.toldRecipient("side1", time.Now())
 	e.s.sendDigest(t.Context())
 	got := sendsToConversation(e.f, "side1")
-	if len(got) != 1 || !strings.Contains(got[0], "signal="+sigAgentSendReplies) || !strings.Contains(got[0], "agent_read") {
+	if len(got) != 1 || !strings.Contains(got[0], "signal="+sigAgentSendReplies) || !strings.Contains(got[0], "sample checked") {
 		t.Fatalf("side conversation received %q, want the reply wake", got)
 	}
 	if got := sendsToConversation(e.f, "conv1"); len(got) != 0 {
@@ -738,6 +738,68 @@ func TestAgentSendReplyHandlingActionsRetireWaits(t *testing.T) {
 		s.trackAgentSendReplyWait(ctx, "conv1", "box", row, nextSentAt)
 		s.noteAgentSendReplyObserved("box", row, nextSentAt.Add(time.Second))
 		expectAgentSendWake(t, s, "conv1", todo.ID, "Auditor")
+	})
+
+	// The answer to a message that the review came before is told, unless the review sends the Agent back to work.
+	t.Run("task_review_waits_for_the_unanswered", func(t *testing.T) {
+		for verdict, told := range map[string]bool{"cancelled": true, "rework": false} {
+			s, f := newQuietService(t)
+			s.stopSuperviseTimers()
+			ctx := t.Context()
+			todo, err := s.createTodo(ctx, "Fix login", "", "conv1", "")
+			requireSupervisionOK(t, err)
+			requireSupervisionOK(t, s.superviseTodo(ctx, todo.ID, "conv1", nil, 0))
+			row := agentSendWakeSession("agent-a", "Auditor")
+			row.MachineID, row.Status = "box", proto.StatusWorking
+			f.setSessions("box", row)
+			requireSupervisionOK(t, s.linkTodoAgent(ctx, todo.ID, "box", row.SessionID, row.Title, row.Cwd, "codex"))
+			s.trackAgentSendReplyWait(ctx, "conv1", "box", row, time.Now().Add(-time.Minute))
+			if _, err := runJSON(t, s, "conv1", "task_review", map[string]any{"todo_id": todo.ID, "verdict": verdict, "note": "that is enough"}); err != nil {
+				t.Fatal(err)
+			}
+			row.Status = proto.StatusIdle
+			s.noteAgentSendReplyObserved("box", row, time.Now().Add(time.Second))
+			if wakes := pendingAgentSendWakes(s); (len(wakes) == 1) != told {
+				t.Errorf("%s: the answer after the review waits to be told: %+v, want %v", verdict, wakes, told)
+			}
+		}
+	})
+
+	// A close that is no review withdraws that an Agent waits for somebody, not what one answered, also when one signal has both.
+	t.Run("close_keeps_the_answers", func(t *testing.T) {
+		for name, first := range map[string]string{"both in one": proto.StatusIdle, "no answer": proto.StatusBlocked} {
+			s, f := newQuietService(t)
+			s.stopSuperviseTimers()
+			ctx, sentAt := t.Context(), time.Now().Add(-time.Minute)
+			todo, err := s.createTodo(ctx, "Fix login", "", "conv1", "")
+			requireSupervisionOK(t, err)
+			requireSupervisionOK(t, s.superviseTodo(ctx, todo.ID, "conv1", nil, 0))
+			rows := []proto.Session{agentSendWakeSession("agent-a", "Auditor"), agentSendWakeSession("agent-b", "Builder")}
+			f.setSessions("box", rows...)
+			for _, row := range rows {
+				requireSupervisionOK(t, s.linkTodoAgent(ctx, todo.ID, "box", row.SessionID, row.Title, row.Cwd, "codex"))
+				s.trackAgentSendReplyWait(ctx, "conv1", "box", row, sentAt)
+			}
+			rows[0].Status, rows[1].Status = first, proto.StatusBlocked
+			for i, row := range rows {
+				s.noteAgentSendReplyObserved("box", row, sentAt.Add(time.Duration(i+1)*time.Second))
+			}
+			if len(pendingAgentSendWakes(s)) == 0 {
+				t.Fatalf("%s: nothing waits to be told before the close", name)
+			}
+			if w := serve(s, "PATCH", "/api/v1/todos/"+todo.ID, `{"done":true}`); w.Code != 200 {
+				t.Fatalf("%s: close: %d %s", name, w.Code, w.Body)
+			}
+			told := 0
+			for _, g := range pendingAgentSendWakes(s) {
+				if _, ok, _ := s.agentSendRepliesDigestEntry(ctx, g, "", false); ok {
+					told++
+				}
+			}
+			if want := map[string]int{"both in one": 1}[name]; told != want {
+				t.Errorf("%s: %d signals are told after the close, want %d", name, told, want)
+			}
+		}
 	})
 
 	t.Run("non_tracked_followup_agent_send_clears_prior_wait", func(t *testing.T) {

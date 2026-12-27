@@ -253,10 +253,11 @@ type wakeWorld struct {
 	hub    *setupTestHub
 	now    time.Time // when it starts
 	config map[string]any
-	away   atomic.Bool   // the laptop cannot be reached
-	front  assistant.Hub // what the assistant talks to when it is not hub itself
-	stop   func()        // stops the assistant, for a test that restarts it
-	home   string        // wakeDevices.home
+	away   atomic.Bool     // the laptop cannot be reached
+	front  assistant.Hub   // what the assistant talks to when it is not hub itself
+	stop   func()          // stops the assistant, for a test that restarts it
+	home   string          // wakeDevices.home
+	store  assistant.Store // what the assistant keeps things in
 }
 
 // newWakeWorld is a to-do of wakeLead's with one Agent, idle. Nothing runs yet.
@@ -272,7 +273,7 @@ func newWakeWorld() *wakeWorld {
 		{SessionID: "worker", MachineID: "server", Cwd: "/code/app", Agent: "claude", Status: proto.StatusIdle, Title: "Worker"},
 		{SessionID: "other", MachineID: "server", Assistant: true, Status: proto.StatusIdle, Title: "Other"},
 	}
-	return &wakeWorld{st: st, hub: hub, now: now,
+	return &wakeWorld{st: st, store: st, hub: hub, now: now,
 		config: map[string]any{"machine_id": "server", "main": wakeLead, "leaders": []string{"other"}}}
 }
 
@@ -348,7 +349,7 @@ func (w *wakeWorld) run(t *testing.T) {
 	if front == nil {
 		front = w.hub
 	}
-	w.svc = assistant.New(assistant.Options{Hub: front, Devices: wakeDevices{hub: w.hub, away: &w.away}, Store: func() assistant.Store { return w.st }, Modules: []modapi.Module{},
+	w.svc = assistant.New(assistant.Options{Hub: front, Devices: wakeDevices{hub: w.hub, away: &w.away}, Store: func() assistant.Store { return w.store }, Modules: []modapi.Module{},
 		Logf: func(format string, args ...any) {
 			t.Logf("%s "+format, append([]any{time.Since(w.now).Round(time.Second)}, args...)...)
 		}})

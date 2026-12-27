@@ -409,6 +409,8 @@ func (s *Service) sendDigestLocked(ctx context.Context) {
 			groups[bucket] = append(groups[bucket], g)
 		}
 	}
+	s.holdLoneAnswers(ctx, leaderGroups, now, prev)
+	s.holdLoneAnswers(ctx, groups, now, prev)
 	if gating {
 		if digestPolicy.Enabled {
 			order = s.gateDigestBatchesForPolicy(ctx, order, groups, now, digestPolicy, cooldown)
@@ -2327,15 +2329,18 @@ func (s *Service) agentSendRepliesDigestEntry(ctx context.Context, g superviseSi
 		return prompts.SuperviseEntry{}, false, false
 	}
 	e := prompts.SuperviseEntry{Title: "Agent follow-up replies", Kind: sigAgentSendReplies, Detail: g.Detail, AgentSendIncomplete: g.AgentSendIncomplete, AgentID: singleAgentSendSessionID(g)}
+	e.Said, e.SaidCut = s.answersText(ctx, g)
 	if g.Todo == "" {
 		return e, true, false
 	}
 	t, ok := s.todoNow(g.Todo)
-	if !ok || t.DoneAt != nil {
+	if !ok || t.DoneAt != nil && !g.answersAfter(*t.DoneAt) {
 		return prompts.SuperviseEntry{}, false, false
 	}
 	e.ID, e.Title, e.Link, e.Quiet = t.ID, t.Title, todoLink(web, t.ID), t.Quiet
-	s.setEntryTaskContext(ctx, t, web, &e)
+	if t.DoneAt == nil {
+		s.setEntryTaskContext(ctx, t, web, &e)
+	}
 	return e, true, false
 }
 

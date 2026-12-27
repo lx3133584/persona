@@ -242,7 +242,9 @@ struct UsageCalendar: View {
             .fixedSize()
             .accessibilityHidden(true)
             VStack(alignment: .trailing, spacing: Theme.Space.xxs) {
-                months
+                // No wider than the page's room, which the weeks are counted from: as wide as its weeks, the row made the
+                // page wider, a week more fit, and the two took turns with no end inside one layout pass.
+                months.frame(minWidth: .zero, maxWidth: .infinity, alignment: .trailing)
                 Color.clear
                     .frame(maxWidth: .infinity)
                     .frame(height: gridHeight)

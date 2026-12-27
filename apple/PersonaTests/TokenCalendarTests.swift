@@ -1,6 +1,7 @@
 import Foundation
 @testable import Persona
 import PersonaWire
+import SwiftUI
 import Testing
 
 /// The token calendar (#9506, docs/server/machines.md "Token usage history"): the steps by rank, where each day and
@@ -62,6 +63,29 @@ struct TokenCalendarTests {
         #expect(TokenCalendarLayout.weeks(width: 40) == Theme.Heat.minWeeks)
         #expect(TokenCalendarLayout.weeks(width: 5000) == Theme.Heat.maxWeeks)
     }
+
+    #if os(iOS)
+    /// Drawn on a page a week wider, the calendar takes the room it is offered and no more, so the weeks counted from its
+    /// width stay the same. As wide as its months' row it asked for that week again, and the iPad's new chat page never
+    /// finished its layout.
+    @Test func takesNoMoreThanItsRoom() {
+        let host = UIHostingController(rootView: UsageCalendar(days: Self.days([("2026-11-17", 20)]), picked: .constant(nil)))
+        let window = UIWindow(frame: .zero)
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let week = Theme.Heat.cell + Theme.Heat.gap
+        for room in stride(from: CGFloat(240), through: 900, by: 11) {
+            window.frame = CGRect(x: 0, y: 0, width: room + week, height: 400)
+            window.layoutIfNeeded()
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.03)) // its weeks are drawn after they are counted
+            window.layoutIfNeeded()
+            let taken = host.sizeThatFits(in: CGSize(width: room, height: 400)).width
+            #expect(taken <= room)
+            #expect(TokenCalendarLayout.weeks(width: taken) == TokenCalendarLayout.weeks(width: room))
+        }
+    }
+    #endif
 
     // MARK: Hours
 

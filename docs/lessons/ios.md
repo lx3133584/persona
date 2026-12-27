@@ -197,6 +197,11 @@ screen while an Agent's reply streamed. The report's one main-thread stack was S
   head and the main row above it; under the Duo's side safe area it briefly read 89.67 pt. The head and main row now
   take the column's width and no more, and the write is guarded against echoes (`LayoutEchoGuard`). On the device the
   drag no longer blocked, and the guard never had to refuse a write: the cap is what broke the loop.
+- **Again on the iPad's new chat page (2026-12-27).** Opened from a widget while a sheet closed, it froze about one time
+  in five on the simulator too. The keyboard coming up makes the sheet lay the page out in one pass, and there the token
+  calendar went between 21 and 22 weeks: it counted its weeks from its width, and its months' row, as wide as those weeks,
+  made the page 7 pt wider. The row takes the room it is offered now. A log of each measured width named the two sizes; the
+  stack showed only which view was drawn again.
 - Symbolicate system frames from Xcode's DeviceSupport copy (`…/iOS DeviceSupport/<device> <os>/…/Symbols`) with
   `atos -l <__TEXT vmaddr>` and `vmaddr + offset`; Objective-C UIKit methods resolve, Swift internals of SwiftUI do not.
 

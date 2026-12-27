@@ -482,26 +482,36 @@ func (s *Service) rolePipelineBlocksReview(ctx context.Context, t Todo) (bool, s
 
 type rolePipelineReportOutcome = rolepipeline.ReportOutcome
 
-// syncRolePipelineTaskReview makes task_review authoritative over a pipeline that reached pending_review.
-func (s *Service) syncRolePipelineTaskReview(ctx context.Context, t Todo, verdict, note string, now time.Time) {
+// syncRolePipelineTaskReview makes task_review authoritative over a pipeline that reached pending_review. It reports
+// whether the pipeline took the rework (the caller must not also send the ordinary review text to the review session).
+func (s *Service) syncRolePipelineTaskReview(ctx context.Context, t Todo, verdict, note string, now time.Time) (bool, error) {
 	p, err := s.loadRolePipeline(ctx, t.ID)
 	if err != nil || p == nil || p.State == assistantwire.RolePipelineCancelled {
-		return
+		return false, err
 	}
-	changed, dispatch := rolepipeline.SyncTaskReview(p, verdict, oneLine(note), now)
+	changed, dispatch, err := rolepipeline.SyncTaskReview(p, verdict, oneLine(note), now)
+	if err != nil {
+		return false, err
+	}
 	if !changed {
-		return
+		return false, nil
 	}
 	saved, err := s.saveRolePipeline(ctx, p, p.Revision, now)
 	if err != nil {
-		s.logf("task %s: task_review pipeline sync: %v", t.ID, err)
-		return
+		return false, err
+	}
+	if verdict == reviewRework && len(p.Reworks) > 0 {
+		from := p.Reworks[len(p.Reworks)-1].FromStage
+		if from >= 0 && from < len(p.Stages) {
+			s.releaseSeats(ctx, t.ID, p.Stages[from].VerifySeats)
+		}
 	}
 	if dispatch {
 		if cur, ok := s.todoNow(t.ID); ok {
 			s.dispatchRoleStage(ctx, cur, saved)
 		}
 	}
+	return true, nil
 }
 
 // markRolePipelineReview moves the supervision ledger to pending_review and wakes the supervisor.
@@ -728,7 +738,19 @@ func (s *Service) handoffRoleStage(ctx context.Context, t Todo, p *assistantwire
 		return
 	}
 	launch := rolepipeline.ResolvedStage(stage, resolved)
-	if active && !rolepipeline.NeedsHandoff(p, prev, launch) {
+	// A rework returns to an earlier producing stage while the review session is still linked. Only reuse the
+	// linked session when it is that target stage's own worker; otherwise always hand off so the findings never
+	// get delivered back to the review session.
+	reworkBack := p.State == assistantwire.RolePipelineStateRework &&
+		len(p.Reworks) > 0 && p.Reworks[len(p.Reworks)-1].ToStage == stageIndex
+	activeIsTarget := false
+	if reworkBack && active {
+		if target, ok := rolepipeline.StageSessionFor(p, stageIndex); ok &&
+			string(target.MachineID) == agent.MachineID && string(target.SessionID) == agent.SessionID {
+			activeIsTarget = true
+		}
+	}
+	if active && !rolepipeline.NeedsHandoff(p, prev, launch) && !(reworkBack && !activeIsTarget) {
 		s.sendRoleStageMessage(ctx, t, p, stageIndex)
 		return
 	}

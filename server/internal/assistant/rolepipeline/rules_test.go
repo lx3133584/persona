@@ -76,7 +76,7 @@ func TestDecideProgressionReworkAndReviewContract(t *testing.T) {
 	if summary := SummaryOf(p); summary.Stages[1].Done || summary.Stages[2].Done || !summary.Stages[0].Done {
 		t.Fatalf("wrong rework projection: %+v", summary)
 	}
-	if changed, _ := SyncTaskReview(p, "accepted", "", now); changed {
+	if changed, _, _ := SyncTaskReview(p, "accepted", "", now); changed {
 		t.Fatal("accepted active rework")
 	}
 	// The rework carries the review's findings and evidence back to the implementing stage.

@@ -125,7 +125,7 @@ func TestStageMessageWaitsForEchoAndRespectsCancellation(t *testing.T) {
 		}
 		if cancel {
 			current := Clone(stored)
-			SyncTaskReview(current, "cancelled", "", now)
+			_, _, _ = SyncTaskReview(current, "cancelled", "", now)
 			if _, err := h.save(current, current.Revision, now); err != nil {
 				t.Fatal(err)
 			}
@@ -190,7 +190,7 @@ func TestStageStartCancelledWhileLinking(t *testing.T) {
 		}
 		h.onLink = func() {
 			current, _ := h.load()
-			SyncTaskReview(current, "cancelled", "", now)
+			_, _, _ = SyncTaskReview(current, "cancelled", "", now)
 			cancelled, err := h.save(current, current.Revision, now)
 			if err != nil {
 				t.Fatal(err)
@@ -296,7 +296,7 @@ func TestStageWithdrawalSettlesBlockedTask(t *testing.T) {
 	if _, err := Decide(p, assistantwire.RolePipelineReceipt{Kind: assistantwire.RoleReceiptBlocked, Summary: "missing input"}, now); err != nil {
 		t.Fatal(err)
 	}
-	if changed, dispatch := SyncTaskReview(p, "accepted", "", now); !changed || dispatch || p.State != assistantwire.RolePipelineCompleted || p.Attempts[0].Accepted {
+	if changed, dispatch, _ := SyncTaskReview(p, "accepted", "", now); !changed || dispatch || p.State != assistantwire.RolePipelineCompleted || p.Attempts[0].Accepted {
 		t.Fatalf("withdrawal: %+v", p)
 	}
 	p = testPipeline(t, 2)
@@ -306,7 +306,7 @@ func TestStageWithdrawalSettlesBlockedTask(t *testing.T) {
 		t.Fatal(err)
 	}
 	claimed.State = assistantwire.RolePipelineNeedsUser
-	SyncTaskReview(claimed, "accepted", "", now)
+	_, _, _ = SyncTaskReview(claimed, "accepted", "", now)
 	if _, err = h.save(claimed, claimed.Revision, now); err != nil {
 		t.Fatal(err)
 	}

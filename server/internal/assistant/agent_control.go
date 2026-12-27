@@ -703,9 +703,10 @@ type handedTask struct {
 	supervisor string
 	task       sendTask
 	// wake: its card's (taskCard), wakeResumed when the agent was closed and the message resumes it
-	wake          string
-	run           SessionRef // the agent the text goes to, which its routed line names (#10465)
-	otherWorkNote string
+	wake           string
+	run            SessionRef // the agent the text goes to, which its routed line names (#10465)
+	otherWorkNote  string
+	pipelineAttach bool // the to-do was found through a pipeline's recorded stage session, not an active link
 }
 
 // sendTaskAllowed refuses agent_send's task before anything is sent: an agent working for the user's own todo or
@@ -720,6 +721,10 @@ func (s *Service) sendTaskAllowed(ctx context.Context, self string, am Device, c
 		return err
 	}
 	t, ok := s.openTodoOfAgent(am.ID, c.SessionID)
+	if !ok {
+		// A pipeline stage handoff unlinks the previous stage's Agent while its to-do stays open.
+		t, ok = s.openPipelineTodoForSession(ctx, am.ID, c.SessionID)
+	}
 	if !ok {
 		return nil
 	}
@@ -792,6 +797,25 @@ func (s *Service) handTask(ctx context.Context, self string, am Device, c proto.
 	if s.supervisionRoleOf(ctx, self).IsLeader() || s.liveSideSupervisor(ctx, self) && s.sideOwnsAgent(ctx, self, am.ID, c.SessionID) {
 		supervisor = self
 	}
+	// A released pipeline stage session still belongs to its open to-do: file the task send there instead of
+	// adopting a same-named duplicate. The pipeline itself is not rewound by this plain send. Only when the session
+	// has no active to-do link; an active link (possibly a later task) keeps the ordinary adoption routing.
+	if _, active := s.openTodoOfAgent(am.ID, c.SessionID); !active {
+		if pt, found := s.openPipelineTodoForSession(ctx, am.ID, c.SessionID); found {
+			if err := othersTask(c, pt, self); err != nil && !s.governsSpaceTask(ctx, self, pt) {
+				return nil, fmt.Errorf("%w; nothing was sent", err)
+			}
+			otherWorkNote := ""
+			if err := otherWork(c, pt, task); err != nil {
+				if !s.modelLedOrchestration(ctx) {
+					return nil, err
+				}
+				otherWorkNote = fmt.Sprintf(" Note: %s is already working on your task %s (%q); your message was routed under that task.", agentLabel(c), pt.ID, pt.Title)
+			}
+			return &handedTask{todo: pt, self: self, supervisor: supervisor, run: SessionRef{MachineID: am.ID, SessionID: c.SessionID},
+				otherWorkNote: otherWorkNote, pipelineAttach: true}, nil
+		}
+	}
 	todo, made, err := s.adoptAgentFor(ctx, self, supervisor, am, c, task.Title, text, text, task.DoneWhen, task.ExpectMinutes, adoptionOptions{govern: true})
 	if err != nil {
 		return nil, fmt.Errorf("%w; nothing was sent", err)
@@ -840,7 +864,11 @@ func (h *handedTask) sent(ctx context.Context, s *Service, text string) string {
 		s.logf("task %s: routed feed: %v", h.todo.ID, err)
 	}
 	if !h.made {
-		return fmt.Sprintf(" It already works for your task %s (%q): no new task was made, done_when %s.", h.todo.ID, h.todo.Title, criteriaWords(nil, h.todo.Supervision)) + refused + h.otherWorkNote
+		receipt := fmt.Sprintf(" It already works for your task %s (%q): no new task was made, done_when %s.", h.todo.ID, h.todo.Title, criteriaWords(nil, h.todo.Supervision)) + refused + h.otherWorkNote
+		if h.pipelineAttach {
+			receipt += fmt.Sprintf(" The message is filed on the collaboration pipeline's existing task %s; the pipeline was not rewound and stays at its current stage.", h.todo.ID)
+		}
+		return receipt
 	}
 	sup := h.supervisor
 	if h.todo.Supervision != nil && h.todo.Supervision.Supervisor != "" {
@@ -952,6 +980,55 @@ func (s *Service) openTodoOfAgent(mid, sid string) (Todo, bool) {
 		return Todo{}, false
 	}
 	return copyTodoLocked(t), true
+}
+
+// openPipelineTodoForSession finds an open to-do whose role pipeline recorded mid/sid on a stage, even after the
+// stage handoff unlinked that Agent from the to-do. agent_send with task parameters then files the message under the
+// original to-do instead of adopting a duplicate card; a closed to-do is intentionally not matched.
+func (s *Service) openPipelineTodoForSession(ctx context.Context, mid, sid string) (Todo, bool) {
+	if !s.rolePipelineOn(ctx) || mid == "" || sid == "" {
+		return Todo{}, false
+	}
+	if err := s.ensureTodosLoaded(ctx); err != nil {
+		return Todo{}, false
+	}
+	s.todos.mu.RLock()
+	ids := make([]string, 0, len(s.todos.todos))
+	for id, t := range s.todos.todos {
+		if t != nil && t.DoneAt == nil {
+			ids = append(ids, id)
+		}
+	}
+	s.todos.mu.RUnlock()
+	if len(ids) == 0 {
+		return Todo{}, false
+	}
+	pipelines := make(map[string]*assistantwire.RolePipeline)
+	s.rolePipelines.mu.Lock()
+	for _, id := range ids {
+		if p := s.rolePipelines.byTodo[id]; p != nil {
+			pipelines[id] = p
+		}
+	}
+	s.rolePipelines.mu.Unlock()
+	for id, p := range s.loadMissingRolePipelines(ctx, ids) {
+		if pipelines[id] == nil {
+			pipelines[id] = p
+		}
+	}
+	for id, p := range pipelines {
+		if p == nil {
+			continue
+		}
+		for _, ss := range p.StageSessions {
+			if string(ss.MachineID) == mid && string(ss.SessionID) == sid {
+				if t, ok := s.todoNow(id); ok && t.DoneAt == nil {
+					return t, true
+				}
+			}
+		}
+	}
+	return Todo{}, false
 }
 
 // closedTodoOfAgent is the latest assistant task this agent carried before its new card. It supplies the source of a

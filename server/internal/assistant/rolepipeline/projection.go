@@ -2,6 +2,7 @@ package rolepipeline
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -335,17 +336,65 @@ func BindStageSession(p *assistantwire.RolePipeline, session assistantwire.RoleP
 	return true
 }
 
+// Review rework refusals the task_review tool surfaces instead of silently routing to the review session.
+var (
+	// ErrReviewHandoffBusy means a stage handoff owns the pipeline for a few seconds; the review must be retried.
+	ErrReviewHandoffBusy = errors.New("the collaboration pipeline is handing a stage over right now; wait a few seconds and review again")
+	// ErrNoReviewReworkTarget means the review is the first stage and there is no earlier step to return to.
+	ErrNoReviewReworkTarget = errors.New("the review is the first stage, so there is no earlier producing step to send it back to")
+)
+
+// ReviewRework classifies a supervisor task_review rework against a live pipeline. handled=true means the pipeline
+// owns the rework and rewinds to target; handled=false means it is still on a producing step and the ordinary agent
+// send is the right delivery. A non-nil error refuses the review (handoff in flight, or no earlier step) so the caller
+// never falls back to sending the note to the review session.
+func ReviewRework(p *assistantwire.RolePipeline) (target int, handled bool, err error) {
+	if p == nil || p.State == assistantwire.RolePipelineCancelled {
+		return 0, false, nil
+	}
+	if p.Delivery != nil {
+		return 0, false, ErrReviewHandoffBusy
+	}
+	if p.Current < 0 || p.Current >= len(p.Stages) {
+		return 0, false, nil
+	}
+	switch p.State {
+	case assistantwire.RolePipelinePendingReview, assistantwire.RolePipelineNeedsUser, assistantwire.RolePipelineCompleted:
+		// The verdict step has finished (or the pipeline is blocked/done); the rework returns to production.
+	case assistantwire.RolePipelineRunning, assistantwire.RolePipelineStateRework, assistantwire.RolePipelineReady:
+		// While the reviewer is still working, only its verdict step may be rewound early.
+		if !stageIsVerdict(p.Stages[p.Current]) {
+			return 0, false, nil
+		}
+	default:
+		return 0, false, nil
+	}
+	if p.Current == 0 {
+		return 0, false, ErrNoReviewReworkTarget
+	}
+	target = PreviousProducingStage(p, p.Current)
+	if target < 0 {
+		return 0, false, ErrNoReviewReworkTarget
+	}
+	return target, true, nil
+}
+
+func stageIsVerdict(stage assistantwire.RolePipelineStage) bool {
+	return stage.Contract.Verdict ||
+		stage.Kind == assistantwire.RoleStageReview || stage.Kind == assistantwire.RoleStageVerify
+}
+
 // SyncTaskReview makes task_review authoritative over a pipeline that reached pending_review: an acceptance settles
 // it, a cancellation cancels it, and a supervisor rework reopens the previous producing stage with that note. It
 // reports whether the document changed and whether the reopened stage should be dispatched.
-func SyncTaskReview(p *assistantwire.RolePipeline, verdict, note string, now time.Time) (changed, dispatch bool) {
+func SyncTaskReview(p *assistantwire.RolePipeline, verdict, note string, now time.Time) (changed, dispatch bool, err error) {
 	if p == nil || p.State == assistantwire.RolePipelineCancelled {
-		return false, false
+		return false, false, nil
 	}
 	switch verdict {
 	case "accepted":
 		if p.State != assistantwire.RolePipelinePendingReview && p.State != assistantwire.RolePipelineNeedsUser {
-			return false, false
+			return false, false, nil
 		}
 		p.PersonalTurn = nil
 		p.State = assistantwire.RolePipelineCompleted
@@ -353,17 +402,14 @@ func SyncTaskReview(p *assistantwire.RolePipeline, verdict, note string, now tim
 		p.PersonalTurn = nil
 		p.State = assistantwire.RolePipelineCancelled
 	case "rework":
-		if p.Delivery != nil {
-			return false, false
+		target, handled, reviewErr := ReviewRework(p)
+		if reviewErr != nil {
+			return false, false, reviewErr
 		}
-		if p.State != assistantwire.RolePipelinePendingReview && p.State != assistantwire.RolePipelineNeedsUser && p.State != assistantwire.RolePipelineCompleted {
-			return false, false
+		if !handled {
+			return false, false, nil
 		}
 		from := p.Current
-		target := PreviousProducingStage(p, from)
-		if target < 0 {
-			return false, false
-		}
 		p.ReworkRounds++
 		var findings []string
 		if trimmed := strings.TrimSpace(note); trimmed != "" {
@@ -375,12 +421,12 @@ func SyncTaskReview(p *assistantwire.RolePipeline, verdict, note string, now tim
 		p.Reworks = append(p.Reworks, assistantwire.RolePipelineRework{FromStage: from, ToStage: target, Round: p.ReworkRounds,
 			Findings: findings, Head: LastProducedHead(p), At: now})
 		p.Current, p.State = target, assistantwire.RolePipelineStateRework
-		return true, true
+		return true, true, nil
 	default:
-		return false, false
+		return false, false, nil
 	}
 	p.UpdatedAt = now
-	return true, false
+	return true, false, nil
 }
 
 func cmpOr(a, b string) string {

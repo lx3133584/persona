@@ -29,6 +29,7 @@ import (
 	"github.com/nwverse/persona/server/internal/assistant/parkconsent"
 	"github.com/nwverse/persona/server/internal/assistant/parkwatch"
 	"github.com/nwverse/persona/server/internal/assistant/reworkescalation"
+	"github.com/nwverse/persona/server/internal/assistant/rolepipeline"
 	"github.com/nwverse/persona/server/internal/assistant/schedule"
 	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistantwire"
@@ -477,9 +478,27 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	if err := restated(t, a.Verdict, decision); err != nil {
 		return "", err
 	}
+	reworkBlocked := false
 	if a.Verdict == reviewRework && !decided {
 		if blocked, safetyCap, count := t.Supervision.reworkBlockedWithLimit(a.ReworkKind, modelLed, reworkCap); blocked {
 			return "", taskapp.ReworkCapError(t.ID, safetyCap, count, effectiveMaxReworkRounds(reworkCap), maxReworkRounds)
+		}
+	} else if a.Verdict == reviewRework {
+		reworkBlocked, _, _ = t.Supervision.reworkBlockedWithLimit(a.ReworkKind, modelLed, reworkCap)
+	}
+	// Pipeline rework preflight before any ledger write: a stage handoff in flight or a review with no earlier step
+	// is refused now, so the supervisor's round is not counted and no ordinary fallback message is sent to the
+	// review session. The write-boundary closure re-checks and the post-commit sync re-reads the document.
+	pipelineReworkHandled := false
+	if a.Verdict == reviewRework && t.Supervision != nil && !reworkBlocked {
+		if p, perr := s.loadRolePipeline(ctx, t.ID); perr != nil {
+			return "", perr
+		} else if p != nil {
+			if _, handled, perr := rolepipeline.ReviewRework(p); perr != nil {
+				return "", fmt.Errorf("task %s: %w", t.ID, perr)
+			} else {
+				pipelineReworkHandled = handled
+			}
 		}
 	}
 	returned := t.Supervision != nil && slices.ContainsFunc(t.Supervision.Criteria, func(c db.TodoCriterion) bool { return c.ReturnPending })
@@ -805,7 +824,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			return "", err
 		}
 	}
-	var findingErr, parkTargetErr, autoReviewErr, resumedErr error
+	var findingErr, parkTargetErr, autoReviewErr, resumedErr, pipelineGuardErr error
 	var reviewedAt time.Time
 	withdrawGone := false // withdraw_needs_user, but the task stopped waiting for the user meanwhile: nothing is written
 	var cancelCheckedAgents []TodoAgent
@@ -985,6 +1004,19 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 					verdict, over, overSafetyCap, overCount = reviewNeedsUser, true, safetyCap, count
 				}
 			}
+			if verdict == reviewRework {
+				// Re-read under the write boundary: a handoff that started after the preflight must refuse the
+				// round without writing it, instead of falling through to the ordinary review-session send.
+				if p, perr := s.loadRolePipeline(ctx, t.ID); perr != nil {
+					pipelineGuardErr = perr
+					return false
+				} else if p != nil {
+					if _, _, perr := rolepipeline.ReviewRework(p); perr != nil {
+						pipelineGuardErr = perr
+						return false
+					}
+				}
+			}
 			if verdict == reviewParked {
 				if coverPark {
 					// A covered-by park has no clock/evidence reading streak or re-park budget: its end is the target's
@@ -1113,8 +1145,24 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	if findingErr != nil {
 		return "", findingErr
 	}
+	if pipelineGuardErr != nil {
+		return "", fmt.Errorf("task %s: %w", t.ID, pipelineGuardErr)
+	}
 	if ledgerChanged && !a.UserCheck && (verdict == reviewAccepted || verdict == reviewCancelled || verdict == reviewRework) {
-		s.syncRolePipelineTaskReview(ctx, t, verdict, note, reviewedAt)
+		if verdict == reviewRework {
+			handled, syncErr := s.syncRolePipelineTaskReview(ctx, t, verdict, note, reviewedAt)
+			if syncErr != nil {
+				return "", fmt.Errorf("task %s: %w", t.ID, syncErr)
+			}
+			if !handled && pipelineReworkHandled {
+				// The pipeline owned the rework at preflight but the live document no longer accepts it (a
+				// concurrent receipt or cancellation moved it). Never fall back to sending to the review session.
+				return "", fmt.Errorf("task %s: the collaboration pipeline changed while recording this review; read its current state and review again (nothing was sent to the review session)", t.ID)
+			}
+			pipelineReworkHandled = handled
+		} else {
+			_, _ = s.syncRolePipelineTaskReview(ctx, t, verdict, note, reviewedAt)
+		}
 	}
 	if parkTargetErr != nil {
 		return "", parkTargetErr
@@ -1573,6 +1621,14 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		displayMax = reworkCap
 	}
 	text := prompts.RenderSuperviseRework(prompts.SuperviseRework{Round: v.Round, Max: displayMax, Checks: taskapp.ReworkChecks(checks), Note: note})
+	if pipelineReworkHandled {
+		// The pipeline rewound to its producing stage and dispatchRoleStage delivers the findings there; the
+		// currently linked session is the review step, so the ordinary send must never reach it.
+		stalled := v.stalledReworkRounds()
+		return reworkescalation.Reply(v.Round, reworkCap, maxTotalReworkRounds,
+			"the collaboration pipeline returned the findings to its previous producing stage; the review session was stopped and was not messaged",
+			a.ReworkKind, stalled, modelLed), nil
+	}
 	// The task's origin still owns delivery. Attribute an owner-only refusal to the supervisor who tried this rework.
 	deliveryCtx := context.WithValue(ctx, reworkReviewerKey{}, beginResumeReview(self))
 	if s.reworkEscalate(deliveryCtx, t, v, reworkescalation.LadderKind(a.ReworkKind, a.QualityDefect), text) {

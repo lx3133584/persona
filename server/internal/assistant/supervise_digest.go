@@ -58,6 +58,7 @@ func hasPendingTurnSignalLocked(pending map[string]superviseSignal, todoID strin
 // conversation that dispatched its task (routeTo). A signal that no longer holds (answered, done, reviewed meanwhile) is
 // dropped.
 func (s *Service) sendDigest(ctx context.Context) {
+	ctx = s.withAnswerers(ctx)
 	b := &s.supervise
 	b.digestMu.Lock()
 	defer b.digestMu.Unlock()
@@ -409,8 +410,7 @@ func (s *Service) sendDigestLocked(ctx context.Context) {
 			groups[bucket] = append(groups[bucket], g)
 		}
 	}
-	s.holdLoneAnswers(ctx, leaderGroups, now, prev)
-	s.holdLoneAnswers(ctx, groups, now, prev)
+	s.holdEarly(ctx, now, prev, leaderGroups, groups)
 	if gating {
 		if digestPolicy.Enabled {
 			order = s.gateDigestBatchesForPolicy(ctx, order, groups, now, digestPolicy, cooldown)

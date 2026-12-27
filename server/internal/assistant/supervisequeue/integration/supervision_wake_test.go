@@ -196,6 +196,7 @@ type wakeDevices struct {
 	autoReviewDevices
 	hub  *setupTestHub
 	away *atomic.Bool // the laptop cannot be reached
+	node *hungNode    // the server, when it no longer answers
 	home string       // the server's home directory, for a test whose rows are told apart by where they run
 }
 
@@ -254,6 +255,7 @@ type wakeWorld struct {
 	now    time.Time // when it starts
 	config map[string]any
 	away   atomic.Bool     // the laptop cannot be reached
+	node   hungNode        // wakeDevices.node
 	front  assistant.Hub   // what the assistant talks to when it is not hub itself
 	stop   func()          // stops the assistant, for a test that restarts it
 	home   string          // wakeDevices.home

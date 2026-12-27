@@ -857,7 +857,7 @@ func TestMatterReviewActiveDropsUnwokenParksPastUntil(t *testing.T) {
 	} {
 		for _, later := range []time.Duration{0, 30 * 24 * time.Hour} {
 			todo := Todo{ID: "t1", Supervision: &Supervision{Supervisor: "lead", State: reviewParked, Reviews: []TaskReview{tc.r}}}
-			if got := (&Service{}).matterReviewActive(todo, now.Add(later)); got != tc.wantActive {
+			if got := (&Service{}).matterReviewActive(todo, now.Add(later), nil); got != tc.wantActive {
 				t.Errorf("%s +%v: matterReviewActive=%v, want %v", tc.name, later, got, tc.wantActive)
 			}
 		}

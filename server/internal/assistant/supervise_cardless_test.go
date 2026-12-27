@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/repositorystore"
+	"github.com/nwverse/persona/server/internal/assistant/supervisequeue"
 	"github.com/nwverse/persona/server/internal/assistantwire"
 	"github.com/nwverse/persona/server/internal/db"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -25,7 +26,95 @@ import (
 func waitsForKnownReview(t *testing.T, s *Service, f *fakeHub, todo, reply string) {
 	t.Helper()
 	waitsForReview(t, s, f, todo, reply)
-	s.noteFinishTold([]superviseSignal{{Todo: todo, Kind: sigReview}}, time.Now().UTC())
+	toldOfReview(s, todo, time.Now().UTC())
+}
+
+// waitsForOldReview is waitsForKnownReview for a review of longer ago than cardlessSettle, which goes by the clock when a message
+// goes out. It returns since when the supervisor knows of it.
+func waitsForOldReview(t *testing.T, s *Service, f *fakeHub, todo, reply string) time.Time {
+	t.Helper()
+	waitsForReview(t, s, f, todo, reply)
+	at := time.Now().Add(-cardlessSettle - time.Minute).UTC().Truncate(time.Microsecond)
+	_, _, err := s.updateSupervisionAt(context.Background(), todo, at, func(v *Supervision) bool { v.PendingSince = &at; return true })
+	requireSupervisionOK(t, err)
+	toldOfReview(s, todo, at)
+	return at
+}
+
+// reviewTimeOver has the supervisor of todo know that it is finished for longer than a review may take. A legacy round begins
+// with the ledger's last write, so that goes back as far. A manager started again may have looked at the reminder already and
+// put it back for some seconds: those are over too.
+func reviewTimeOver(t *testing.T, s *Service, todo string) {
+	t.Helper()
+	b := &s.supervise
+	b.digestMu.Lock() // no delivery is under way
+	defer b.digestMu.Unlock()
+	at := time.Now().Add(-cardlessSettle - time.Second).UTC().Truncate(time.Microsecond)
+	if v := todoNow(s, todo).Supervision; v.PendingSince == nil && v.UpdatedAt.After(at) {
+		_, _, err := s.updateSupervisionAt(context.Background(), todo, at, func(*Supervision) bool { return true })
+		requireSupervisionOK(t, err)
+	}
+	b.finishTold.Note("", "", time.Time{}, time.Now().Add(25*time.Hour)) // what was noted before is a day old: it goes
+	toldOfReview(s, todo, at)
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for id, g := range b.pending {
+		if g.Todo == todo && g.Kind == sigCardlessWait {
+			g.hold = supervisequeue.Hold{}
+			b.pending[id] = g
+		}
+	}
+}
+
+// A reminder that a restart brings back beside the news it follows waits for its time, over another restart too, and
+// then goes out once.
+func TestRecoveredReminderWaitsBehindTheNewsAndIsKept(t *testing.T) {
+	store := &cardlessClaimStore{DB: taskRecoveryDatabase(t)}
+	s, f, todo := newSupervisedServiceOn(t, overrideDB(store.DB, store))
+	t.Cleanup(func() { stopCardlessManager(s) })
+	holdDigest(s)
+	waitsForOldReview(t, s, f, todo.ID, "Ready for review.")
+	store.mu.Lock()
+	store.failMarker = true
+	store.mu.Unlock()
+	s.superviseWatch(context.Background(), time.Now().Add(cardlessSettle+time.Minute))
+	g := pendingCardlessSignal(t, s, todo.ID)
+	stopCardlessManager(s)
+	store.mu.Lock()
+	store.failMarker = false
+	store.mu.Unlock()
+	news := func(f *fakeHub) (n int) {
+		for _, text := range f.notices() {
+			n += strings.Count(text, "signal=review") - strings.Count(text, "signal=review_")
+		}
+		return n
+	}
+	again, nextHub := restartCardlessClaim(t, overrideDB(store.DB, store))
+	flushCardlessClaim(again)
+	drainMainRelays(t, again)
+	if told, reminded := news(nextHub), cardlessNotices(nextHub); told != 1 || reminded != 0 {
+		t.Fatalf("right after the restart the supervisor was told the news %d times and reminded %d times, want 1 and 0", told, reminded)
+	}
+	if _, ok := storedSupervisePending(t, again)[g.id()]; !ok {
+		t.Fatal("the reminder that waits is no longer kept")
+	}
+	stopCardlessManager(again)
+	third, thirdHub := restartCardlessClaim(t, overrideDB(store.DB, store))
+	reviewTimeOver(t, third, todo.ID)
+	flushCardlessClaim(third)
+	drainMainRelays(t, third)
+	if told, reminded := news(thirdHub), cardlessNotices(thirdHub); told != 0 || reminded != 1 {
+		t.Fatalf("once its time was over the supervisor was told the news %d times and reminded %d times, want 0 and 1", told, reminded)
+	}
+	if _, ok := storedSupervisePending(t, third)[g.id()]; ok {
+		t.Fatal("the reminder stayed pending after it went out")
+	}
+}
+
+// toldOfReview notes that the supervisor of todo has the news that it is finished since at.
+func toldOfReview(s *Service, todo string, at time.Time) {
+	g := superviseSignal{Todo: todo, Kind: sigReview}
+	s.noteFinishTold(s.digestTo(context.Background(), s.settings(context.Background()), g), []superviseSignal{g}, at)
 }
 
 // A manager started again does not know since when the supervisor knows of a review, when nothing kept says it: the ten minutes
@@ -36,7 +125,7 @@ func TestReviewIsNotOverdueRightAfterARestart(t *testing.T) {
 	holdDigest(s)
 	waitsForReview(t, s, f, todo.ID, "Done.")
 	todo = todoNow(s, todo.ID)
-	if at, ok := s.reviewTimeStart(t.Context(), todo); ok {
+	if at, ok := s.reviewTimeStart(t.Context(), todo, s.finishNewsOnWay(t.Context())); ok {
 		t.Fatalf("the ten minutes run from %v, before the news is told", at)
 	}
 	s.forgetSupervisePending(todo.ID + "|" + sigReview)
@@ -52,7 +141,7 @@ func TestReviewIsNotOverdueRightAfterARestart(t *testing.T) {
 		if started.After(want) {
 			want = started
 		}
-		if at, ok := s.reviewTimeStart(t.Context(), todo); !ok || !at.Equal(want) {
+		if at, ok := s.reviewTimeStart(t.Context(), todo, s.finishNewsOnWay(t.Context())); !ok || !at.Equal(want) {
 			t.Errorf("started at %v: the ten minutes run from %v (%v), want %v", started, at, ok, want)
 		}
 	}
@@ -66,15 +155,15 @@ func TestReviewCardlessWaitGoesBackOnce(t *testing.T) {
 	quietDigest(s) // until its message is let go below: the watches' claim stays pending to be read
 	holdDigest(s)
 	ctx := context.Background()
-	waitsForKnownReview(t, s, f, todo.ID, "做完了，你看下要不要这样发布。")
+	known := waitsForOldReview(t, s, f, todo.ID, "做完了，你看下要不要这样发布。")
 	if got := todoNow(s, todo.ID).Supervision.State; got != reviewPending {
 		t.Fatalf("state = %q, want pending_review", got)
 	}
 	// Inside the settle window: nothing yet.
-	s.superviseWatch(ctx, time.Now().Add(cardlessSettle-time.Minute))
+	s.superviseWatch(ctx, known.Add(cardlessSettle-time.Minute))
 	failSupervisionIf(t, slices.Contains(pendingKinds(s, todo.ID), sigCardlessWait), "a card-less review was handed back inside the settle window")
 	before := len(f.notices())
-	s.superviseWatch(ctx, time.Now().Add(cardlessSettle+time.Minute))
+	s.superviseWatch(ctx, known.Add(cardlessSettle+time.Minute))
 	if !slices.Contains(pendingKinds(s, todo.ID), sigCardlessWait) {
 		t.Fatalf("a card-less review was not handed back: %v", pendingKinds(s, todo.ID))
 	}
@@ -161,6 +250,131 @@ func TestReviewCardlessWaitRearmsOnNewRound(t *testing.T) {
 	}
 }
 
+// A reorganization that hands a finished task over tells its next lead of it, also when the former one was reminded a moment ago
+// or the assistant restarts before it told anybody. One that leaves the task with its lead wakes nobody.
+func TestReorganizedReviewReachesTheNextLead(t *testing.T) {
+	const news, reminder = "signal=review", "signal=cardless_wait"
+	for _, tc := range []struct {
+		name  string
+		waits string // where the former lead's reminder still is: "batch" or "queue"; it has it when empty
+		early bool   // what waits goes out before the next round of supervision
+		again bool   // the assistant restarts right after the change
+		body  string // of the reorganization, after the to-do; it hands the task over when empty
+	}{
+		{name: "reminded"},
+		{name: "reminded_then_restart", again: true},
+		{name: "reminder_in_batch", waits: "batch"},
+		{name: "reminder_in_batch_goes_first", waits: "batch", early: true},
+		{name: "reminder_in_batch_then_restart", waits: "batch", again: true},
+		{name: "reminder_in_queue", waits: "queue"},
+		{name: "reminder_in_queue_goes_first", waits: "queue", early: true},
+		{name: "reminder_in_queue_then_restart", waits: "queue", again: true},
+		{name: "direction_only", body: `"direction_id":"lead0002"`},
+		{name: "parent_only", body: `"part_of":%q`},
+		{name: "direction_only_then_restart", again: true, body: `"direction_id":"lead0002"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			database := taskRecoveryDatabase(t)
+			s, f, todo := newSupervisedServiceOn(t, database)
+			lead := func(status string) proto.Session {
+				return proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: status, State: status}
+			}
+			leads := func(s *Service, f *fakeHub, status string) {
+				f.mu.Lock()
+				f.known["lead0002"] = true
+				f.mu.Unlock()
+				f.setSessions("server", lead(status), proto.Session{SessionID: "lead0002", MachineID: "server", Assistant: true, Status: proto.StatusIdle, State: proto.StateIdle})
+				setSettings(t, s, func(v *Settings) { v.Leaders = []string{"lead0002"} })
+			}
+			told := func(f *fakeHub, conv, text string) (n int) {
+				for _, letter := range sendsToConversation(f, conv) {
+					n += strings.Count(letter, text) - strings.Count(letter, text+"_") // review_nudge is another one
+				}
+				return n
+			}
+			deliver := func(s *Service) {
+				setSuperviseTimings(s, superviseTimings{gather: time.Nanosecond, every: time.Nanosecond, urgent: time.Nanosecond}) // all is due
+				flushCardlessClaim(s)
+				quietDigest(s)
+			}
+			quietDigest(s)
+			holdDigest(s)
+			leads(s, f, proto.StatusIdle)
+			known := waitsForOldReview(t, s, f, todo.ID, "Done.")
+			s.superviseWatch(t.Context(), known.Add(time.Minute))
+			deliver(s)
+			if n := told(f, "conv1", news); n != 1 {
+				t.Fatalf("the former lead was told of the review %d times", n)
+			}
+			s.superviseWatch(t.Context(), time.Now())
+			if kinds := pendingKinds(s, todo.ID); !slices.Contains(kinds, sigCardlessWait) || todoNow(s, todo.ID).Supervision.CardlessToldAt == nil {
+				t.Fatalf("the former lead is not reminded: %v", kinds)
+			}
+			if tc.waits == "queue" {
+				leads(s, f, proto.StatusWorking)
+			}
+			if tc.waits != "batch" {
+				deliver(s)
+			}
+			if n, queued := told(f, "conv1", reminder), len(queuedRelays(s, "conv1")); (n == 1) != (tc.waits == "") || (queued == 1) != (tc.waits == "queue") {
+				t.Fatalf("the former lead was reminded %d times, and %d letters wait for it", n, queued)
+			}
+			body, moves := `"direction_id":"lead0002","transfer_supervision":true`, tc.body == ""
+			if tc.name == "parent_only" {
+				body = fmt.Sprintf(tc.body, mustCreateReorgTodo(t, s, "Parent", "", "conv1", "", "", nil).ID)
+			} else if !moves {
+				body = tc.body
+			}
+			before := len(sendsToConversation(f, "conv1"))
+			mustReorgOK(t, s, fmt.Sprintf(`{"ids":[%q],%s}`, todo.ID, body), "reorganize")
+			ledgers, err := database.ListTodoSupervision(t.Context())
+			requireSupervisionOK(t, err)
+			i := slices.IndexFunc(ledgers, func(r db.TodoSupervisionRow) bool { return r.TodoID == todo.ID })
+			if v := todoNow(s, todo.ID).Supervision; (v.Supervisor == "lead0002") != moves || (v.CardlessToldAt == nil) != moves || (ledgers[i].CardlessToldAt == nil) != moves {
+				t.Fatalf("supervisor %q, reminded at %v, in the database at %v", v.Supervisor, v.CardlessToldAt, ledgers[i].CardlessToldAt)
+			}
+			hubs := []*fakeHub{f}
+			if tc.again {
+				s.stopSuperviseTimers()
+				var next *fakeHub
+				s, next = restartedOnTimed(t, database, superviseTimings{gather: time.Hour, every: time.Hour, urgent: time.Hour})
+				holdDigest(s)
+				next.setSessions("box", proto.Session{SessionID: "s1", MachineID: "box", Status: proto.StatusIdle, State: proto.StateIdle})
+				leads(s, next, proto.StatusIdle)
+				requireSupervisionOK(t, s.ensureTodosLoaded(t.Context()))
+				s.restoreSupervisePending(t.Context())
+				hubs = append(hubs, next)
+			} else {
+				leads(s, f, proto.StatusIdle)
+			}
+			if tc.early {
+				deliver(s)
+			}
+			for range 3 {
+				s.superviseWatch(t.Context(), time.Now())
+				deliver(s)
+			}
+			got := map[string]int{}
+			for _, f := range hubs {
+				got[news] += told(f, "lead0002", news)
+				got[reminder] += told(f, "lead0002", reminder)
+				got["former"] += len(sendsToConversation(f, "conv1"))
+			}
+			t.Logf("the next lead was told the news %d times and reminded %d times; the former one got %d letters more", got[news], got[reminder], got["former"]-before)
+			switch {
+			case got["former"] != before && !tc.again:
+				t.Errorf("the former lead got %d letters more", got["former"]-before)
+			case !moves && got[news]+got[reminder] != 0:
+				t.Errorf("a conversation that does not lead the task was told %v", got)
+			case moves && tc.waits == "" && (got[news] != 1 || got[reminder] != 0):
+				t.Errorf("the next lead was told %v, want the news once", got)
+			case moves && (got[news] > 1 || got[reminder] > 1 || got[news]+got[reminder] == 0):
+				t.Errorf("the next lead was told %v, want one of them, and none twice", got)
+			}
+		})
+	}
+}
+
 // The round marker survives a manager restart on a Postgres-backed service, so the same round is not told twice.
 func TestReviewCardlessWaitSurvivesRestart(t *testing.T) {
 	database := taskRecoveryDatabase(t)
@@ -168,8 +382,8 @@ func TestReviewCardlessWaitSurvivesRestart(t *testing.T) {
 	quietDigest(s) // until the claim is let go below: the watch's claim stays pending to be read
 	holdDigest(s)
 	ctx := context.Background()
-	waitsForKnownReview(t, s, f, todo.ID, "做完了。")
-	s.superviseWatch(ctx, time.Now().Add(cardlessSettle+time.Minute))
+	waitsForOldReview(t, s, f, todo.ID, "做完了。")
+	s.superviseWatch(ctx, time.Now())
 	if !slices.Contains(pendingKinds(s, todo.ID), sigCardlessWait) {
 		t.Fatalf("card-less review not handed back: %v", pendingKinds(s, todo.ID))
 	}
@@ -611,14 +825,14 @@ func TestReportedOwnerWaitWithoutJudgeGetsCardlessBackstop(t *testing.T) {
 			}
 			f.setSessions(c.MachineID, c)
 			lists := machineSessions{c.MachineID: {list: []proto.Session{c}}}
-			s.signalCardlessWait(t.Context(), todoNow(s, task.ID), []proto.Session{c}, lists, now.Add(cardlessSettle+time.Second))
+			s.signalCardlessWait(t.Context(), todoNow(s, task.ID), []proto.Session{c}, lists, now.Add(cardlessSettle+time.Second), s.finishNewsOnWay(t.Context()))
 			got := todoNow(s, task.ID)
 			if pending {
 				failSupervisionIf(t, got.Supervision.Waits != nil, "an answerable worker card was duplicated")
 				return
 			}
 			failSupervisionIf(t, got.Supervision.Waits == nil || !got.Supervision.Waits.Work.Equal(got.runtimeAt), "raw owner wait has no durable supervisor handoff")
-			s.signalCardlessWait(t.Context(), got, []proto.Session{c}, lists, got.Supervision.Waits.At.Add(cardlessSettle+time.Second))
+			s.signalCardlessWait(t.Context(), got, []proto.Session{c}, lists, got.Supervision.Waits.At.Add(cardlessSettle+time.Second), s.finishNewsOnWay(t.Context()))
 			failSupervisionIf(t, !slices.Contains(pendingKinds(s, task.ID), sigCardlessWait), "raw owner wait never reaches existing cardless backstop")
 		})
 	}
@@ -824,7 +1038,7 @@ func TestCardlessClaimRecoveredPendingDeliversOnce(t *testing.T) {
 			s, f, todo := newSupervisedServiceOn(t, overrideDB(store.DB, store))
 			t.Cleanup(func() { stopCardlessManager(s) })
 			holdDigest(s)
-			waitsForKnownReview(t, s, f, todo.ID, "Ready for review.")
+			waitsForOldReview(t, s, f, todo.ID, "Ready for review.")
 			legacy := strings.HasPrefix(mode, "legacy_")
 			if legacy {
 				s.todos.mu.Lock()
@@ -860,6 +1074,7 @@ func TestCardlessClaimRecoveredPendingDeliversOnce(t *testing.T) {
 			store.failMarker = false
 			store.mu.Unlock()
 			again, nextHub := restartCardlessClaim(t, overrideDB(store.DB, store))
+			reviewTimeOver(t, again, todo.ID)
 			flushCardlessClaim(again)
 			drainMainRelays(t, again)
 			// The in-process restart has two timings, each one message in all (#19331). A stop that cancels the stopped
@@ -894,7 +1109,8 @@ func TestCardlessClaimRecoveredPendingDeliversOnce(t *testing.T) {
 				if _, err := reviewErr(third, todo.ID, map[string]any{"verdict": reviewRework, "note": "Add the missing regression."}); err != nil {
 					t.Fatal(err)
 				}
-				waitsForReview(t, third, thirdHub, todo.ID, "The regression is ready.")
+				waitsForOldReview(t, third, thirdHub, todo.ID, "The regression is ready.")
+				reviewTimeOver(t, third, todo.ID)
 				third.superviseWatch(context.Background(), time.Now().Add(cardlessSettle+time.Minute))
 				flushCardlessClaim(third)
 				if got := cardlessNotices(thirdHub); got != 1 {
@@ -958,7 +1174,7 @@ func TestCardlessClaimLegacyCompletedMarker(t *testing.T) {
 			runCardlessManager(t, s)
 			t.Cleanup(func() { stopCardlessManager(s) })
 			holdDigest(s)
-			waitsForKnownReview(t, s, f, todo.ID, "Ready for review.")
+			waitsForOldReview(t, s, f, todo.ID, "Ready for review.")
 			// Finish the review's writes before installing the legacy row
 			// and handing the outbox to the restarted manager.
 			turnsQuiet(t, s, todo.ID)
@@ -968,6 +1184,7 @@ func TestCardlessClaimLegacyCompletedMarker(t *testing.T) {
 			v.PendingSince, v.CardlessToldAt = nil, &stamp
 			requireSupervisionOK(t, store.DB.PutTodoSupervision(context.Background(), legacyLedgerRow(v, todo.ID, stamp)))
 			again, nextHub := restartCardlessClaimWithManualDigest(t, store)
+			reviewTimeOver(t, again, todo.ID)
 			if pending {
 				g := superviseSignal{Todo: todo.ID, Kind: sigCardlessWait, Key: "cardless@" + stamp.Add(-time.Hour).Format(time.RFC3339Nano), At: stamp}
 				again.signal(g)
@@ -1005,7 +1222,7 @@ func TestCardlessClaimLegacyRetryDuringRecovery(t *testing.T) {
 	v.PendingSince = nil
 	row := legacyLedgerRow(v, todo.ID, time.Now().Add(-time.Hour).UTC().Truncate(time.Microsecond))
 	s.todos.mu.Unlock()
-	s.supervise.finishTold.Note(todo.ID, row.UpdatedAt, row.UpdatedAt) // as long ago as the round
+	s.supervise.finishTold.Note(todo.ID, s.settings(context.Background()).Main, row.UpdatedAt, row.UpdatedAt) // as long ago as the round
 	requireSupervisionOK(t, store.DB.PutTodoSupervision(context.Background(), row))
 	store.mu.Lock()
 	store.failMarker = true
@@ -1097,7 +1314,7 @@ func TestCardlessClaimRetrySurvivesDigestAcknowledgment(t *testing.T) {
 				quietDigest(s)
 			}
 			holdDigest(s)
-			waitsForKnownReview(t, s, f, todo.ID, "Ready for review.")
+			waitsForOldReview(t, s, f, todo.ID, "Ready for review.")
 			runCardlessManager(t, s)
 			store.mu.Lock()
 			store.failMarker = true
@@ -1124,6 +1341,7 @@ func TestCardlessClaimRetrySurvivesDigestAcknowledgment(t *testing.T) {
 			store.failMarker = false
 			store.mu.Unlock()
 			again, nextHub := restartCardlessClaim(t, overrideDB(store.DB, store))
+			reviewTimeOver(t, again, todo.ID)
 			flushCardlessClaim(again)
 			if got := cardlessNotices(nextHub); got != 1 {
 				t.Fatalf("retry survived but did not deliver after restart: %d", got)
@@ -1181,7 +1399,7 @@ func TestCardlessClaimOutboxFailureRetriesAfterRestart(t *testing.T) {
 	store.failOutbox = false
 	store.mu.Unlock()
 	again, _ := restartCardlessClaimWithManualDigest(t, store)
-	again.noteFinishTold([]superviseSignal{{Todo: todo.ID, Kind: sigReview}}, time.Now().UTC()) // the supervisor still knows of it
+	toldOfReview(again, todo.ID, time.Now().UTC()) // the supervisor still knows of it
 	again.superviseWatch(context.Background(), now.Add(time.Minute))
 	if !slices.Contains(pendingKinds(again, todo.ID), sigCardlessWait) {
 		t.Fatalf("the failed outbox write permanently spent the review round across restart: ledger=%+v pending=%+v", todoNow(again, todo.ID).Supervision, storedSupervisePending(t, again))
@@ -1194,18 +1412,19 @@ func TestCardlessClaimMarkerFailureKeepsRecoveryRecord(t *testing.T) {
 	runCardlessManager(t, s)
 	t.Cleanup(func() { stopCardlessManager(s) })
 	holdDigest(s)
-	waitsForKnownReview(t, s, f, todo.ID, "Ready for review.")
+	known := waitsForOldReview(t, s, f, todo.ID, "Ready for review.")
 	turnsQuiet(t, s, todo.ID)
 	stopCardlessManager(s)
 	store.mu.Lock()
 	store.failMarker = true
 	store.mu.Unlock()
-	s.superviseWatch(context.Background(), time.Now().Add(cardlessSettle+time.Minute))
+	s.superviseWatch(context.Background(), time.Now())
 	failSupervisionIf(t, todoNow(s, todo.ID).Supervision.CardlessToldAt != nil, "the failed marker write acknowledged the review round")
 	store.mu.Lock()
 	store.failMarker = false
 	store.mu.Unlock()
 	again, _ := restartCardlessClaimWithManualDigest(t, store)
+	toldOfReview(again, todo.ID, known)
 	failSupervisionIf(t, !slices.Contains(pendingKinds(again, todo.ID), sigCardlessWait), "the failed marker write left no durable claim for restart to recover")
 	if _, ok := storedSupervisePending(t, again)[todo.ID+"|"+sigCardlessWait]; !ok || cardlessNotices(f) != 0 {
 		t.Fatal("recovery requires a durable claim with no earlier hand-back")

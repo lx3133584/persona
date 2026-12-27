@@ -249,7 +249,7 @@ func (d *DB) CheckTodoAsk(ctx context.Context, id, ask string) error {
 
 // TransferTodoSupervisionTx changes only assignment columns and checks the ledger read by the caller.
 func TransferTodoSupervisionTx(ctx context.Context, tx pgx.Tx, prior TodoSupervisionRow, to string, at time.Time) (bool, error) {
-	tag, err := tx.Exec(ctx, `UPDATE todo_supervision SET supervisor = $2, supervisor_source = 'explicit', updated_at = $3
+	tag, err := tx.Exec(ctx, `UPDATE todo_supervision SET supervisor = $2, supervisor_source = 'explicit', updated_at = $3, cardless_told_at = NULL
 		WHERE todo_id = $1 AND supervisor = $4 AND updated_at = $5`, prior.TodoID, to, at, prior.Supervisor, prior.UpdatedAt)
 	return tag.RowsAffected() != 0, err
 }

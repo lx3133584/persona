@@ -470,6 +470,10 @@ func (s *Service) trackAgentSendReplyWait(ctx context.Context, self, machine str
 	ref := SessionRef{MachineID: machine, SessionID: pre.SessionID}
 	// Answers that wait for the batch interval keep their place and their time; only ref's old one is taken out.
 	keep := supervised && s.supervisionDigestPolicy(ctx).Batch > 0
+	var waiting superviseSignal
+	if keep {
+		waiting = s.waitingAnswers(ctx, self, key.TodoID)
+	}
 	w := &s.tasks.agentSendWaits
 	var retracts, flushed []superviseSignal
 	w.mu.Lock()
@@ -481,6 +485,9 @@ func (s *Service) trackAgentSendReplyWait(ctx context.Context, self, machine str
 	if batch == nil {
 		batch = &agentSendWaitBatch{targets: make(map[SessionRef]*agentSendWaitTarget)}
 		w.batches[key] = batch
+		if !w.isRetractedLocked(waiting) {
+			batch.takeAnswers(waiting, ref)
+		}
 	}
 	if target := batch.targets[ref]; target != nil {
 		if sentAt.Before(target.sentAt) {
@@ -559,6 +566,38 @@ func formatAgentSendTargets(targets []agentSendWakeTarget) (detail string, incom
 		details = append(details, formatAgentSendTargetDetail(t))
 	}
 	return strings.Join(details, "; "), incomplete, at, sorted
+}
+
+// waitingAnswers is what waits to tell supervisor that Agents of todo answered, without the answers it had meanwhile.
+func (s *Service) waitingAnswers(ctx context.Context, supervisor, todo string) superviseSignal {
+	id := superviseSignal{Todo: todo, Kind: sigAgentSendReplies, To: supervisor}.id()
+	b, r := &s.supervise, &s.relays
+	b.mu.Lock()
+	g, ok := b.pending[id]
+	b.mu.Unlock()
+	if !ok { // the digest has it, or it was not restored yet
+		r.mu.Lock()
+		if s.relayLocked(ctx) {
+			g, ok = r.st.SupervisePending[id]
+		}
+		r.mu.Unlock()
+	}
+	if ok {
+		g, _ = s.agentSendReplyStillValid(g, false)
+	}
+	return g
+}
+
+// takeAnswers has a new batch know the answers that g still has to tell, but for asked's: after a restart, or hours later, the
+// tracker knows of none, and the next answer takes g's place.
+func (b *agentSendWaitBatch) takeAnswers(g superviseSignal, asked SessionRef) {
+	for _, a := range g.AgentSendTargets {
+		if ref := (SessionRef{MachineID: a.MachineID, SessionID: a.SessionID}); ref != asked {
+			b.targets[ref] = &agentSendWaitTarget{
+				sentAt: a.SentAt, inputID: a.InputID, label: a.Label, settled: true, settledAt: a.SettledAt, outcome: a.Outcome, answer: a.Answer,
+			}
+		}
+	}
 }
 
 func (b *agentSendWaitBatch) completedSignal(key agentSendWaitKey) (superviseSignal, bool) {
@@ -1058,7 +1097,7 @@ func (s *Service) coalesceCoveredAgentSendReplies(to string, entries []prompts.S
 // covering signals to recipient to is confirmed (relayDelivered, sendToLeader == nil, leaderDelivered). It never runs on
 // queue admission, holdMainBackground, refusal, or dedup-empty paths.
 func (s *Service) recordConfirmedTurnCoverage(to string, signals []superviseSignal) {
-	s.noteFinishTold(signals, time.Now().UTC())
+	s.noteFinishTold(to, signals, time.Now().UTC())
 	if to == "" || len(signals) == 0 {
 		return
 	}
@@ -2266,10 +2305,15 @@ func (s *Service) answerWaits(ctx context.Context, g superviseSignal, now time.T
 		s.effectiveSupervisor(ctx, s.settings(ctx), t) != g.To || !s.supervisionAllowed(ctx, superviseSignal{Todo: t.ID, Kind: sigIdle}) {
 		return false
 	}
-	agents, reached := s.taskAgentsReached(ctx, t)
+	seen := s.answerersOf(ctx, []superviseSignal{g})
+	if !seen.todos[t.ID] {
+		return true // it came after the round began: the next one looks at its Agents
+	}
+	agents, reached := seen.agents(t, s.canonical)
 	if !reached {
 		return false
 	}
+	agents = s.withPersonWait(agents)
 	agents = currentTaskAgents(agents, supersededAgents(t, agents))
 	turn, known := s.turnOf(ctx, t.ID)
 	news := known && turn.Signal != nil && turn.Signal.Told == nil || t.Supervision.AutoReviewRunning || s.stopNewsPending(t.ID)
@@ -2302,20 +2346,27 @@ func (s *Service) stopNewsPending(todo string) bool {
 	return false
 }
 
-// holdLoneAnswers takes the answers that wait (answerWaits) out of groups, by recipient. They stay pending, move nobody's
-// deadline, and go with the next letter to that recipient; each is looked at again when its hold ends.
-func (s *Service) holdLoneAnswers(ctx context.Context, groups map[string][]superviseSignal, now, prev time.Time) {
+// holdEarly takes out of groups, by recipient, the answers that wait (answerWaits) and the reminders of a review whose time is
+// not over (reviewTooEarly). They stay pending and move nobody's deadline; each is looked at again when its hold ends. An answer
+// goes with the next letter to that recipient, whenever that is.
+func (s *Service) holdEarly(ctx context.Context, now, prev time.Time, groups ...map[string][]superviseSignal) {
+	onWay := s.finishNewsOnWay(ctx)
 	var held []superviseSignal
-	for to, list := range groups {
-		kept := list[:0]
-		for _, g := range list {
-			if g.loneFor = ""; s.answerWaits(ctx, g, now) {
-				held = append(held, g.heldAnswer(to, now))
-			} else {
-				kept = append(kept, g)
+	waits := map[string]bool{} // the recipients of held
+	for _, group := range groups {
+		for to, list := range group {
+			kept := list[:0]
+			for _, g := range list {
+				if g.loneFor = ""; s.answerWaits(ctx, g, now) {
+					held, waits[to] = append(held, g.heldAnswer(to, now)), true
+				} else if s.reviewTooEarly(ctx, g, now, onWay) {
+					held, waits[to] = append(held, g.heldAnswer("", now)), true
+				} else {
+					kept = append(kept, g)
+				}
 			}
+			group[to] = kept
 		}
-		groups[to] = kept
 	}
 	if len(held) == 0 {
 		return
@@ -2324,8 +2375,8 @@ func (s *Service) holdLoneAnswers(ctx context.Context, groups map[string][]super
 	b := &s.supervise
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	for _, g := range held { // the time it was due is no deadline for the others
-		b.recomputeBatchEarliestLocked(g.loneFor)
+	for to := range waits { // the time it was due is no deadline for the others
+		b.recomputeBatchEarliestLocked(to)
 	}
 }
 
@@ -2361,7 +2412,110 @@ func (w *agentSendWaitTracker) awaitAnswersLocked(batch *agentSendWaitBatch) (ok
 	return len(batch.targets) > 0
 }
 
-// answersText is what the Agents of g answered, and whether some of it is left out.
+// answerers is how the computers show the Agents whose answers wait to be told. A round of supervision reads it once, before it
+// takes a lock: a computer that hangs must not hold up what other conversations are to be told.
+type answerers struct {
+	todos map[string]bool            // whose Agents were looked for
+	lists map[string][]proto.Session // by computer that answered
+	words map[string]agentSendAnswer // by the input they answer, for an answer that was kept without its words
+}
+
+type answerersKey struct{}
+
+// withAnswerers is ctx for a round of supervision that begins now, with what it needs to know of the Agents that answered.
+func (s *Service) withAnswerers(ctx context.Context) context.Context {
+	enabled, now := s.supervisionDigestPolicy(ctx).Enabled, time.Now()
+	b := &s.supervise
+	b.mu.Lock()
+	list := slices.DeleteFunc(slices.Collect(maps.Values(b.pending)), func(g superviseSignal) bool {
+		return (signalNotBeforePending(g, now) || supervisionBatchDeferred(g, now, enabled)) && !slices.ContainsFunc(g.AgentSendTargets, agentSendWakeTarget.lacksWords)
+	})
+	b.mu.Unlock()
+	return context.WithValue(ctx, answerersKey{}, s.seeAnswerers(ctx, list))
+}
+
+// answerersOf is what the round of ctx knows, or, outside of one, what the computers show now of the Agents in list.
+func (s *Service) answerersOf(ctx context.Context, list []superviseSignal) *answerers {
+	if seen, ok := ctx.Value(answerersKey{}).(*answerers); ok {
+		return seen
+	}
+	return s.seeAnswerers(ctx, list)
+}
+
+// seeAnswerers asks each computer once, all of them at the same time and no longer than one may take.
+func (s *Service) seeAnswerers(ctx context.Context, list []superviseSignal) *answerers {
+	seen := &answerers{todos: map[string]bool{}, lists: map[string][]proto.Session{}, words: map[string]agentSendAnswer{}}
+	asked := map[string][]agentSendWakeTarget{} // by computer: the answers there that lack their words
+	for _, g := range list {
+		if g.Kind != sigAgentSendReplies {
+			continue
+		}
+		for _, a := range g.AgentSendTargets {
+			if a.lacksWords() {
+				machine := s.canonical(a.MachineID)
+				asked[machine] = append(asked[machine], a)
+			}
+		}
+		if t, ok := s.todoNow(g.Todo); ok && g.plainReply() {
+			seen.todos[t.ID] = true
+			for _, a := range t.Agents {
+				if machine := s.canonical(a.MachineID); a.ReleasedAt == nil && a.DismissedAt == nil && asked[machine] == nil {
+					asked[machine] = []agentSendWakeTarget{}
+				}
+			}
+		}
+	}
+	_, _, most := s.reachBounds()
+	ctx, cancel := context.WithTimeout(ctx, most)
+	defer cancel()
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for machine, targets := range asked {
+		wg.Go(func() {
+			list, ok, _ := s.sessionsReachedState(ctx, machine)
+			if !ok {
+				return
+			}
+			words := map[string]agentSendAnswer{}
+			for _, a := range targets {
+				if c, ok := findListedSession(list, a.SessionID); ok {
+					maps.Copy(words, completedAgentSendInputs(c, s.agentSendProofItems(ctx, machine, a.SessionID)))
+				}
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			seen.lists[machine] = list
+			maps.Copy(seen.words, words)
+		})
+	}
+	wg.Wait()
+	return seen
+}
+
+// agents is t's Agents as their computers list them; reached is false when one of the computers did not answer.
+func (seen *answerers) agents(t Todo, canonical func(string) string) (agents []proto.Session, reached bool) {
+	for _, a := range t.Agents {
+		if a.ReleasedAt != nil || a.DismissedAt != nil {
+			continue
+		}
+		list, ok := seen.lists[canonical(a.MachineID)]
+		if !ok {
+			return nil, false
+		}
+		if c, ok := findListedSession(list, a.SessionID); ok {
+			agents = append(agents, c)
+		}
+	}
+	return agents, true
+}
+
+// lacksWords reports whether a is an answer kept without what it says: by an older version, or given on a card.
+func (a agentSendWakeTarget) lacksWords() bool {
+	return a.Outcome == "replied" && a.Answer.Text == "" && a.InputID != ""
+}
+
+// answersText is what the Agents of g answered, and whether some of it is left out. An answer without its words is looked for
+// in the turn that it ended, never in a later one.
 func (s *Service) answersText(ctx context.Context, g superviseSignal) (text string, cut bool) {
 	var parts []string
 	for _, a := range g.AgentSendTargets {
@@ -2369,10 +2523,11 @@ func (s *Service) answersText(ctx context.Context, g superviseSignal) (text stri
 		if a.Outcome != "replied" {
 			continue
 		}
-		if answer.Text == "" { // from an older version, or the answer to a card
-			answer = agentSendAnswerOf(proto.Item{Text: s.lastTurnAnswer(ctx, a.MachineID, a.SessionID)})
+		if a.lacksWords() {
+			answer = s.answerersOf(ctx, []superviseSignal{g}).words[a.InputID]
 		}
 		if answer.Text == "" {
+			cut = true
 			continue
 		}
 		part := prompts.ContextBody(answer.Text)
@@ -2381,5 +2536,5 @@ func (s *Service) answersText(ctx context.Context, g superviseSignal) (text stri
 		}
 		parts, cut = append(parts, part), cut || answer.Cut
 	}
-	return strings.Join(parts, "\n\n"), cut
+	return strings.Join(parts, "\n\n"), cut && len(parts) > 0
 }

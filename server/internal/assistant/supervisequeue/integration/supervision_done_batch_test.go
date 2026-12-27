@@ -31,7 +31,7 @@ func startRestartable(t *testing.T, w *wakeWorld) func() {
 	}
 	w.svc = assistant.New(assistant.Options{
 		Hub:     front,
-		Devices: wakeDevices{hub: w.hub, away: &w.away, home: w.home},
+		Devices: wakeDevices{hub: w.hub, away: &w.away, node: &w.node, home: w.home},
 		Store:   func() assistant.Store { return w.store },
 		Modules: []modapi.Module{},
 		Logf: func(format string, args ...any) {
@@ -362,9 +362,13 @@ func TestDoneBatchWindow15mAndSameTurnAssociation(t *testing.T) {
 			if got := len(w.hub.deliveredTo(wakeLead)); got != 0 {
 				t.Fatalf("review-only cardless_wait woke before 30m: %d: %s", got, w.told(wakeLead))
 			}
-			w.at(30*time.Minute + 15*time.Second)
-			if n, times := countDeliveredContaining(w, wakeLead, "signal=cardless_wait"); n != 1 {
-				t.Fatalf("review-only cardless_wait delivered %d time(s) at %v, want once at 30m", n, times)
+			w.at(30*time.Minute + 15*time.Second) // nobody told the lead yet that the task finished: that comes first
+			if sent := w.hub.deliveredTo(wakeLead); len(sent) != 1 || !strings.Contains(sent[0].Text, "signal=review") || strings.Contains(sent[0].Text, "signal=cardless_wait") {
+				t.Fatalf("want the review by itself at 30m, got %d letter(s): %s", len(sent), w.told(wakeLead))
+			}
+			w.at(2 * time.Hour)
+			if n, times := countDeliveredContaining(w, wakeLead, "signal=cardless_wait"); n != 1 || times[0] < 40*time.Minute || times[0] > 41*time.Minute {
+				t.Fatalf("review-only cardless_wait delivered %d time(s) at %v, want once at 40m", n, times)
 			}
 		})
 	})

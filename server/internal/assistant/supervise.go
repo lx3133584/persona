@@ -815,7 +815,7 @@ func (s *Service) updateSupervisionGuardedLockedAtEvent(ctx context.Context, id 
 		direction = guards[0].DirectionID
 	}
 	priorAt := v.UpdatedAt
-	before := v.State
+	before, lead := v.State, v.Supervisor
 	var parkedAt time.Time
 	if p := v.parking(); p != nil {
 		parkedAt = p.At
@@ -854,6 +854,9 @@ func (s *Service) updateSupervisionGuardedLockedAtEvent(ctx context.Context, id 
 		park.DeployObservation.PendingSince = v.UpdatedAt.Truncate(time.Microsecond)
 	}
 	v.CardlessToldAt = cardlessToldSince(before, v.State, v.CardlessToldAt)
+	if v.Supervisor != lead {
+		s.forgetCardlessTold(v, id) // that was the former one: the next one hears of the review, and has its own time for it
+	}
 	if park != nil && v.State == reviewPending && park.ExternalPR != nil && park.ExternalPR.wakes(park) {
 		// Match the review period after a reload. Postgres stores PendingSince to microsecond precision.
 		park.ExternalPR.PendingSince = v.UpdatedAt.Truncate(time.Microsecond)

@@ -16,7 +16,7 @@ func TestAgentSendRepliesSupervisionPrompts(t *testing.T) {
 			"你通过 agent_send 发出的消息已收到全部目标 Agent 回复，请用 agent_read 读回并推进下一步", // i18n-ignore: matches the assistant's supervision prompt
 			"全文用 agent_read 读回"}, // i18n-ignore: matches the assistant's supervision prompt
 		{"worker", RenderWorkerSupervise, "all target Agents from your agent_send batch have replied; read them with agent_read and advance the next step",
-			"agent_read has all of it"},
+			"agent_read has the rest"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			entry := SuperviseEntry{Kind: "agent_send_replies", Title: "Agent follow-up replies", Detail: "Auditor (box/agent-a): replied"}

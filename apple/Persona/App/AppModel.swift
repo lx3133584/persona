@@ -2059,6 +2059,14 @@ final class AppModel {
         // What was picked for a next message goes with the hubs it was for (#2626).
         heldAttachments = [:]
         starterDrafts = [:]
+        // Same cleanup as `forgetGroups`: no hub is left, so composer and edit drafts must not survive into the next
+        // pairing, whose first hub takes the default group again and can reuse the same machine/session/message ids.
+        // Cancel the debounced save armed by the assignments below, then delete in write order so a save already
+        // queued cannot land after the deletion.
+        drafts = [:]
+        editDrafts = [:]
+        draftWriter.cancel()
+        Self.removeDraftFilesInWriteOrder(in: stateFolder)
         saveOutbox()
     }
 

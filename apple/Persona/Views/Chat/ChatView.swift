@@ -6586,6 +6586,9 @@ struct ChatView: View {
     }
 
     private func appeared() {
+            // The same message may have been edited in a pushed page of this chat while this layer was covered;
+            // take the shared draft before the editor shows its old text again.
+            editBranches.syncDraftFromModel(model)
             ChatTrace.shared.note(shownKey, "open items=\(store.items.count) covered=\(store.covered)")
             #if DEBUG
             let id = shownKey.machineID + "/" + shownKey.sessionID

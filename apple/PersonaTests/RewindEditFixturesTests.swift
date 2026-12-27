@@ -827,4 +827,233 @@ struct RewindEditFixturesTests {
         #expect(store.tailBranches.count == 1)
         #expect(store.tailBranches.first?.branchID == "br_tail_1")
     }
+
+    // MARK: - Two navigation layers editing the same message share one draft (#iPad machine page)
+
+    private static let editSessionJSON = #"""
+    {
+      "machine_id": "hub",
+      "session_id": "conv-1",
+      "assistant": true,
+      "status": "idle",
+      "state": "idle",
+      "capabilities": { "read": true, "send": true, "rewind": true, "rewind_code": false, "edit_in_place": true }
+    }
+    """#
+
+    private func editItems() -> [Item] {
+        [
+            Item(id: "u1#0", seq: 1, role: "user", kind: .text, text: "First"),
+            Item(id: "a1#0", seq: 2, role: "assistant", kind: .text, text: "Reply"),
+        ]
+    }
+
+    /// Model with Phase 1/2 wired: rewind succeeds and messages either succeed or fail on the first attempt.
+    private func sendingEditModel(messagesFailOnce: Bool = false) async throws -> (AppModel, SessionKey, ChatStore, FakeHub) {
+        let hub = FakeHub()
+        hub.on("POST", "/api/v1/sessions/hub/conv-1/rewind", json: #"{"prompt":"First","restore":"conversation","branch_id":"br_1","branch_group_id":"bg_1","history":"hist-2"}"#)
+        var sends = 0
+        hub.on("POST", "/api/v1/sessions/hub/conv-1/messages") { _ in
+            sends += 1
+            if messagesFailOnce, sends == 1 { throw APIError(status: 500, message: "temporary hub error") }
+            return Data(#"{"delivered":"sent"}"#.utf8)
+        }
+        let session = try decodeSession(Self.editSessionJSON)
+        let (model, key, store) = makeModel(with: hub, session: session, items: editItems())
+        return (model, key, store, hub)
+    }
+
+    private func sentTexts(_ hub: FakeHub, _ key: SessionKey) -> [String] {
+        hub.sent("POST", "/api/v1/sessions/\(key.machineID)/\(key.sessionID)/messages").compactMap { req in
+            guard let body = req.body,
+                  let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+                  let text = obj["text"] as? String else { return nil }
+            return text
+        }
+    }
+
+    private func beginEdit(_ controller: ChatRewindEditController, key: SessionKey, item: Item,
+                           session: Session, store: ChatStore, model: AppModel, draft: String? = nil) {
+        let eligibility = RewindEditEligibility.evaluate(session: session, item: item, items: store.itemsWithBranchGroups)
+        controller.beginEdit(key: key, item: item, items: store.itemsWithBranchGroups, session: session,
+                             store: store, eligibility: eligibility, draft: draft ?? model.editDrafts[key]?[item.id])
+    }
+
+    /// The first layer's editor still holds the old words while the pushed layer updated the shared draft: sending from
+    /// the old layer must send the newer words, and clearing must not remove the version another editor wrote.
+    @Test func twoPagesSameMessageSendLatestDraftAndOnlyClaimThatVersion() async throws {
+        let (model, key, store, hub) = try await sendingEditModel()
+        let session = try decodeSession(Self.editSessionJSON)
+        let item = try #require(editItems().first)
+        let first = ChatRewindEditController()
+        beginEdit(first, key: key, item: item, session: session, store: store, model: model)
+        first.type("First half", model: model)
+
+        // The same message opened again in the pushed page: it starts from the shared draft and appends.
+        let second = ChatRewindEditController()
+        beginEdit(second, key: key, item: item, session: session, store: store, model: model)
+        second.type("First half and more", model: model)
+        #expect(first.activeEdit?.draftText == "First half", "the old layer keeps its own text until it reads the draft")
+
+        await first.submitEdit(model: model, items: store.itemsWithBranchGroups,
+                               currentHistory: store.history, currentTailID: store.items.last?.id)
+
+        #expect(sentTexts(hub, key) == ["First half and more"], "the stale layer must send the newer shared words")
+        #expect(model.editDrafts[key] == nil, "the version sent was the shared one, so its draft is claimed")
+    }
+
+    /// If another layer updates the draft while Phase 1 is in flight, this send claims only the version it bound to.
+    @Test func submitDoesNotClearADraftNewerThanTheSentVersion() async throws {
+        let hub = FakeHub()
+        let session = try decodeSession(Self.editSessionJSON)
+        let items = editItems()
+        let (model, key, store) = makeModel(with: hub, session: session, items: items)
+        hub.onAsync("POST", "/api/v1/sessions/hub/conv-1/rewind") { [model, key] _ in
+            // Another layer keeps editing after this editor started its rewind.
+            model.keepEditDraft("Newer while rewinding", of: "u1#0", in: key)
+            return Data(#"{"prompt":"First","restore":"conversation","branch_id":"br_1","branch_group_id":"bg_1"}"#.utf8)
+        }
+        hub.on("POST", "/api/v1/sessions/hub/conv-1/messages", json: #"{"delivered":"sent"}"#)
+
+        let item = try #require(items.first)
+        let controller = ChatRewindEditController()
+        beginEdit(controller, key: key, item: item, session: session, store: store, model: model)
+        controller.type("First half", model: model)
+        // Another editor's words are already there before submit starts.
+        model.keepEditDraft("First half and more", of: "u1#0", in: key)
+
+        await controller.submitEdit(model: model, items: items, currentHistory: store.history, currentTailID: items.last?.id)
+
+        #expect(sentTexts(hub, key) == ["First half and more"])
+        #expect(model.editDrafts[key]?["u1#0"] == "Newer while rewinding",
+                "a draft newer than the sent version belongs to the other editor and must survive")
+    }
+
+    /// Phase 2 failure leaves the replacement bubble with the latest words; Retry resends them without rewinding again.
+    @Test func staleEditorRetryKeepsTheLatestDraftAndDoesNotRewindAgain() async throws {
+        let (model, key, store, hub) = try await sendingEditModel(messagesFailOnce: true)
+        let session = try decodeSession(Self.editSessionJSON)
+        let item = try #require(editItems().first)
+        let first = ChatRewindEditController()
+        beginEdit(first, key: key, item: item, session: session, store: store, model: model)
+        first.type("First half", model: model)
+        let second = ChatRewindEditController()
+        beginEdit(second, key: key, item: item, session: session, store: store, model: model)
+        second.type("First half and more", model: model)
+
+        await first.submitEdit(model: model, items: store.itemsWithBranchGroups,
+                               currentHistory: store.history, currentTailID: store.items.last?.id)
+
+        let failed = try #require(store.pending.first)
+        #expect(failed.state == .failed)
+        #expect(failed.text == "First half and more", "the retry bubble must carry the newer words, not the stale layer's")
+        #expect(hub.sent("POST", "/api/v1/sessions/hub/conv-1/rewind").count == 1)
+
+        model.retry(key, failed)
+        for _ in 0..<50 where hub.sent("POST", "/api/v1/sessions/hub/conv-1/messages").count < 2 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(sentTexts(hub, key) == ["First half and more", "First half and more"])
+        #expect(hub.sent("POST", "/api/v1/sessions/hub/conv-1/rewind").count == 1, "retry sends only /messages")
+    }
+
+    /// Canceling the old layer must not erase the newer draft the pushed layer is still editing.
+    @Test func cancelOfAStaleEditorKeepsTheNewerDraft() async throws {
+        let session = try decodeSession(Self.editSessionJSON)
+        let (model, key, store) = makeModel(with: FakeHub(), session: session, items: editItems())
+        let item = try #require(editItems().first)
+        let first = ChatRewindEditController()
+        beginEdit(first, key: key, item: item, session: session, store: store, model: model)
+        first.type("First half", model: model)
+        let second = ChatRewindEditController()
+        beginEdit(second, key: key, item: item, session: session, store: store, model: model)
+        second.type("First half and more", model: model)
+
+        first.cancelEdit(model: model)
+        #expect(model.editDrafts[key]?["u1#0"] == "First half and more", "the stale editor's cancel must not claim the newer draft")
+        second.cancelEdit(model: model)
+        #expect(model.editDrafts[key] == nil)
+    }
+
+    // MARK: - Signing out of hubs clears edit drafts (#iPad machine page)
+
+    private func pairedDraftModel(folder: URL? = nil, groups: [String] = [""]) throws -> (AppModel, URL) {
+        let dir = folder ?? FileManager.default.temporaryDirectory.appending(path: "edit-drafts-\(UUID().uuidString)")
+        let hubs = groups.enumerated().map { index, group in
+            let url = URL(string: "https://hub-\(index).invalid")!
+            return PairedHub(config: ServerConfig(url: url, token: "fixture-\(index)"), group: group)
+        }
+        let defaults = try #require(UserDefaults(suiteName: dir.lastPathComponent))
+        let model = AppModel(stateFolder: dir, readHubRegistry: { .registry(HubRegistry(hubs: hubs)) },
+                             hubSelectionDefaults: defaults)
+        model.saveRegistryForTests = { _ in }
+        return (model, dir)
+    }
+
+    /// Disconnecting one group removes only that group's drafts; the other group's stay in memory and on disk.
+    @Test func removingOneGroupKeepsTheOtherGroupsEditDrafts() async throws {
+        let (model, folder) = try pairedDraftModel(groups: ["", "second"])
+        let firstKey = SessionKey(group: "", machineID: "m1", sessionID: "s1")
+        let secondKey = SessionKey(group: "second", machineID: "m2", sessionID: "s2")
+        model.editDrafts[firstKey] = ["u1#0": "keep me"]
+        model.editDrafts[secondKey] = ["u2#0": "forget me"]
+        #expect(model.links.count == 2)
+
+        model.removeGroup("second")
+
+        #expect(model.editDrafts[firstKey]?["u1#0"] == "keep me")
+        #expect(model.editDrafts[secondKey] == nil)
+        for _ in 0..<200 where AppModel.savedEditDrafts(in: folder)[firstKey]?["u1#0"] != "keep me" {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        await CacheWrites.drain()
+        let disk = AppModel.savedEditDrafts(in: folder)
+        #expect(disk[firstKey]?["u1#0"] == "keep me")
+        #expect(disk[secondKey] == nil)
+    }
+
+    /// Disconnect All Hubs (`unpair`) clears edit drafts; after restart a newly paired first hub reuses the default
+    /// group and the same machine/session/message ids and must not read the old hub's words.
+    @Test func unpairClearsEditDraftsAndRepairSameKeyDoesNotRestore() async throws {
+        let (model, folder) = try pairedDraftModel(groups: [""])
+        let key = SessionKey(machineID: "hub", sessionID: "conv-1")
+        model.editDrafts[key] = ["u1#0": "old hub words"]
+        model.drafts[key] = "old composer words"
+
+        // The debounced save of those words may still be pending when Disconnect runs.
+        model.unpair()
+        try await Task.sleep(for: .milliseconds(1200))
+        await CacheWrites.drain()
+
+        #expect(model.editDrafts.isEmpty)
+        #expect(model.drafts.isEmpty)
+        #expect(AppModel.savedEditDrafts(in: folder).isEmpty)
+        #expect(AppModel.savedDrafts(in: folder).isEmpty)
+
+        // Restart: the folder is the same, and the next hub takes the default group again.
+        let (next, _) = try pairedDraftModel(folder: folder, groups: [""])
+        #expect(next.editDrafts.isEmpty)
+        #expect(next.drafts.isEmpty)
+
+        let session = try decodeSession(Self.editSessionJSON)
+        let hub = FakeHub()
+        next.apiForTests = hub.client
+        next.handle(.sessions(machineID: session.machineID, [session]), group: session.group)
+        next.landPendingSessions()
+        let store = next.chat(session.key)
+        store.replace(with: editItems(), hasMore: false, span: ItemSpan(history: "hist-1", from: nil, to: 2))
+        let controller = ChatRewindEditController()
+        beginEdit(controller, key: session.key, item: store.items[0], session: session, store: store, model: next)
+        #expect(controller.activeEdit?.draftText == "First", "same ids on the new hub start from its message")
+    }
+
+    /// A save already queued before `unpair` is removed in write order and cannot bring the draft file back.
+    @Test func aSaveQueuedBeforeUnpairIsDeletedInWriteOrder() async throws {
+        let (model, folder) = try pairedDraftModel(groups: [""])
+        let file = folder.appending(path: "edit-drafts.json")
+        CacheWrites.enqueue { StateCache.saveNow("edit-drafts", ["stale": "x"], in: folder) }
+        model.unpair()
+        await CacheWrites.drain()
+        #expect(!FileManager.default.fileExists(atPath: file.path), "the queued write must be deleted in order")
+    }
 }

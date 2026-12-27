@@ -106,6 +106,12 @@ public final class Debouncer {
             work()
         }
     }
+
+    /// Cancels the pending run, so no queued work fires afterwards.
+    public func cancel() {
+        task?.cancel()
+        task = nil
+    }
 }
 
 /// Like `Debouncer`, for a file rewritten on every change of something that changes all the time: one write `first`

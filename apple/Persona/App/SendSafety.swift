@@ -505,12 +505,27 @@ extension AppModel {
     func saveDrafts() {
         draftWriter.run { [weak self] in
             guard let self else { return }
-            StateCache.save(Self.draftsName, self.drafts.filter { !$0.value.isEmpty }.map { SavedDraft(key: $0.key, text: $0.value) }, in: self.stateFolder)
-            StateCache.save(Self.editDraftsName, self.editDrafts.map { SavedEditDrafts(key: $0.key, texts: $0.value) }, in: self.stateFolder)
+            // Queue the writes on the same serial queue as `removeDraftFilesInWriteOrder` so a save already in
+            // flight cannot land after the cleanup of a Disconnect All Hubs (#unpair-edit-drafts).
+            let drafts = self.drafts.filter { !$0.value.isEmpty }
+            let editDrafts = self.editDrafts
+            let folder = self.stateFolder
+            let draftsName = Self.draftsName
+            let editDraftsName = Self.editDraftsName
+            CacheWrites.enqueue {
+                StateCache.saveNow(draftsName, drafts.map { SavedDraft(key: $0.key, text: $0.value) }, in: folder)
+                StateCache.saveNow(editDraftsName, editDrafts.map { SavedEditDrafts(key: $0.key, texts: $0.value) }, in: folder)
+            }
         }
     }
 
     private static let editDraftsName = "edit-drafts"
+
+    /// Deletes both draft files after every write already queued for them, in write order.
+    static func removeDraftFilesInWriteOrder(in folder: URL?) {
+        StateCache.removeInWriteOrder(draftsName, in: folder)
+        StateCache.removeInWriteOrder(editDraftsName, in: folder)
+    }
 
     static func savedEditDrafts(in folder: URL? = nil) -> [SessionKey: [String: String]] {
         let list = StateCache.load(editDraftsName, as: [SavedEditDrafts].self, in: folder) ?? []
@@ -522,6 +537,15 @@ extension AppModel {
         var texts = editDrafts[key] ?? [:]
         guard texts[itemID] != text else { return }
         texts[itemID] = text
+        editDrafts[key] = texts.isEmpty ? nil : texts
+    }
+
+    /// Removes the draft only while it is still the exact version this editor sent (or canceled with). Another
+    /// navigation layer of the same chat may have updated the draft meanwhile; that newer text is not this editor's
+    /// to claim.
+    func clearEditDraft(_ expectedText: String, of itemID: String, in key: SessionKey) {
+        guard var texts = editDrafts[key], texts[itemID] == expectedText else { return }
+        texts[itemID] = nil
         editDrafts[key] = texts.isEmpty ? nil : texts
     }
 }

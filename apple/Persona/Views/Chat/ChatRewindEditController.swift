@@ -221,9 +221,25 @@ final class ChatRewindEditController {
         model.keepEditDraft(text == edit.payload.editableText ? nil : text, of: edit.itemID, in: edit.key)
     }
 
-    /// Cancels inline editing with zero network requests.
+    /// Takes the words another layer of this same chat wrote for the message while this editor was covered. Two pages
+    /// can hold an editor for one message (the root chat and the chat pushed inside a computer sheet); the shared
+    /// `AppModel.editDrafts` is the source of truth. Returns whether the local text changed.
+    @discardableResult
+    func syncDraftFromModel(_ model: AppModel) -> Bool {
+        guard var edit = activeEdit,
+              let shared = model.editDrafts[edit.key]?[edit.itemID],
+              shared != edit.draftText else { return false }
+        edit.draftText = shared
+        activeEdit = edit
+        return true
+    }
+
+    /// Cancels inline editing with zero network requests. Only the draft this editor still owns goes: another layer
+    /// may have updated the shared draft since this editor opened.
     func cancelEdit(model: AppModel) {
-        if let edit = activeEdit { model.keepEditDraft(nil, of: edit.itemID, in: edit.key) }
+        if let edit = activeEdit {
+            model.clearEditDraft(edit.draftText, of: edit.itemID, in: edit.key)
+        }
         activeEdit = nil
     }
 
@@ -241,6 +257,10 @@ final class ChatRewindEditController {
     /// Executes the two-phase in-place edit: Phase 1 rewind (rolls back on error keeping draft),
     /// then Phase 2 send replacement with `edit_group_id` (keeps Retry send bubble on error without repeating rewind).
     func submitEdit(model: AppModel, items: [Item], currentHistory: String?, currentTailID: String?) async {
+        guard activeEdit != nil else { return }
+        // A pushed page of the same chat may have edited this message while this layer held its old words. Send the
+        // shared draft, and bind this submit to that version so a newer draft written during the rewind is not cleared.
+        syncDraftFromModel(model)
         guard var edit = activeEdit, edit.canSubmit else { return }
         // If the conversation updated since opening and the user hasn't acknowledged the warning yet, surface it once.
         if !edit.branchChanged, (currentHistory != edit.openedHistory || currentTailID != edit.openedTailID) {
@@ -269,10 +289,12 @@ final class ChatRewindEditController {
         }
 
         // Phase 1 succeeded: close editor and run Phase 2 replacement send.
-        let wireText = edit.payload.buildWireText(edit.draftText)
+        let sentDraft = edit.draftText
+        let wireText = edit.payload.buildWireText(sentDraft)
         let reuseID = edit.payload.reuseImagesFromItemID
         activeEdit = nil
-        model.keepEditDraft(nil, of: edit.itemID, in: edit.key)
+        // Claim only the version this submit sent: another layer's newer draft must stay for its editor.
+        model.clearEditDraft(sentDraft, of: edit.itemID, in: edit.key)
 
         let (msgID, _) = await model.sendInPlaceEditReplacement(
             edit.key,

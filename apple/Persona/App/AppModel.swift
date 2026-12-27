@@ -1996,6 +1996,8 @@ final class AppModel {
 
     /// Sign Out of everything: every group, every hub (Settings › Disconnect with one group, a revoked credential of this device).
     func unpair() {
+        // Any edit rewind still in flight belongs to the pairing being torn down; its late response is discarded.
+        pairingGeneration += 1
         assistantPageGeneration += 1
         directionsReadFor = []
         directionNames = [:]
@@ -2043,6 +2045,14 @@ final class AppModel {
         // A later pairing's first snapshot must invalidate even when it has the same assistant scope.
         lastAssistantLauncherSignature = nil
         lastAssistantLauncherInvalidation = nil
+        // Drafts go before the empty pairing is persisted: the debounced save is canceled, queued writes are fenced, and
+        // both draft files are deleted synchronously. A kill immediately after `unpair()` returns can then only cold-start
+        // into no drafts, even if the next hub takes the default group and the same ids.
+        drafts = [:]
+        editDrafts = [:]
+        editDraftVersions = [:]
+        draftWriter.cancel()
+        Self.removeDraftFilesSynchronously(in: stateFolder)
         saveRegistry(registry)
         // The watch drops the credential it holds only when told (#1870): an empty push, as `removeGroup` sends for one group.
         pushWatchConfigs()
@@ -2060,15 +2070,6 @@ final class AppModel {
         // What was picked for a next message goes with the hubs it was for (#2626).
         heldAttachments = [:]
         starterDrafts = [:]
-        // Same cleanup as `forgetGroups`: no hub is left, so composer and edit drafts must not survive into the next
-        // pairing, whose first hub takes the default group again and can reuse the same machine/session/message ids.
-        // Cancel the debounced save armed by the assignments below, then delete in write order so a save already
-        // queued cannot land after the deletion.
-        drafts = [:]
-        editDrafts = [:]
-        editDraftVersions = [:]
-        draftWriter.cancel()
-        Self.removeDraftFilesInWriteOrder(in: stateFolder)
         saveOutbox()
     }
 
@@ -4993,6 +4994,7 @@ final class AppModel {
         if composerFocus == key { composerFocus = nil }
         if drafts[key] != nil { drafts[key] = nil }
         if editDrafts[key] != nil { editDrafts[key] = nil }
+        if editDraftVersions[key] != nil { editDraftVersions[key] = nil }
         if composerContexts[key] != nil { composerContexts[key] = nil }
         if composerComments[key] != nil { composerComments[key] = nil }
         composerInbox[key] = nil
@@ -6061,8 +6063,14 @@ final class AppModel {
     @ObservationIgnored var editDrafts: [SessionKey: [String: String]] = AppModel.savedEditDrafts() { didSet { saveDrafts() } }
 
     /// In-memory revision of each edit draft entry for this process: a submit claims the exact version it read, so a
-    /// later write during the rewind — even with identical text — is not cleared as the sent one.
+    /// later write during the rewind — even with identical text — is not cleared as the sent one. Numbers come from the
+    /// monotonic `nextEditDraftVersion`, so deleting an entry and rewriting it never reuses a token.
     @ObservationIgnored var editDraftVersions: [SessionKey: [String: UInt64]] = [:]
+    @ObservationIgnored var nextEditDraftVersion: UInt64 = 0
+
+    /// Bumped at every full sign-out (`unpair`): an in-flight edit rewind whose response lands afterwards belongs to
+    /// the dead pairing and must not start a replacement send on the next hub.
+    @ObservationIgnored var pairingGeneration: UInt64 = 0
 
     /// A child's unsent text belongs to the parent page. A parent that already has a draft keeps it.
     func moveDraft(from: SessionKey, to: SessionKey) {

@@ -1048,6 +1048,9 @@ struct ChatView: View {
         // Returning subscribes from the retained store's covered sequence.
         .stackSegment()
         .onTabVisibility(appear: {
+            // Kept pages do not get a fresh onAppear when a covering sheet closes: reconcile another layer's draft and
+            // its revision before the first keystroke, or the stale field would overwrite the newer words whole.
+            editBranches.syncDraftFromModel(model)
             model.subscribe(key, by: owner)
             if viewing != nil { model.subscribe(shownKey, by: owner) }
             if !backgroundActivity {
@@ -7101,11 +7104,11 @@ struct ChatView: View {
                     let full = try? await api.fullItem(key, id: item.id).text
                     let latestItems = model.chat(key).itemsWithBranchGroups
                     editBranches.beginEdit(key: key, item: item, items: latestItems, session: session,
-                                           store: model.chat(key), eligibility: eligibility, fullText: full, draft: model.editDrafts[key]?[item.id])
+                                           store: model.chat(key), eligibility: eligibility, fullText: full, draft: model.editDrafts[key]?[item.id], model: model)
                 }
             } else {
                 editBranches.beginEdit(key: key, item: item, items: items, session: session,
-                                       store: chatStore, eligibility: eligibility, draft: model.editDrafts[key]?[item.id])
+                                       store: chatStore, eligibility: eligibility, draft: model.editDrafts[key]?[item.id], model: model)
             }
         }
         menu.fork = { [model, key] itemID in

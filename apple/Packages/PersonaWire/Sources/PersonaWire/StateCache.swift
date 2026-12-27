@@ -32,6 +32,13 @@ public nonisolated enum StateCache {
         }
     }
 
+    /// Removes the file immediately on the calling thread. Only for callers that first fenced off queued writers
+    /// (`CacheWrites.syncBarrier`); `removeInWriteOrder` is the general path.
+    public static func removeNow(_ name: String, in folder: URL? = nil) {
+        guard let url = url(name, in: folder) else { return }
+        try? FileManager.default.removeItem(at: url)
+    }
+
     /// Removes every entry whose name starts with `prefix`, before returning (a save made after it stays).
     public static func removeAll(prefix: String) {
         guard let dir = url(prefix)?.deletingLastPathComponent(), let leaf = url(prefix)?.deletingPathExtension().lastPathComponent,
@@ -81,6 +88,18 @@ public nonisolated enum CacheWrites {
         await withCheckedContinuation { continuation in
             queue.async { continuation.resume() }
         }
+    }
+
+    /// Runs `work` on the serial queue after every block enqueued before this call and blocks the caller until it is
+    /// done. The queue never waits on the main actor, so this is safe to call from the main actor (Disconnect All Hubs
+    /// must delete draft files before it persists the empty pairing).
+    public static func syncBarrier(_ work: @escaping @Sendable () -> Void) {
+        let semaphore = DispatchSemaphore(value: 0)
+        queue.async {
+            work()
+            semaphore.signal()
+        }
+        semaphore.wait()
     }
 
     /// Call off the main actor. Reading the current file also handles cache eviction and retries after write errors.

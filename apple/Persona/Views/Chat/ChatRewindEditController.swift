@@ -107,6 +107,9 @@ final class ChatRewindEditController {
         var branchChanged = false
         var submitting = false
         var error: String? = nil
+        /// The draft revision this editor last read or wrote; cancel and submit claim exactly this token. nil never
+        /// matches a shared entry.
+        var revision: UInt64? = nil
         /// Set while Phase 1/2 is in flight so later turns optimistically fold immediately and roll back on Phase-1 error.
         var optimisticCutItemID: String? = nil
 
@@ -188,7 +191,8 @@ final class ChatRewindEditController {
     /// Starts inline editing on `item`, preserving the bottom composer draft untouched. `draft`: what the user had changed it
     /// to when its page went (`AppModel.editDrafts`).
     func beginEdit(key: SessionKey, item: Item, items: [Item], session: Session, store: ChatStore,
-                   eligibility: RewindEditEligibility, fullText: String? = nil, draft: String? = nil) {
+                   eligibility: RewindEditEligibility, fullText: String? = nil, draft: String? = nil,
+                   model: AppModel? = nil) {
         guard eligibility.canEditInPlace else { return }
         selectedBranch = nil
         loadingBranchID = nil
@@ -201,47 +205,57 @@ final class ChatRewindEditController {
             fullText: fullText,
             canReuseImages: session.capabilities?.editInPlace == true
         )
+        let initialText = draft ?? payload.editableText
         activeEdit = ActiveEdit(
             key: key,
             itemID: item.id,
             payload: payload,
-            draftText: draft ?? payload.editableText,
+            draftText: initialText,
             confirmNotice: eligibility.confirmNotice ?? (session.assistant ? .assistantBaseline : .agentConversation),
             turnsAfter: counts.turnsAfter,
             backgroundTurnsAfter: counts.backgroundTurnsAfter,
             openedHistory: store.history,
-            openedTailID: items.last?.id
+            openedTailID: items.last?.id,
+            revision: model?.adoptEditDraftVersion(key, item.id)
         )
     }
 
     /// The user types: the app keeps the words too, since this editor goes with its page, and as an older version opens in it.
     func type(_ text: String, model: AppModel) {
-        guard let edit = activeEdit else { return }
-        activeEdit?.draftText = text
-        model.keepEditDraft(text == edit.payload.editableText ? nil : text, of: edit.itemID, in: edit.key)
+        guard var edit = activeEdit else { return }
+        edit.draftText = text
+        edit.revision = model.keepEditDraft(
+            text == edit.payload.editableText ? nil : text,
+            of: edit.itemID,
+            in: edit.key
+        )
+        activeEdit = edit
     }
 
     /// Takes the words another layer of this same chat wrote for the message while this editor was covered. Two pages
     /// can hold an editor for one message (the root chat and the chat pushed inside a computer sheet); the shared
     /// `AppModel.editDrafts` is the source of truth. A missing entry means the draft was canceled or reverted to the
-    /// message's own text. Returns whether the local text changed.
+    /// message's own text. The held revision follows the shared one, including when the text is equal but another layer
+    /// wrote it again. Returns whether anything changed.
     @discardableResult
     func syncDraftFromModel(_ model: AppModel) -> Bool {
         guard var edit = activeEdit else { return false }
         let shared = model.editDrafts[edit.key]?[edit.itemID] ?? edit.payload.editableText
-        guard shared != edit.draftText else { return false }
+        let revision = model.editDraftVersion(edit.key, edit.itemID)
+        guard shared != edit.draftText || revision != edit.revision else { return false }
         edit.draftText = shared
+        edit.revision = revision
         activeEdit = edit
         return true
     }
 
-    /// Cancels inline editing with zero network requests. Only the draft this editor still owns goes: another layer
-    /// may have updated the shared draft since this editor opened.
+    /// Cancels inline editing with zero network requests. Only the draft revision this editor holds goes: another
+    /// layer may have updated the shared draft since this editor opened.
     func cancelEdit(model: AppModel) {
         if let edit = activeEdit {
             model.clearEditDraft(
                 edit.draftText,
-                revision: model.editDraftVersion(edit.key, edit.itemID),
+                revision: edit.revision,
                 of: edit.itemID,
                 in: edit.key
             )
@@ -278,7 +292,10 @@ final class ChatRewindEditController {
         edit.error = nil
         edit.optimisticCutItemID = edit.itemID
         activeEdit = edit
-        let sentRevision = model.claimEditDraftVersion(edit.key, edit.itemID)
+        // Claim the token this editor itself holds — never re-read the shared dictionary, which another layer may have
+        // advanced. The pairing generation fences a sign-out that happens while Phase 1 is in flight.
+        let sentRevision = edit.revision
+        let pairingGeneration = model.pairingGeneration
 
         let outcome: AppModel.InPlaceEditRewindOutcome
         do {
@@ -295,12 +312,19 @@ final class ChatRewindEditController {
             return
         }
 
+        // Sign-out (or the last group being removed) ran while the rewind was in flight: the response belongs to the
+        // dead pairing. Drop it without creating a pending bubble or sending anything to the next hub.
+        guard model.pairingGeneration == pairingGeneration else {
+            activeEdit = nil
+            return
+        }
+
         // Phase 1 succeeded: close editor and run Phase 2 replacement send.
         let sentDraft = edit.draftText
         let wireText = edit.payload.buildWireText(sentDraft)
         let reuseID = edit.payload.reuseImagesFromItemID
         activeEdit = nil
-        // Claim only the exact text and version this submit read: another layer's newer draft — even one with the same
+        // Claim only the exact text and revision this editor read: another layer's newer draft — even one with the same
         // text — belongs to that editor and must stay.
         model.clearEditDraft(sentDraft, revision: sentRevision, of: edit.itemID, in: edit.key)
 

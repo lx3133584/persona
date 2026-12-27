@@ -527,47 +527,68 @@ extension AppModel {
         StateCache.removeInWriteOrder(editDraftsName, in: folder)
     }
 
+    /// Fences off queued draft writes, then deletes both draft files before returning. `unpair()` must call this before
+    /// it persists the empty pairing: a kill right after sign-out then cannot cold-start into the old hub's drafts.
+    static func removeDraftFilesSynchronously(in folder: URL?) {
+        let draftsName = Self.draftsName
+        let editDraftsName = Self.editDraftsName
+        CacheWrites.syncBarrier {
+            StateCache.removeNow(draftsName, in: folder)
+            StateCache.removeNow(editDraftsName, in: folder)
+        }
+    }
+
     static func savedEditDrafts(in folder: URL? = nil) -> [SessionKey: [String: String]] {
         let list = StateCache.load(editDraftsName, as: [SavedEditDrafts].self, in: folder) ?? []
         return Dictionary(list.map { ($0.key, $0.texts) }, uniquingKeysWith: { a, _ in a })
     }
 
-    /// `text` nil: nothing of the user's to keep.
-    func keepEditDraft(_ text: String?, of itemID: String, in key: SessionKey) {
+    /// `text` nil removes the draft. Returns the new globally unique revision, or nil when the entry is removed or the
+    /// write changed nothing. Revision numbers are never reused: deleting and rewriting the same message mints a fresh
+    /// number, so an in-flight old claim cannot match the new draft.
+    @discardableResult
+    func keepEditDraft(_ text: String?, of itemID: String, in key: SessionKey) -> UInt64? {
         var texts = editDrafts[key] ?? [:]
-        guard texts[itemID] != text else { return }
+        guard texts[itemID] != text else { return editDraftVersions[key]?[itemID] }
         var versions = editDraftVersions[key] ?? [:]
         if let text {
             texts[itemID] = text
-            versions[itemID] = (versions[itemID] ?? 0) + 1
+            nextEditDraftVersion += 1
+            versions[itemID] = nextEditDraftVersion
         } else {
             texts[itemID] = nil
             versions[itemID] = nil
         }
         editDrafts[key] = texts.isEmpty ? nil : texts
         editDraftVersions[key] = versions.isEmpty ? nil : versions
+        return versions[itemID]
     }
 
-    /// The current revision, or nil when this process never wrote the entry (loaded from disk).
+    /// The current revision token, or nil when this process never wrote the entry (loaded from disk).
     func editDraftVersion(_ key: SessionKey, _ itemID: String) -> UInt64? {
         editDraftVersions[key]?[itemID]
     }
 
-    /// Mint the claim token for an entry loaded from disk, so a concurrent write still bumps it.
+    /// Adopts the token of a draft loaded from disk, minting a fresh global one when it has none. Returns nil when there
+    /// is no draft entry.
     @discardableResult
-    func claimEditDraftVersion(_ key: SessionKey, _ itemID: String) -> UInt64 {
+    func adoptEditDraftVersion(_ key: SessionKey, _ itemID: String) -> UInt64? {
         if let current = editDraftVersions[key]?[itemID] { return current }
+        guard editDrafts[key]?[itemID] != nil else { return nil }
+        nextEditDraftVersion += 1
         var versions = editDraftVersions[key] ?? [:]
-        versions[itemID] = 1
+        versions[itemID] = nextEditDraftVersion
         editDraftVersions[key] = versions
-        return 1
+        return nextEditDraftVersion
     }
 
-    /// Removes the draft only while it is still the exact text and version this editor sent (or canceled with).
-    /// Another navigation layer may have updated the draft meanwhile; that newer text is not this editor's to claim.
-    func clearEditDraft(_ expectedText: String, revision: UInt64? = nil, of itemID: String, in key: SessionKey) {
-        guard var texts = editDrafts[key], texts[itemID] == expectedText else { return }
-        if let revision, editDraftVersions[key]?[itemID] != revision { return }
+    /// Removes the draft only while it is still the exact text and the revision this editor holds. A nil revision never
+    /// matches, and a newer layer's revision (even on identical text) is untouched.
+    func clearEditDraft(_ expectedText: String, revision: UInt64?, of itemID: String, in key: SessionKey) {
+        guard let revision,
+              var texts = editDrafts[key],
+              texts[itemID] == expectedText,
+              editDraftVersions[key]?[itemID] == revision else { return }
         texts[itemID] = nil
         editDrafts[key] = texts.isEmpty ? nil : texts
         if var versions = editDraftVersions[key], versions[itemID] != nil {

@@ -876,7 +876,8 @@ struct RewindEditFixturesTests {
                            session: Session, store: ChatStore, model: AppModel, draft: String? = nil) {
         let eligibility = RewindEditEligibility.evaluate(session: session, item: item, items: store.itemsWithBranchGroups)
         controller.beginEdit(key: key, item: item, items: store.itemsWithBranchGroups, session: session,
-                             store: store, eligibility: eligibility, draft: draft ?? model.editDrafts[key]?[item.id])
+                             store: store, eligibility: eligibility, draft: draft ?? model.editDrafts[key]?[item.id],
+                             model: model)
     }
 
     /// The first layer's editor still holds the old words while the pushed layer updated the shared draft: sending from
@@ -1020,6 +1021,71 @@ struct RewindEditFixturesTests {
         #expect(model.editDrafts[key]?["u1#0"] == "First half", "the later revision is not the one this submit claimed")
     }
 
+    /// Deleting and rewriting the same message mints a fresh global revision: an old submit that held the first token
+    /// must not clear the rewritten draft even though the text is identical.
+    @Test func revisionIsNeverReusedAfterDeleteAndRewriteDuringRewind() async throws {
+        let hub = FakeHub()
+        let session = try decodeSession(Self.editSessionJSON)
+        let items = editItems()
+        let (model, key, store) = makeModel(with: hub, session: session, items: items)
+        hub.onAsync("POST", "/api/v1/sessions/hub/conv-1/rewind") { [model, key] _ in
+            // Another layer reverts (removing the entry) and then rewrites the same text while rewind is in flight.
+            model.keepEditDraft(nil, of: "u1#0", in: key)
+            model.keepEditDraft("First half", of: "u1#0", in: key)
+            return Data(#"{"prompt":"First","restore":"conversation","branch_id":"br_1","branch_group_id":"bg_1"}"#.utf8)
+        }
+        hub.on("POST", "/api/v1/sessions/hub/conv-1/messages", json: #"{"delivered":"sent"}"#)
+
+        let item = try #require(items.first)
+        let controller = ChatRewindEditController()
+        beginEdit(controller, key: key, item: item, session: session, store: store, model: model)
+        controller.type("First half", model: model)
+
+        await controller.submitEdit(model: model, items: items, currentHistory: store.history, currentTailID: items.last?.id)
+
+        #expect(sentTexts(hub, key) == ["First half"])
+        #expect(model.editDrafts[key]?["u1#0"] == "First half", "the rewritten revision is not the old submit's token")
+    }
+
+    /// The editor holds its own token: another layer's A→B→A write must not be deleted when the stale layer cancels.
+    @Test func cancelUsesHeldRevisionNotTheSharedOne() {
+        let session = try! decodeSession(Self.editSessionJSON)
+        let (model, key, store) = makeModel(with: FakeHub(), session: session, items: editItems())
+        let item = try! #require(editItems().first)
+        let first = ChatRewindEditController()
+        beginEdit(first, key: key, item: item, session: session, store: store, model: model)
+        first.type("A", model: model)
+        let second = ChatRewindEditController()
+        beginEdit(second, key: key, item: item, session: session, store: store, model: model)
+        second.type("B", model: model)
+        second.type("A", model: model) // A→B→A: newest revision, same text as the old layer's token
+
+        first.cancelEdit(model: model)
+        #expect(model.editDrafts[key]?["u1#0"] == "A", "cancel with the old held token must not claim the newer ABA draft")
+        second.cancelEdit(model: model)
+        #expect(model.editDrafts[key] == nil)
+    }
+
+    /// A retained page that re-syncs before typing adopts the new text and token; its first keystroke then builds on the
+    /// new draft instead of overwriting it with stale text.
+    @Test func syncAdoptsSharedRevisionAndTypingBuildsOnIt() {
+        let session = try! decodeSession(Self.editSessionJSON)
+        let (model, key, store) = makeModel(with: FakeHub(), session: session, items: editItems())
+        let item = try! #require(editItems().first)
+        let retained = ChatRewindEditController()
+        beginEdit(retained, key: key, item: item, session: session, store: store, model: model)
+        retained.type("A", model: model)
+        let pushed = ChatRewindEditController()
+        beginEdit(pushed, key: key, item: item, session: session, store: store, model: model)
+        pushed.type("B", model: model)
+
+        #expect(retained.syncDraftFromModel(model) == true)
+        #expect(retained.activeEdit?.draftText == "B")
+
+        retained.type("B!", model: model)
+        #expect(model.editDrafts[key]?["u1#0"] == "B!", "typing after sync extends the new draft, not the stale one")
+    }
+
     // MARK: - Signing out of hubs clears edit drafts (#iPad machine page)
 
     private func pairedDraftModel(folder: URL? = nil, groups: [String] = [""]) throws -> (AppModel, URL) {
@@ -1100,5 +1166,83 @@ struct RewindEditFixturesTests {
         model.unpair()
         await CacheWrites.drain()
         #expect(!FileManager.default.fileExists(atPath: file.path), "the queued write must be deleted in order")
+    }
+
+    /// Draft files are deleted synchronously before `unpair` returns: an immediate cold start with a newly paired hub
+    /// (no debounce sleep, no queue drain) must not read the old hub's drafts.
+    @Test func unpairDeletesDraftFilesBeforeReturnSoImmediateColdStartIsClean() async throws {
+        let (model, folder) = try pairedDraftModel(groups: [""])
+        let key = SessionKey(machineID: "hub", sessionID: "conv-1")
+        model.editDrafts[key] = ["u1#0": "old hub words"]
+        model.drafts[key] = "old composer words"
+        for _ in 0..<200 where AppModel.savedEditDrafts(in: folder)[key]?["u1#0"] != "old hub words" {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(AppModel.savedEditDrafts(in: folder)[key]?["u1#0"] == "old hub words", "the draft reached disk before sign-out")
+
+        model.unpair() // synchronous delete of both files happens inside
+
+        #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "edit-drafts.json").path))
+        #expect(!FileManager.default.fileExists(atPath: folder.appending(path: "drafts.json").path))
+
+        let (next, _) = try pairedDraftModel(folder: folder, groups: [""])
+        #expect(next.editDrafts.isEmpty)
+        #expect(next.drafts.isEmpty)
+    }
+
+    /// A Phase 1 response arriving after `unpair` is discarded even when a fresh hub has already taken the default
+    /// group and the same session ids: no replacement bubble and no `/messages` request reaches the new pairing.
+    @Test func lateRewindAfterUnpairIsDroppedWithoutReplacement() async throws {
+        let (model, folder) = try pairedDraftModel(groups: [""])
+        model.saveRegistryForTests = { _ in }
+        let session = try decodeSession(Self.editSessionJSON)
+        let oldHub = FakeHub(url: "https://old-hub.invalid")
+        model.apiForTests = oldHub.client
+        model.handle(.sessions(machineID: session.machineID, [session]), group: session.group)
+        model.landPendingSessions()
+        let key = session.key
+        let store = model.chat(key)
+        store.replace(with: editItems(), hasMore: false, span: ItemSpan(history: "hist-1", from: nil, to: 2))
+
+        var releaseRewind: (() -> Void)?
+        oldHub.onAsync("POST", "/api/v1/sessions/hub/conv-1/rewind") { _ in
+            await withCheckedContinuation { continuation in
+                releaseRewind = { continuation.resume(returning: Data(#"{"branch_group_id":"bg_1"}"#.utf8)) }
+            }
+        }
+
+        let item = try #require(store.items.first)
+        let controller = ChatRewindEditController()
+        beginEdit(controller, key: key, item: item, session: session, store: store, model: model)
+        controller.type("First half", model: model)
+        let task = Task {
+            await controller.submitEdit(model: model, items: store.itemsWithBranchGroups,
+                                        currentHistory: store.history, currentTailID: store.items.last?.id)
+        }
+        for _ in 0..<100 where oldHub.sent("POST", "/api/v1/sessions/hub/conv-1/rewind").isEmpty {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(!oldHub.sent("POST", "/api/v1/sessions/hub/conv-1/rewind").isEmpty)
+
+        model.unpair()
+
+        // A fresh hub takes the default group again and its session list lands with the same ids before the late
+        // rewind response is released.
+        let newHub = FakeHub(url: "https://new-hub.invalid")
+        newHub.on("POST", "/api/v1/sessions/hub/conv-1/messages", json: #"{"delivered":"sent"}"#)
+        model.apiForTests = newHub.client
+        model.handle(.sessions(machineID: session.machineID, [session]), group: session.group)
+        model.landPendingSessions()
+        let newStore = model.chat(key)
+        newStore.replace(with: editItems(), hasMore: false, span: ItemSpan(history: "hist-1", from: nil, to: 2))
+
+        releaseRewind?()
+        await task.value
+
+        #expect(oldHub.sent("POST", "/api/v1/sessions/hub/conv-1/messages").isEmpty, "the dead pairing gets no replacement")
+        #expect(newHub.sent("POST", "/api/v1/sessions/hub/conv-1/messages").isEmpty,
+                "a late response must not send a replacement to the new pairing")
+        #expect(newStore.pending.isEmpty, "no outbox bubble from a dead pairing")
+        _ = folder
     }
 }

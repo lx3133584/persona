@@ -1982,6 +1982,7 @@ final class AppModel {
         let demo = DemoHub.shared.sessionKeys
         drafts = drafts.filter { !demo.contains($0.key) }
         editDrafts = editDrafts.filter { !demo.contains($0.key) }
+        editDraftVersions = editDraftVersions.filter { !demo.contains($0.key) }
         heldAttachments = heldAttachments.filter { !demo.contains($0.key) }
         starterDrafts = [:] // the demo's group is the empty one, as a hub's may be
         if let k = assistantCurrent, demo.contains(k) { assistantCurrent = nil }
@@ -2065,6 +2066,7 @@ final class AppModel {
         // queued cannot land after the deletion.
         drafts = [:]
         editDrafts = [:]
+        editDraftVersions = [:]
         draftWriter.cancel()
         Self.removeDraftFilesInWriteOrder(in: stateFolder)
         saveOutbox()
@@ -6058,6 +6060,10 @@ final class AppModel {
     /// away (a link, a notification, a widget), the next Edit of that message starts from them; sent or canceled, they go.
     @ObservationIgnored var editDrafts: [SessionKey: [String: String]] = AppModel.savedEditDrafts() { didSet { saveDrafts() } }
 
+    /// In-memory revision of each edit draft entry for this process: a submit claims the exact version it read, so a
+    /// later write during the rewind — even with identical text — is not cleared as the sent one.
+    @ObservationIgnored var editDraftVersions: [SessionKey: [String: UInt64]] = [:]
+
     /// A child's unsent text belongs to the parent page. A parent that already has a draft keeps it.
     func moveDraft(from: SessionKey, to: SessionKey) {
         let text = drafts[from] ?? ""
@@ -7696,6 +7702,7 @@ final class AppModel {
         for group in gone { ChatCache.queueRemoval(group: group, in: stateFolder) }
         drafts = drafts.filter { !gone.contains($0.key.group) }
         editDrafts = editDrafts.filter { !gone.contains($0.key.group) }
+        editDraftVersions = editDraftVersions.filter { !gone.contains($0.key.group) }
         heldAttachments = heldAttachments.filter { !gone.contains($0.key.group) }
         TodosV1.shared.forget(gone)
         TodoOutbox.forgetHubs(gone) // the To-dos list's writes on those hubs: never sent, and off the disk

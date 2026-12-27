@@ -975,6 +975,51 @@ struct RewindEditFixturesTests {
         #expect(model.editDrafts[key] == nil)
     }
 
+    /// Another layer reverts the message to its original text, removing the shared entry: the stale layer must
+    /// reconcile to the original too and have nothing to send (nil means "back to the message", not "unknown").
+    @Test func revertToOriginalInAnotherLayerResetsTheStaleEditor() async throws {
+        let session = try decodeSession(Self.editSessionJSON)
+        let (model, key, store) = makeModel(with: FakeHub(), session: session, items: editItems())
+        let item = try #require(editItems().first)
+        let first = ChatRewindEditController()
+        beginEdit(first, key: key, item: item, session: session, store: store, model: model)
+        first.type("First half", model: model)
+        let second = ChatRewindEditController()
+        beginEdit(second, key: key, item: item, session: session, store: store, model: model)
+        second.type("First", model: model) // equals the original: the shared draft is removed
+        #expect(model.editDrafts[key] == nil)
+
+        first.syncDraftFromModel(model)
+        #expect(first.activeEdit?.draftText == "First")
+        #expect(first.activeEdit?.canSubmit == false, "the stale layer must not send text the other layer reverted")
+    }
+
+    /// A newer draft that ends at the same text as the sent version is still a different revision and must survive:
+    /// text equality alone cannot tell the sent version from a later write.
+    @Test func aSameTextWriteDuringRewindIsANewerRevisionAndSurvives() async throws {
+        let hub = FakeHub()
+        let session = try decodeSession(Self.editSessionJSON)
+        let items = editItems()
+        let (model, key, store) = makeModel(with: hub, session: session, items: items)
+        hub.onAsync("POST", "/api/v1/sessions/hub/conv-1/rewind") { [model, key] _ in
+            // Another layer edits through an intermediate value and lands back on the sent text while rewind is in flight.
+            model.keepEditDraft("Changed mid-rewind", of: "u1#0", in: key)
+            model.keepEditDraft("First half", of: "u1#0", in: key)
+            return Data(#"{"prompt":"First","restore":"conversation","branch_id":"br_1","branch_group_id":"bg_1"}"#.utf8)
+        }
+        hub.on("POST", "/api/v1/sessions/hub/conv-1/messages", json: #"{"delivered":"sent"}"#)
+
+        let item = try #require(items.first)
+        let controller = ChatRewindEditController()
+        beginEdit(controller, key: key, item: item, session: session, store: store, model: model)
+        controller.type("First half", model: model)
+
+        await controller.submitEdit(model: model, items: items, currentHistory: store.history, currentTailID: items.last?.id)
+
+        #expect(sentTexts(hub, key) == ["First half"])
+        #expect(model.editDrafts[key]?["u1#0"] == "First half", "the later revision is not the one this submit claimed")
+    }
+
     // MARK: - Signing out of hubs clears edit drafts (#iPad machine page)
 
     private func pairedDraftModel(folder: URL? = nil, groups: [String] = [""]) throws -> (AppModel, URL) {

@@ -223,12 +223,13 @@ final class ChatRewindEditController {
 
     /// Takes the words another layer of this same chat wrote for the message while this editor was covered. Two pages
     /// can hold an editor for one message (the root chat and the chat pushed inside a computer sheet); the shared
-    /// `AppModel.editDrafts` is the source of truth. Returns whether the local text changed.
+    /// `AppModel.editDrafts` is the source of truth. A missing entry means the draft was canceled or reverted to the
+    /// message's own text. Returns whether the local text changed.
     @discardableResult
     func syncDraftFromModel(_ model: AppModel) -> Bool {
-        guard var edit = activeEdit,
-              let shared = model.editDrafts[edit.key]?[edit.itemID],
-              shared != edit.draftText else { return false }
+        guard var edit = activeEdit else { return false }
+        let shared = model.editDrafts[edit.key]?[edit.itemID] ?? edit.payload.editableText
+        guard shared != edit.draftText else { return false }
         edit.draftText = shared
         activeEdit = edit
         return true
@@ -238,7 +239,12 @@ final class ChatRewindEditController {
     /// may have updated the shared draft since this editor opened.
     func cancelEdit(model: AppModel) {
         if let edit = activeEdit {
-            model.clearEditDraft(edit.draftText, of: edit.itemID, in: edit.key)
+            model.clearEditDraft(
+                edit.draftText,
+                revision: model.editDraftVersion(edit.key, edit.itemID),
+                of: edit.itemID,
+                in: edit.key
+            )
         }
         activeEdit = nil
     }
@@ -272,6 +278,7 @@ final class ChatRewindEditController {
         edit.error = nil
         edit.optimisticCutItemID = edit.itemID
         activeEdit = edit
+        let sentRevision = model.claimEditDraftVersion(edit.key, edit.itemID)
 
         let outcome: AppModel.InPlaceEditRewindOutcome
         do {
@@ -293,8 +300,9 @@ final class ChatRewindEditController {
         let wireText = edit.payload.buildWireText(sentDraft)
         let reuseID = edit.payload.reuseImagesFromItemID
         activeEdit = nil
-        // Claim only the version this submit sent: another layer's newer draft must stay for its editor.
-        model.clearEditDraft(sentDraft, of: edit.itemID, in: edit.key)
+        // Claim only the exact text and version this submit read: another layer's newer draft — even one with the same
+        // text — belongs to that editor and must stay.
+        model.clearEditDraft(sentDraft, revision: sentRevision, of: edit.itemID, in: edit.key)
 
         let (msgID, _) = await model.sendInPlaceEditReplacement(
             edit.key,

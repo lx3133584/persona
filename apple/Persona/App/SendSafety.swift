@@ -536,17 +536,44 @@ extension AppModel {
     func keepEditDraft(_ text: String?, of itemID: String, in key: SessionKey) {
         var texts = editDrafts[key] ?? [:]
         guard texts[itemID] != text else { return }
-        texts[itemID] = text
+        var versions = editDraftVersions[key] ?? [:]
+        if let text {
+            texts[itemID] = text
+            versions[itemID] = (versions[itemID] ?? 0) + 1
+        } else {
+            texts[itemID] = nil
+            versions[itemID] = nil
+        }
         editDrafts[key] = texts.isEmpty ? nil : texts
+        editDraftVersions[key] = versions.isEmpty ? nil : versions
     }
 
-    /// Removes the draft only while it is still the exact version this editor sent (or canceled with). Another
-    /// navigation layer of the same chat may have updated the draft meanwhile; that newer text is not this editor's
-    /// to claim.
-    func clearEditDraft(_ expectedText: String, of itemID: String, in key: SessionKey) {
+    /// The current revision, or nil when this process never wrote the entry (loaded from disk).
+    func editDraftVersion(_ key: SessionKey, _ itemID: String) -> UInt64? {
+        editDraftVersions[key]?[itemID]
+    }
+
+    /// Mint the claim token for an entry loaded from disk, so a concurrent write still bumps it.
+    @discardableResult
+    func claimEditDraftVersion(_ key: SessionKey, _ itemID: String) -> UInt64 {
+        if let current = editDraftVersions[key]?[itemID] { return current }
+        var versions = editDraftVersions[key] ?? [:]
+        versions[itemID] = 1
+        editDraftVersions[key] = versions
+        return 1
+    }
+
+    /// Removes the draft only while it is still the exact text and version this editor sent (or canceled with).
+    /// Another navigation layer may have updated the draft meanwhile; that newer text is not this editor's to claim.
+    func clearEditDraft(_ expectedText: String, revision: UInt64? = nil, of itemID: String, in key: SessionKey) {
         guard var texts = editDrafts[key], texts[itemID] == expectedText else { return }
+        if let revision, editDraftVersions[key]?[itemID] != revision { return }
         texts[itemID] = nil
         editDrafts[key] = texts.isEmpty ? nil : texts
+        if var versions = editDraftVersions[key], versions[itemID] != nil {
+            versions[itemID] = nil
+            editDraftVersions[key] = versions.isEmpty ? nil : versions
+        }
     }
 }
 

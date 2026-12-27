@@ -750,7 +750,7 @@ struct QueueSteerTests {
     func everyQueueEditSaysWhichQueueWasShown(_ agent: String) async throws {
         let held = HeldHub("GET", "/api/v1/sessions"), hub = held.hub
         hub.on("POST", "/api/v1/sessions/m/s/queue") { _ in
-            throw APIError(status: 409, message: "the queue changed meanwhile: look again", fields: ["code": "queue_changed"])
+            throw APIError(status: 409, message: "队列已变化，请重试。", fields: ["code": "queue_changed"])
         }
         let model = AppModel(stateFolder: Self.scratch())
         model.apiForTests = hub.client
@@ -760,7 +760,7 @@ struct QueueSteerTests {
 
         let edits = Task { for _ in 0..<2 { await model.editQueued(key, in: ["chosen"], index: 0, delete: true) } }
         #expect(await held.asked(1), "the new queue is read at once")
-        #expect(model.toast?.message == String(localized: "The queue changed. Try again."))
+        #expect(model.toast?.message == "队列已变化，请重试。")
         let end = ContinuousClock.now + .seconds(5)
         while hub.sent("POST", "/api/v1/sessions/m/s/queue").count < 2, ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(2)) }
         #expect(hub.sent("POST", "/api/v1/sessions/m/s/queue").count == 2, "the strip takes another choice before the new queue came")
@@ -772,5 +772,54 @@ struct QueueSteerTests {
         let json = try #require(JSONSerialization.jsonObject(with: body) as? [String: Any])
         #expect(json["keep"] as? [Int] == [])
         #expect(json["expected_queue"] as? [String] == ["chosen"])
+    }
+
+    /// The strip can show an older queue than the computer has. Whatever is chosen on it, the hub's sentence says why nothing was
+    /// done, as on the web, and the queue there is now is drawn: never silence over the old one.
+    @Test(arguments: [
+        ("queue_taken", "这条已经送进去了。", ["Waits"]), ("queue_changed", "队列已变化，请重试。", ["Waits"]),
+        ("nothing_queued", "已经没有排队的消息了。", []), ("queue_unsupported", "已经没有排队的消息了。", []),
+    ])
+    func aQueueThatMovedOnSaysWhyAndIsReadAgain(_ code: String, _ words: String, _ now: [String]) async throws {
+        let ref = MachineRef(group: "", id: "m"), key = SessionKey(machineID: "m", sessionID: "s")
+        let row = #","agent":"claude","assistant":true"# + Self.caps(sendNow: true, queueEdit: true)
+        let left = String(decoding: try JSONEncoder().encode(now), as: UTF8.self)
+        let actions: [(AppModel) async -> Void] = [
+            { await $0.editQueued(key, in: ["Went in", "Waits"], index: 0, delete: true) },
+            { await $0.editQueued(key, in: ["Went in", "Waits"], index: 0, delete: false) },
+            { await $0.moveQueued(key, in: ["Went in", "Waits"], index: 0, by: 1) },
+        ] + (code == "nothing_queued" ? [{ await $0.sendQueuedNow(key) }] : [])
+        for act in actions {
+            let hub = FakeHub()
+            for path in ["queue", "queue/send-now"] {
+                hub.on("POST", "/api/v1/sessions/m/s/" + path) { _ in throw APIError(status: 409, message: words, fields: ["code": code]) }
+            }
+            hub.on("GET", "/api/v1/sessions", json: #"{"sessions":[{"machine_id":"m","session_id":"s","title":"t","cwd":"/tmp/p","status":"working","state":"working""#
+                + row + #","queued":"# + left + #"}],"remove":[],"total":1,"has_more":false,"revision":"r2"}"#)
+            let model = AppModel(stateFolder: Self.scratch())
+            model.apiForTests = hub.client
+            model.applySessions([ref: [try session(row + #","queued":["Went in","Waits"]"#)]])
+            await act(model)
+            #expect(model.toast?.message == words)
+            #expect(model.toast?.style == .error)
+            #expect((model.drafts[key] ?? "").isEmpty, "a refused edit leaves the composer as it was")
+            let end = ContinuousClock.now + .seconds(5)
+            while model.session(key)?.queued ?? [] != now, ContinuousClock.now < end { try? await Task.sleep(for: .milliseconds(2)) }
+            #expect(model.session(key)?.queued ?? [] == now)
+        }
+    }
+
+    /// Any other refusal reads as before, and reads nothing again.
+    @Test func anotherRefusalOfAnEditIsShownAsItIs() async throws {
+        let hub = FakeHub()
+        hub.on("POST", "/api/v1/sessions/m/s/queue") { _ in throw APIError(status: 409, message: "The conversation is being rewound", fields: ["code": "rewind_busy"]) }
+        let model = AppModel(stateFolder: Self.scratch())
+        model.apiForTests = hub.client
+        let key = SessionKey(machineID: "m", sessionID: "s")
+        model.applySessions([MachineRef(group: "", id: "m"): [try session(#","agent":"claude","queued":["one"]"# + Self.caps(queueEdit: true))]])
+        await model.editQueued(key, in: ["one"], index: 0, delete: true)
+        #expect(model.toast?.message == "The conversation is being rewound")
+        #expect(hub.sent("GET", "/api/v1/sessions").isEmpty)
+        #expect(model.session(key)?.queued == ["one"])
     }
 }

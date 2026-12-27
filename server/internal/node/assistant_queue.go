@@ -92,6 +92,7 @@ func (p *assistantProc) commandLifecycle(id, state string) bool {
 	p.lifecycle = true
 	was := false
 	if i := slices.IndexFunc(p.written, func(w assistantInput) bool { return w.id == id }); i >= 0 {
+		p.wentIn.Follow(p.written[i].text, state == "started")
 		if state == "queued" {
 			changed := !p.written[i].queued
 			p.written[i].queued = true
@@ -176,9 +177,10 @@ func (n *Node) assistantEditQueue(ctx context.Context, id string, keep []int, sa
 	}
 	p.mu.Lock()
 	queue := p.queuedLocked()
+	code, words := p.wentIn.Refusal(keep, saw, queuedTexts(queue))
 	p.mu.Unlock()
-	if len(queue) == 0 {
-		return assistantQueueEdit{}, refusal("nothing_queued", "nothing is queued for the conversation any more", nil)
+	if code != "" {
+		return assistantQueueEdit{}, refusal(code, words, nil)
 	}
 	answer := assistantQueueEdit{Queue: queuedTexts(queue), Images: make([][]proto.Image, len(queue))}
 	for i, w := range queue {
@@ -187,15 +189,8 @@ func (n *Node) assistantEditQueue(ctx context.Context, id string, keep []int, sa
 	if !slices.ContainsFunc(answer.Images, func(im []proto.Image) bool { return len(im) > 0 }) {
 		answer.Images = nil
 	}
-	changed := refusal("queue_changed", "the queue changed meanwhile: look again", nil)
-	if saw != nil && !slices.Equal(saw, answer.Queue) {
-		return answer, changed
-	}
 	seen := map[int]bool{}
 	for _, k := range keep {
-		if k < 0 || k >= len(queue) || seen[k] {
-			return answer, changed
-		}
 		seen[k] = true
 	}
 	same := 0 // kept where they are

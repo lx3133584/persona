@@ -38,8 +38,8 @@ func capturedLog(h *Hub) *bytes.Buffer {
 }
 
 // A server error's request line says the code and the technical words of the error the hub wrote itself (apierr): the
-// detail a localized failure keeps apart from its generic error, else the error; one line, quoted, clipped. Other
-// answers' lines are as they were, and so is the line of a server error the hub passes on as it is, whatever its body
+// detail a localized failure keeps apart from its generic error, else the error; one line, quoted, clipped. A refusal's
+// (409) says its code alone. Other answers' lines are as they were, and so is the line of a server error the hub passes on as it is, whatever its body
 // holds: a manager's, an extension's or a linked hub's answer, through a reverse proxy or as bytes (#13468, #14490).
 func TestServerErrorRequestLineSaysTheError(t *testing.T) {
 	h := newTestHub(t)
@@ -81,7 +81,7 @@ func TestServerErrorRequestLineSaysTheError(t *testing.T) {
 			w.WriteHeader(http.StatusBadGateway)
 			_, _ = io.WriteString(w, "upstream says no")
 		case "/refused":
-			writeErr(w, http.StatusConflict, errors.New("already handled"))
+			apierr.Call(w, &rpc.Error{Code: "queue_taken", Message: secret, Data: json.RawMessage(`{"draft":"` + secret + `"}`)})
 		}
 	}))
 	paths := []string{"/node", "/long", "/words", "/send", "/bytes", "/relayed", "/unreachable", "/plain", "/refused"}
@@ -117,8 +117,8 @@ func TestServerErrorRequestLineSaysTheError(t *testing.T) {
 	if !strings.HasSuffix(lines[7], ")") || strings.Contains(lines[7], "upstream says no") {
 		t.Errorf("a body that is not the hub's error is not logged: %s", lines[7])
 	}
-	if !strings.Contains(lines[8], "-> 409 (") || strings.Contains(lines[8], "already handled") {
-		t.Errorf("a refusal's line is as it was: %s", lines[8])
+	if !strings.Contains(lines[8], "-> 409 (") || !strings.HasSuffix(lines[8], ") code=queue_taken") {
+		t.Errorf("a refusal's line says which one, and none of its words: %s", lines[8])
 	}
 }
 

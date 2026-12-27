@@ -384,7 +384,7 @@ type statusWriter struct {
 	status          int
 	securityFailure bool
 	lang            i18n.Lang
-	why             string // what the hub's own server error said, for its request line (NoteError)
+	why             string // what the hub's own server error said, or which refusal it was, for its request line (NoteError)
 }
 
 func (s *statusWriter) WriteHeader(code int) {
@@ -395,7 +395,7 @@ func (s *statusWriter) WriteHeader(code int) {
 
 // NoteError captures the hub's own error details without inspecting a relayed response.
 func (s *statusWriter) NoteError(status int, body map[string]any) {
-	if status >= 500 {
+	if status >= 500 || status == http.StatusConflict {
 		s.why = loggedError(body)
 	}
 }
@@ -426,7 +426,7 @@ func logRequests(h *Hub, next http.Handler) http.Handler {
 				path = r.URL.EscapedPath() + httpauth.LoggedQueryShape(r.URL.RawQuery)
 			}
 			why := ""
-			if sw.status >= 500 {
+			if sw.status >= 500 || sw.status == http.StatusConflict {
 				why = sw.why
 			}
 			if client.Platform != "" {

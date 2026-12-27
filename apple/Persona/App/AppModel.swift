@@ -6079,11 +6079,15 @@ final class AppModel {
     /// A send the computer refused because its input box holds a draft (SendSafety.swift).
     var sendRefusal: SendRefusal?
 
+    /// The computer's queue is not the one shown any more: the message went in, or another change came first. The hub says which, in
+    /// a sentence of its own, the same as on the web.
+    private static let queueMovedOn: Set<String> = ["queue_taken", "queue_changed", "nothing_queued", "queue_unsupported"]
+
     /// A queue edit's failure. The computer refuses one of a queue that is not the one shown any more: the new one is read at once, to
     /// choose from again.
     private func queueEditFailed(_ key: SessionKey, _ error: Error) {
-        guard (error as? APIError)?.code == "queue_changed" else { return show(error) }
-        toast = Toast(String(localized: "The queue changed. Try again."), style: .error)
+        guard let code = (error as? APIError)?.code, Self.queueMovedOn.contains(code) else { return show(error) }
+        toast = Toast(error.localizedDescription, style: .error)
         Haptics.error()
         Task { await refreshSessionDetail(key, force: true) } // the strip takes the next choice meanwhile
     }
@@ -6280,7 +6284,7 @@ final class AppModel {
             Haptics.success()
             toast = Toast(String(localized: "Sent to the agent now [Queue Strip]"), style: .success)
         } catch {
-            show(error)
+            if (error as? APIError)?.code == "nothing_queued" { queueEditFailed(key, error) } else { show(error) }
         }
     }
 

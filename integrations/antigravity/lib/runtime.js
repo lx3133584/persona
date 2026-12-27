@@ -1843,6 +1843,19 @@ function backgroundTasks(rawId,steps,now=Date.now()){let tasks=backgroundCache.g
     }
     return entry;
   }
+  // The texts that went in from each queue last. An app can still show the queue from before that, and an edit of such a row
+  // is told that its message went in only when agy was written it: Stop, or an edit on another page, empties a queue too.
+  const wentIn = new Map();
+  function noteWentIn(pid, text, went = true) {
+    const others = (wentIn.get(pid) ?? []).filter(other => other !== text);
+    putLru(wentIn, pid, went ? [...others, text].slice(-16) : others, 512);
+  }
+  function pickedWentIn(pid, keep, shown, queue) {
+    if (!Array.isArray(keep) || shown?.length !== keep.length + 1) return false; // a move, or an app that does not say what it showed
+    const [picked, ...more] = shown.filter((_, i) => !keep.includes(i)); // more: a place in keep is wrong, or named twice
+    return !more.length && shown.indexOf(picked) === shown.lastIndexOf(picked) && !queue.includes(picked) &&
+      !!wentIn.get(pid)?.includes(picked);
+  }
   function steerQueuedIntoTurn(rawId, pid, turn) {
     const runner = activeTurns.get(pid), head = queueHead(pid);
     if (runner?.turn === turn) steerHead(rawId, pid, runner, head);
@@ -1857,6 +1870,7 @@ function backgroundTasks(rawId,steps,now=Date.now()){let tasks=backgroundCache.g
       cancelled: () => !stillHead() || !steerEligible(rawId, runner, head),
       onSent: () => {
         runner.steeringHead = undefined;
+        noteWentIn(pid, head.queueText);
         shiftQueue(pid, head);
       },
       onUnsent: () => {
@@ -5478,6 +5492,7 @@ async function sendTurn(params, preserveLatest = false, policyFollowUpCount = 0)
     const ready = release && !waiting && promiseForEntry(entry);
     if (!ready) entry.input = acceptedInput(rawId, entry);
     replaceQueue(pid, [...queue, entry]);
+    noteWentIn(pid, entry.queueText, false); // the same words wait again
     runner?.nativePrompt?.wake();
     rt.sessionsChanged(0);
     return ready || { queued: true };
@@ -5785,6 +5800,7 @@ const { result: nativeResult, failure, semantic } = await nativePrompt.run(block
       replaySent = true;
       turn.foregroundAt = workClock();
       turn.written = true;
+      if (entry.fromQueue) noteWentIn(pid, entry.queueText);
       if (!continuation) return entry.input && readyResolve?.();
       if (entry.fromQueue) shiftQueue(pid, entry);
       prepare();
@@ -5902,10 +5918,14 @@ function getQueue(pid) {
   return queue;
 }
 function editQueue({ session_id, keep, expected_queue, expected_unconfirmed }) {
-  const pid = toPersonaId(ownedId(session_id));
-  const queued = getQueue(pid), indexes = keep ?? [];
+  const pid = toPersonaId(ownedId(session_id)), indexes = keep ?? [];
   const kept = Array.isArray(indexes) ? new Set(indexes) : null;
-  const queue = queued.map(entry => entry.queueText);
+  checkQueue(toAgyId(pid)); // may restore it
+  const queue = (queuedTurns.get(pid) ?? []).map(entry => entry.queueText);
+  if (pickedWentIn(pid, indexes, expected_queue, queue)) {
+    throw queueRejected(pid, "edit_queue", "went_in", new RpcError("That message went in already", "queue_taken"));
+  }
+  const queued = getQueue(pid);
   // A late receipt can move a different photo into the position under review.
   const stale = (expected_queue || expected_unconfirmed) && JSON.stringify(expected_queue) !== JSON.stringify(queue) ||
       expected_unconfirmed && JSON.stringify(expected_unconfirmed) !== JSON.stringify(reviewIndexes(queued));
@@ -5917,7 +5937,9 @@ function editQueue({ session_id, keep, expected_queue, expected_unconfirmed }) {
   const images = queued.map(entry => entry.images.length ? entry.images : null);
   replaceQueue(pid, indexes.map(index => queued[index]), "edit_queue");
   for (const [index, entry] of queued.entries()) {
-    if (!kept.has(index)) entry.reject?.(new RpcError("request cancelled", "cancelled", { delivered: "none" }));
+    if (kept.has(index)) continue;
+    noteWentIn(pid, entry.queueText, false);
+    entry.reject?.(new RpcError("request cancelled", "cancelled", { delivered: "none" }));
   }
   activeTurns.get(pid)?.nativePrompt?.wake();
   rt.sessionsChanged(0);
@@ -5945,7 +5967,7 @@ async function sendNow({ session_id, stop_background }) {
     // the write boundary is off; a missing/unreadable/on record stays fail-closed (ma-review P1).
     const historicalWriteOff = persistedWriteBoundaryOff();
     const changed = detail => queueRejected(pid, "send_now", detail,
-      new RpcError(queueNotice("review"), "queue_changed", { delivered: "none" }));
+      new RpcError(queueNotice("review"), "queue_changed", { delivered: "none", reason: "review" }));
     // Validate every recovered entry before mutating any persisted resume marker. This map only
     // computes the prospective key; it must not write entry.input.resumeKey. If a later entry throws
     // (orchestrator marker / settings drift / authority), no earlier entry has lost its review
@@ -6021,7 +6043,10 @@ async function cancelPrompt(rawId,running){selfCancels.set(rawId,Date.now()),run
     if (runner) runner.parkQueue = true;
   }
   if (!failure) {
-    for (const entry of queuedTurns.get(pid) ?? []) entry.reject?.(new RpcError("request cancelled", "cancelled", { delivered: "none" }));
+    for (const entry of queuedTurns.get(pid) ?? []) {
+      noteWentIn(pid, entry.queueText, false);
+      entry.reject?.(new RpcError("request cancelled", "cancelled", { delivered: "none" }));
+    }
     if (queuedTurns.delete(pid)) rt.sessionsChanged(0);
   }
   runner?.nativePrompt?.wake();

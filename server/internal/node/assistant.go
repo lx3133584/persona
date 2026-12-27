@@ -25,6 +25,7 @@ import (
 	"github.com/nwverse/persona/server/internal/execpolicy"
 	"github.com/nwverse/persona/server/internal/i18n"
 	"github.com/nwverse/persona/server/internal/identity"
+	"github.com/nwverse/persona/server/internal/node/codexqueue"
 	"github.com/nwverse/persona/server/internal/node/codexspare"
 	"github.com/nwverse/persona/server/internal/node/nodekit"
 	"github.com/nwverse/persona/server/internal/node/resident"
@@ -229,6 +230,7 @@ type assistantProc struct {
 	// written: the user's messages written to Claude, in order, until its command_lifecycle says it started, cancelled
 	// or finished them; the ones it said it queued are the conversation's queue (assistant_queue.go, #4342).
 	written []assistantInput
+	wentIn  codexqueue.WentIn // of those it said it queued
 	// lifecycle: it printed a command_lifecycle line, so it says what became of every message (Claude Code 2.1.322
 	// says queued within a millisecond of the write, measured); until it says it, a message may still be on its way in
 	// (workingLocked).

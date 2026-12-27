@@ -615,6 +615,32 @@ func TestResumeRefusalsSpeakTheClientsLanguage(t *testing.T) {
 	}
 }
 
+// Whichever Agent has the queue, an edit it refuses reads as one plain sentence, the same on every app.
+func TestQueueEditRefusalsSpeakTheClientsLanguage(t *testing.T) {
+	for code, want := range map[string]map[i18n.Lang]string{
+		"queue_taken":       {i18n.En: "This message already went in.", i18n.ZhHans: "这条已经送进去了。", i18n.Ja: "このメッセージはすでに送信済みです。"},
+		"queue_changed":     {i18n.En: "The queue changed. Try again.", i18n.ZhHans: "队列已变化，请重试。", i18n.Ja: "キューが変わりました。もう一度お試しください。"},
+		"nothing_queued":    {i18n.ZhHans: "已经没有排队的消息了。"},
+		"queue_unsupported": {i18n.ZhHans: "已经没有排队的消息了。"},
+	} {
+		for lang, words := range want {
+			rec := httptest.NewRecorder()
+			body := call(t, langWriter{rec, lang}, rec, &rpc.Error{Code: code, Message: "node's own words",
+				Data: json.RawMessage(`{"delivered":"none"}`)}) // as the node marks every refusal
+			if rec.Code != http.StatusConflict || body["error"] != words || body["code"] != code {
+				t.Errorf("%s %s: %d %v, want %q", code, lang, rec.Code, body, words)
+			}
+		}
+	}
+	// Antigravity's Send now uses the code for a restored queue that has to be sent again, and says so itself.
+	rec := httptest.NewRecorder()
+	const own = "请将排队的消息取回输入框后重新发送。"
+	if body := call(t, langWriter{rec, i18n.ZhHans}, rec, &rpc.Error{Code: "queue_changed", Message: own,
+		Data: json.RawMessage(`{"delivered":"none","reason":"review"}`)}); body["error"] != own {
+		t.Errorf("a restored queue: %v, want its own words", body)
+	}
+}
+
 func TestCodexComposerTimeoutUsesNodeWait(t *testing.T) {
 	for _, code := range []string{"codex_no_box", "codex_no_box_here"} {
 		for _, lang := range []i18n.Lang{i18n.En, i18n.ZhHans, i18n.Ja} {

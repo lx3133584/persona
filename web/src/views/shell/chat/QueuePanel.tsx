@@ -108,6 +108,9 @@ const HOLD_MS = 4000;
 /** How long a keyboard reorder's handle takes the focus back when its row is drawn again (the agent re-queues them). */
 const REFOCUS_MS = 5000;
 const DELIVER_RELAYS = Symbol("deliver relays");
+/** The computer's queue is not the one shown any more: the message went in, or another change came first. The hub says which, in
+ *  a sentence of its own. */
+const QUEUE_MOVED_ON = ["queue_taken", "queue_changed", "nothing_queued", "queue_unsupported"];
 
 interface Row extends LocalEntry {
   /** Its place in the hub's queue, or -1 until the local send is projected. */
@@ -332,7 +335,9 @@ function QueuePanelBody({
       if (!isMountedRun()) return false;
       return outcome !== false;
     } catch (e) {
-      notifyIfSameSession(t("chat-queuepanel.failed", { error: errorText(e) }), "error");
+      const movedOn = e instanceof ApiError && QUEUE_MOVED_ON.includes(e.code ?? "");
+      if (movedOn) void refreshSession(targetMid, targetSid).catch(() => {}); // the rows to choose from again: nothing waits for a slow read
+      notifyIfSameSession(movedOn ? errorText(e) : t("chat-queuepanel.failed", { error: errorText(e) }), "error");
       return false;
     } finally {
       if (inFlight.current === token) {
@@ -385,10 +390,6 @@ function QueuePanelBody({
           ? result.queue.length === own && result.queue.every((raw, i) => raw === ownRows[i].raw)
           : Boolean(targetEdit);
         return { sent: true, result };
-      } catch (e) {
-        if (!(e instanceof ApiError) || e.code !== "queue_changed") throw e;
-        void refreshSession(targetMid, targetSid).catch(() => {}); // the rows to choose from again: nothing waits for a slow read
-        throw new Error(t("chat-queuepanel.changed"));
       } finally {
         if (mounted.current) finish(matched);
       }
@@ -511,6 +512,7 @@ function QueuePanelBody({
         if (targetSendNow) await targetSendNow();
         else if (!await sendQueuedNow(targetMid, targetSid)) return false; // kept queued behind the background work
       } catch (e) {
+        if (e instanceof ApiError && e.code === "nothing_queued") throw e;
         ctx.notifyIfSameSession(t("chat-queuepanel.send_now_failed", { error: errorText(e) }), "error");
         return false;
       }

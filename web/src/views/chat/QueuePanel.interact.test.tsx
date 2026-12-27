@@ -9,6 +9,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { t } from "../../i18n";
 import { api, ApiError, setToken } from "../../lib/api";
 import { getQuotes, onDraftEvent, setQuotes, withQuoteBlock, type DraftEvent } from "../../lib/drafts";
+import { SESSIONS_LOOKUP_FEATURE } from "../../lib/runtime-list";
+import { getSession, getState, reset, upsertSession, useStore } from "../../lib/store";
 import type { Session } from "../../lib/types";
 import { resetSignedURLCache } from "../../lib/url-sign";
 import { mockUrlSignResponse } from "../../test/url-sign-fixture";
@@ -288,7 +290,7 @@ describe("QueuePanel row actions", () => {
   ])("sends the visible queue of %s when choosing %s, and shows the new one when it changed", async (_name, action, row, persona) => {
     const queued = ["First note", "Second note"];
     vi.mocked(api).mockImplementation(async (path) => {
-      if (String(path).endsWith("/queue")) throw new ApiError(409, "the queue changed meanwhile: look again", { code: "queue_changed" });
+      if (String(path).endsWith("/queue")) throw new ApiError(409, "队列已变化，请重试。", { code: "queue_changed" });
       return new Promise(() => {}); // the new queue is slow to come: neither the words nor the next choice wait for it
     });
     const onNotify = vi.fn();
@@ -296,11 +298,55 @@ describe("QueuePanel row actions", () => {
     click(within(1, `[data-queue-${action}]`));
     await settle();
     expect(calls()).toEqual([["/sessions/m/s/queue", { keep: [0], expected_queue: queued }], ["/sessions", undefined]]);
-    expect(onNotify).toHaveBeenCalledExactlyOnceWith(t("chat-queuepanel.failed", { error: t("chat-queuepanel.changed") }), "error");
+    expect(onNotify).toHaveBeenCalledExactlyOnceWith("队列已变化，请重试。", "error");
     expect(texts()).toEqual(queued);
     click(within(1, "[data-queue-delete]"));
     await settle();
     expect(calls().filter(([path]) => path === "/sessions/m/s/queue")).toHaveLength(2);
+  });
+
+  // The hub words each refusal as one sentence of its own: not "Update failed: …", and never silence over an old list.
+  it.each<[string, string, string, (row: HTMLElement) => Element]>([
+    ["queue_taken", "这条已经送进去了。", "deleted", (row) => row.querySelector("[data-queue-delete]")!],
+    ["queue_taken", "这条已经送进去了。", "edited", (row) => row.querySelector("[data-queue-edit]")!],
+    ["queue_changed", "队列已变化，请重试。", "deleted", (row) => row.querySelector("[data-queue-delete]")!],
+    ["nothing_queued", "已经没有排队的消息了。", "deleted", (row) => row.querySelector("[data-queue-delete]")!],
+    ["queue_unsupported", "已经没有排队的消息了。", "deleted", (row) => row.querySelector("[data-queue-delete]")!],
+    ["nothing_queued", "已经没有排队的消息了。", "sent now", (row) => row.querySelector("[data-send-now]")!],
+  ])("says why when the computer answers %s (%s) to a message %s, and draws the queue there is now", async (code, words, _action, button) => {
+    const features = getState().features;
+    Object.assign(getState(), { features: [SESSIONS_LOOKUP_FEATURE] });
+    try {
+      const stale: Session = { ...session, queued: ["Went in", "Waits"] };
+      const now = code === "queue_changed" || code === "queue_taken" ? ["Waits"] : undefined;
+      vi.mocked(api).mockImplementation(async (path) => {
+        if (String(path).startsWith("/sessions?")) return { sessions: [{ ...session, queued: now }], remove: [], total: 1, has_more: false, revision: "r2" };
+        throw new ApiError(409, words, { code });
+      });
+      upsertSession(stale);
+      const onNotify = vi.fn();
+      const Live = () => <QueuePanel session={useStore(() => getSession("m", "s"))!} draftKey="qp-refused" canEdit onNotify={onNotify} />;
+      render(<Live />);
+      expect(texts()).toEqual(["Went in", "Waits"]);
+      click(button(rows()[0]));
+      await settle();
+      expect(onNotify).toHaveBeenCalledExactlyOnceWith(words, "error");
+      expect(texts()).toEqual(now ?? []);
+    } finally {
+      render(null);
+      reset();
+      Object.assign(getState(), { features });
+    }
+  });
+
+  it("keeps any other refusal of an edit an update that failed, and reads nothing again", async () => {
+    vi.mocked(api).mockRejectedValue(new ApiError(409, "The conversation is being rewound", { code: "rewind_busy" }));
+    const onNotify = vi.fn();
+    render(<QueuePanel session={session} draftKey="qp-other-refusal" canEdit onNotify={onNotify} />);
+    click(within(0, "[data-queue-delete]"));
+    await settle();
+    expect(onNotify).toHaveBeenCalledExactlyOnceWith(t("chat-queuepanel.failed", { error: "The conversation is being rewound" }), "error");
+    expect(calls()).toHaveLength(1);
   });
 
   it("offers Send now for a pane Codex session whose node advertises no explicit queue capability (#21867)", async () => {

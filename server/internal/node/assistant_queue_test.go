@@ -232,6 +232,29 @@ func TestAssistantEditQueueLeavesWhatClaudeTook(t *testing.T) {
 	}
 }
 
+// An edit of a list from before the queue moved on says that its message went in only when Claude Code said that it started that one.
+func TestAssistantEditQueueOfAnOlderListSaysWhatBecameOfTheMessage(t *testing.T) {
+	for _, tc := range []struct {
+		texts, states, saw []string
+		keep               []int
+		want               string
+	}{
+		{[]string{"a", "b"}, []string{"started"}, []string{"a", "b"}, []int{1}, "queue_taken"},
+		{[]string{"a"}, []string{"cancelled"}, []string{"a"}, nil, "nothing_queued"},
+		{[]string{"a", "a"}, []string{"started", "cancelled"}, []string{"a"}, nil, "nothing_queued"}, // the one shown last was taken back
+	} {
+		n, p, f := queueTestProc(t, tc.texts...)
+		for i, state := range tc.states {
+			lifecycle(n, p, f.userLines()[i].id, state)
+		}
+		was := queuedNow(p)
+		_, err := n.assistantEditQueue(context.Background(), queueTestID, tc.keep, tc.saw)
+		if got := queuedNow(p); refusalCode(err) != tc.want || !slices.Equal(got, was) || len(f.requests()) != 0 {
+			t.Errorf("%q %v: the edit = %v, want %s; it left %q of %q and asked %v", tc.texts, tc.states, err, tc.want, got, was, f.requests())
+		}
+	}
+}
+
 // Pulled back, a message's photos come back with it for the composer.
 func TestAssistantEditQueueAnswersPhotos(t *testing.T) {
 	n, p, f := queueTestProc(t, "words")

@@ -183,8 +183,12 @@ func AttachMachineUserMessage(w http.ResponseWriter, body map[string]any, namedK
 }
 
 // NoteError tells the first writer in w's Unwrap chain that takes note of errors (ErrorNoter) that body goes out with
-// status. For a body the caller built itself and writes as bytes; WriteBody notes its own.
+// status. For a body the caller built itself and writes as bytes; WriteBody notes its own. Of a refusal (409) it tells the code alone:
+// its words can hold the user's.
 func NoteError(w http.ResponseWriter, status int, body map[string]any) {
+	if status == http.StatusConflict {
+		body = map[string]any{"code": body["code"]}
+	}
 	for range 16 {
 		if n, ok := w.(ErrorNoter); ok {
 			n.NoteError(status, body)
@@ -821,6 +825,9 @@ var rpcFailureKeys = map[string]string{
 	"delivery_unknown":             "rpc-errors.in_doubt",
 	// queued messages sent now (#6088)
 	"nothing_queued":        "rpc-errors.nothing_queued",
+	"queue_unsupported":     "rpc-errors.nothing_queued", // a conversation whose Agent keeps no queue: nothing waits there either
+	"queue_changed":         "rpc-errors.queue_changed",
+	"queue_taken":           "rpc-errors.queue_taken",
 	"send_now_unsupported":  "rpc-errors.send_now_unsupported",
 	"send_now_unrecognized": "rpc-errors.send_now_unrecognized", // #2467
 	"send_now_in_doubt":     "rpc-errors.in_doubt",
@@ -1210,6 +1217,9 @@ func localizeFailure(body map[string]any, status int, err error, l i18n.Lang) {
 				key = "node-codex-start.no_box"
 			}
 		}
+	}
+	if code == "queue_changed" && body["reason"] == "review" {
+		key = "" // Antigravity's Send now, of a queue it restored: what to do with it, in its own words (queueNotice)
 	}
 	if code == "open_elsewhere" {
 		where, _ := body["where"].(string)

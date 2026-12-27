@@ -53,6 +53,8 @@
   "guide_retry_refused": "Claude Code opened a guide dialog (“{dialog}”) while receiving this message. Persona dismissed it with Esc, but cannot confirm whether the first attempt arrived and the retry was refused ({retry_code}). Check the conversation or terminal before sending again.",
   "offline": "This computer is offline. Make sure it’s on and connected to the internet and that Persona Link is running, then try again.",
   "nothing_queued": "Nothing is queued for the agent any more.",
+  "queue_changed": "The queue changed. Try again.",
+  "queue_taken": "This message already went in.",
   "send_now_unsupported": "This agent can’t send queued messages now. They go to it in order.",
   "queue_edit_unsupported": "This agent’s queued messages can’t be changed from here. They go to it in order.",
   "send_now_unrecognized": "Persona doesn’t recognize this Claude Code’s send-now hint, so it pressed nothing. The queued messages still go in order; to send them now, use send-now in the terminal.",

@@ -1181,7 +1181,7 @@ func (n *Node) handle(ctx context.Context, method string, params json.RawMessage
 	result, resultErr = n.handleMethod(ctx, method, params)
 	if resultErr == nil {
 		n.markHubServing(method)
-	} else if method == "session.queue.edit" && rpcCode(resultErr) == "queue_changed" {
+	} else if code := rpcCode(resultErr); method == "session.queue.edit" && (code == "queue_changed" || code == "queue_taken" || code == "nothing_queued") {
 		// The app shows the queue there is now, to choose again. After the refusal: a list that is slow to write would hold it up.
 		rpc.AfterReply(ctx, func() { n.notifySessionsSoon() })
 	}

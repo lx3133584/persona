@@ -541,6 +541,43 @@ test('an edit of a queue that is not the one shown any more takes nothing out', 
   assert.deepEqual(fx.row().queued, ['Another'])
 })
 
+test('an edit of an older list says that its message went in only when it was written to agy', async t => {
+  const { fx, history, call, queue } = await heldQueue(t, { exportPollMs: 60_000 })
+  await queue('Sent', 'sent')
+  await queue('Waits', 'waits')
+  await call('session.queue.send_now')
+  await until('the first one went in', () => history.prompts().length === 2 && fx.row()?.queued?.length === 1, SLOW)
+  const edit = (keep, expected_queue) => call('session.queue.edit', { keep, expected_queue })
+  await assert.rejects(edit([1], ['Sent', 'Waits']), { code: 'queue_taken' })
+  await assert.rejects(edit([0], ['Sent', 'Waits']), { code: 'queue_changed' })
+  await assert.rejects(edit([1, 0], ['Sent', 'Waits']), { code: 'queue_changed' })
+  await assert.rejects(edit([5], ['Sent', 'Gone']), { code: 'queue_changed' })
+  await assert.rejects(edit([1, 1], ['Sent', 'Gone']), { code: 'queue_changed' })
+  await assert.rejects(call('session.queue.edit', { keep: [0, 1] }), { code: 'queue_changed' })
+  assert.deepEqual(fx.row().queued, ['Waits'])
+  await edit([], ['Waits']) // taken back from another page
+  await assert.rejects(edit([], ['Waits']), { code: 'nothing_queued' })
+  await assert.rejects(edit([], ['Sent']), { code: 'queue_taken' })
+  await assert.rejects(call('session.queue.edit', { keep: [] }), { code: 'nothing_queued' })
+  await queue('Sent', 'again') // the same words wait once more, and are taken back
+  await edit([], ['Sent'])
+  await assert.rejects(edit([], ['Sent']), { code: 'nothing_queued' })
+  await queue('Twice', 'one') // two rows alike: which of them went in cannot be told
+  await queue('Twice', 'two')
+  await call('session.queue.send_now')
+  await until('one of the two went in', () => history.prompts().length === 3 && fx.row()?.queued?.length === 1, SLOW)
+  await edit([], ['Twice'])
+  await assert.rejects(edit([1], ['Twice', 'Twice']), { code: 'nothing_queued' })
+  await assert.rejects(edit([], ['Twice']), { code: 'nothing_queued' }) // the one shown last was taken back
+  await queue('Thrice', 'three')
+  await queue('Thrice', 'four')
+  await call('session.queue.send_now')
+  await until('one of these went in', () => history.prompts().length === 4 && fx.row()?.queued?.length === 1, SLOW)
+  await call('session.interrupt')
+  await until('Stop emptied the queue', () => !fx.row()?.queued?.length, SLOW)
+  await assert.rejects(edit([], ['Thrice']), { code: 'nothing_queued' })
+})
+
 test('queue diagnostics redact payloads and log once per dispatch and reason', async t => {
   const { events, brain, q, input, step, check } = nativeQueue(t, 'Private prompt', [photo])
   const file = join(brain, 'private.jpg')
@@ -3692,7 +3729,7 @@ test('cold queue preserves input for editing without serializing the original ex
   assert.equal(statSync(journal()).mode & 0o777, 0o600)
   assert.doesNotMatch(readFileSync(journal(), 'utf8'), /ephemeral/)
   await fx.restart()
-  await assert.rejects(call('session.queue.send_now'), { code: 'queue_changed', data: { delivered: 'none' } })
+  await assert.rejects(call('session.queue.send_now'), { code: 'queue_changed', data: { delivered: 'none', reason: 'review' } })
   assert.deepEqual(fx.rejections, [rejection('send_now', 'queue_changed', 'review_key', 2)])
   assert.deepEqual(await call('session.queue.edit', { keep: [] }), {
     queue: ['Plain head', 'Keep the input'], images: [null, [image]],
@@ -3747,7 +3784,7 @@ test('legacy keyless journal entries migrate on explicit Send Now once the Node 
   assert.deepEqual(fx.row().queued, ['Legacy one', 'Legacy two'])
   // ma-review P1: a missing key may hide unpersisted env/authority, so with no Node policy record
   // the explicit Send Now stays fail-closed instead of migrating blindly.
-  await assert.rejects(call('session.queue.send_now'), { code: 'queue_changed', data: { delivered: 'none' } })
+  await assert.rejects(call('session.queue.send_now'), { code: 'queue_changed', data: { delivered: 'none', reason: 'review' } })
   assert.deepEqual(fx.rejections, [rejection('send_now', 'queue_changed', 'keyless_boundary_unknown', 2)])
   assert.deepEqual(history.prompts(), ['Opening turn'])
   // The Node's persisted record proves the write boundary is off; the owner's next Send Now migrates.
@@ -3797,7 +3834,7 @@ test('interleaved historical review and keyless context queues drain when the No
   await fx.restart()
   assert.deepEqual(fx.row().queued, texts)
   // With no Node policy record the first review marker locks the whole queue (fail closed).
-  await assert.rejects(call('session.queue.send_now'), { code: 'queue_changed', data: { delivered: 'none' } })
+  await assert.rejects(call('session.queue.send_now'), { code: 'queue_changed', data: { delivered: 'none', reason: 'review' } })
   assert.deepEqual(history.prompts(), ['Opening turn'])
   // The Node's persisted off boundary is the authority gate; every interleaved entry drains in order.
   mkdirSync(join(fx.dir, '.persona'), { recursive: true })
@@ -3860,7 +3897,7 @@ test('a persisted enabled write boundary keeps historical review queues gated', 
     manager_id: 'm', write_boundary: { mode: 'enforce', ossandbox: false },
   }), { mode: 0o600 })
   await fx.restart()
-  await assert.rejects(call('session.queue.send_now'), { code: 'queue_changed', data: { delivered: 'none' } })
+  await assert.rejects(call('session.queue.send_now'), { code: 'queue_changed', data: { delivered: 'none', reason: 'review' } })
   assert.deepEqual(history.prompts(), ['Opening turn'])
 })
 
@@ -3886,7 +3923,7 @@ test('a failed whole-queue migration does not persist upgraded keys before the b
     JSON.stringify({ manager_id: 'm', write_boundary: {} }), { mode: 0o600 })
   await fx.restart()
   // The orchestrator tail fails the all-or-nothing validation; nothing is dispatched.
-  await assert.rejects(call('session.queue.send_now'), { code: 'queue_changed', data: { delivered: 'none' } })
+  await assert.rejects(call('session.queue.send_now'), { code: 'queue_changed', data: { delivered: 'none', reason: 'review' } })
   assert.deepEqual(history.prompts(), ['Opening turn'])
   // Remove only the blocking tail through queue.edit, exactly as the UI recovery path does.
   await call('session.queue.edit', { keep: [0, 1] })
@@ -3900,7 +3937,7 @@ test('a failed whole-queue migration does not persist upgraded keys before the b
   writeFileSync(join(personaDir, 'write-boundary.json'),
     JSON.stringify({ manager_id: 'm', write_boundary: { mode: 'enforce' } }), { mode: 0o600 })
   await fx.restart()
-  await assert.rejects(call('session.queue.send_now'), { code: 'queue_changed', data: { delivered: 'none' } })
+  await assert.rejects(call('session.queue.send_now'), { code: 'queue_changed', data: { delivered: 'none', reason: 'review' } })
   assert.deepEqual(history.prompts(), ['Opening turn'])
 })
 
@@ -3954,7 +3991,7 @@ test('a stored resumeKey that no longer matches current settings still refuses S
   data.inputs[0].resumeKey = '0'.repeat(64) // A different settings/authority fingerprint.
   writeFileSync(path, JSON.stringify(data))
   await fx.restart()
-  await assert.rejects(call('session.queue.send_now'), { code: 'queue_changed', data: { delivered: 'none' } })
+  await assert.rejects(call('session.queue.send_now'), { code: 'queue_changed', data: { delivered: 'none', reason: 'review' } })
   assert.deepEqual(fx.rejections, [rejection('send_now', 'queue_changed', 'fingerprint_mismatch', 1)])
   assert.deepEqual(history.prompts(), ['Opening turn'])
 })

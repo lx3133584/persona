@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -33,6 +34,7 @@ type queueEdits struct {
 	queue  func(text string) // one more waits
 	read   func()            // the Agent takes the first
 	settle func()            // what the Agent still says after an edit
+	starts bool              // the Agent says which message it started: an edit of that one is told so
 }
 
 // edit is what an app sends: the places that stay, and the queue that it shows, nil from one that does not say.
@@ -100,6 +102,9 @@ func testRelaysTakenOut(t *testing.T, start func(*testing.T) queueEdits) {
 			want := ""
 			if len(tc.left) > 0 && tc.named == nil && name != "they change places" {
 				want = "queue_changed"
+				if q.starts && strings.Contains(name, "another is in") {
+					want = "queue_taken"
+				}
 			}
 			if code := tc.run(t, q); code != want {
 				t.Fatalf("the edit answered %q, want %q", code, want)
@@ -147,7 +152,7 @@ func TestClaudeQueueNamesARelayTakenOut(t *testing.T) {
 					for _, l := range f.userLines() { // one that changed places was written again
 						lifecycle(n, p, l.id, "queued")
 					}
-				}}
+				}, true}
 			})
 		})
 	}
@@ -270,7 +275,7 @@ func TestRuntimeQueueNamesARelayTakenOut(t *testing.T) {
 			listed()
 		}, func() {
 			waits = len(findCursorACPSessionRow(t, n, sid).Queued)
-		}}
+		}, false}
 	})
 }
 

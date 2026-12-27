@@ -2,7 +2,10 @@ package assistant
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/matter/truth"
@@ -25,8 +28,12 @@ const sigCardlessWait = "cardless_wait"
 const ownerWaitCardlessKeyPrefix = "cardless-wait@"
 
 // cardlessSettle is how long a card-less review waits before the supervisor is told, matching decisionSettle: a card
-// being written or an answer on its way is not mistaken for a silent wait.
+// being written or an answer on its way is not mistaken for a silent wait. A review's time begins when the supervisor
+// has the news that the work is finished (reviewTimeStart).
 const cardlessSettle = 10 * time.Minute
+
+// cardlessNoted is how long the note that a review is overdue takes to write, at most, after the time it says.
+const cardlessNoted = 2 * time.Minute
 
 // cardlessSince is when the current pending_review round began: the ledger's PendingSince, else its last write.
 func cardlessSince(t Todo) time.Time {
@@ -38,6 +45,99 @@ func cardlessSince(t Todo) time.Time {
 		return *v.PendingSince
 	}
 	return v.UpdatedAt
+}
+
+// finishNews reports whether g tells the supervisor that the work on its task is finished.
+func (g superviseSignal) finishNews() bool {
+	return g.Kind == sigReview || g.Kind == sigHandoffResult || g.Kind == sigReport && g.Report == upReportDone
+}
+
+// noteFinishTold notes that conversation to has what signals say of finished work. A turn's signal counts as told on the
+// ledger once a busy conversation's queue has it: it gets the time it arrived, for a manager started again.
+func (s *Service) noteFinishTold(to string, signals []superviseSignal, now time.Time) {
+	for _, g := range signals {
+		if t, ok := s.todoNow(g.Todo); ok && g.finishNews() && t.Supervision != nil && s.supervise.finishTold.Note(t.ID, to, cardlessSince(t), now) {
+			s.turnReviewArrived(t.ID, now)
+		}
+	}
+}
+
+// finishNews is who is about to hear that the work on which to-do is finished: the news is in a batch, or in the queue of a
+// busy conversation. read is false when those could not be read.
+type finishNews struct {
+	to   map[[2]string]bool // by to-do and conversation
+	read bool
+}
+
+// finishNewsOnWay reads that when it is first asked for, once for a round of supervision.
+func (s *Service) finishNewsOnWay(ctx context.Context) func() finishNews {
+	return sync.OnceValue(func() finishNews {
+		news := finishNews{to: map[[2]string]bool{}}
+		b, r := &s.supervise, &s.relays
+		b.mu.Lock()
+		waiting := slices.Collect(maps.Values(b.pending))
+		b.mu.Unlock()
+		queued := map[string][]string{}
+		r.mu.Lock()
+		if news.read = s.relayLocked(ctx); news.read {
+			waiting = slices.AppendSeq(waiting, maps.Values(r.st.SupervisePending))
+			for to, q := range r.st.Queue {
+				for _, msg := range q {
+					queued[to] = append(queued[to], msg.Signals)
+				}
+			}
+		}
+		r.mu.Unlock()
+		cfg := s.settings(ctx)
+		for _, g := range waiting {
+			if g.finishNews() {
+				news.to[[2]string{g.Todo, s.digestTo(ctx, cfg, g)}] = true
+			}
+		}
+		for to, list := range queued {
+			for _, raw := range list {
+				signals, _ := decodeDigestSignals(raw)
+				for _, g := range signals {
+					if g.finishNews() {
+						news.to[[2]string{g.Todo, to}] = true
+					}
+				}
+			}
+		}
+		return news
+	})
+}
+
+// reviewTimeStart is when the supervisor's time to review t began: when it had the news that t is finished, or, when no such
+// news is known of, when the round began. What a former supervisor knew does not count for the one that took t over. ok is
+// false while the news is onWay.
+func (s *Service) reviewTimeStart(ctx context.Context, t Todo, onWay func() finishNews) (at time.Time, ok bool) {
+	since := cardlessSince(t)
+	b := &s.supervise
+	to := s.digestTo(ctx, s.settings(ctx), superviseSignal{Todo: t.ID, Kind: sigReview})
+	if at, ok := b.finishTold.At(t.ID, to, since); ok {
+		return at, true
+	}
+	if news := onWay(); !news.read || news.to[[2]string{t.ID, to}] {
+		return time.Time{}, false
+	}
+	if e, found := s.turnOf(ctx, t.ID); found && e.Signal != nil && e.Signal.Kind == sigReview && e.Signal.Told != nil && e.Signal.Told.After(since) {
+		return *e.Signal.Told, true
+	}
+	return b.finishTold.Unnoted(since), true
+}
+
+// reviewTooEarly reports whether g reminds of a review whose time is not over: it was raised for a former supervisor.
+func (s *Service) reviewTooEarly(ctx context.Context, g superviseSignal, now time.Time, onWay func() finishNews) bool {
+	if g.Kind != sigCardlessWait || ownerWaitCardlessClaim(g) {
+		return false
+	}
+	t, ok := s.todoNow(g.Todo)
+	if !ok || t.DoneAt != nil || t.Supervision == nil || t.Supervision.state(t) != reviewPending {
+		return false
+	}
+	since, had := s.reviewTimeStart(ctx, t, onWay)
+	return !had || now.Sub(since) < cardlessSettle
 }
 
 // cardlessWorkersStopped says none of the task's active workers still works or holds a card the owner can answer.
@@ -221,6 +321,17 @@ func (s *Service) stampCardlessClaimLocked(ctx context.Context, g superviseSigna
 	return v, err
 }
 
+// forgetCardlessTold has the review of todo id, whose ledger is v, count as one that nobody was reminded of. writeMu is held.
+func (s *Service) forgetCardlessTold(v *Supervision, id string) {
+	v.CardlessToldAt = nil
+	b := &s.supervise
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	g := superviseSignal{Todo: id, Kind: sigCardlessWait}
+	g.Key = b.sent[g.id()]
+	b.forgetToldLocked(g)
+}
+
 func cardlessPendingAsk(t Todo, a acceptAsk, ok bool) bool {
 	return ok && !acceptAskStale(&a, t) && a.AcceptedAt.IsZero()
 }
@@ -300,7 +411,7 @@ func (s *Service) commitCardlessClaim(ctx context.Context, g superviseSignal, st
 // signalCardlessWait persists the pending hand-back before acknowledging its round or owner wait. A crash or failed
 // marker write leaves the outbox able to finish the claim; an old completed stamp without an outbox entry is never
 // reconstructed.
-func (s *Service) signalCardlessWait(ctx context.Context, t Todo, agents []proto.Session, lists machineSessions, now time.Time) {
+func (s *Service) signalCardlessWait(ctx context.Context, t Todo, agents []proto.Session, lists machineSessions, now time.Time, onWay func() finishNews) {
 	// A structured owner wait is authoritative even if the stopped-turn judge never recorded OwnerWait.
 	// Reuse its durable supervisor handoff and cardless outbox; never invent an owner question or consent.
 	if t.Supervision != nil && t.Supervision.Waits == nil && t.DoneAt == nil &&
@@ -315,6 +426,13 @@ func (s *Service) signalCardlessWait(ctx context.Context, t Todo, agents []proto
 	g, ok := cardlessSignal(t, now)
 	if ctx.Err() != nil || !ok {
 		return
+	}
+	if !ownerWaitCardlessClaim(g) {
+		since, had := s.reviewTimeStart(ctx, t, onWay)
+		if !had || now.Sub(since) < cardlessSettle {
+			return
+		}
+		g.Minutes = int(now.Sub(since).Minutes())
 	}
 	// The acceptance book is three-state: "no card found" is not "no card exists". Hold off without stamping so a
 	// later pass retries once the ledger recovers.

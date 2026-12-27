@@ -21,9 +21,21 @@ type askedHub struct {
 	mu     sync.Mutex
 	inputs map[string]string
 	hold   chan struct{}
+	hangs  func(assistant.DeviceCall) bool // the calls that are not answered
+	gone   string                          // the conversation that no call reaches
 }
 
 func (h *askedHub) DeviceCall(ctx context.Context, call assistant.DeviceCall) (json.RawMessage, error) {
+	h.mu.Lock()
+	hangs, gone := h.hangs != nil && h.hangs(call), h.gone != "" && strings.Contains(string(call.Params), `"session_id":"`+h.gone+`"`)
+	h.mu.Unlock()
+	if gone {
+		return nil, context.DeadlineExceeded
+	}
+	if hangs {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
 	if call.Method == assistant.DeviceSessionSend || call.Method == assistant.DeviceSessionSendOnce {
 		var in struct {
 			SessionID string `json:"session_id"`

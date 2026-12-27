@@ -127,7 +127,7 @@ func (s *Service) retargetPendingAsksLocked(ctx context.Context, oldID, target s
 		}
 		if oldID != "" && (g.Kind == sigAgentSendReplies || g.TaskResultID != "") {
 			if g.To == oldID {
-				g.To = target
+				g.To, g.loneFor = target, ""
 				g.batchTo, g.batchUntil = "", time.Time{}
 				return g, true
 			}

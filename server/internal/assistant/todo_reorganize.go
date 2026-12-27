@@ -158,6 +158,7 @@ func (s *Service) reorganizeTodos(ctx context.Context, in todoReorganizeRequest)
 			}
 			v := cur.Supervision.clone()
 			v.Supervisor, v.SupervisorSource, v.UpdatedAt = lead, "explicit", w.at
+			s.forgetCardlessTold(v, tid)
 			w.ledgers[tid] = v
 			transferred = append(transferred, tid)
 		}

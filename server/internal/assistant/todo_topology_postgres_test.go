@@ -738,7 +738,7 @@ func TestMatterWatchPostgres(t *testing.T) {
 	check(now, "ok", nil)
 	cover.DoneAt = &now
 	putTodo(s, cover)
-	failSupervisionIf(t, s.matterReviewActive(root, now), "closed coverage")
+	failSupervisionIf(t, s.matterReviewActive(root, now, nil), "closed coverage")
 	root.Supervision = &Supervision{Supervisor: "lead", State: reviewRework, UpdatedAt: old}
 	root.Agents = cover.Agents
 	check(now, "ok", machineSessions{"server": {list: []proto.Session{{MachineID: "server", SessionID: "new", Starting: true}}}})

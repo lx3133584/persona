@@ -1036,6 +1036,7 @@ type SuperviseEntry struct {
 	OutageRecovery string
 	// AgentSendIncomplete marks a reply batch with targets that settled without a reply.
 	AgentSendIncomplete bool
+	SaidCut             bool // agent_send_replies: Said leaves out some of a long answer
 	// DriftCheck carries a read-only [Drift Check] advisory block attached in model_led supervision.
 	DriftCheck string
 	// DeliveryEvidence carries the automatic PR/gate/commit verification summary for review and done-report signals.

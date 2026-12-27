@@ -99,6 +99,7 @@ func (s *Service) Close() {
 // runSuperviseLoop executes one catch-up sweep immediately on startup so a newly promoted slot does not wait a full
 // superviseTick (30 s) before checking pending signals, parked watches, and held relays, then enters superviseLoop.
 func (s *Service) runSuperviseLoop(ctx context.Context) {
+	s.supervise.finishTold.Begin(time.Now())
 	s.turnOf(ctx, "")
 	if ctx.Err() == nil && !s.hello(ctx).Assistant.Standby {
 		now := time.Now()

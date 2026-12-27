@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/nwverse/persona/server/internal/assistant/agentwait"
+	"github.com/nwverse/persona/server/internal/assistant/task/taskapp"
 	"github.com/nwverse/persona/server/internal/assistant/turnread"
 	"github.com/nwverse/persona/server/internal/prompts"
 	"github.com/nwverse/persona/server/internal/proto"
@@ -91,7 +92,19 @@ type agentSendWaitTarget struct {
 	settled           bool
 	settledAt         time.Time
 	outcome           string
-	alertKey          string // non-empty once a standalone incomplete alert was emitted while siblings remained unsettled
+	answer            agentSendAnswer // what its turn ended with, when it replied to inputID
+	alertKey          string          // non-empty once a standalone incomplete alert was emitted while siblings remained unsettled
+}
+
+// agentSendAnswer is what an Agent answered (agentwait.AnswerOf); Cut says that Text leaves some of it out.
+type agentSendAnswer struct {
+	Text string `json:"text,omitempty"`
+	Cut  bool   `json:"cut,omitempty"`
+}
+
+func agentSendAnswerOf(reply proto.Item) (a agentSendAnswer) {
+	a.Text, a.Cut = agentwait.AnswerOf(reply)
+	return a
 }
 
 // turnInputIDsOfItems extracts the non-queued user ClientMsgID values consumed by the turn represented by items.
@@ -226,10 +239,15 @@ func (s *Service) agentSendProofItems(ctx context.Context, machine, session stri
 	return res.Items
 }
 
-// completedAgentSendInputs includes only transcript turns that actually ended. An unrelated stop or a queued
-// follow-up must not settle a send which the runtime has not yet consumed.
-func completedAgentSendInputs(sess proto.Session, items []proto.Item) []string {
-	var out []string
+// completedAgentSendInputs includes only transcript turns that actually ended, by input with what each ended with. An
+// unrelated stop or a queued follow-up must not settle a send which the runtime has not yet consumed.
+func completedAgentSendInputs(sess proto.Session, items []proto.Item) map[string]agentSendAnswer {
+	out := map[string]agentSendAnswer{}
+	add := func(turn []proto.Item) {
+		for _, id := range turnInputIDsOfItems(turn) {
+			out[id] = agentSendAnswerOf(turnread.ReplyItem(turn))
+		}
+	}
 	start := 0
 	for i, it := range items {
 		if it.Kind != "turn_duration" {
@@ -237,18 +255,18 @@ func completedAgentSendInputs(sess proto.Session, items []proto.Item) []string {
 		}
 		turn := items[start:i]
 		if reply := turnread.ReplyItem(turn); reply.Role != "" && !reply.Narration && !reply.IsError && reply.ModelRefusal == nil {
-			out = append(out, turnInputIDsOfItems(turn)...)
+			add(turn)
 		}
 		start = i + 1
 	}
 	_, tail := splitLastTurn(items[start:])
 	if end, ok := turnEndForSession(sess, tail); ok && strings.HasPrefix(end.Key, "reply:") {
-		out = append(out, turnInputIDsOfItems(tail)...)
+		add(tail)
 	}
 	return out
 }
 
-func (s *Service) agentSendCompletionProof(machine string, sess proto.Session) []string {
+func (s *Service) agentSendCompletionProof(machine string, sess proto.Session) map[string]agentSendAnswer {
 	if (sess.Status != proto.StatusIdle && sess.Status != proto.StatusDone) || agentSendNeedsYou(&sess) || agentSendTurnOutcome(sess) != "replied" {
 		return nil
 	}
@@ -452,6 +470,10 @@ func (s *Service) trackAgentSendReplyWait(ctx context.Context, self, machine str
 	ref := SessionRef{MachineID: machine, SessionID: pre.SessionID}
 	// Answers that wait for the batch interval keep their place and their time; only ref's old one is taken out.
 	keep := supervised && s.supervisionDigestPolicy(ctx).Batch > 0
+	var waiting superviseSignal
+	if keep {
+		waiting = s.waitingAnswers(ctx, self, key.TodoID)
+	}
 	w := &s.tasks.agentSendWaits
 	var retracts, flushed []superviseSignal
 	w.mu.Lock()
@@ -463,6 +485,9 @@ func (s *Service) trackAgentSendReplyWait(ctx context.Context, self, machine str
 	if batch == nil {
 		batch = &agentSendWaitBatch{targets: make(map[SessionRef]*agentSendWaitTarget)}
 		w.batches[key] = batch
+		if !w.isRetractedLocked(waiting) {
+			batch.takeAnswers(waiting, ref)
+		}
 	}
 	if target := batch.targets[ref]; target != nil {
 		if sentAt.Before(target.sentAt) {
@@ -543,6 +568,38 @@ func formatAgentSendTargets(targets []agentSendWakeTarget) (detail string, incom
 	return strings.Join(details, "; "), incomplete, at, sorted
 }
 
+// waitingAnswers is what waits to tell supervisor that Agents of todo answered, without the answers it had meanwhile.
+func (s *Service) waitingAnswers(ctx context.Context, supervisor, todo string) superviseSignal {
+	id := superviseSignal{Todo: todo, Kind: sigAgentSendReplies, To: supervisor}.id()
+	b, r := &s.supervise, &s.relays
+	b.mu.Lock()
+	g, ok := b.pending[id]
+	b.mu.Unlock()
+	if !ok { // the digest has it, or it was not restored yet
+		r.mu.Lock()
+		if s.relayLocked(ctx) {
+			g, ok = r.st.SupervisePending[id]
+		}
+		r.mu.Unlock()
+	}
+	if ok {
+		g, _ = s.agentSendReplyStillValid(g, false)
+	}
+	return g
+}
+
+// takeAnswers has a new batch know the answers that g still has to tell, but for asked's: after a restart, or hours later, the
+// tracker knows of none, and the next answer takes g's place.
+func (b *agentSendWaitBatch) takeAnswers(g superviseSignal, asked SessionRef) {
+	for _, a := range g.AgentSendTargets {
+		if ref := (SessionRef{MachineID: a.MachineID, SessionID: a.SessionID}); ref != asked {
+			b.targets[ref] = &agentSendWaitTarget{
+				sentAt: a.SentAt, inputID: a.InputID, label: a.Label, settled: true, settledAt: a.SettledAt, outcome: a.Outcome, answer: a.Answer,
+			}
+		}
+	}
+}
+
 func (b *agentSendWaitBatch) completedSignal(key agentSendWaitKey) (superviseSignal, bool) {
 	if b.wakeKey != "" || len(b.targets) == 0 {
 		return superviseSignal{}, false
@@ -565,6 +622,7 @@ func (b *agentSendWaitBatch) completedSignal(key agentSendWaitKey) (superviseSig
 			Outcome:   target.outcome,
 			SentAt:    target.sentAt,
 			SettledAt: target.settledAt,
+			Answer:    target.answer,
 		})
 	}
 	if len(targets) == 0 {
@@ -631,6 +689,7 @@ func (b *agentSendWaitBatch) abnormalAlertSignalsLocked(key agentSendWaitKey, w 
 			Outcome:   target.outcome,
 			SentAt:    target.sentAt,
 			SettledAt: target.settledAt,
+			Answer:    target.answer,
 		}
 		detail, incomplete, at, sorted := formatAgentSendTargets([]agentSendWakeTarget{wt})
 		if at.After(b.lastActivityAt) {
@@ -662,7 +721,8 @@ func (s *Service) noteAgentSendReplyObserved(machine string, sess proto.Session,
 		if agentSendNeedsYou(&sess) {
 			outcome = "needs_you"
 		}
-		if outcome == "replied" && target.inputID != "" && !slices.Contains(consumed, target.inputID) {
+		answer, ended := consumed[target.inputID]
+		if outcome == "replied" && target.inputID != "" && !ended {
 			target.unverifiedAt = now
 			continue
 		}
@@ -671,6 +731,7 @@ func (s *Service) noteAgentSendReplyObserved(machine string, sess proto.Session,
 			continue
 		}
 		target.settle(outcome, now)
+		target.answer = answer
 		if now.After(batch.lastActivityAt) {
 			batch.lastActivityAt = now
 		}
@@ -693,7 +754,7 @@ func agentSendNeedsYou(sess *proto.Session) bool {
 	return sess.Status == proto.StatusBlocked || sess.State == proto.StateNeedsYou || sess.PendingInteractions > 0
 }
 
-func (t *agentSendWaitTarget) reconcile(sess *proto.Session, now time.Time, consumed []string, disconnected bool) bool {
+func (t *agentSendWaitTarget) reconcile(sess *proto.Session, now time.Time, consumed map[string]agentSendAnswer, disconnected bool) bool {
 	if !disconnected {
 		t.disconnectedAt = time.Time{}
 	}
@@ -725,11 +786,13 @@ func (t *agentSendWaitTarget) reconcile(sess *proto.Session, now time.Time, cons
 	switch sess.Status {
 	case proto.StatusDone, proto.StatusIdle:
 		outcome := agentSendTurnOutcome(*sess)
-		if outcome == "replied" && t.inputID != "" && !slices.Contains(consumed, t.inputID) {
+		answer, ended := consumed[t.inputID]
+		if outcome == "replied" && t.inputID != "" && !ended {
 			t.unverifiedAt = now
 			return false
 		}
 		t.settle(outcome, now)
+		t.answer = answer
 	case proto.StatusInterrupted:
 		t.settle("interrupted", now)
 	}
@@ -741,7 +804,7 @@ func (s *Service) reconcileAgentSendReplyWaits(machine string, list []proto.Sess
 }
 
 func (s *Service) reconcileAgentSendReplyWaitsOnMachine(machine string, list []proto.Session, now time.Time, disconnected bool) {
-	consumed := make(map[string][]string)
+	consumed := make(map[string]map[string]agentSendAnswer)
 	for _, row := range list {
 		if ids := s.agentSendCompletionProof(machine, row); len(ids) > 0 {
 			consumed[row.SessionID] = ids
@@ -877,6 +940,7 @@ func (w *agentSendWaitTracker) pruneLocked(now time.Time) []superviseSignal {
 					Outcome:   outcome,
 					SentAt:    target.sentAt,
 					SettledAt: settledAt,
+					Answer:    target.answer,
 				})
 			}
 			if len(settledTargets) > 0 {
@@ -1033,6 +1097,7 @@ func (s *Service) coalesceCoveredAgentSendReplies(to string, entries []prompts.S
 // covering signals to recipient to is confirmed (relayDelivered, sendToLeader == nil, leaderDelivered). It never runs on
 // queue admission, holdMainBackground, refusal, or dedup-empty paths.
 func (s *Service) recordConfirmedTurnCoverage(to string, signals []superviseSignal) {
+	s.noteFinishTold(to, signals, time.Now().UTC())
 	if to == "" || len(signals) == 0 {
 		return
 	}
@@ -1476,8 +1541,9 @@ func (s *Service) dismissAgentSendReplyTarget(self string, ref SessionRef, at ti
 }
 
 // dismissAgentSendReplyWaitsForTodo retires reply waits and pending sigAgentSendReplies wakes for
-// todoID. When self is empty (closed/deleted to-do), every supervisor's waits on todoID are retired.
-func (s *Service) dismissAgentSendReplyWaitsForTodo(self, todoID string, at time.Time, agents ...TodoAgent) {
+// todoID. When self is empty (closed/deleted to-do), every supervisor's waits on todoID are retired. Agents that did not
+// answer yet are still waited for, unless all says that no answer is wanted any more: nothing else may tell it.
+func (s *Service) dismissAgentSendReplyWaitsForTodo(self, todoID string, all bool, at time.Time, agents ...TodoAgent) {
 	if todoID == "" {
 		return
 	}
@@ -1502,7 +1568,9 @@ func (s *Service) dismissAgentSendReplyWaitsForTodo(self, todoID string, at time
 			} else {
 				retracts = append(retracts, superviseSignal{Todo: todoID, Kind: sigAgentSendReplies, To: key.Supervisor})
 			}
-			delete(w.batches, key)
+			if all || !w.awaitAnswersLocked(batch) {
+				delete(w.batches, key)
+			}
 			continue
 		}
 		if self != "" && key.Supervisor == self && key.TodoID == "" && len(agents) > 0 {
@@ -1528,27 +1596,31 @@ func (s *Service) dismissAgentSendReplyWaitsForTodo(self, todoID string, at time
 	for _, g := range wakes {
 		s.signal(g)
 	}
-	s.retractPendingAgentSendRepliesForTodo(self, todoID, at)
+	s.retractPendingAgentSendRepliesForTodo(self, todoID, false, at)
 }
 
 // markAgentSendReplyTodoDone records a to-do close under only the leaf agentSendWaits mutex so
 // setTodoRow callers that still hold relays.mu (e.g. commitExpiredQuestionAnswer) cannot deadlock.
-// todoRowSet flushes the durable SupervisePending retraction after releasing outer locks.
+// todoRowSet flushes the durable SupervisePending retraction after releasing outer locks. What Agents answered stays to be
+// told, and so does an answer that is still to come: only a review says that their supervisor dealt with it.
 func (s *Service) markAgentSendReplyTodoDone(todoID string, at time.Time) {
 	if todoID == "" {
 		return
 	}
 	w := &s.tasks.agentSendWaits
 	w.mu.Lock()
-	w.recordTodoHandledLocked("", todoID, at)
 	for key, batch := range w.batches {
 		if key.TodoID != todoID {
 			continue
 		}
+		answers := batch.answersToTell()
 		for _, target := range batch.targets {
-			if target.alertKey != "" {
+			if target.alertKey != "" && (!answers || target.alertKey != batch.wakeKey) { // one signal can tell both
 				w.markRetractedLocked(superviseSignal{Todo: todoID, Kind: sigAgentSendReplies, To: key.Supervisor, Key: target.alertKey, AgentSendAlert: true}, at)
 			}
+		}
+		if answers {
+			continue
 		}
 		if batch.wakeKey != "" {
 			w.markRetractedLocked(superviseSignal{Todo: todoID, Kind: sigAgentSendReplies, To: key.Supervisor, Key: batch.wakeKey}, at)
@@ -1575,7 +1647,7 @@ func (s *Service) flushPendingAgentSendReplyTodoRetractions() {
 	w.pendingRetractTodos = nil
 	w.mu.Unlock()
 	for todoID, at := range pending {
-		s.retractPendingAgentSendRepliesForTodo("", todoID, at)
+		s.retractPendingAgentSendRepliesForTodo("", todoID, true, at)
 	}
 }
 
@@ -1856,13 +1928,15 @@ func (s *Service) consumePendingAgentSendReplyTarget(self string, ref SessionRef
 	r.mu.Unlock()
 }
 
-func (s *Service) retractPendingAgentSendRepliesForTodo(self, todoID string, at time.Time) {
+// retractPendingAgentSendRepliesForTodo withdraws what waits to be told of todoID's Agents up to at; answered keeps what they
+// answered: a close is no reason not to tell it.
+func (s *Service) retractPendingAgentSendRepliesForTodo(self, todoID string, answered bool, at time.Time) {
 	prefix := todoID + "|" + sigAgentSendReplies + "@"
 	matches := func(id string, g superviseSignal) bool {
 		if g.Kind != sigAgentSendReplies || g.Todo != todoID || !strings.HasPrefix(id, prefix) {
 			return false
 		}
-		return self == "" || g.To == self
+		return (self == "" || g.To == self) && !g.At.After(at) && !(answered && g.answersAfter(at))
 	}
 	b := &s.supervise
 	w := &s.tasks.agentSendWaits
@@ -2220,4 +2294,247 @@ func (s *Service) retargetAgentSendWaits(oldSupervisor, newSupervisor string, to
 			}
 		}
 	}
+}
+
+// answerWaits reports whether g, what Agents of a to-do answered their supervisor, must not make a letter by itself now
+// because each of them works on, or news that it stopped takes the answer along (agentwait.AnswerWaits). It is enough for one
+// of them that nothing else will tell its answer.
+func (s *Service) answerWaits(ctx context.Context, g superviseSignal, now time.Time) bool {
+	t, ok := s.todoNow(g.Todo)
+	if !g.plainReply() || len(g.AgentSendTargets) == 0 || !ok || t.DoneAt != nil || t.Supervision == nil ||
+		s.effectiveSupervisor(ctx, s.settings(ctx), t) != g.To || !s.supervisionAllowed(ctx, superviseSignal{Todo: t.ID, Kind: sigIdle}) {
+		return false
+	}
+	seen := s.answerersOf(ctx, []superviseSignal{g})
+	if !seen.todos[t.ID] {
+		return true // it came after the round began: the next one looks at its Agents
+	}
+	agents, reached := seen.agents(t, s.canonical)
+	if !reached {
+		return false
+	}
+	agents = s.withPersonWait(agents)
+	agents = currentTaskAgents(agents, supersededAgents(t, agents))
+	turn, known := s.turnOf(ctx, t.ID)
+	news := known && turn.Signal != nil && turn.Signal.Told == nil || t.Supervision.AutoReviewRunning || s.stopNewsPending(t.ID)
+	batch := s.supervisionDigestPolicy(ctx).Batch
+	due := batch > 0 && !g.batchAnchor(now).Add(batch).After(now.Add(time.Second))
+	return !slices.ContainsFunc(g.AgentSendTargets, func(a agentSendWakeTarget) bool {
+		i := slices.IndexFunc(agents, func(c proto.Session) bool {
+			return c.SessionID == a.SessionID && s.canonical(c.MachineID) == s.canonical(a.MachineID)
+		})
+		if i < 0 || agentSendNeedsYou(&agents[i]) {
+			return true
+		}
+		judged := known && turn.Session == a.SessionID && (turn.State != turnDone || turn.Judged != nil) &&
+			(slices.Contains(turn.InputIDs, a.InputID) || !turn.At.Before(a.SettledAt))
+		return !taskapp.SessionActiveWork(agents[i]) && !taskapp.SessionPendingWorkVeto(agents[i]) &&
+			!agentwait.AnswerWaits(agents[i], a.SettledAt, now, due, news, judged)
+	})
+}
+
+// stopNewsPending reports whether the news that todo's Agents stopped, or finished, waits to be told.
+func (s *Service) stopNewsPending(todo string) bool {
+	b := &s.supervise
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, g := range b.pending {
+		if g.Todo == todo && (g.finishNews() || turnSignalKind(g) || g.Kind == sigAllStopped) {
+			return true
+		}
+	}
+	return false
+}
+
+// holdEarly takes out of groups, by recipient, the answers that wait (answerWaits) and the reminders of a review whose time is
+// not over (reviewTooEarly). They stay pending and move nobody's deadline; each is looked at again when its hold ends. An answer
+// goes with the next letter to that recipient, whenever that is.
+func (s *Service) holdEarly(ctx context.Context, now, prev time.Time, groups ...map[string][]superviseSignal) {
+	onWay := s.finishNewsOnWay(ctx)
+	var held []superviseSignal
+	waits := map[string]bool{} // the recipients of held
+	for _, group := range groups {
+		for to, list := range group {
+			kept := list[:0]
+			for _, g := range list {
+				if g.loneFor = ""; s.answerWaits(ctx, g, now) {
+					held, waits[to] = append(held, g.heldAnswer(to, now)), true
+				} else if s.reviewTooEarly(ctx, g, now, onWay) {
+					held, waits[to] = append(held, g.heldAnswer("", now)), true
+				} else {
+					kept = append(kept, g)
+				}
+			}
+			group[to] = kept
+		}
+	}
+	if len(held) == 0 {
+		return
+	}
+	s.restoreDigest(held, time.Time{}, prev)
+	b := &s.supervise
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for to := range waits { // the time it was due is no deadline for the others
+		b.recomputeBatchEarliestLocked(to)
+	}
+}
+
+func (g superviseSignal) heldAnswer(to string, now time.Time) superviseSignal {
+	g.hold, g.loneFor = g.hold.Defer(now, time.Time{}, ""), to
+	g.batchTo, g.batchUntil, g.batchCooling, g.BatchWindow, g.BorrowedWindow = "", time.Time{}, false, nil, nil
+	return g
+}
+
+// answersAfter reports whether g still has something to tell after its to-do was closed at done: what an Agent answered, whenever
+// that was, or that it came to wait for somebody since. One that went away with the to-do is no news.
+func (g superviseSignal) answersAfter(done time.Time) bool {
+	return g.Kind == sigAgentSendReplies && slices.ContainsFunc(g.AgentSendTargets, func(a agentSendWakeTarget) bool {
+		return a.Outcome == "replied" || a.Outcome == "needs_you" && a.SettledAt.After(done)
+	})
+}
+
+// answersToTell reports whether an Agent of batch answered, or still may: a close that its supervisor did not judge leaves that.
+func (batch *agentSendWaitBatch) answersToTell() bool {
+	for _, t := range batch.targets {
+		if !t.settled || t.outcome == "replied" {
+			return true
+		}
+	}
+	return false
+}
+
+// awaitAnswersLocked leaves in batch only the Agents that did not answer yet, for a to-do whose supervisor dealt with the
+// others; ok is false when there are none. w.mu is held.
+func (w *agentSendWaitTracker) awaitAnswersLocked(batch *agentSendWaitBatch) (ok bool) {
+	maps.DeleteFunc(batch.targets, func(_ SessionRef, t *agentSendWaitTarget) bool { return t.settled })
+	batch.wakeKey, batch.epoch = "", w.nextEpochLocked()
+	return len(batch.targets) > 0
+}
+
+// answerers is how the computers show the Agents whose answers wait to be told. A round of supervision reads it once, before it
+// takes a lock: a computer that hangs must not hold up what other conversations are to be told.
+type answerers struct {
+	todos map[string]bool            // whose Agents were looked for
+	lists map[string][]proto.Session // by computer that answered
+	words map[string]agentSendAnswer // by the input they answer, for an answer that was kept without its words
+}
+
+type answerersKey struct{}
+
+// withAnswerers is ctx for a round of supervision that begins now, with what it needs to know of the Agents that answered.
+func (s *Service) withAnswerers(ctx context.Context) context.Context {
+	enabled, now := s.supervisionDigestPolicy(ctx).Enabled, time.Now()
+	b := &s.supervise
+	b.mu.Lock()
+	list := slices.DeleteFunc(slices.Collect(maps.Values(b.pending)), func(g superviseSignal) bool {
+		return (signalNotBeforePending(g, now) || supervisionBatchDeferred(g, now, enabled)) && !slices.ContainsFunc(g.AgentSendTargets, agentSendWakeTarget.lacksWords)
+	})
+	b.mu.Unlock()
+	return context.WithValue(ctx, answerersKey{}, s.seeAnswerers(ctx, list))
+}
+
+// answerersOf is what the round of ctx knows, or, outside of one, what the computers show now of the Agents in list.
+func (s *Service) answerersOf(ctx context.Context, list []superviseSignal) *answerers {
+	if seen, ok := ctx.Value(answerersKey{}).(*answerers); ok {
+		return seen
+	}
+	return s.seeAnswerers(ctx, list)
+}
+
+// seeAnswerers asks each computer once, all of them at the same time and no longer than one may take.
+func (s *Service) seeAnswerers(ctx context.Context, list []superviseSignal) *answerers {
+	seen := &answerers{todos: map[string]bool{}, lists: map[string][]proto.Session{}, words: map[string]agentSendAnswer{}}
+	asked := map[string][]agentSendWakeTarget{} // by computer: the answers there that lack their words
+	for _, g := range list {
+		if g.Kind != sigAgentSendReplies {
+			continue
+		}
+		for _, a := range g.AgentSendTargets {
+			if a.lacksWords() {
+				machine := s.canonical(a.MachineID)
+				asked[machine] = append(asked[machine], a)
+			}
+		}
+		if t, ok := s.todoNow(g.Todo); ok && g.plainReply() {
+			seen.todos[t.ID] = true
+			for _, a := range t.Agents {
+				if machine := s.canonical(a.MachineID); a.ReleasedAt == nil && a.DismissedAt == nil && asked[machine] == nil {
+					asked[machine] = []agentSendWakeTarget{}
+				}
+			}
+		}
+	}
+	_, _, most := s.reachBounds()
+	ctx, cancel := context.WithTimeout(ctx, most)
+	defer cancel()
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+	for machine, targets := range asked {
+		wg.Go(func() {
+			list, ok, _ := s.sessionsReachedState(ctx, machine)
+			if !ok {
+				return
+			}
+			words := map[string]agentSendAnswer{}
+			for _, a := range targets {
+				if c, ok := findListedSession(list, a.SessionID); ok {
+					maps.Copy(words, completedAgentSendInputs(c, s.agentSendProofItems(ctx, machine, a.SessionID)))
+				}
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			seen.lists[machine] = list
+			maps.Copy(seen.words, words)
+		})
+	}
+	wg.Wait()
+	return seen
+}
+
+// agents is t's Agents as their computers list them; reached is false when one of the computers did not answer.
+func (seen *answerers) agents(t Todo, canonical func(string) string) (agents []proto.Session, reached bool) {
+	for _, a := range t.Agents {
+		if a.ReleasedAt != nil || a.DismissedAt != nil {
+			continue
+		}
+		list, ok := seen.lists[canonical(a.MachineID)]
+		if !ok {
+			return nil, false
+		}
+		if c, ok := findListedSession(list, a.SessionID); ok {
+			agents = append(agents, c)
+		}
+	}
+	return agents, true
+}
+
+// lacksWords reports whether a is an answer kept without what it says: by an older version, or given on a card.
+func (a agentSendWakeTarget) lacksWords() bool {
+	return a.Outcome == "replied" && a.Answer.Text == "" && a.InputID != ""
+}
+
+// answersText is what the Agents of g answered, and whether some of it is left out. An answer without its words is looked for
+// in the turn that it ended, never in a later one.
+func (s *Service) answersText(ctx context.Context, g superviseSignal) (text string, cut bool) {
+	var parts []string
+	for _, a := range g.AgentSendTargets {
+		answer := a.Answer
+		if a.Outcome != "replied" {
+			continue
+		}
+		if a.lacksWords() {
+			answer = s.answerersOf(ctx, []superviseSignal{g}).words[a.InputID]
+		}
+		if answer.Text == "" {
+			cut = true
+			continue
+		}
+		part := prompts.ContextBody(answer.Text)
+		if len(g.AgentSendTargets) > 1 {
+			part = prompts.ContextBody(clip(oneLine(a.Label), 80)) + ":\n" + part
+		}
+		parts, cut = append(parts, part), cut || answer.Cut
+	}
+	return strings.Join(parts, "\n\n"), cut && len(parts) > 0
 }

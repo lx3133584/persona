@@ -1202,7 +1202,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	if verdict == reviewAccepted || verdict == reviewCancelled {
 		dismissFor = ""
 	}
-	s.dismissAgentSendReplyWaitsForTodo(dismissFor, t.ID, time.Now(), t.Agents...)
+	s.dismissAgentSendReplyWaitsForTodo(dismissFor, t.ID, a.Verdict == reviewRework, time.Now(), t.Agents...)
 	s.resetBackgroundBreakerForTodo(t.ID)
 	// How it ended against what was asked (task_brief_result.go): each criterion of the brief, as scope changes left them.
 	var result *BriefResult

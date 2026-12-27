@@ -409,6 +409,29 @@ func TestSupervisionBatchIntervalValidation(t *testing.T) {
 	}
 }
 
+// A held answer goes with the next letter to its recipient, also when that letter is what one to-do gets to itself after its
+// cooldown, or what could not be delivered before. An answer held for somebody else stays.
+func TestHeldAnswerGoesWithALetterOfItsOwn(t *testing.T) {
+	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
+	news := superviseSignal{Todo: "todo_b", Kind: sigStalled, Key: "stalled-b", At: now}
+	cooled := news
+	cooled.batchTo, cooled.batchCooling, cooled.batchUntil = "lead", true, now
+	for name, letter := range map[string]superviseSignal{"cooled": cooled, "retried": news.releasedForRecheck()} {
+		t.Run(name, func(t *testing.T) {
+			s := withKnowledge(&Service{})
+			s.supervise.init()
+			for _, to := range []string{"lead", "other"} {
+				g := superviseSignal{Todo: "todo_a", Kind: sigAgentSendReplies, To: to, Key: "answer", At: now}.heldAnswer(to, now)
+				s.supervise.pending[g.id()] = g
+			}
+			got := s.releaseDigestBatchDue("lead", []superviseSignal{letter}, now)
+			if len(got) != 2 || !slices.ContainsFunc(got, func(g superviseSignal) bool { return g.To == "lead" }) || len(s.supervise.pending) != 1 {
+				t.Errorf("the letter has %+v; still held %+v", got, s.supervise.pending)
+			}
+		})
+	}
+}
+
 func TestSupervisionBatchMergesMultipleTodosAcrossLegacyAndPolicy(t *testing.T) {
 	now := time.Date(2026, 12, 6, 10, 0, 0, 0, time.UTC)
 	for _, policyOn := range []bool{false, true} {

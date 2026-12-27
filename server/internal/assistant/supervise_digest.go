@@ -58,6 +58,7 @@ func hasPendingTurnSignalLocked(pending map[string]superviseSignal, todoID strin
 // conversation that dispatched its task (routeTo). A signal that no longer holds (answered, done, reviewed meanwhile) is
 // dropped.
 func (s *Service) sendDigest(ctx context.Context) {
+	ctx = s.withAnswerers(ctx)
 	b := &s.supervise
 	b.digestMu.Lock()
 	defer b.digestMu.Unlock()
@@ -409,6 +410,7 @@ func (s *Service) sendDigestLocked(ctx context.Context) {
 			groups[bucket] = append(groups[bucket], g)
 		}
 	}
+	s.holdEarly(ctx, now, prev, leaderGroups, groups)
 	if gating {
 		if digestPolicy.Enabled {
 			order = s.gateDigestBatchesForPolicy(ctx, order, groups, now, digestPolicy, cooldown)
@@ -2312,15 +2314,18 @@ func (s *Service) agentSendRepliesDigestEntry(ctx context.Context, g superviseSi
 		return prompts.SuperviseEntry{}, false, false
 	}
 	e := prompts.SuperviseEntry{Title: "Agent follow-up replies", Kind: sigAgentSendReplies, Detail: g.Detail, AgentSendIncomplete: g.AgentSendIncomplete, AgentID: singleAgentSendSessionID(g)}
+	e.Said, e.SaidCut = s.answersText(ctx, g)
 	if g.Todo == "" {
 		return e, true, false
 	}
 	t, ok := s.todoNow(g.Todo)
-	if !ok || t.DoneAt != nil {
+	if !ok || t.DoneAt != nil && !g.answersAfter(*t.DoneAt) {
 		return prompts.SuperviseEntry{}, false, false
 	}
 	e.ID, e.Title, e.Link, e.Quiet = t.ID, t.Title, todoLink(web, t.ID), t.Quiet
-	s.setEntryTaskContext(ctx, t, web, &e)
+	if t.DoneAt == nil {
+		s.setEntryTaskContext(ctx, t, web, &e)
+	}
 	return e, true, false
 }
 

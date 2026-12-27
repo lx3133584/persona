@@ -99,6 +99,16 @@ func (s *Service) partitionFinalWakeSignals(ctx context.Context, list []supervis
 		}
 		kept = append(kept, g)
 	}
+	if len(kept) == 0 || slices.ContainsFunc(kept, func(g superviseSignal) bool { return !g.plainReply() }) {
+		return kept, deferred
+	}
+	ctx = context.WithValue(ctx, answerersKey{}, s.answerersOf(ctx, kept))
+	if !slices.ContainsFunc(kept, func(g superviseSignal) bool { return !s.answerWaits(ctx, g, now) }) {
+		for _, g := range kept { // nothing else is left to tell
+			deferred = append(deferred, g.heldAnswer("", now))
+		}
+		kept = nil
+	}
 	return kept, deferred
 }
 

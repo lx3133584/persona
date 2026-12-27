@@ -753,7 +753,7 @@ func (s *Service) removeTodoCheckedOpts(ctx context.Context, id string, check fu
 		}
 	}
 	s.autonomyEngine().RetireTodo(s.store(), id)
-	s.dismissAgentSendReplyWaitsForTodo("", id, time.Now())
+	s.dismissAgentSendReplyWaitsForTodo("", id, true, time.Now())
 	s.linksChanged(ctx)
 	s.todosChangedImmediate(ctx)
 	return nil

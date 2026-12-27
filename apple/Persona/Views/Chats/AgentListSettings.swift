@@ -31,9 +31,9 @@ enum AgentListSettings {
     private static func stored(_ key: String) -> String { StoredValue(wrappedValue: "", key).wrappedValue }
     private static func stored(_ key: String) -> Bool { StoredValue(wrappedValue: false, key).wrappedValue }
 
-    /// The grouping in use (`DevGrouping.resolved`); the console's is by machine.
+    /// The grouping in use (`DevGrouping.chosen`, `resolved`); the console's is by machine.
     static func grouping(console: Bool = false) -> DevGrouping {
-        console ? .machine : DevGrouping.resolvedNow(StoredValue(wrappedValue: DevGrouping.standard, groupingKey).wrappedValue)
+        console ? .machine : DevGrouping.resolvedNow(stored(groupingKey))
     }
 
     /// The order in use: the hub's where it keeps one (#21953), else this device's.

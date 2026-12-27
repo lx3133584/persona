@@ -1868,5 +1868,112 @@
       ],
       "offers": false
     }
+  ],
+  "subtasks": [
+    {
+      "name": "two of five are done and one needs the owner",
+      "child_items": [
+        {
+          "id": "todo_1",
+          "manager": "assistant",
+          "title": "Subtask 1",
+          "phase": "done",
+          "updated_at": "2026-12-25T09:30:00Z"
+        },
+        {
+          "id": "todo_2",
+          "manager": "assistant",
+          "title": "Subtask 2",
+          "phase": "needs_you",
+          "updated_at": "2026-12-25T09:30:00Z"
+        },
+        {
+          "id": "todo_3",
+          "manager": "assistant",
+          "title": "Subtask 3",
+          "phase": "working",
+          "updated_at": "2026-12-25T09:30:00Z"
+        },
+        {
+          "id": "todo_4",
+          "manager": "assistant",
+          "title": "Subtask 4",
+          "phase": "done",
+          "updated_at": "2026-12-25T09:30:00Z"
+        },
+        {
+          "id": "todo_5",
+          "manager": "assistant",
+          "title": "Subtask 5",
+          "phase": "idle",
+          "updated_at": "2026-12-25T09:30:00Z"
+        }
+      ],
+      "shows": {
+        "done": 2,
+        "total": 5,
+        "needs_you": 1
+      }
+    },
+    {
+      "name": "a cancelled one is behind it too",
+      "child_items": [
+        {
+          "id": "todo_1",
+          "manager": "assistant",
+          "title": "Subtask 1",
+          "phase": "cancelled",
+          "updated_at": "2026-12-25T09:30:00Z"
+        },
+        {
+          "id": "todo_2",
+          "manager": "assistant",
+          "title": "Subtask 2",
+          "phase": "done",
+          "updated_at": "2026-12-25T09:30:00Z"
+        },
+        {
+          "id": "todo_3",
+          "manager": "assistant",
+          "title": "Subtask 3",
+          "phase": "waiting",
+          "updated_at": "2026-12-25T09:30:00Z"
+        }
+      ],
+      "shows": {
+        "done": 2,
+        "total": 3,
+        "needs_you": 0
+      }
+    },
+    {
+      "name": "all of them are done",
+      "child_items": [
+        {
+          "id": "todo_1",
+          "manager": "assistant",
+          "title": "Subtask 1",
+          "phase": "done",
+          "updated_at": "2026-12-25T09:30:00Z"
+        },
+        {
+          "id": "todo_2",
+          "manager": "assistant",
+          "title": "Subtask 2",
+          "phase": "done",
+          "updated_at": "2026-12-25T09:30:00Z"
+        }
+      ],
+      "shows": {
+        "done": 2,
+        "total": 2,
+        "needs_you": 0
+      }
+    },
+    {
+      "name": "it has none",
+      "child_items": [],
+      "shows": null
+    }
   ]
 }

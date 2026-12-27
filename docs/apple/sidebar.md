@@ -176,6 +176,17 @@ before the tree is read) the rows are plain. No leaders means no Directions head
   `MOCK_DIRECTION_SESSIONS=1`); the opt-in outside-direction mock's real row interactions and sidebar / To-dos / Agents
   captures are in `OutsideDirectionsUITests` (`MOCK_OUTSIDE_DIRECTIONS=1`).
 
+## Chat groups
+
+The owner's chat groups (#25940; made and changed on the web) are in the sidebar where the web has them: under Pinned, above
+Waiting for You, in the owner's order, a group with no chat too. A chat is in the first group whose name is among its tags
+and then in no list below it, also while it waits on the owner; the main chat, directions and pinned chats keep their own
+places. The list is the hub's `conversation_groups`, else All Chats' filter entries as the hub's rule reads them
+(`ConversationGroups`, the web's `lib/conversation-groups.ts`). `AssistantSidebarGroups.arrange` is the whole order as one
+function, and `spec/fixtures/sidebar-chats/order.json` holds it to the web's `personaChatOrder`. A tap on a group's title
+folds it, kept on this device (`assistant.sidebar.groups.folded`); folded, the title says what its chats are doing, and a
+group with the open chat in it shows its rows all the same. Forward To lists the groups' chats after Pinned.
+
 ## Checks
 
 | Test | Guards |

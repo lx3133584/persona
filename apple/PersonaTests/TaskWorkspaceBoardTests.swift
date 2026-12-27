@@ -375,7 +375,7 @@ struct TaskWorkspaceBoardTests {
         #expect(destinations.map(\.id) == [ConversationID("dir_ios"), ConversationID("dir_qa"), ConversationID("")])
         #expect(destinations.last?.isUnassigned == true)
 
-        // Optimistic move to "No Direction" synthesizes the unassigned column immediately and flags moving state.
+        // Optimistic move to "No Direction" synthesizes the unassigned column immediately, first as on the web, and flags moving state.
         let movedColumns = TaskWorkspaceBoardProjection.buildDirectionColumns(
             board: board,
             manager: manager,
@@ -384,8 +384,8 @@ struct TaskWorkspaceBoardTests {
             directionOverride: { $0 == TaskID("task_1") ? ConversationID("") : nil },
             isReorganizing: true
         )
-        #expect(movedColumns.map(\.directionID) == [ConversationID("dir_qa"), ConversationID("")])
-        let movedCard = try #require(movedColumns.last?.cards.first)
+        #expect(movedColumns.map(\.directionID) == [ConversationID(""), ConversationID("dir_qa")])
+        let movedCard = try #require(movedColumns.first?.cards.first)
         #expect(movedCard.id == TaskID("task_1"))
         #expect(movedCard.isOptimisticMove)
         #expect(movedCard.isMoving)
@@ -501,14 +501,21 @@ struct TaskWorkspaceBoardTests {
                 managerLabel: nil, directionOverride: { _ in nil }, isReorganizing: false
             )
             let wantDirections = try #require(expected["directions"] as? [[String: Any]])
-            #expect(Dictionary(uniqueKeysWithValues: directions.map { ($0.directionID?.rawValue ?? "", $0.cards.map(\.id.rawValue)) })
-                == Dictionary(uniqueKeysWithValues: wantDirections.map { ($0["id"] as? String ?? "", $0["open"] as? [String] ?? []) }), name)
+            #expect(Dictionary(uniqueKeysWithValues: directions.map { ($0.directionID?.rawValue ?? "", $0.cards.map(\.id.rawValue).sorted()) })
+                == Dictionary(uniqueKeysWithValues: wantDirections.map { ($0["id"] as? String ?? "", ($0["open"] as? [String] ?? []).sorted()) }), name)
+            // The same order as the web's, each subtask a step in under its parent.
+            let outline = try #require(expected["outline"] as? [[String: Any]])
+            #expect(directions.map { [$0.directionID?.rawValue ?? ""] + $0.cards.map { "\($0.depth) \($0.id.rawValue)" } }
+                == outline.map { one in
+                    [one["id"] as? String ?? ""] + (one["rows"] as? [[String: Any]] ?? []).map { "\($0["depth"] as? Int ?? -1) \($0["id"] as? String ?? "")" }
+                }, name)
             #expect(directions.allSatisfy { $0.openCount == $0.cards.count }, name)
             #expect(TaskWorkspaceBoardProjection.openTaskIDs(in: answered).count == directions.reduce(0) { $0 + $1.cards.count }, name)
 
             let sections = TaskWorkspaceBoardProjection.buildStatusColumns(board: answered, from: directions).filter { !$0.cards.isEmpty }
             let wantSections = try #require(expected["sections"] as? [[String: Any]])
             #expect(sections.map { $0.sectionKey?.rawValue } == wantSections.map { $0["key"] as? String }, name)
+            #expect(sections.allSatisfy { $0.cards.allSatisfy { $0.depth == 0 } }, name)
             #expect(sections.map { $0.cards.map(\.id.rawValue) } == wantSections.map { $0["tasks"] as? [String] ?? [] }, name)
             await session.teardown()
         }

@@ -1,0 +1,1371 @@
+{
+  "schema_version": 1,
+  "operation": "inbox_stacks",
+  "cases": [
+    {
+      "name": "five_from_one_chat_are_one_row",
+      "description": "收件箱里同一个群连来 5 条，另有一条私聊：群叠成一行，画最新那条；段标题仍数 6 条。",
+      "input": {
+        "filter": {
+          "source": "",
+          "kind": "",
+          "query": ""
+        },
+        "items": [
+          {
+            "id": "a5",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例值班群：第五次告警",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T09:00:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "ops",
+              "is_group": true
+            },
+            "where": "示例值班群",
+            "sender": "林一",
+            "summary": "队列又堆积了"
+          },
+          {
+            "id": "dm",
+            "source": "lark",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "周二",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T08:30:00Z",
+            "tier": "action",
+            "sender": "周二",
+            "lark": {
+              "feed_id": "dm-1",
+              "is_group": false
+            }
+          },
+          {
+            "id": "a4",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "谁来看一下磁盘",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T08:00:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "ops",
+              "is_group": true
+            },
+            "where": "示例值班群",
+            "sender": "陈三"
+          },
+          {
+            "id": "a3",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例值班群",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T07:00:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "ops",
+              "is_group": true
+            },
+            "where": "示例值班群",
+            "sender": "林一",
+            "summary": "示例值班群：重复告警"
+          },
+          {
+            "id": "a2",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "陈三",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T06:00:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "ops",
+              "is_group": true
+            },
+            "where": "示例值班群",
+            "sender": "陈三",
+            "summary": "已重启"
+          },
+          {
+            "id": "a1",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "第一次告警",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T05:00:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "ops",
+              "is_group": true
+            },
+            "where": "示例值班群",
+            "sender": "  "
+          }
+        ]
+      },
+      "expected": {
+        "sections": {
+          "action": {
+            "count": 6,
+            "rows": [
+              [
+                "a5",
+                "a4",
+                "a3",
+                "a2",
+                "a1"
+              ],
+              [
+                "dm"
+              ]
+            ]
+          }
+        },
+        "labels": {
+          "a5": {
+            "sender": "林一",
+            "subject": "队列又堆积了"
+          },
+          "a4": {
+            "sender": "陈三",
+            "subject": "谁来看一下磁盘"
+          },
+          "a3": {
+            "sender": "林一",
+            "subject": null
+          },
+          "a2": {
+            "sender": "陈三",
+            "subject": "已重启"
+          },
+          "a1": {
+            "sender": null,
+            "subject": "第一次告警"
+          }
+        }
+      }
+    },
+    {
+      "name": "each_section_stacks_its_own",
+      "description": "同一个群在需要你、知悉即可里各有几条，各叠各的；进行中、已折叠和已处理一条一行。",
+      "input": {
+        "filter": {
+          "source": "",
+          "kind": "",
+          "query": ""
+        },
+        "items": [
+          {
+            "id": "n1",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 n1",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T09:00:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "ops",
+              "is_group": true
+            },
+            "where": "示例值班群"
+          },
+          {
+            "id": "w1",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 w1",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T09:00:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "ops",
+              "is_group": true
+            },
+            "where": "示例值班群",
+            "status": "working"
+          },
+          {
+            "id": "f1",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 f1",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T08:00:00Z",
+            "tier": "fyi",
+            "lark": {
+              "feed_id": "ops",
+              "is_group": true
+            },
+            "where": "示例值班群"
+          },
+          {
+            "id": "n2",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 n2",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T08:00:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "ops",
+              "is_group": true
+            },
+            "where": "示例值班群"
+          },
+          {
+            "id": "w2",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 w2",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T08:00:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "ops",
+              "is_group": true
+            },
+            "where": "示例值班群",
+            "status": "working"
+          },
+          {
+            "id": "z1",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 z1",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T07:00:00Z",
+            "tier": "noise",
+            "lark": {
+              "feed_id": "ops",
+              "is_group": true
+            },
+            "where": "示例值班群"
+          },
+          {
+            "id": "f2",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 f2",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T07:00:00Z",
+            "tier": "fyi",
+            "lark": {
+              "feed_id": "ops",
+              "is_group": true
+            },
+            "where": "示例值班群"
+          },
+          {
+            "id": "z2",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 z2",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T06:00:00Z",
+            "tier": "noise",
+            "lark": {
+              "feed_id": "ops",
+              "is_group": true
+            },
+            "where": "示例值班群"
+          },
+          {
+            "id": "done",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 done",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T06:00:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "ops",
+              "is_group": true
+            },
+            "where": "示例值班群",
+            "done_at": "2026-11-09T10:00:00Z",
+            "done_by": "user"
+          }
+        ]
+      },
+      "expected": {
+        "sections": {
+          "action": {
+            "count": 2,
+            "rows": [
+              [
+                "n1",
+                "n2"
+              ]
+            ]
+          },
+          "working": {
+            "count": 2,
+            "rows": [
+              [
+                "w1"
+              ],
+              [
+                "w2"
+              ]
+            ]
+          },
+          "fyi": {
+            "count": 2,
+            "rows": [
+              [
+                "f1",
+                "f2"
+              ]
+            ]
+          },
+          "noise": {
+            "count": 2,
+            "rows": [
+              [
+                "z1"
+              ],
+              [
+                "z2"
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "filters_come_first",
+      "description": "先按筛选和搜索留下条目，再叠：同一个群 4 条里 2 条 @我，筛「@我」时这一行只算 2 条。",
+      "input": {
+        "filter": {
+          "source": "",
+          "kind": "mention",
+          "query": ""
+        },
+        "items": [
+          {
+            "id": "g1",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 g1",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T09:00:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "ops",
+              "is_group": true
+            },
+            "where": "示例值班群"
+          },
+          {
+            "id": "m1",
+            "source": "lark",
+            "kind": "mention",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 m1",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T08:00:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "ops",
+              "is_group": true
+            },
+            "where": "示例值班群"
+          },
+          {
+            "id": "g2",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 g2",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T07:00:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "ops",
+              "is_group": true
+            },
+            "where": "示例值班群"
+          },
+          {
+            "id": "m2",
+            "source": "lark",
+            "kind": "mention",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 m2",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T06:00:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "ops",
+              "is_group": true
+            },
+            "where": "示例值班群"
+          }
+        ]
+      },
+      "expected": {
+        "sections": {
+          "action": {
+            "count": 2,
+            "rows": [
+              [
+                "m1",
+                "m2"
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "one_left_by_the_search_has_a_plain_row",
+      "description": "搜索只留下同群里的一条，就是普通的一行。",
+      "input": {
+        "filter": {
+          "source": "",
+          "kind": "",
+          "query": "发布"
+        },
+        "items": [
+          {
+            "id": "s1",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "磁盘告警",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T09:00:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "ops",
+              "is_group": true
+            },
+            "where": "示例值班群"
+          },
+          {
+            "id": "s2",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "发布通知",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T08:00:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "ops",
+              "is_group": true
+            },
+            "where": "示例值班群"
+          }
+        ]
+      },
+      "expected": {
+        "sections": {
+          "action": {
+            "count": 1,
+            "rows": [
+              [
+                "s2"
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "same_chat_means_the_same_place",
+      "description": "群名一样不算同一个群：管理者、来源、账号、飞书账号、会话都一样才叠；没写飞书账号的就是 1 号。",
+      "input": {
+        "filter": {
+          "source": "",
+          "kind": "",
+          "query": ""
+        },
+        "items": [
+          {
+            "id": "new",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "值班",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T09:00:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "same",
+              "is_group": true
+            }
+          },
+          {
+            "id": "other-chat",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "值班",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T08:50:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "another",
+              "is_group": true
+            }
+          },
+          {
+            "id": "other-manager",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "值班",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T08:40:00Z",
+            "tier": "action",
+            "manager": "mgr-2",
+            "lark": {
+              "feed_id": "same",
+              "is_group": true
+            }
+          },
+          {
+            "id": "other-source",
+            "source": "example",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "值班",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T08:30:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "same",
+              "is_group": true
+            }
+          },
+          {
+            "id": "other-account",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu-2",
+            "account_name": "飞书",
+            "title": "值班",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T08:20:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "same",
+              "is_group": true
+            }
+          },
+          {
+            "id": "other-lark-account",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "值班",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T08:10:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "same",
+              "is_group": true,
+              "account_id": 2
+            }
+          },
+          {
+            "id": "old",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "值班改名前",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T08:00:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "same",
+              "is_group": true,
+              "account_id": 1
+            }
+          }
+        ]
+      },
+      "expected": {
+        "sections": {
+          "action": {
+            "count": 7,
+            "rows": [
+              [
+                "new",
+                "old"
+              ],
+              [
+                "other-chat"
+              ],
+              [
+                "other-manager"
+              ],
+              [
+                "other-source"
+              ],
+              [
+                "other-account"
+              ],
+              [
+                "other-lark-account"
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "lark_cli_rows_by_their_chat",
+      "description": "飞书命令行工具的条目按会话叠：看外部路径，其次「会话」静音项，再其次线程里的会话；别的线程不算会话。",
+      "input": {
+        "filter": {
+          "source": "",
+          "kind": "",
+          "query": ""
+        },
+        "items": [
+          {
+            "id": "path",
+            "source": "larkcli",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 path",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T09:00:00Z",
+            "tier": "action",
+            "external_path": [
+              {
+                "provider": "lark",
+                "container": {
+                  "kind": "chat",
+                  "id": "oc_1"
+                }
+              }
+            ]
+          },
+          {
+            "id": "thread",
+            "source": "larkcli",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 thread",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T08:00:00Z",
+            "tier": "action",
+            "connector": {
+              "thread": "larkcli:chat:oc_1:thread:topic:handoff:message"
+            }
+          },
+          {
+            "id": "bare",
+            "source": "larkcli",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 bare",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T07:00:00Z",
+            "tier": "action",
+            "connector": {
+              "thread": "larkcli:chat:oc_1"
+            }
+          },
+          {
+            "id": "tagged",
+            "source": "larkcli",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 tagged",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T06:00:00Z",
+            "tier": "action",
+            "mutes": [
+              {
+                "tag": "chat",
+                "value": "oc_1",
+                "name": "示例群"
+              }
+            ]
+          },
+          {
+            "id": "other",
+            "source": "larkcli",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 other",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T05:00:00Z",
+            "tier": "action",
+            "connector": {
+              "thread": "larkcli:chat:oc_2:release:v1"
+            }
+          },
+          {
+            "id": "odd",
+            "source": "larkcli",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 odd",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T04:00:00Z",
+            "tier": "action",
+            "connector": {
+              "thread": "larkcli:chat:oc_1:else"
+            }
+          },
+          {
+            "id": "doc-path",
+            "source": "larkcli",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 doc-path",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T03:00:00Z",
+            "tier": "action",
+            "external_path": [
+              {
+                "provider": "lark",
+                "container": {
+                  "kind": "doc",
+                  "id": "oc_1"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "sections": {
+          "action": {
+            "count": 7,
+            "rows": [
+              [
+                "path",
+                "thread",
+                "bare",
+                "tagged"
+              ],
+              [
+                "other"
+              ],
+              [
+                "odd"
+              ],
+              [
+                "doc-path"
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "connectors_by_a_declared_chat",
+      "description": "别的来源要说明这是会话才叠：频道是私聊、群或话题，或者带「会话」静音项；同一个线程的通知（webhook）不叠。",
+      "input": {
+        "filter": {
+          "source": "",
+          "kind": "",
+          "query": ""
+        },
+        "items": [
+          {
+            "id": "group-1",
+            "source": "example",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 group-1",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T09:00:00Z",
+            "tier": "action",
+            "connector": {
+              "thread": "t",
+              "channel": {
+                "id": "c1",
+                "kind": "group",
+                "name": "示例频道"
+              }
+            }
+          },
+          {
+            "id": "hook-1",
+            "source": "example",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 hook-1",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T08:50:00Z",
+            "tier": "action",
+            "connector": {
+              "thread": "t",
+              "channel": {
+                "id": "c1",
+                "kind": "webhook"
+              }
+            }
+          },
+          {
+            "id": "group-2",
+            "source": "example",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 group-2",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T08:40:00Z",
+            "tier": "action",
+            "connector": {
+              "thread": "t",
+              "channel": {
+                "id": "c1",
+                "kind": "group",
+                "name": "示例频道"
+              }
+            }
+          },
+          {
+            "id": "hook-2",
+            "source": "example",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 hook-2",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T08:30:00Z",
+            "tier": "action",
+            "connector": {
+              "thread": "t",
+              "channel": {
+                "id": "c1",
+                "kind": "webhook"
+              }
+            }
+          },
+          {
+            "id": "topic-1",
+            "source": "example",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 topic-1",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T08:20:00Z",
+            "tier": "action",
+            "connector": {
+              "thread": "t",
+              "channel": {
+                "id": "c2",
+                "kind": "topic"
+              }
+            }
+          },
+          {
+            "id": "topic-2",
+            "source": "example",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 topic-2",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T08:10:00Z",
+            "tier": "action",
+            "connector": {
+              "thread": "t2",
+              "channel": {
+                "id": "c2",
+                "kind": "topic"
+              }
+            }
+          },
+          {
+            "id": "sms-1",
+            "source": "imessage",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 sms-1",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T08:00:00Z",
+            "tier": "action",
+            "mutes": [
+              {
+                "tag": "chat",
+                "value": "family",
+                "name": "家人"
+              }
+            ]
+          },
+          {
+            "id": "sms-2",
+            "source": "imessage",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 sms-2",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T07:00:00Z",
+            "tier": "action",
+            "mutes": [
+              {
+                "tag": "chat",
+                "value": "family",
+                "name": "家人"
+              }
+            ]
+          },
+          {
+            "id": "repo-1",
+            "source": "github",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 repo-1",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T06:00:00Z",
+            "tier": "action",
+            "mutes": [
+              {
+                "tag": "repo",
+                "value": "example-org/example-repo",
+                "name": "example-repo"
+              }
+            ]
+          },
+          {
+            "id": "repo-2",
+            "source": "github",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 repo-2",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T05:00:00Z",
+            "tier": "action",
+            "mutes": [
+              {
+                "tag": "repo",
+                "value": "example-org/example-repo",
+                "name": "example-repo"
+              }
+            ]
+          }
+        ]
+      },
+      "expected": {
+        "sections": {
+          "action": {
+            "count": 10,
+            "rows": [
+              [
+                "group-1",
+                "group-2"
+              ],
+              [
+                "hook-1"
+              ],
+              [
+                "hook-2"
+              ],
+              [
+                "topic-1",
+                "topic-2"
+              ],
+              [
+                "sms-1",
+                "sms-2"
+              ],
+              [
+                "repo-1"
+              ],
+              [
+                "repo-2"
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "mail_documents_and_moments_never_stack",
+      "description": "邮件、文档评论和公司圈不是会话，标题一样也各占一行。",
+      "input": {
+        "filter": {
+          "source": "",
+          "kind": "",
+          "query": ""
+        },
+        "items": [
+          {
+            "id": "mail-1",
+            "source": "mail",
+            "kind": "mail",
+            "account": "acc",
+            "account_name": "飞书",
+            "title": "同一个主题",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T09:00:00Z",
+            "tier": "action",
+            "mutes": [
+              {
+                "tag": "chat",
+                "value": "x",
+                "name": "x"
+              }
+            ]
+          },
+          {
+            "id": "mail-2",
+            "source": "mail",
+            "kind": "mail",
+            "account": "acc",
+            "account_name": "飞书",
+            "title": "同一个主题",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T08:00:00Z",
+            "tier": "action",
+            "mutes": [
+              {
+                "tag": "chat",
+                "value": "x",
+                "name": "x"
+              }
+            ]
+          },
+          {
+            "id": "doc-1",
+            "source": "lark",
+            "kind": "doc",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 doc-1",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T07:00:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "doc-bot",
+              "is_group": true
+            },
+            "doc": {
+              "url": "https://example.com/docx/1",
+              "type": "docx",
+              "notice": "comment"
+            }
+          },
+          {
+            "id": "doc-2",
+            "source": "lark",
+            "kind": "doc",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 doc-2",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T06:00:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "doc-bot",
+              "is_group": true
+            },
+            "doc": {
+              "url": "https://example.com/docx/1",
+              "type": "docx",
+              "notice": "comment"
+            }
+          },
+          {
+            "id": "moment-1",
+            "source": "lark",
+            "kind": "moment",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 moment-1",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T05:00:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "moments",
+              "is_group": true
+            },
+            "moment": {
+              "post_id": "p1"
+            }
+          },
+          {
+            "id": "moment-2",
+            "source": "lark",
+            "kind": "moment",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 moment-2",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T04:00:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "moments",
+              "is_group": true
+            },
+            "moment": {
+              "post_id": "p1"
+            }
+          }
+        ]
+      },
+      "expected": {
+        "sections": {
+          "action": {
+            "count": 6,
+            "rows": [
+              [
+                "mail-1"
+              ],
+              [
+                "mail-2"
+              ],
+              [
+                "doc-1"
+              ],
+              [
+                "doc-2"
+              ],
+              [
+                "moment-1"
+              ],
+              [
+                "moment-2"
+              ]
+            ]
+          }
+        }
+      }
+    },
+    {
+      "name": "a_stack_is_in_its_newest_items_group",
+      "description": "按时间分组时，叠起来的一行在最新那条所在的组里，组上的数字算上它的全部条目：今天 3 条（叠起来的 2 条加私聊），昨天只剩另一条。",
+      "input": {
+        "filter": {
+          "source": "",
+          "kind": "",
+          "query": ""
+        },
+        "grouping": "time",
+        "now": "2026-11-09T12:00:00Z",
+        "items": [
+          {
+            "id": "t1",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 t1",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T11:00:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "ops",
+              "is_group": true
+            },
+            "where": "示例值班群"
+          },
+          {
+            "id": "dm",
+            "source": "lark",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 dm",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-09T10:00:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "dm-1",
+              "is_group": false
+            }
+          },
+          {
+            "id": "y1",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 y1",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-08T12:00:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "ops",
+              "is_group": true
+            },
+            "where": "示例值班群"
+          },
+          {
+            "id": "y2",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项 y2",
+            "preview": "示例内容",
+            "count": 1,
+            "updated_at": "2026-11-08T11:59:00Z",
+            "tier": "action",
+            "lark": {
+              "feed_id": "other",
+              "is_group": true
+            }
+          }
+        ]
+      },
+      "expected": {
+        "sections": {
+          "action": {
+            "count": 4,
+            "rows": [
+              [
+                "t1",
+                "y1"
+              ],
+              [
+                "dm"
+              ],
+              [
+                "y2"
+              ]
+            ]
+          }
+        },
+        "groups": [
+          {
+            "key": "today",
+            "count": 3,
+            "rows": [
+              [
+                "t1",
+                "y1"
+              ],
+              [
+                "dm"
+              ]
+            ]
+          },
+          {
+            "key": "yesterday",
+            "count": 1,
+            "rows": [
+              [
+                "y2"
+              ]
+            ]
+          }
+        ]
+      }
+    }
+  ]
+}

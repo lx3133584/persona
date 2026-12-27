@@ -46,7 +46,7 @@ final class AgentsByMachineTests: XCTestCase {
     }
 
     @MainActor func testRepositoriesUnderTheirMachines() throws {
-        try launch()
+        try launch(grouping: "repo")
         let server = heading("服务器"), macbook = heading("MacBook")
         XCTAssertTrue(server.waitForExistence(timeout: 15), "服务器's heading")
         app.bringAboveTabBar(macbook)

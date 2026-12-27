@@ -450,7 +450,7 @@ struct DirectionTreeTests {
         #expect(DevGrouping.resolved(.direction, supportsTodos: true) == .todo)
         #expect(DevGrouping.resolved(.direction, supportsTodos: false) == .space)
         #expect(DevGrouping.resolved(.direction, supportsTodos: true, supportsDirections: true) == .direction)
-        #expect(DevGrouping.standard == .repo, "not the default")
+        #expect(DevGrouping.standard == .machine, "not the default")
         #expect(DevGrouping.direction.title == "按常驻")
     }
 }

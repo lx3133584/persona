@@ -2271,6 +2271,9 @@ final class AppModel {
                 st.pinnedConversations = current.pinnedConversations
                 st.conversationPinsSupported = current.conversationPinsSupported
                 st.conversationPinsOrthogonal = current.conversationPinsOrthogonal
+                st.conversationGroups = current.conversationGroups
+                st.conversationGroupsConditional = current.conversationGroupsConditional
+                st.conversationTagFilters = current.conversationTagFilters
             }
             // Unchanged settings tell no reader (and write no snapshot): the tree's pushes used to read them again.
             if st != assistantConfig { assistantConfig = st }
@@ -2382,6 +2385,9 @@ final class AppModel {
         return conversationPinsPending.effectiveLeaders(ordered, in: scope)
             .filter { !$0.isEmpty && $0 != main }
     }
+
+    /// The Agents list's grouping the shown hub keeps, for a device that chose none (`DevGrouping.chosen`).
+    var hubGrouping: String? { isDemo ? nil : hub?.agentsDisplay.groupingWord }
 
     /// Whether the currently shown hub and manager support ordinary conversation pins (#31269).
     var conversationPinsSupported: Bool { assistantConfig?.conversationPinsSupported == true }

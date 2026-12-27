@@ -89,10 +89,10 @@ struct AgentsListMenu: View {
     @StoredValue(HubFilter.key) private var storedHubFilter = ""
     /// The group the list shows when narrowed: the current hub's (`HubFilter.shown`, #11657).
     private var hubFilter: String { HubFilter.shown(storedHubFilter, current: model.hub?.group) }
-    @StoredValue("dev.grouping") private var grouping: DevGrouping = .standard
+    @StoredValue(AgentListSettings.groupingKey) private var grouping = ""
     /// The grouping the list shows: a stored By To-do is By Project on a hub without todos (`DevGrouping.resolved`).
     private var shownGrouping: DevGrouping { DevGrouping.resolvedNow(grouping) }
-    private var groupingChoice: Binding<DevGrouping> { Binding(get: { shownGrouping }, set: { grouping = $0 }) }
+    private var groupingChoice: Binding<DevGrouping> { Binding(get: { shownGrouping }, set: { grouping = $0.rawValue }) }
     @StoredValue("dev.sort") private var storedSort: AgentSort = .state
     /// The hub's order where it keeps one, which a choice saves there for every device (#21953); else this device's.
     private var sortStore: AgentsDisplayStore? { model.isDemo ? nil : model.hub?.agentsDisplay }
@@ -555,14 +555,14 @@ struct AgentsGroupingMenu: View, Equatable {
 
     nonisolated static func == (a: Self, b: Self) -> Bool { a.iconOnly == b.iconOnly }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @StoredValue("dev.grouping") private var grouping: DevGrouping = .standard
+    @StoredValue(AgentListSettings.groupingKey) private var grouping = ""
     private var shown: DevGrouping { DevGrouping.resolvedNow(grouping) }
 
     var body: some View {
         Menu {
             Picker("Group By [Agents Menus 399ee6]", selection: Binding(get: { shown }, set: { g in
                 Haptics.tap()
-                withAnimation(reduceMotion ? nil : Theme.Motion.layout) { grouping = g }
+                withAnimation(reduceMotion ? nil : Theme.Motion.layout) { grouping = g.rawValue }
             })) {
                 ForEach(DevGrouping.offeredNow) { g in
                     Label(g.title, systemImage: g.symbol).tag(g)

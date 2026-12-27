@@ -139,26 +139,22 @@ struct CoreTasksListView: View {
         }
     }
 
+    /// The list is one view while it reads, once it has read and when a read failed. A branch for each would build it anew,
+    /// at its top, with every page read on. Another search does start it over.
     @ViewBuilder
     private var content: some View {
-        switch store.list {
-        case .idle:
+        if let list = store.list.value {
+            taskList(list, error: readError, loadingMore: store.list.isLoading).id(store.search)
+        } else if let readError {
+            errorEmptyView(readError)
+        } else {
             loadingView
-        case .loading(let previous):
-            if let previous {
-                taskList(previous, error: nil, loadingMore: true)
-            } else {
-                loadingView
-            }
-        case .loaded(let list):
-            taskList(list, error: nil, loadingMore: false)
-        case .failed(let error, let previous):
-            if let previous {
-                taskList(previous, error: error, loadingMore: false)
-            } else {
-                errorEmptyView(error)
-            }
         }
+    }
+
+    private var readError: (any Error)? {
+        if case .failed(let error, _) = store.list { return error }
+        return nil
     }
 
     private var loadingView: some View {

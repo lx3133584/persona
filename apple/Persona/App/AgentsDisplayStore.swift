@@ -6,7 +6,7 @@ import PersonaWire
 /// (`GET`/`PUT /api/v1/agents/turn-changes/settings`, #23287).
 @Observable @MainActor
 final class AgentsDisplayStore {
-    nonisolated struct Cached: Codable, Equatable, Sendable { var useHerdrTabName: Bool?; var hideAgentIntroducedUnread: Bool? = nil; var sort: String? = nil; var turnChangesShown: Bool? = nil }
+    nonisolated struct Cached: Codable, Equatable, Sendable { var useHerdrTabName: Bool?; var hideAgentIntroducedUnread: Bool? = nil; var sort: String? = nil; var grouping: String? = nil; var turnChangesShown: Bool? = nil }
     struct Deps { var api: () -> APIClient?; var loadCache: () -> Cached? = { nil }; var saveCache: (Cached?) -> Void = { _ in } }
     private struct FieldState { var saving = false; var error: String?; var pending: Bool? }
 
@@ -18,6 +18,9 @@ final class AgentsDisplayStore {
     /// The order the hub keeps, every device's; nil where it keeps none or cannot keep one (an older hub), and the
     /// device's own (`dev.sort`) shows.
     var sort: AgentSort? { AgentSort(hubWord: sortWord) }
+    /// The hub's word for the Agents list's grouping (#18750), which the web saves its choice as: "" while nobody chose one
+    /// there, nil from an older hub. Read only: this app keeps its own choice on the device (`DevGrouping.chosen`).
+    private(set) var groupingWord: String?
     /// Whether choosing an order saves it on the hub (it has `sort`, chosen or not).
     var keepsSort: Bool { sortWord != nil }
     private var herdr = FieldState(); private var quiet = FieldState()
@@ -44,7 +47,7 @@ final class AgentsDisplayStore {
     @ObservationIgnored private var revision = 0
     @ObservationIgnored private var readingTask: Task<Void, Never>?
 
-    init(deps: Deps) { self.deps = deps; if let c = deps.loadCache() { useHerdrTabName = c.useHerdrTabName; hideAgentIntroducedUnread = c.hideAgentIntroducedUnread; sortWord = c.sort; turnChangesShown = c.turnChangesShown } }
+    init(deps: Deps) { self.deps = deps; if let c = deps.loadCache() { useHerdrTabName = c.useHerdrTabName; hideAgentIntroducedUnread = c.hideAgentIntroducedUnread; sortWord = c.sort; groupingWord = c.grouping; turnChangesShown = c.turnChangesShown } }
     static func cacheName(_ group: String) -> String { group.isEmpty ? "agents-display" : "agents-display." + group }
     static func forget(group: String, in folder: URL? = nil) { StateCache.remove(cacheName(group), in: folder) }
 
@@ -67,12 +70,14 @@ final class AgentsDisplayStore {
             guard mine == revision else { return }
             // a choice being saved, or saved since this read began, is newer than what it says
             if !sortSaving && mineSort == sortRevision { sortWord = s.sort }
+            if groupingWord != s.grouping { groupingWord = s.grouping }
             applyAcknowledged(herdr.saving ? useHerdrTabName : s.useHerdrTabName, quiet.saving ? hideAgentIntroducedUnread : s.hideAgentIntroducedUnread)
             if !herdr.saving && herdr.pending == nil { herdr.error = nil }
             if !quiet.saving && quiet.pending == nil { quiet.error = nil }
         } catch let e as APIError where e.status == 404 || e.status == 405 || e.status == 501 {
             guard mine == revision else { return }
             if !sortSaving { sortWord = nil }
+            if groupingWord != nil { groupingWord = nil }
             applyAcknowledged(herdr.saving ? useHerdrTabName : nil, quiet.saving ? hideAgentIntroducedUnread : nil)
             if !herdr.saving { herdr = FieldState() }; if !quiet.saving { quiet = FieldState() }
         } catch {}
@@ -175,7 +180,7 @@ final class AgentsDisplayStore {
 
     /// What the hub last acknowledged, for the next launch's first frame; nothing when it acknowledged none of them.
     private func saveCache() {
-        let c = Cached(useHerdrTabName: useHerdrTabName, hideAgentIntroducedUnread: hideAgentIntroducedUnread, sort: sortWord, turnChangesShown: turnChangesShown)
+        let c = Cached(useHerdrTabName: useHerdrTabName, hideAgentIntroducedUnread: hideAgentIntroducedUnread, sort: sortWord, grouping: groupingWord, turnChangesShown: turnChangesShown)
         deps.saveCache(c == Cached(useHerdrTabName: nil) ? nil : c)
     }
 }

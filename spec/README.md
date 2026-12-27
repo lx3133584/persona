@@ -38,7 +38,8 @@ spec/
     new-agent/        what a New Agent start sends after a preset, a pick by hand or following the default (web and iOS)
     needs-you/        the Agents tab's Needs you: one row per waiting session, what its header, filter and badge count
     needs-you-counted/ the same places on a hub that says which Agents count
-    sidebar-chats/    the sidebar's chats and its Recent, side chats left out
+    sidebar-chats/    the sidebar's chats and its Recent, side chats left out, and its order and groups
+    task-paging/      a long task list's rows once paged to its end, and the titles on the board, checked by the web and iOS
     triage/           the To-dos page's sections (status SOP), checked by the web app and the hub
     todo-view/        a to-do's view (phase, section, reason, line, asks) the manager works out, schema/wire/todo-view
     todo-counts/      the To-dos list's counts and places, schema/wire/todo-view
@@ -103,7 +104,8 @@ spec/
 | new-agent | [README](fixtures/new-agent/README.md): which launcher, model, effort and permission mode a New Agent start sends after each way of picking, a preset's mode over the remembered one and nothing picked before once the default is followed, checked by the web's form and iOS |
 | needs-you | [README](fixtures/needs-you/README.md): the Agents tab's Needs you section, one row per session that waits for the user, and what its header, filter and badge count, checked by iOS and Android (#3580) |
 | needs-you-counted | [README](fixtures/needs-you-counted/README.md): every place that shows the Agents that need the user reads the hub's own answer (`view.counted`), checked by iOS and the web |
-| sidebar-chats | [README](fixtures/sidebar-chats/README.md): which chats the sidebar has and which five Recent lists, checked by iOS and the web |
+| sidebar-chats | [README](fixtures/sidebar-chats/README.md): which chats the sidebar has, which five Recent lists, and the order and groups they are drawn in, checked by iOS and the web |
+| task-paging | [README](fixtures/task-paging/README.md): what a client has of a long task list once it is paged to its end, and that every open task on the board has its title, checked by iOS and the web |
 | machine-status | [README](fixtures/machine-status/README.md): what a computer's card says while an update restarts it, after one failed, when its launchers fail and when its values stopped coming, and which cards come first, checked by iOS and the web |
 | accept-verifications | [README](fixtures/accept-verifications/README.md): which finished tasks "Accept all" takes for the owner, and which it leaves (Don't handle, a delivery that waits for approval), checked by iOS and the web |
 | kb-recent | [README](fixtures/kb-recent/README.md): which knowledge base entries Overview counts as added or changed in the last day, checked by iOS and the web |

@@ -2187,6 +2187,9 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
     /// The extension whose token opened an assistant conversation (protocol.md「Origin of assistant chats」); nil for any
     /// other. Such a chat never attends a meeting (#2981).
     var openedBy: String? = nil
+    /// The owner's labels on one of Persona's conversations (`tags`, #9719), in their order; the sidebar's groups are
+    /// tags too (`ConversationGroups`). Nil for a chat without any and from hubs that keep none.
+    var tags: [String]? = nil
     /// What of `origin` opened it (`origin_ref`): for Lark /agent and another extension's, that extension's id, which the
     /// rows draw the icon of when `openedBy` is not there (`ConversationOpener`, #10358). Nil from hubs that do not say.
     var originRef: String? = nil
@@ -2613,7 +2616,7 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
              updatedAt = "updated_at", lastText = "last_text", asks, awaitsReply = "awaits_reply", backgroundWaiting = "background_waiting", backgroundWorking = "background_working", activity, activityAt = "activity_at", activitySummary = "activity_summary", activityOriginal = "activity_original", checklist = "plan", pendingInteractions = "pending_interactions", rev, suggestion, suggestionRisky = "suggestion_risky",
              starting, awaitingFirstMessage = "awaiting_first_message", startError = "start_error", startErrorCode = "start_error_code", startErrorArgs = "start_error_args", todo, quiet, hubGroup = "app_hub_group",
              attentionReason = "attention_reason", failureReason = "failure_reason",
-             turnError = "turn_error", turnErrorKind = "turn_error_kind", turnErrorCode = "turn_error_code", turnErrorResetsAt = "turn_error_resets_at", turnErrorResumes = "turn_error_resumes", externalURL = "external_url", channels, origin, listBucket = "list_bucket", originRef = "origin_ref", openedBy = "opened_by", compaction, work,
+             turnError = "turn_error", turnErrorKind = "turn_error_kind", turnErrorCode = "turn_error_code", turnErrorResetsAt = "turn_error_resets_at", turnErrorResumes = "turn_error_resumes", externalURL = "external_url", channels, origin, listBucket = "list_bucket", originRef = "origin_ref", openedBy = "opened_by", tags, compaction, work,
              runtime, runtimeFallback = "runtime_fallback", manager, modelFallback = "model_fallback", modelRestore = "model_restore", refusalStop = "refusal_stop"
     }
 
@@ -2779,6 +2782,7 @@ nonisolated struct Session: Codable, Identifiable, Hashable, Sendable {
         origin = try c.decodeIfPresent(String.self, forKey: .origin)
         listBucket = Self.lenientText(c, .listBucket)
         openedBy = try c.decodeIfPresent(String.self, forKey: .openedBy)
+        tags = try? c.decodeIfPresent([String].self, forKey: .tags) // an odd one never drops the session
         originRef = try? c.decodeIfPresent(String.self, forKey: .originRef) // an odd one never drops the session
         compaction = try? c.decodeIfPresent(CompactionRun.self, forKey: .compaction) // an odd one never drops the session
         work = try? c.decodeIfPresent(WorkState.self, forKey: .work) // an odd one never drops the session
@@ -3572,6 +3576,8 @@ nonisolated extension Session {
         row.queuedUnconfirmed = old.queuedUnconfirmed
         row.queuedRelayed = old.queuedRelayed
         if row.withdrawnQueuedIDs == nil { row.withdrawnQueuedIDs = old.withdrawnQueuedIDs }
+        // Not known here, or a hub that leaves them out of a summary; a chat that lost its last tag says `[]` (#38511).
+        if row.tags == nil { row.tags = old.tags }
         if var loop = row.loop, (loop.prompt ?? "").isEmpty, let oldPrompt = old.loop?.prompt, !oldPrompt.isEmpty {
             loop.prompt = oldPrompt
             row.loop = loop

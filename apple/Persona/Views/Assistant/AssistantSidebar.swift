@@ -1326,6 +1326,8 @@ struct AssistantSidebar: View {
     private var ui: AssistantSidebarUI { shared ?? own }
     /// Whether Recent is folded, kept on this device (#6228): default open, the choice survives relaunches.
     @StoredValue("assistant.sidebar.recent.folded") private var recentFolded = false
+    /// The owner's groups folded by hand, kept on this device: open at first, as on the web.
+    @StoredValue("assistant.sidebar.groups.folded") private var groupFolds = SidebarGroupFolds()
     /// Whether the chats past `AssistantSidebarGroups.attentionLimit` show (#28606): a tap on the fold row, this launch only.
     @State private var attentionOpen = false
     private let taskChats = AssistantTaskChatsStore.shared
@@ -2697,6 +2699,7 @@ extension AssistantSidebar {
         }
         // Pinned conversations sit directly after Directions, hidden when empty (#31269).
         pinnedSection(chats.pinned, tree: tree).stackSegment()
+        groupSections(chats.groups, tree: tree).stackSegment()
         let sections = chats.sections
         // A segment of its own (#28975): unoptimized, every slot of the list's chain above holds a copy of what is here,
         // and this section put the sidebar and the shell over their stack ceilings (`MainPagesStackTests`).
@@ -2876,6 +2879,28 @@ extension AssistantSidebar {
         if !pinned.isEmpty {
             heading(String(localized: "Pinned [Conversation Pins]")) { EmptyView() }
             ForEach(pinned) { conversationRow($0, tree: tree) }
+        }
+    }
+
+    /// The owner's groups (#25940), where the web's sidebar has them: under Pinned, above Waiting for You, in the owner's
+    /// order, a group with no chat too. A tap on a group's title folds it, kept on this device; one with the open chat in
+    /// it shows its rows all the same, as Recent does. Groups are made and changed on the web.
+    @ViewBuilder private func groupSections(_ groups: [ConversationGroups.Section], tree: DirectionTree?) -> some View {
+        ForEach(groups) { section in
+            let tag = section.group.tag
+            let open = !groupFolds.isFolded(tag) || section.sessions.contains { $0.key == current }
+            let color = ConversationGroups.color(section.group.color)
+            SidebarGroupHeading(name: tag, color: color, count: section.sessions.count,
+                                folded: open ? nil : ConversationGroups.foldedCounts(section.sessions, tree: tree)) {
+                withAnimation(Theme.Motion.state) { groupFolds.setFolded(tag, open) }
+                Haptics.tap()
+            }
+            if open {
+                if section.sessions.isEmpty {
+                    SidebarGroupEmptyRow().sidebarGroupBar(color)
+                }
+                ForEach(section.sessions) { conversationRow($0, tree: tree).sidebarGroupBar(color) }
+            }
         }
     }
 
@@ -3609,8 +3634,13 @@ nonisolated enum AssistantSidebarGroups {
     static func sections(_ sessions: [Session], leaders: [String], pinned: [String] = [], main: SessionKey?, background: String?,
                          tasks: AssistantTaskChats = .none, withTasks: Bool = false, order: [String] = [],
                          limit: Int = attentionLimit, open: Bool = false, runningConversationHomes: Set<String> = []) -> Sections {
-        let listed = ordered(sessions, leaders: leaders, pinned: pinned, main: main, background: background, tasks: tasks,
-                             withTasks: withTasks, order: order)
+        sections(listed: ordered(sessions, leaders: leaders, pinned: pinned, main: main, background: background, tasks: tasks,
+                                 withTasks: withTasks, order: order),
+                 limit: limit, open: open, runningConversationHomes: runningConversationHomes)
+    }
+
+    /// `sections` of a list already in its order (`ordered`).
+    static func sections(listed: [Session], limit: Int = attentionLimit, open: Bool, runningConversationHomes: Set<String>) -> Sections {
         let waiting = listed.filter { attention(of: $0) == .waiting }
         let rest = listed.filter { attention(of: $0) != .waiting }
         let over = Array((waiting + rest.filter {
@@ -3660,38 +3690,60 @@ nonisolated enum AssistantSidebarGroups {
         return ConversationOrder.sorted(newestFirst(rest.filter { !$0.isAside }), by: order)
     }
 
-    /// The sidebar's Persona chats as it lists them (#28723, #31269): Directions, then Pinned, then Waiting for You
-    /// and Recent (`sections`), then the rest of Recent's list (`ordered`, All Chats' only). The sidebar draws
-    /// Directions, Pinned, Waiting for You and Recent from it, and Forward To lists Persona's chats by it. A direction is
+    /// The sidebar's Persona chats as it lists them (#28723, #31269): Directions, then Pinned, then the owner's groups,
+    /// then Waiting for You and Recent (`sections`), then the rest of Recent's list (`ordered`, All Chats' only). The
+    /// sidebar draws them from it, and Forward To lists Persona's chats by it. A direction is
     /// in Directions alone, on every hub: `conversationPinsOrthogonal` only says that it may hold a pin, which puts it
     /// ahead of the directions that do not.
     struct Chats {
         var directions: [DirectionEntry]
         var pinned: [Session]
+        /// The groups in the owner's order, empty ones too (`ConversationGroups`). A chat in one is in no list below it,
+        /// also while it waits on the owner.
+        var groups: [ConversationGroups.Section] = []
         var sections: Sections
         var rest: [Session]
     }
 
-    /// `all`: the open conversations the sidebar shows; `tasks`: the scheduled tasks' chats it knows (`AssistantTaskChatsStore`);
-    /// `open`: the rows past the attention limit are shown too (Forward To lists them in their place).
-    @MainActor static func chats(_ all: [Session], model: AppModel, tasks: AssistantTaskChats, open: Bool) -> Chats {
-        let main = model.assistantMain
-        let background = model.assistantConfig?.backgroundSupervisor
-        let running = Set((model.sidebarConversationTree?.conversations ?? []).lazy.filter(\.running).map(\.id))
-        let leaders = model.assistantLeaders
-        let pinnedIDs = model.shownPinnedConversationIDs
-        let pinnedRows = Self.pinned(all, pinnedIDs: pinnedIDs, leaders: leaders, main: main, background: background)
-        let shownPinnedIDs = pinnedRows.map(\.sessionID)
-        let drawn = Self.sections(all, leaders: leaders, pinned: shownPinnedIDs, main: main, background: background, tasks: tasks,
-                                  withTasks: false, order: model.conversationOrder, open: open,
-                                  runningConversationHomes: running)
+    /// What the order is made from, as values: the hub's settings and the direction tree. The app fills it in `chats`; the
+    /// cases shared with the web do in `SidebarOrderFixtureTests` (`spec/fixtures/sidebar-chats/order.json`), so both go
+    /// through `arrange`.
+    struct Facts {
+        var main: SessionKey?
+        var background: String?
+        var leaders: [String] = []
+        var outside: [String: DirectionTree.Direction] = [:]
+        var pinnedIDs: [String] = []
+        var tasks = AssistantTaskChats.none
+        var order: [String] = []
+        var groups: [ConversationGroup] = []
+        /// The chats with work running under them in the tree.
+        var running: Set<String> = []
+        /// The rows past the attention limit are shown too (Forward To lists them in their place).
+        var open = false
+    }
+
+    /// `all` (the open conversations the sidebar shows) as it lists them.
+    static func arrange(_ all: [Session], _ f: Facts) -> Chats {
+        let pinnedRows = pinned(all, pinnedIDs: f.pinnedIDs, leaders: f.leaders, main: f.main, background: f.background)
+        let listed = ordered(all, leaders: f.leaders, pinned: pinnedRows.map(\.sessionID), main: f.main, background: f.background,
+                             tasks: f.tasks, order: f.order)
+        let (groups, free) = ConversationGroups.split(listed, into: f.groups)
+        let drawn = sections(listed: free, open: f.open, runningConversationHomes: f.running)
         let shown = Set((drawn.waiting + drawn.recent).map(\.sessionID))
-        let list = ordered(all, leaders: leaders, pinned: shownPinnedIDs, main: main, background: background, tasks: tasks,
-                           withTasks: false, order: model.conversationOrder)
-        return Chats(directions: directions(all, leaders: leaders, main: main, outside: model.outsideDirections, pinnedIDs: pinnedIDs),
-                     pinned: pinnedRows,
-                     sections: drawn,
-                     rest: list.filter { !shown.contains($0.sessionID) })
+        return Chats(directions: directions(all, leaders: f.leaders, main: f.main, outside: f.outside, pinnedIDs: f.pinnedIDs),
+                     pinned: pinnedRows, groups: groups, sections: drawn, rest: free.filter { !shown.contains($0.sessionID) })
+    }
+
+    /// `arrange` with the app's facts. `all`: the open conversations the sidebar shows; `tasks`: the scheduled tasks' chats
+    /// it knows (`AssistantTaskChatsStore`); `open`: `Facts`.
+    @MainActor static func chats(_ all: [Session], model: AppModel, tasks: AssistantTaskChats, open: Bool) -> Chats {
+        arrange(all, Facts(main: model.assistantMain, background: model.assistantConfig?.backgroundSupervisor,
+                           leaders: model.assistantLeaders, outside: model.outsideDirections,
+                           pinnedIDs: model.shownPinnedConversationIDs, tasks: tasks, order: model.conversationOrder,
+                           groups: model.assistantConfig?.sidebarGroups ?? [],
+                           running: Set((model.sidebarConversationTree?.conversations ?? []).lazy.filter(\.running).map(\.id)),
+                           open: open))
     }
 
     /// Newest first, a fixed order for equal times (the sidebar's Recent).

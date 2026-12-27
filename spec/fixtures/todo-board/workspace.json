@@ -185,6 +185,17 @@
               "todo_plan"
             ]
           }
+        ],
+        "outline": [
+          {
+            "id": "dir_release",
+            "rows": [
+              {
+                "id": "todo_plan",
+                "depth": 0
+              }
+            ]
+          }
         ]
       }
     },
@@ -387,6 +398,25 @@
             "key": "waiting",
             "tasks": [
               "todo_reply"
+            ]
+          }
+        ],
+        "outline": [
+          {
+            "id": "dir_release",
+            "rows": [
+              {
+                "id": "todo_plan",
+                "depth": 0
+              },
+              {
+                "id": "todo_build",
+                "depth": 1
+              },
+              {
+                "id": "todo_reply",
+                "depth": 1
+              }
             ]
           }
         ]
@@ -622,6 +652,21 @@
               "todo_plan"
             ]
           }
+        ],
+        "outline": [
+          {
+            "id": "dir_release",
+            "rows": [
+              {
+                "id": "todo_plan",
+                "depth": 0
+              },
+              {
+                "id": "todo_build",
+                "depth": 1
+              }
+            ]
+          }
         ]
       }
     },
@@ -775,6 +820,17 @@
             "key": "todo",
             "tasks": [
               "todo_links"
+            ]
+          }
+        ],
+        "outline": [
+          {
+            "id": "dir_release",
+            "rows": [
+              {
+                "id": "todo_links",
+                "depth": 0
+              }
             ]
           }
         ]
@@ -1020,6 +1076,335 @@
             "tasks": [
               "todo_loose",
               "todo_test"
+            ]
+          }
+        ],
+        "outline": [
+          {
+            "id": "",
+            "rows": [
+              {
+                "id": "todo_loose",
+                "depth": 0
+              }
+            ]
+          },
+          {
+            "id": "dir_release",
+            "rows": [
+              {
+                "id": "todo_plan",
+                "depth": 0
+              }
+            ]
+          },
+          {
+            "id": "dir_quality",
+            "rows": [
+              {
+                "id": "todo_test",
+                "depth": 0
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "a_parent_with_open_children_and_a_loose_task",
+      "description": "In a direction, a task has two open children beside another task, and one more task is in no direction: the children are under their parent, and the tasks in no direction come first.",
+      "input": {
+        "tasks": [
+          {
+            "id": "todo_plan",
+            "title": "Plan the launch",
+            "section": "in_progress",
+            "direction_id": "dir_release"
+          },
+          {
+            "id": "todo_build",
+            "title": "Build the page",
+            "section": "todo",
+            "direction_id": "dir_release",
+            "part_of": "todo_plan"
+          },
+          {
+            "id": "todo_reply",
+            "title": "Answer the reviewer",
+            "section": "needs_you",
+            "direction_id": "dir_release",
+            "part_of": "todo_plan"
+          },
+          {
+            "id": "todo_notes",
+            "title": "Write the notes",
+            "section": "todo",
+            "direction_id": "dir_release"
+          },
+          {
+            "id": "todo_loose",
+            "title": "Sort the inbox",
+            "section": "todo"
+          }
+        ],
+        "board": {
+          "status_groups": [
+            {
+              "key": "needs_you",
+              "total_count": 1,
+              "visible_count": 1,
+              "entries": [
+                {
+                  "todo_id": "todo_reply",
+                  "parent_title": "Plan the launch",
+                  "part_of": "todo_plan"
+                }
+              ]
+            },
+            {
+              "key": "can_wait",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "in_progress",
+              "total_count": 1,
+              "visible_count": 1,
+              "entries": [
+                {
+                  "todo_id": "todo_plan",
+                  "child_summary": {
+                    "total": 2,
+                    "open": 2,
+                    "needs_you": 1,
+                    "working": 0,
+                    "done": 0
+                  }
+                }
+              ]
+            },
+            {
+              "key": "pending_review",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "waiting",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "todo",
+              "total_count": 3,
+              "visible_count": 3,
+              "entries": [
+                {
+                  "todo_id": "todo_build",
+                  "parent_title": "Plan the launch",
+                  "part_of": "todo_plan"
+                },
+                {
+                  "todo_id": "todo_loose"
+                },
+                {
+                  "todo_id": "todo_notes"
+                }
+              ]
+            },
+            {
+              "key": "someday",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "done",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            },
+            {
+              "key": "cancelled",
+              "total_count": 0,
+              "visible_count": 0,
+              "entries": []
+            }
+          ],
+          "direction_groups": [
+            {
+              "direction_id": "dir_release",
+              "label": "Release",
+              "counts": {
+                "needs_you": 1,
+                "in_progress": 1,
+                "pending_review": 0,
+                "waiting": 0,
+                "done": 0,
+                "total": 4
+              },
+              "todo_ids": [
+                "todo_reply",
+                "todo_plan",
+                "todo_build",
+                "todo_notes"
+              ]
+            },
+            {
+              "direction_id": "",
+              "counts": {
+                "needs_you": 0,
+                "in_progress": 0,
+                "pending_review": 0,
+                "waiting": 0,
+                "done": 0,
+                "total": 1
+              },
+              "todo_ids": [
+                "todo_loose"
+              ]
+            }
+          ],
+          "sidebar_tree": [
+            {
+              "todo_id": "todo_reply",
+              "section": "needs_you",
+              "item_type": "task",
+              "direction_id": "dir_release",
+              "folded_count": 0,
+              "needs_you_count": 1,
+              "active_count": 0,
+              "parent_title": "Plan the launch"
+            },
+            {
+              "todo_id": "todo_plan",
+              "section": "in_progress",
+              "item_type": "task",
+              "direction_id": "dir_release",
+              "folded_count": 0,
+              "needs_you_count": 0,
+              "active_count": 1,
+              "child_summary": {
+                "total": 2,
+                "open": 2,
+                "needs_you": 1,
+                "working": 0,
+                "done": 0
+              }
+            },
+            {
+              "todo_id": "todo_build",
+              "section": "todo",
+              "item_type": "task",
+              "direction_id": "dir_release",
+              "folded_count": 0,
+              "needs_you_count": 0,
+              "active_count": 0,
+              "parent_title": "Plan the launch"
+            },
+            {
+              "todo_id": "todo_loose",
+              "section": "todo",
+              "item_type": "task",
+              "folded_count": 0,
+              "needs_you_count": 0,
+              "active_count": 0
+            },
+            {
+              "todo_id": "todo_notes",
+              "section": "todo",
+              "item_type": "task",
+              "direction_id": "dir_release",
+              "folded_count": 0,
+              "needs_you_count": 0,
+              "active_count": 0
+            }
+          ],
+          "counts": {
+            "needs_you": 1,
+            "can_wait": 0,
+            "in_progress": 1,
+            "pending_review": 0,
+            "waiting": 0,
+            "todo": 3,
+            "someday": 0,
+            "done": 0,
+            "cancelled": 0,
+            "open_total": 5
+          }
+        }
+      },
+      "expected": {
+        "directions": [
+          {
+            "id": "dir_release",
+            "open": [
+              "todo_reply",
+              "todo_plan",
+              "todo_build",
+              "todo_notes"
+            ]
+          },
+          {
+            "id": "",
+            "open": [
+              "todo_loose"
+            ]
+          }
+        ],
+        "sections": [
+          {
+            "key": "needs_you",
+            "tasks": [
+              "todo_reply"
+            ]
+          },
+          {
+            "key": "in_progress",
+            "tasks": [
+              "todo_plan"
+            ]
+          },
+          {
+            "key": "todo",
+            "tasks": [
+              "todo_build",
+              "todo_loose",
+              "todo_notes"
+            ]
+          }
+        ],
+        "outline": [
+          {
+            "id": "",
+            "rows": [
+              {
+                "id": "todo_loose",
+                "depth": 0
+              }
+            ]
+          },
+          {
+            "id": "dir_release",
+            "rows": [
+              {
+                "id": "todo_plan",
+                "depth": 0
+              },
+              {
+                "id": "todo_reply",
+                "depth": 1
+              },
+              {
+                "id": "todo_build",
+                "depth": 1
+              },
+              {
+                "id": "todo_notes",
+                "depth": 0
+              }
             ]
           }
         ]

@@ -981,6 +981,8 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
     /// say only `view`, where a subtask that leads the row speaks.
     var taskPhase: CoreTaskPhase?
     var taskIdle: CoreTaskIdleReason?
+    /// How its direct subtasks stand, counted by the hub (`child_summary`); nil without any and from older hubs.
+    var childSummary: TodoChildSummary?
     private var audience: String?
     /// Older list responses use the presence of a brief to identify work. Keep just that marker in the cache.
     private nonisolated struct BriefMarker: Codable, Hashable, Sendable {}
@@ -1071,7 +1073,7 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
         case id, title, notes, origin, kind, agents, spaces, quiet, stage, supervision, priority, ask, delivery, lineage, manager, orphaned, project, check, after, wait
         case prerequisites
         case audience, brief
-        case decisionReview = "decision_review", decisionLater = "decision_later", itemType = "item_type", taskPhase = "task_phase", taskIdle = "task_idle", goalReview = "goal_review"
+        case decisionReview = "decision_review", decisionLater = "decision_later", itemType = "item_type", taskPhase = "task_phase", taskIdle = "task_idle", childSummary = "child_summary", goalReview = "goal_review"
         case doneAt = "done_at", createdAt = "created_at", updatedAt = "updated_at", reopenedAt = "reopened_at", seenAt = "seen_at", planID = "plan_id", startError = "start_error",
              doneBy = "done_by", doneReason = "done_reason", cancelledAt = "cancelled_at", cancelledReason = "cancelled_reason", prURL = "pr_url", dueAt = "due_at", dueDate = "due_date",
              prStatus = "pr_status", otherPRs = "other_prs", remindAt = "remind_at", remindedAt = "reminded_at", partOf = "part_of", restoredAt = "restored_at",
@@ -1164,6 +1166,7 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
         itemType = (try? c.decodeIfPresent(TodoBoardItemType.self, forKey: .itemType)) ?? nil
         taskPhase = (try? c.decodeIfPresent(CoreTaskPhase.self, forKey: .taskPhase)) ?? nil
         taskIdle = (try? c.decodeIfPresent(CoreTaskIdleReason.self, forKey: .taskIdle)) ?? nil
+        childSummary = (try? c.decodeIfPresent(TodoChildSummary.self, forKey: .childSummary)) ?? nil
         audience = (try? c.decodeIfPresent(String.self, forKey: .audience)) ?? nil
         brief = (try? c.decodeIfPresent(BriefMarker.self, forKey: .brief)) ?? nil
         planID = (try? c.decodeIfPresent(String.self, forKey: .planID)) ?? nil
@@ -1228,11 +1231,12 @@ nonisolated struct TodoItem: Codable, Hashable, Identifiable, Sendable {
     /// for every other.
     var orphanedLine: String? { doneAt == nil ? orphaned?.line : nil }
     var activeAgents: [Agent] { agents.filter(\.isActive) }
-    /// Write replies can omit the effective type, the brief and the status included with a list row. The status of a to-do
-    /// the write closed or opened again is gone: the next list read says the new one.
+    /// Write replies can omit the effective type, the brief, the count of its subtasks and the status included with a list
+    /// row. The status of a to-do the write closed or opened again is gone: the next list read says the new one.
     mutating func keepListClassification(from previous: TodoItem) {
         itemType = itemType ?? previous.itemType
         brief = brief ?? previous.brief
+        childSummary = childSummary ?? previous.childSummary
         if taskPhase == nil, isDone == previous.isDone { (taskPhase, taskIdle) = (previous.taskPhase, previous.taskIdle) }
     }
 

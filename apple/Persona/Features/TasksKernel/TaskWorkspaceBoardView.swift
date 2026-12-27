@@ -53,6 +53,11 @@ nonisolated struct TaskWorkspaceBoardCardModel: Hashable, Identifiable, Sendable
     let isUnassignedDirection: Bool
     let isOptimisticMove: Bool
     let isMoving: Bool
+    /// How many of its parents are drawn above it: 0 for a task on its own, and always by status.
+    var depth = 0
+
+    /// `parentTitle` where the parent's own card is not right above.
+    var shownParentTitle: String? { depth > 0 ? nil : parentTitle }
 
     var address: TaskAddress { TaskAddress(manager: manager, id: id) }
 
@@ -153,7 +158,9 @@ nonisolated enum TaskWorkspaceBoardProjection {
         return ConversationID(filterID)
     }
 
-    /// Projects open tasks into server-ordered direction columns, applying any optimistic/confirmed direction overrides.
+    /// Projects open tasks into direction columns, applying any optimistic/confirmed direction overrides: No Direction
+    /// first, where new work waits to be sorted, then the directions in the hub's order; a subtask is under its parent
+    /// where both are in one direction (`nested`). The web's, by `spec/fixtures/todo-board/workspace.json`.
     static func buildDirectionColumns(
         board: TodoBoardProjection,
         manager: TaskManagerID,
@@ -223,9 +230,9 @@ nonisolated enum TaskWorkspaceBoardProjection {
         }
 
         var columns: [TaskWorkspaceBoardColumnModel] = []
-        for dirID in orderedDirections {
+        for dirID in orderedDirections.filter(\.rawValue.isEmpty) + orderedDirections.filter({ !$0.rawValue.isEmpty }) {
             if let selectedDirection, selectedDirection != dirID { continue }
-            let cards = cardsByDirection[dirID] ?? []
+            let cards = nested(cardsByDirection[dirID] ?? []) { index.openEntries[$0]?.entry.partOf.map { TaskID($0.rawValue) } }
             if cards.isEmpty && selectedDirection != dirID { continue }
 
             let title = labelByDirection[dirID] ?? directionDisplayTitle(id: dirID, label: nil)
@@ -249,6 +256,37 @@ nonisolated enum TaskWorkspaceBoardProjection {
         return columns
     }
 
+    /// `cards` with each subtask under its parent, siblings and roots in the order they came. A parent that is not among
+    /// them, the card itself or one of its own subtasks is no parent here, so every card is listed once.
+    static func nested(_ cards: [TaskWorkspaceBoardCardModel], parent: (TaskID) -> TaskID?) -> [TaskWorkspaceBoardCardModel] {
+        let listed = Set(cards.map(\.id))
+        func listedParent(_ id: TaskID) -> TaskID? { parent(id).flatMap { listed.contains($0) ? $0 : nil } }
+        func loops(_ id: TaskID) -> Bool {
+            var seen: Set<TaskID> = [id]
+            var next = listedParent(id)
+            while let up = next {
+                guard seen.insert(up).inserted else { return true }
+                next = listedParent(up)
+            }
+            return false
+        }
+        var roots: [TaskWorkspaceBoardCardModel] = []
+        var children: [TaskID: [TaskWorkspaceBoardCardModel]] = [:]
+        for card in cards {
+            if let up = listedParent(card.id), !loops(card.id) { children[up, default: []].append(card) } else { roots.append(card) }
+        }
+        guard !children.isEmpty else { return cards }
+        var out: [TaskWorkspaceBoardCardModel] = []
+        func add(_ card: TaskWorkspaceBoardCardModel, depth: Int) {
+            var card = card
+            card.depth = depth
+            out.append(card)
+            for child in children[card.id] ?? [] { add(child, depth: depth + 1) }
+        }
+        for card in roots { add(card, depth: 0) }
+        return out
+    }
+
     /// Projects open tasks into server-ordered status columns while preserving active direction overrides and filtering.
     static func buildStatusColumns(
         board: TodoBoardProjection,
@@ -270,7 +308,8 @@ nonisolated enum TaskWorkspaceBoardProjection {
             var cards: [TaskWorkspaceBoardCardModel] = []
             for entry in group.entries {
                 let id = TaskID(entry.todoId.rawValue)
-                guard let card = cardByID[id], placed.insert(id).inserted else { continue }
+                guard var card = cardByID[id], placed.insert(id).inserted else { continue }
+                card.depth = 0
                 cards.append(card)
             }
             guard !cards.isEmpty else { continue }
@@ -679,6 +718,8 @@ struct TaskWorkspaceBoardView: View {
                                 movingCard = card
                             }
                         )
+                        // Under its parent's card, a step in for each level; the fourth on share a step, so a card keeps room.
+                        .padding(.leading, CGFloat(min(card.depth, 3)) * Theme.Space.l)
                     }
                 }
             }
@@ -880,7 +921,7 @@ private struct TaskWorkspaceBoardCardContent: View, Equatable {
                         .foregroundStyle(.secondary)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
-                } else if let parentTitle = card.parentTitle {
+                } else if let parentTitle = card.shownParentTitle {
                     Label(parentTitle, systemImage: Theme.Icon.followOn)
                         .font(Theme.Font.caption)
                         .foregroundStyle(.secondary)

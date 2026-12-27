@@ -132,7 +132,7 @@ struct InboxPage: View {
     /// This page is itself on `path` (`ShellRoute.inbox`), not the root of the stack: what replaces the path keeps it.
     var pushed = false
     @StoredValue("inbox.source") private var storedSource = ""
-    @StoredValue("inbox.kind") private var storedKind = ""     // "" all, agent, dm, mention, group, mail
+    @StoredValue("inbox.kind") private var storedKind = ""     // "" all, or a key of `kinds`
     @StoredValue("inbox.folder") private var storedFolder = "" // "" all folders, "/" unfiled, or a folder path
     @State private var query = ""
     @State private var searchPresented = false
@@ -196,8 +196,11 @@ struct InboxPage: View {
         nonmutating set { storedKind = newValue }
     }
 
-    /// The kind filters, by key.
-    static let kinds = [("mention", String(localized: "@Me")), ("dm", String(localized: "DMs")), ("group", String(localized: "Group chat")), ("mail", String(localized: "Mail [Assistant View 3d708e]")), ("agent", String(localized: "Agent"))]
+    /// The kind filters, by key: the web's, in its order (`spec/fixtures/inbox/kinds.json`). A bot in a group is a bot,
+    /// not a group chat.
+    static let kinds = [("mention", String(localized: "@Me")), ("dm", String(localized: "DMs")), ("group", String(localized: "Group chat")),
+                        ("bot", String(localized: "Bot")), ("doc", String(localized: "Document Comments")),
+                        ("mail", String(localized: "Mail [Assistant View 3d708e]")), ("agent", String(localized: "Agent"))]
 
     private var hasFiledItems: Bool {
         itemMemo.hasFiledItem(store.items, scope: model.assistantScope, revision: store.itemsRevision)
@@ -212,7 +215,11 @@ struct InboxPage: View {
     }
 
     private var itemProjection: InboxProjection {
-        itemMemo(store.items, filter: .init(source: source, kind: kind, query: query, folder: activeFolder, scope: model.assistantScope), revision: store.itemsRevision)
+        itemMemo(store.items, filter: filter, revision: store.itemsRevision)
+    }
+
+    private var filter: InboxProjection.Filter {
+        InboxProjection.Filter(source: source, kind: kind, query: query, folder: activeFolder, scope: model.assistantScope)
     }
 
     private var openItems: [InboxItem] { itemProjection.openItems }
@@ -351,6 +358,7 @@ struct InboxPage: View {
                     if new.opened != old.opened, !besideAssistant, let item = new.opened?.item { land(on: item) }
                 }
                 .stackSegment()
+                .onChange(of: filter, initial: true) { _, filter in InboxListFilter.shared.filter = filter }
                 // History asked for (a link to the former Notifications page, #22964): shown, at the record named.
                 .task(id: model.inboxHistory) {
                     guard let request = model.inboxHistory else { return }
@@ -488,7 +496,7 @@ struct InboxPage: View {
                     // `-showInboxPickGroups YES`: Select with the mail group folded and picked whole and the Lark group picked.
                     if UserDefaults.standard.bool(forKey: "showInboxPickGroups") {
                         for _ in 0..<20 where store.open.isEmpty { try? await Task.sleep(for: .milliseconds(500)) }
-                        let groups = groupsOf(share.byTier[.action] ?? [])
+                        let groups = groupsOf(.action, share.byTier[.action] ?? [])
                         if let mail = groups.first(where: { $0.key.hasPrefix("mail:") }) { setGroupOpen("action", mail.key, false) }
                         picked = Set(groups.filter { $0.key == "lark" || $0.key.hasPrefix("mail:") }.flatMap(\.items).map(\.key))
                         if UserDefaults.standard.bool(forKey: "showInboxPickedDone") {
@@ -528,13 +536,19 @@ struct InboxPage: View {
     }
 
     /// A section's items by source (the chips' order) or by time.
-    private func groupsOf(_ items: [InboxItem]) -> [InboxGroups.Group] {
-        if grouping == InboxGroups.Grouping.time.rawValue {
-            return InboxGroups.byTime(items, now: AppClock.now, at: \.updatedAt)
+    private func groupsOf(_ tier: InboxItem.Tier, _ items: [InboxItem]) -> [InboxGroups.Group] {
+        if tier == .working { return [] }
+        return stacks(tier).groups(items) { rows in
+            if grouping == InboxGroups.Grouping.time.rawValue {
+                return InboxGroups.byTime(rows, now: AppClock.now, at: \.updatedAt)
+            }
+            let order = ["lark"] + accounts.map { "mail:\($0.id)" } + connectorSources.map { "c:\($0.id)" }
+            return InboxGroups.bySource(rows, order: order) { id in accounts.first { $0.id == id }?.email ?? id }
         }
-        let order = ["lark"] + accounts.map { "mail:\($0.id)" } + connectorSources.map { "c:\($0.id)" }
-        return InboxGroups.bySource(items, order: order) { id in accounts.first { $0.id == id }?.email ?? id }
     }
+
+    /// A section's chats drawn as one row each (docs/assistant/inbox.md "Chats in one row").
+    private func stacks(_ tier: InboxItem.Tier) -> InboxStacks { itemProjection.stacks[tier] ?? InboxStacks() }
 
     /// Whether a section shows its groups' titles: two groups or more, or the agents waiting above its items.
     private func titled(_ tier: InboxItem.Tier, groups: [InboxGroups.Group], agents: Int) -> Bool {
@@ -700,7 +714,7 @@ struct InboxPage: View {
         let chosen = bar.chosen
         return InboxItem.Tier.allCases.filter { InboxBar.draws($0, chosen: chosen) && (chosen != .all || folds.isOpen($0.rawValue)) }.flatMap { tier -> [InboxItem] in
             let items = share.byTier[tier] ?? []
-            let groups = tier == .working ? [] : groupsOf(items)
+            let groups = groupsOf(tier, items)
             guard titled(tier, groups: groups, agents: tier == .action ? share.agents.count : 0) else { return items }
             return groups.filter { groupOpen(tier.rawValue, $0.key) }.flatMap(\.items)
         }
@@ -924,13 +938,6 @@ struct InboxPage: View {
         store.addTodos(items, due: due) { withAnimation(Theme.Motion.standard) { self.picked = nil } }
     }
 
-    private func pick(_ it: InboxItem) {
-        guard var p = picked else { return }
-        if p.contains(it.key) { p.remove(it.key) } else { p.insert(it.key) }
-        picked = p
-        Haptics.tap()
-    }
-
     // MARK: Clear All
 
     /// The names of the filters on now (Lark, a mailbox, a connector; @Me, DMs…), for what Clear All covers.
@@ -1128,7 +1135,8 @@ struct InboxPage: View {
             ForEach(InboxItem.Tier.allCases.filter { InboxBar.shows($0, rows, chosen: chosen) }, id: \.self) { tier in
                 let items = share.byTier[tier] ?? []
                 let agents = tier == .action ? share.agents : []
-                let groups = tier == .working ? [] : groupsOf(items)
+                let stacks = projection.stacks[tier] ?? InboxStacks()
+                let groups = groupsOf(tier, items)
                 // Under All a section folds from its title; chosen alone, its title is a heading that keeps its actions.
                 let folding = chosen == .all && tier.folds
                 let open = !folding || folds.isOpen(tier.rawValue)
@@ -1145,7 +1153,7 @@ struct InboxPage: View {
                         }
                         let names = filterNames
                         ForEach(groups) { g in
-                            Section { if groupOpen(tier.rawValue, g.key) { ForEach(g.items, id: \.key) { row($0) } } } header: {
+                            Section { if groupOpen(tier.rawValue, g.key) { ForEach(stacks.rows(g.items), id: \.key) { row($0, stack: stacks.stack(of: $0)) } } } header: {
                                 groupHeader(tier.rawValue, g, count: g.items.count, pickable: true,
                                             clear: picked == nil ? InboxGroupClear.make(tier, group: g, section: items, filters: names, query: query) : nil)
                             }
@@ -1155,7 +1163,7 @@ struct InboxPage: View {
                     Section {
                         if open {
                             ForEach(agents) { agentRow($0) }
-                            ForEach(items, id: \.key) { row($0) }
+                            ForEach(stacks.rows(items), id: \.key) { row($0, stack: stacks.stack(of: $0)) }
                         }
                     } header: { header }
                 }
@@ -1479,26 +1487,31 @@ struct InboxPage: View {
         InboxWaitingOpen.session(ix.sessionKey, currentHub: model.hub?.group, push: pushChat, open: { model.open(ix.sessionKey) })
     }
 
-    @ViewBuilder private func row(_ it: InboxItem) -> some View {
-        let content = InboxRow(item: it, showAccount: accounts.count > 1, activeFolder: foldersShown ? activeFolder : nil, sending: store.sending.contains(it.key),
+    /// `stack`: the chat's items the row stands for, its own first. Selecting takes them all; a swipe or the long-press
+    /// menu acts on the row's own item, as on the web.
+    @ViewBuilder private func row(_ it: InboxItem, stack: [InboxItem]? = nil) -> some View {
+        let content = InboxRow(item: it, stacked: stack?.count ?? 1, showAccount: accounts.count > 1, activeFolder: foldersShown ? activeFolder : nil, sending: store.sending.contains(it.key),
                                send: { text in Task { await store.send(it, text: text, drafts: [text], changes: it.agent?.changes ?? []) } }, edit: { editingDraft = it })
         if let picked {
             // Selecting (#2059): a tap anywhere on the row picks it (its draft's buttons too); a done item can't be picked.
-            let on = picked.contains(it.key)
+            let members = stack ?? [it]
+            let n = members.count { picked.contains($0.key) }
+            let on = n == members.count
             HStack(alignment: .top, spacing: Theme.Space.m) {
                 if !it.isDone {
-                    ThemedIcon(on ? Theme.Icon.successFilled : Theme.Icon.unchecked)
+                    ThemedIcon(on ? Theme.Icon.successFilled : n > 0 ? Theme.Icon.partlyChecked : Theme.Icon.unchecked)
                         .font(Theme.Font.heading)
-                        .foregroundStyle(on ? Theme.accent : Color.secondary)
+                        .foregroundStyle(n > 0 ? Theme.accent : Color.secondary)
                         .scaledFrame(height: Theme.Size.avatar)
                 }
                 content.allowsHitTesting(false)
             }
             .contentShape(.rect)
-            .onTapGesture { if !it.isDone { pick(it) } }
+            .onTapGesture { if !it.isDone { pickGroup(members) } }
             .opacity(it.isDone ? Theme.Fade.unavailable : 1)
             .accessibilityElement(children: .combine)
             .accessibilityAddTraits(it.isDone ? [] : on ? [.isButton, .isSelected] : .isButton)
+            .accessibilityValue(n > 0 && !on ? String(localized: "\(n) Picked") : "")
             .accessibilityIdentifier("inbox.pickRow")
             .modifier(InboxRowLook())
         } else {
@@ -1727,6 +1740,8 @@ struct InboxPage: View {
 
 struct InboxRow: View {
     var item: InboxItem
+    /// How many of its chat's open items the row stands for.
+    var stacked = 1
     var showAccount = false
     /// Active folder filter when folders are shown (nil when folder UI is hidden).
     var activeFolder: String? = nil
@@ -1780,6 +1795,10 @@ struct InboxRow: View {
                         // @Me is the accent (it is about you); any other count is neutral.
                         CountBadge(count: item.count, look: item.kind == "mention" ? .accent : .neutral)
                     }
+                }
+                if stacked > 1 {
+                    Chip(text: String(localized: "\(stacked) open items [Inbox Stack]"), look: .neutral, compact: true)
+                        .accessibilityIdentifier("inbox.row.stack")
                 }
                 if item.doc != nil && !item.isDone {
                     InboxDocRowsPreview(item: item).padding(.top, Theme.Space.xxs)
@@ -2433,7 +2452,7 @@ struct InboxDestinations: ViewModifier {
             // unkeyed one is updated in place with the last item's state — a Feishu chat kept the chat before's messages
             // and draft under the new chat's title (#885).
             .navigationDestination(for: InboxItem.self) { item in
-                InboxDetailView(item: item, accounts: accounts, app: model).id(InboxDetailView.identity(for: item)).splitDetailPage()
+                InboxItemPage(item: item, accounts: accounts, app: model).id(InboxDetailView.identity(for: item)).splitDetailPage()
                     .feishuHandlesLinks(routeOpen, manager: model.linkManager(item.manager))
                     .modifier(InboxDestinationEnvironment(chat: inboxChat, openFeishu: routeOpen))
                     // the item in front, for a list put beneath it (#9053, `InboxBarLanding`)

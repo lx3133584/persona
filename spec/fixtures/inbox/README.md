@@ -16,7 +16,7 @@
 | iOS 未处理事项在段内保持输入顺序，不自行重排 updated_at。 | InboxStore 的 `apply`；InboxView 的 `list` | `input_order_is_authoritative` |
 | iOS 已处理事项按 done_at 倒序展示。 | InboxView 的 `shownDone` | `tiers_and_done_sections`、`expanded_noise_and_done` |
 | 来源筛选比较 account，飞书的筛选值为 feishu，邮箱的筛选值为账号 id。 | InboxView 的 `matches`、`filters` | `inbox_filter_feishu`、`inbox_filter_mail_account`、`source_filter_compares_account` |
-| 来源与类型条件取交集，group 包含 bot，dm 不包含 bot。 | InboxView 的 `matches` | `inbox_filter_group_includes_bot`、`inbox_filter_dm_excludes_bot`、`inbox_filter_mail_kind`、`inbox_filter_mention`、`inbox_filter_incompatible_source_kind` |
+| 来源与类型条件取交集，group 只有真人群，bot、doc 各有自己的类型，mention 还包括文档里的提醒。 | InboxView 的 `matches` | `inbox_filter_group_excludes_bot`、`inbox_filter_dm_excludes_bot`、`inbox_filter_mail_kind`、`inbox_filter_mention`、`inbox_filter_incompatible_source_kind` |
 | 搜索不区分大小写，匹配 title、sender、preview、summary，不匹配 context 或 reason。 | InboxView 的 `matches` | `search_four_fields_only` |
 | 未屏蔽的待处理交互按 created_at 升序放在 action 事项之前，助手交互也参与。 | `apple/Persona/App/AppModel.swift` 的 `pendingInteractions`；InboxView 的 `waitingAgents`、`list` | `waiting_agents_before_items` |
 | 交互只在来源不限且类型为全部或 agent 时显示，搜索匹配 sessionTitle、summary 或计算后的 title。 | InboxView 的 `waitingAgents` | `agent_only`、`source_hides_agents`、`kind_hides_agents`、`search_agents` |
@@ -30,6 +30,11 @@
 
 - `rows.json`：`tags` 是行上的标签（`at_me`、`at_all`，没有标签是 null；没列出的不检查），读没读过不影响；`groups` 是按来源分组的键和条目，飞书命令行工具（`larkcli`）的条目归在 `lark`；`connectors` 是筛选里另外列出的连接器。
 - `badge.json`：收件箱入口上的数。`list` 是列表的状态（`reading` 还没读完、`read` 读完了、`failed` 最近一次读失败），`items` 是手里的条目，`roster` 是 Hub 名册给的 `inbox_unread_needs_you`，没有时为 null。读完了数自己的，否则用名册的；`badge` 为 null 表示没有 Hub 的数可用，网页不写数，Apple 客户端写手里的条目数。
+
+`kinds.json`、`filters.json` 里 `inbox_filter_` 开头的几条和 `stacks.json` 也由两端共同回放（网页 `web/src/lib/inbox-kinds-fixture.test.ts`、`web/src/lib/inbox-stacks-fixture.test.ts`、`web/src/views/inbox/InboxStacks.fixture.test.tsx`；Apple `InboxCountsFixtureTests.swift`、`InboxStacksFixtureTests.swift`）：
+
+- `kinds.json`：`order` 是类型筛选的先后，`ids` 是每个类型筛出的条目；群里的机器人算「机器人」，文档评论算「文档」，都不在「群聊」里。
+- `stacks.json`：同一个会话的未处理条目叠成一行。`filter` 先筛；`sections` 是每段的条数和各行（一行的条目按列表顺序，第一条就是画出来的那条，没有条目的段不列）；`groups` 是按时间分组时的组、组上的数字和各行；`labels` 是打开后横条上每条写的发送人和内容，内容为 null 时写时间。
 
 `bar.json` 里静音的几条：子会话的卡片（`folded_under`，跨电脑时加 `folded_under_machine_id`）按父会话判断有没有静音。
 

@@ -44,7 +44,6 @@ public final class CoreTasksStore {
     @ObservationIgnored private var listRequest = UUID()
     @ObservationIgnored private var detailRequest = UUID()
     private static let pageSize = 50
-    private static let maximumRows = 500
 
     public init(client: CoreTasksClient, scope: TaskScope, filter: CoreTaskFilter = .all) {
         self.client = client
@@ -151,9 +150,9 @@ public final class CoreTasksStore {
             }
             var seen = Set(previous.rows.map(TaskAddress.init))
             let newRows = page.tasks.filter { seen.insert(TaskAddress($0)).inserted }
-            let retained = Array((previous.rows + newRows).suffix(Self.maximumRows))
+            // Every row read stays, as on the web: rows dropped from the top left the list without what was just scrolled past.
             list = .loaded(List(
-                rows: retained, counts: previous.counts, nextCursor: page.nextCursor, revision: current,
+                rows: previous.rows + newRows, counts: previous.counts, nextCursor: page.nextCursor, revision: current,
                 requiresRefresh: false
             ))
         } catch {

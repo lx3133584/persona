@@ -8,6 +8,13 @@ extension TasksDiscovery {
     }
 }
 
+/// What this app reads of `GET /modules/task-workspace/hierarchy/{id}` (assistantwire `WorkspaceHierarchy`).
+struct TaskWorkspaceHierarchy: Decodable, Sendable {
+    let childItems: [TaskSummary]?
+
+    enum CodingKeys: String, CodingKey { case childItems = "child_items" }
+}
+
 public struct TaskWorkspaceBoardQuery: Equatable, Sendable {
     public let direction: ConversationID?
     public let repositories: [TodoRepositoryID]

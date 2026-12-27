@@ -6953,6 +6953,41 @@
       },
       "extractionState": "manual"
     },
+    "%@: %lld chats [Sidebar Group]": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "variations": {
+            "plural": {
+              "one": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$@: %2$lld chat"
+                }
+              },
+              "other": {
+                "stringUnit": {
+                  "state": "translated",
+                  "value": "%1$@: %2$lld chats"
+                }
+              }
+            }
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%1$@」：%2$lld件のチャット"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "「%1$@」：%2$lld 个对话"
+          }
+        }
+      }
+    },
     "%@: %lld tasks interrupted": {
       "extractionState": "manual",
       "localizations": {
@@ -8052,6 +8087,30 @@
           "stringUnit": {
             "state": "translated",
             "value": "还有 %1$lld 条：%2$@"
+          }
+        }
+      }
+    },
+    "%lld open items [Inbox Stack]": {
+      "extractionState": "manual",
+      "comment": "An Inbox row that stands for several open items of one chat: how many.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld open items"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未処理の項目%lld件"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 条未处理事项"
           }
         }
       }
@@ -84614,6 +84673,29 @@
       },
       "extractionState": "manual"
     },
+    "Document Comments": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Document Comments"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ドキュメントのコメント"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "文档评论"
+          }
+        }
+      }
+    },
     "Document Rules · Priority 1": {
       "extractionState": "manual",
       "localizations": {
@@ -135485,6 +135567,30 @@
         }
       },
       "extractionState": "manual"
+    },
+    "Open items in this conversation": {
+      "extractionState": "manual",
+      "comment": "VoiceOver: the line of a chat's open items over the opened one.",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open items in this conversation"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この会話の未処理項目"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此会话的未处理事项"
+          }
+        }
+      }
     },
     "Open Tasks [Task Blockers]": {
       "extractionState": "manual",

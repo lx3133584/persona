@@ -193,8 +193,16 @@ extension DevGrouping {
     @MainActor static var offeredNow: [DevGrouping] {
         offered(supportsTodos: TodoStore.shared.isSupported, supportsDirections: supportsDirections)
     }
-    @MainActor static func resolvedNow(_ stored: DevGrouping) -> DevGrouping {
-        resolved(stored, supportsTodos: TodoStore.shared.isSupported, supportsDirections: supportsDirections)
+    @MainActor static func resolvedNow(_ stored: String) -> DevGrouping {
+        resolved(chosen(stored, hub: AppModel.shared.hubGrouping), supportsTodos: TodoStore.shared.isSupported,
+                 supportsDirections: supportsDirections)
+    }
+
+    /// The grouping chosen: `stored`, this device's own (`dev.grouping`), as it was chosen here; "" while none was, and
+    /// then `hub`, the one the hub keeps (the web saves its choice there), else `standard`. A word this app does not know
+    /// is no choice.
+    static func chosen(_ stored: String, hub: String?) -> DevGrouping {
+        DevGrouping(rawValue: stored) ?? hub.flatMap(DevGrouping.init(rawValue:)) ?? standard
     }
 }
 
@@ -203,8 +211,9 @@ enum DevGrouping: String, CaseIterable, Identifiable {
     case repo, space, todo, state, machine, app, recent
     /// By Pinned direction (#4352): the hub's direction tree, direction → to-do → Agent → sub-Agent. Not the default.
     case direction
-    /// What an app that never chose a grouping shows (#2108): machines → repositories → working trees, after Orca.
-    static let standard = DevGrouping.repo
+    /// What the list shows while nobody chose a grouping, on this device or on the hub: by computer, as the web's
+    /// (`spec/fixtures/sort/default_grouping.json`).
+    static let standard = DevGrouping.machine
     var id: String { rawValue }
     var title: String {
         switch self {
@@ -1060,7 +1069,7 @@ private struct AgentsList: View {
     @StoredValue(AgentSearchScope.key) private var searchScope: AgentSearchScope = .all
     /// The group the list shows when narrowed: the current hub's (`HubFilter.shown`, #11657).
     private var hubFilter: String { AgentListSettings.hubFilter(model) }
-    /// The grouping in use (`DevGrouping.resolved`), by repository first (#2108).
+    /// The grouping in use (`AgentListSettings.grouping`), by computer until one is chosen.
     private var grouping: DevGrouping { AgentListSettings.grouping(console: agentConsole) }
     /// The order in use: the hub's where it keeps one (#21953), else this device's (`AgentSort`).
     private var sort: AgentSort { AgentListSettings.sort(model) }

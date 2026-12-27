@@ -37,7 +37,7 @@ its outstanding results. Create a new store when the Hub, credentials, or manage
 release retained data. Subscribe to the host's hello, roster change, and Assistant settings change events for discovery.
 
 Core's list exposes server-ordered rows, server counts, the current revision and continuation status. Its Store asks for
-50 rows and drops the earliest loaded rows once its 500-row window is full. Refresh starts
+50 rows at a time and keeps every row it has read (`spec/fixtures/task-paging`). Refresh starts
 from the first page. A list refresh retains all loaded rows only when the first page returns 304 with the same revision.
 A 304 with a different revision retains the first page and discards the older continuation. A continuation with an absent
 or different revision leaves the existing rows visible with `requiresRefresh`. Send `.refresh` to restart. Request

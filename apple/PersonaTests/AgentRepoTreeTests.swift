@@ -297,10 +297,10 @@ struct AgentRepoTreeTests {
         #expect(orca("p", "/x", space: "w0").parentSpaceID == nil)
     }
 
-    /// An app that never chose a grouping shows By Repository (#2108), on a hub with todos or without.
-    @Test @MainActor func byRepositoryIsTheDefault() {
-        #expect(DevGrouping.standard == .repo)
-        #expect(DevGrouping.resolved(.standard, supportsTodos: false) == .repo)
+    /// An app that never chose a grouping shows By Machine, on a hub with todos or without.
+    @Test @MainActor func byMachineIsTheDefault() {
+        #expect(DevGrouping.standard == .machine)
+        #expect(DevGrouping.resolved(.standard, supportsTodos: false) == .machine)
         #expect(DevGrouping.offered(supportsTodos: false).first == .repo)
     }
 

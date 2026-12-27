@@ -269,8 +269,8 @@
       "derived": true
     },
     {
-      "name": "inbox_filter_group_includes_bot",
-      "description": "来源与类型条件取交集，群聊类型兼容机器人。",
+      "name": "inbox_filter_group_excludes_bot",
+      "description": "来源与类型条件取交集，群聊类型只有真人群，机器人另有自己的类型。",
       "source": [
         "ios/Shared/InboxModels.swift: InboxItem.triage, isTriaged, isDone",
         "ios/Persona/Views/Inbox/InboxView.swift: matches(_:), waitingAgents, list",
@@ -368,25 +368,17 @@
           {
             "id": "action",
             "title": "需要你",
-            "count": 2,
+            "count": 1,
             "rows": [
               {
                 "type": "item",
                 "id": "group"
-              },
-              {
-                "type": "item",
-                "id": "bot"
               }
             ],
             "visible_rows": [
               {
                 "type": "item",
                 "id": "group"
-              },
-              {
-                "type": "item",
-                "id": "bot"
               }
             ],
             "folded": false

@@ -42,6 +42,10 @@ struct CoreTaskDetailView: View {
     /// The page as it was when another task was opened from it: shown again while it is read anew on the way back (the
     /// store holds one task's page, the other one's while it is open).
     @State private var leftWith: CoreTaskDetail? = nil
+    /// How its subtasks stand, and whose they are; nil without any, or before they are read.
+    @State private var subtasks: (of: TaskAddress, progress: SubtaskProgress)? = nil
+    /// The latest of those reads: an earlier one that answers after it says nothing.
+    @State private var subtasksRead: UUID? = nil
 
     private var canWrite: Bool {
         session.canWriteCoreTask(at: address)
@@ -80,6 +84,8 @@ struct CoreTaskDetailView: View {
                 guard session.coreStore?.selectedTask == address else { return }
                 Task { await session.openCoreDetail(address) }
             }
+            // A subtask ended, came or asks for you: the to-do list's own count of them says when.
+            .onChange(of: listed?.childSummary) { Task { await loadSubtasks() } }
             .todoDecisionForm(decisions)
             .pushedAgentChat($pushedAgent)
             .sheet(item: $editSeed) { seed in
@@ -305,6 +311,10 @@ struct CoreTaskDetailView: View {
                                 look: .neutral
                             )
                         }
+                    }
+
+                    if let subtasks, subtasks.of == address {
+                        SubtaskProgressLine(progress: subtasks.progress)
                     }
 
                     if session.managerNames.count > 1 {
@@ -647,8 +657,20 @@ struct CoreTaskDetailView: View {
     }
 
     private func loadAll() async {
+        async let children: Void = loadSubtasks()
         await session.openCoreDetail(address)
         await session.loadCoreTimeline(for: address)
+        await children
+    }
+
+    /// A read that fails keeps what the page had.
+    private func loadSubtasks() async {
+        let asked = address, read = UUID()
+        subtasksRead = read
+        do {
+            let progress = try await session.subtaskProgress(of: asked)
+            if read == subtasksRead, asked == address { subtasks = progress.map { (asked, $0) } }
+        } catch {}
     }
 
     /// This task and the ones already blocking it: Add Blocker does not offer them.

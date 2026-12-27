@@ -271,7 +271,8 @@ final class TasksKernelSession {
     }
 
     /// Hydrates open Core `TaskSummary` rows for tasks referenced by the Task Workspace board when the active
-    /// `CoreTasksStore` window does not already include them (for example when the list is filtered to Closed).
+    /// `CoreTasksStore` list does not already include them (for example when the list is filtered to Closed). The hub
+    /// gives at most 200 a page, so it reads on until every one is there or no page is left; each page shows at once.
     func hydrateWorkspaceTasksIfNeeded(for board: TodoBoardProjection, manager: TaskManagerID) async {
         guard let client = coreClient else { return }
         let openIDs = TaskWorkspaceBoardProjection.openTaskIDs(in: board)
@@ -283,23 +284,36 @@ final class TasksKernelSession {
                 known.insert(row.id)
             }
         }
-        guard !openIDs.isSubset(of: known) else { return }
+        var missing = openIDs.subtracting(known)
+        guard !missing.isEmpty else { return }
 
         workspaceHydrateGeneration &+= 1
         let gen = workspaceHydrateGeneration
         do {
-            let read = try await client.list(scope: .manager(manager), filter: .active, limit: 200)
-            guard gen == workspaceHydrateGeneration, workspaceStore?.manager == manager else { return }
-            if case .updated(let page, _) = read {
+            var cursor: TaskPageCursor?
+            var read: Set<TaskPageCursor> = []
+            repeat {
+                let answer = try await client.list(scope: .manager(manager), filter: .active, limit: 200, cursor: cursor)
+                guard gen == workspaceHydrateGeneration, workspaceStore?.manager == manager,
+                      case .updated(let page, _) = answer else { return }
                 var merged = workspaceTaskSummaries
                 for task in page.tasks where task.manager == manager {
                     merged[task.id] = task
+                    missing.remove(task.id)
                 }
                 workspaceTaskSummaries = merged
-            }
+                cursor = page.nextCursor.flatMap { read.insert($0).inserted ? $0 : nil }
+            } while !missing.isEmpty && cursor != nil
         } catch {
             // Board cards remain navigable and degrade cleanly if hydration is cancelled or unavailable.
         }
+    }
+
+    /// How the direct subtasks of the task at `address` stand, for its page: nil without any, and on an assistant without
+    /// Task Workspace, which alone knows them.
+    func subtaskProgress(of address: TaskAddress) async throws -> SubtaskProgress? {
+        guard let transport, discovery?.taskWorkspace(for: address.manager) == .available else { return nil }
+        return SubtaskProgress(try await TaskWorkspaceClient(transport: transport, manager: address.manager).subtasks(of: address.id))
     }
 
     private func refreshWorkspaceIfLoaded() async {

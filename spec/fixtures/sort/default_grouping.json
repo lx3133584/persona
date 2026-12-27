@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "operation": "agents_default_grouping",
+  "cases": [
+    {
+      "name": "nobody_chose",
+      "description": "这台设备没选过分组，Hub 上也没有：按电脑。",
+      "input": {"hub": ""},
+      "expected": {"grouping": "machine"}
+    },
+    {
+      "name": "older_hub",
+      "description": "旧 Hub 不存分组，这台设备也没选过：按电脑。",
+      "input": {"hub": null},
+      "expected": {"grouping": "machine"}
+    },
+    {
+      "name": "chosen_on_the_hub",
+      "description": "这台设备没选过，Hub 上存着在别处选的：照 Hub 的。",
+      "input": {"hub": "state"},
+      "expected": {"grouping": "state"}
+    },
+    {
+      "name": "by_repository_on_the_hub",
+      "description": "Hub 上存的是按仓库：照样按仓库。",
+      "input": {"hub": "repo"},
+      "expected": {"grouping": "repo"}
+    },
+    {
+      "name": "unknown_word_on_the_hub",
+      "description": "Hub 上存的是这个客户端不认识的分组：当没选过。",
+      "input": {"hub": "someday-grouping"},
+      "expected": {"grouping": "machine"}
+    }
+  ]
+}

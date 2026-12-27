@@ -122,8 +122,8 @@ final class AgentsGroupingTests: XCTestCase {
     /// Each grouping from the real menu, its screen, and the same choice after a restart without a grouping argument.
     func testEachGroupingFromTheMenuAndAfterARestart() {
         launch(fresh: true)
-        XCTAssertTrue(says("repo"), "a fresh list is By Repository: \(menu.label)")
-        for g in ["state", "space", "machine", "recent"] {
+        XCTAssertTrue(says("machine"), "a fresh list is By Machine: \(menu.label)")
+        for g in ["state", "space", "repo", "machine", "recent"] {
             choose(g)
             RunLoop.current.run(until: Date().addingTimeInterval(1))
             shot("grouping-\(g)")
@@ -147,10 +147,10 @@ final class AgentsGroupingTests: XCTestCase {
     /// the grouping's own.
     func testOneAgentRowInEveryGrouping() {
         launch(fresh: true)
-        XCTAssertTrue(says("repo"), "a fresh list is By Repository: \(menu.label)")
+        XCTAssertTrue(says("machine"), "a fresh list is By Machine: \(menu.label)")
         var heights: [String: CGFloat] = [:]
-        for g in ["repo", "space", "state", "machine", "app", "recent"] {
-            if g != "repo" { choose(g) }
+        for g in ["machine", "repo", "space", "state", "app", "recent"] {
+            if g != "machine" { choose(g) }
             closeSearchIfNeeded()
             let row = app.buttons.matching(NSPredicate(format: "identifier == 'agents.row' AND label CONTAINS %@", "给天气 App 加主屏幕小组件")).firstMatch
             // Slow drags without momentum (a flick skipped past the row, By App's first row): back up when it went by.

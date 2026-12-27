@@ -1,0 +1,244 @@
+{
+  "schema_version": 1,
+  "operation": "inbox_kinds",
+  "cases": [
+    {
+      "name": "group_chats_apart_from_bots_and_documents",
+      "description": "三个真人群、两个群里的机器人、一条文档评论：「群聊」只有三个真人群，机器人和文档评论各有自己的筛选；文档评论也在「@我」里。",
+      "input": {
+        "items": [
+          {
+            "id": "group-a",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "tier": "action"
+          },
+          {
+            "id": "bot-a",
+            "source": "lark",
+            "kind": "bot",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "tier": "action"
+          },
+          {
+            "id": "group-b",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "tier": "fyi"
+          },
+          {
+            "id": "doc-a",
+            "source": "lark",
+            "kind": "doc",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "tier": "action",
+            "doc": {
+              "url": "https://example.feishu.cn/docx/example",
+              "type": "docx",
+              "notice": "comment"
+            }
+          },
+          {
+            "id": "bot-b",
+            "source": "lark",
+            "kind": "bot",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "tier": "fyi"
+          },
+          {
+            "id": "group-c",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "tier": "action"
+          }
+        ]
+      },
+      "expected": {
+        "order": [
+          "mention",
+          "dm",
+          "group",
+          "bot",
+          "doc",
+          "mail",
+          "agent"
+        ],
+        "ids": {
+          "": [
+            "group-a",
+            "bot-a",
+            "group-b",
+            "doc-a",
+            "bot-b",
+            "group-c"
+          ],
+          "mention": [
+            "doc-a"
+          ],
+          "dm": [],
+          "group": [
+            "group-a",
+            "group-b",
+            "group-c"
+          ],
+          "bot": [
+            "bot-a",
+            "bot-b"
+          ],
+          "doc": [
+            "doc-a"
+          ],
+          "mail": [],
+          "agent": []
+        }
+      }
+    },
+    {
+      "name": "each_kind_has_its_own",
+      "description": "每种来件只在自己的筛选里；@我 还包括文档里的提醒。",
+      "input": {
+        "items": [
+          {
+            "id": "mention",
+            "source": "lark",
+            "kind": "mention",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "tier": "action"
+          },
+          {
+            "id": "dm",
+            "source": "lark",
+            "kind": "dm",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "tier": "action"
+          },
+          {
+            "id": "group",
+            "source": "lark",
+            "kind": "group",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "tier": "action"
+          },
+          {
+            "id": "bot",
+            "source": "lark",
+            "kind": "bot",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "tier": "action"
+          },
+          {
+            "id": "doc",
+            "source": "lark",
+            "kind": "doc",
+            "account": "feishu",
+            "account_name": "飞书",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "tier": "action",
+            "doc": {
+              "url": "https://example.feishu.cn/docx/example",
+              "type": "docx",
+              "notice": "mention"
+            }
+          },
+          {
+            "id": "mail",
+            "source": "mail",
+            "kind": "mail",
+            "account": "mail-a",
+            "account_name": "mail-a",
+            "title": "示例事项",
+            "preview": "示例内容",
+            "count": 1,
+            "tier": "action"
+          }
+        ]
+      },
+      "expected": {
+        "order": [
+          "mention",
+          "dm",
+          "group",
+          "bot",
+          "doc",
+          "mail",
+          "agent"
+        ],
+        "ids": {
+          "": [
+            "mention",
+            "dm",
+            "group",
+            "bot",
+            "doc",
+            "mail"
+          ],
+          "mention": [
+            "mention",
+            "doc"
+          ],
+          "dm": [
+            "dm"
+          ],
+          "group": [
+            "group"
+          ],
+          "bot": [
+            "bot"
+          ],
+          "doc": [
+            "doc"
+          ],
+          "mail": [
+            "mail"
+          ],
+          "agent": []
+        }
+      }
+    }
+  ]
+}

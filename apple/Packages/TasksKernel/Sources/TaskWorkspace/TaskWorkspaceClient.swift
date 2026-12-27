@@ -17,6 +17,12 @@ public actor TaskWorkspaceClient {
             .decode(TodoBoardProjection.self)
     }
 
+    /// The task's direct subtasks as the hub has them now, the ended ones too; none from a hub that names only their ids.
+    public func subtasks(of task: TaskID) async throws -> [TaskSummary] {
+        try await transport.request(prefix + ["hierarchy", task.rawValue], manager: manager)
+            .decode(TaskWorkspaceHierarchy.self).childItems ?? []
+    }
+
     public func reorganize(_ input: TaskWorkspaceReorganizeRequest) async throws -> TaskWorkspaceReorganizeResult {
         let body = try JSONEncoder().encode(input)
         return try await transport.request(prefix + ["reorganize"], method: "POST", manager: manager, body: body)

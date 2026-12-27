@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "operation": "task_paging",
+  "list": [
+    {
+      "name": "one_page",
+      "input": {"filter": "closed", "total": 30, "page": 50},
+      "expected": {"rows": 30, "first": "todo_1", "last": "todo_30"}
+    },
+    {
+      "name": "closed_history_past_500",
+      "input": {"filter": "closed", "total": 600, "page": 50},
+      "expected": {"rows": 600, "first": "todo_1", "last": "todo_600"}
+    }
+  ],
+  "titles": [
+    {
+      "name": "all_on_the_first_page",
+      "input": {"open": 40, "page": 200},
+      "expected": {"titled": 40}
+    },
+    {
+      "name": "open_tasks_past_200",
+      "input": {"open": 430, "page": 200},
+      "expected": {"titled": 430}
+    }
+  ]
+}

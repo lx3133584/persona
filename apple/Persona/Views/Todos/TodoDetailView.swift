@@ -271,6 +271,10 @@ struct TodoDetailView: View {
                         }
                     }
 
+                    if let progress = SubtaskProgress(todo.childSummary) {
+                        SubtaskProgressLine(progress: progress)
+                    }
+
                     if let reason = todo.cancellationReason, !reason.isEmpty {
                         Text(String(localized: "Cancelled: \(reason) [Todo Detail]"))
                             .font(Theme.Font.caption)

@@ -998,7 +998,9 @@ struct FlowLayoutRow: Layout {
         var x = bounds.minX, y = bounds.minY, line: CGFloat = 0
         for s in subviews {
             let size = Self.size(s, within: bounds.width)
-            if x > bounds.minX && x + size.width > bounds.maxX { y += line + spacing; x = bounds.minX; line = 0 }
+            // `bounds` can come out a hair narrower than what was measured. Half a point of give keeps the lines measured: one
+            // more here would hang out of the height asked for.
+            if x > bounds.minX && x + size.width > bounds.maxX + 0.5 { y += line + spacing; x = bounds.minX; line = 0 }
             s.place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
             x += size.width + spacing
             line = max(line, size.height)

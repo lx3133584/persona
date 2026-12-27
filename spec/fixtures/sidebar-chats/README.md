@@ -18,3 +18,21 @@ belongs to the chat it was asked beside: it is no chat of the sidebar, open or a
   `AssistantSidebarGroups.recent`, `sections`, `attention`) and `web/src/lib/sidebar-chats-fixture.test.ts` (`sidebarConversations`,
   `recentConversations`, `alwaysKind`, `planRecent`).
 - All data is made up.
+
+## order.json
+
+The sidebar's chats top to bottom: directions, pinned chats, the owner's conversation groups, Waiting for you and Recent, so
+a change to the order or the groups of the same chats in one client shows. Most cases come from upstream's
+(nwverse/persona#40506), with what this app's web draws where the two differ.
+
+- `{schema_version: 1, operation: "sidebar_order", cases: [...]}`. `input.assistant` has the fields of `GET /api/v1/assistant`
+  the order reads, `input.conversations` the session rows, and `input.running` / `input.needs_you` the chats with work running,
+  or something waiting on the owner, under them in the direction tree.
+- `expected` has the session ids of `directions`, `pinned`, `waiting` and `recent`, and `groups` as `{tag, color, chats}` in the
+  list's order, empty ones included. A chat that carries several groups' tags is in the first of them in the list's order,
+  and one in a group is in no list below it, also while it waits on the owner.
+- `expected.folded`, in some cases: what a group's title says of its chats while it is folded, by its tag.
+- Not here, because the clients differ on purpose: how many waiting, running and unread chats show before a row folds the
+  rest (twelve on the web, five on the iPhone, #28606), and the web's own Recent count, sorting and hidden sections.
+- Run: `SidebarOrderFixtureTests` in `apple/PersonaTests` (`AssistantSidebarGroups.arrange`) and
+  `web/src/views/sidebar-order.fixture.test.ts` (`personaChatOrder`).

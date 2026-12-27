@@ -45,8 +45,8 @@ import Testing
         #expect(hidden.selection(forKind: "group") == "group")
         #expect(hidden.caughtUpMessage == String(localized: "New messages show up here."))
         // @Me, DMs and Group are item-kind filters across sources, not Lark- or mail-only entries (#17399, #17814).
-        #expect(InboxPage.kinds.map(\.0) == ["mention", "dm", "group", "mail", "agent"])
-        #expect(InboxPage.kinds.filter { hidden.shows(kind: $0.0) }.map(\.0) == ["mention", "dm", "group", "agent"])
+        #expect(InboxPage.kinds.map(\.0) == ["mention", "dm", "group", "bot", "doc", "mail", "agent"])
+        #expect(InboxPage.kinds.filter { hidden.shows(kind: $0.0) }.map(\.0) == ["mention", "dm", "group", "bot", "doc", "agent"])
     }
 
     @Test func missingPresenceKeepsTodaysBehavior() {

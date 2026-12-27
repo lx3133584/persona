@@ -12,7 +12,7 @@ struct InboxProjectionTests {
     /// The previous page's predicate, kept here to check aliases, localization and search without broadening them.
     private func legacyMatches(_ item: InboxItem, filter: InboxProjection.Filter) -> Bool {
         if !filter.source.isEmpty && item.account != filter.source { return false }
-        if !filter.kind.isEmpty && !(item.kind == filter.kind || filter.kind == "group" && item.kind == "bot" || filter.kind == "mention" && (item.kind == "doc" || item.kind == "moment" && item.kindLabel == String(localized: "@Me"))) { return false }
+        if !filter.kind.isEmpty && !(item.kind == filter.kind || filter.kind == "mention" && (item.kind == "doc" || item.kind == "moment" && item.kindLabel == String(localized: "@Me"))) { return false }
         if filter.query.isEmpty { return true }
         return [item.title, item.sender ?? "", item.preview, item.summary ?? ""].contains {
             $0.localizedCaseInsensitiveContains(filter.query)

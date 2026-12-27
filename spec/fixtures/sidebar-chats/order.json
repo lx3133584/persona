@@ -1,0 +1,501 @@
+{
+  "schema_version": 1,
+  "operation": "sidebar_order",
+  "cases": [
+    {
+      "name": "time_only",
+      "description": "The newest activity first; Recent lists five, the main chat has its own row.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": []},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "main", "title": "Chat main", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T12:00:00Z"},
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:59:00Z"},
+          {"machine_id": "hub", "session_id": "b", "title": "Chat b", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:58:00Z"},
+          {"machine_id": "hub", "session_id": "c", "title": "Chat c", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:57:00Z"},
+          {"machine_id": "hub", "session_id": "d", "title": "Chat d", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:56:00Z"},
+          {"machine_id": "hub", "session_id": "e", "title": "Chat e", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:55:00Z"},
+          {"machine_id": "hub", "session_id": "f", "title": "Chat f", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:54:00Z"},
+          {"machine_id": "hub", "session_id": "g", "title": "Chat g", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:53:00Z"}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [], "waiting": [], "recent": ["a", "b", "c", "d", "e"]}
+    },
+    {
+      "name": "same_time_lower_ids",
+      "description": "Equal times go by id.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": []},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "b", "title": "Chat b", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:55:00Z"},
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:55:00Z"},
+          {"machine_id": "hub", "session_id": "0c", "title": "Chat 0c", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:55:00Z"}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [], "waiting": [], "recent": ["0c", "a", "b"]}
+    },
+    {
+      "name": "same_time_mixed_case_ids",
+      "description": "Equal times go by id, byte by byte.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": []},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "ses_B", "title": "Chat ses_B", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:55:00Z"},
+          {"machine_id": "hub", "session_id": "ses_a", "title": "Chat ses_a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:55:00Z"},
+          {"machine_id": "hub", "session_id": "ses_C", "title": "Chat ses_C", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:55:00Z"},
+          {"machine_id": "hub", "session_id": "ses-d", "title": "Chat ses-d", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:55:00Z"}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [], "waiting": [], "recent": ["ses-d", "ses_B", "ses_C", "ses_a"]}
+    },
+    {
+      "name": "missing_time_last",
+      "description": "A chat without a time comes last.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": []},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user"},
+          {"machine_id": "hub", "session_id": "b", "title": "Chat b", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T10:30:00Z"},
+          {"machine_id": "hub", "session_id": "c", "title": "Chat c", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user"}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [], "waiting": [], "recent": ["b", "a", "c"]}
+    },
+    {
+      "name": "same_millisecond",
+      "description": "Times are compared to the millisecond, then by id.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": []},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:00:05.1231Z"},
+          {"machine_id": "hub", "session_id": "b", "title": "Chat b", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:00:05.1239Z"}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [], "waiting": [], "recent": ["a", "b"]}
+    },
+    {
+      "name": "offset_times",
+      "description": "Times are compared as instants, whatever zone they are written in.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": []},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:00:00Z"},
+          {"machine_id": "hub", "session_id": "b", "title": "Chat b", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T19:30:00+08:00"}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [], "waiting": [], "recent": ["b", "a"]}
+    },
+    {
+      "name": "saved_order_first_then_time",
+      "description": "The owner's order first, then the chats it does not name by time; an id nobody has changes nothing.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": [], "conversation_order": ["f", "c", "gone"]},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "main", "title": "Chat main", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T12:00:00Z"},
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:59:00Z"},
+          {"machine_id": "hub", "session_id": "b", "title": "Chat b", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:58:00Z"},
+          {"machine_id": "hub", "session_id": "c", "title": "Chat c", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:57:00Z"},
+          {"machine_id": "hub", "session_id": "d", "title": "Chat d", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:56:00Z"},
+          {"machine_id": "hub", "session_id": "e", "title": "Chat e", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:55:00Z"},
+          {"machine_id": "hub", "session_id": "f", "title": "Chat f", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:54:00Z"},
+          {"machine_id": "hub", "session_id": "g", "title": "Chat g", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:53:00Z"}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [], "waiting": [], "recent": ["f", "c", "a", "b", "d"]}
+    },
+    {
+      "name": "saved_order_all",
+      "description": "The owner's order for every chat.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": [], "conversation_order": ["g", "f", "e", "d", "c", "b", "a"]},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "main", "title": "Chat main", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T12:00:00Z"},
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:59:00Z"},
+          {"machine_id": "hub", "session_id": "b", "title": "Chat b", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:58:00Z"},
+          {"machine_id": "hub", "session_id": "c", "title": "Chat c", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:57:00Z"},
+          {"machine_id": "hub", "session_id": "d", "title": "Chat d", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:56:00Z"},
+          {"machine_id": "hub", "session_id": "e", "title": "Chat e", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:55:00Z"},
+          {"machine_id": "hub", "session_id": "f", "title": "Chat f", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:54:00Z"},
+          {"machine_id": "hub", "session_id": "g", "title": "Chat g", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:53:00Z"}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [], "waiting": [], "recent": ["g", "f", "e", "d", "c"]}
+    },
+    {
+      "name": "task_chats_left_out",
+      "description": "A scheduled task's chat and an Inbox one are not in Recent; every other source's is.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": []},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "task", "updated_at": "2026-12-10T11:59:00Z"},
+          {"machine_id": "hub", "session_id": "b", "title": "Chat b", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:58:00Z"},
+          {"machine_id": "hub", "session_id": "c", "title": "Chat c", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "inbox", "updated_at": "2026-12-10T11:57:00Z"},
+          {"machine_id": "hub", "session_id": "d", "title": "Chat d", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "lark_agent", "updated_at": "2026-12-10T11:56:00Z"}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [], "waiting": [], "recent": ["b", "d"]}
+    },
+    {
+      "name": "task_chats_setting_ignored",
+      "description": "recent_task_chats is an older hub's setting: the tasks' chats and the background supervisor stay out all the same.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": [], "recent_task_chats": true, "background_supervisor": "sup"},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "task", "updated_at": "2026-12-10T11:59:00Z"},
+          {"machine_id": "hub", "session_id": "b", "title": "Chat b", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:58:00Z"},
+          {"machine_id": "hub", "session_id": "sup", "title": "Chat sup", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T12:00:00Z"}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [], "waiting": [], "recent": ["b"]}
+    },
+    {
+      "name": "background_supervisor_left_out",
+      "description": "The built-in background supervisor is not in Recent.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": [], "background_supervisor": "sup"},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "sup", "title": "Chat sup", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T12:00:00Z"},
+          {"machine_id": "hub", "session_id": "b", "title": "Chat b", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:58:00Z"}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [], "waiting": [], "recent": ["b"]}
+    },
+    {
+      "name": "attention_three_kinds",
+      "description": "One waiting on the owner goes above Recent; one at work and an unread one stay in it and take none of its places.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": []},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "w", "title": "Chat w", "cwd": "/persona", "status": "blocked", "state": "needs_you", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:30:00Z", "pending_interactions": 1},
+          {"machine_id": "hub", "session_id": "k", "title": "Chat k", "cwd": "/persona", "status": "working", "state": "working", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:40:00Z"},
+          {"machine_id": "hub", "session_id": "u", "title": "Chat u", "cwd": "/persona", "status": "done", "state": "unread", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:20:00Z"},
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:59:00Z"},
+          {"machine_id": "hub", "session_id": "b", "title": "Chat b", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:58:00Z"},
+          {"machine_id": "hub", "session_id": "c", "title": "Chat c", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:57:00Z"},
+          {"machine_id": "hub", "session_id": "d", "title": "Chat d", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:56:00Z"},
+          {"machine_id": "hub", "session_id": "e", "title": "Chat e", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:55:00Z"},
+          {"machine_id": "hub", "session_id": "f", "title": "Chat f", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:54:00Z"},
+          {"machine_id": "hub", "session_id": "g", "title": "Chat g", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:53:00Z"}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [], "waiting": ["w"], "recent": ["a", "b", "c", "d", "e", "k", "u"]}
+    },
+    {
+      "name": "tree_running_only",
+      "description": "A chat with work running under it counts as at work.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": []},
+        "running": ["t"],
+        "conversations": [
+          {"machine_id": "hub", "session_id": "t", "title": "Chat t", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T10:30:00Z"},
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:59:00Z"},
+          {"machine_id": "hub", "session_id": "b", "title": "Chat b", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:58:00Z"},
+          {"machine_id": "hub", "session_id": "c", "title": "Chat c", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:57:00Z"},
+          {"machine_id": "hub", "session_id": "d", "title": "Chat d", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:56:00Z"},
+          {"machine_id": "hub", "session_id": "e", "title": "Chat e", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:55:00Z"},
+          {"machine_id": "hub", "session_id": "f", "title": "Chat f", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:54:00Z"},
+          {"machine_id": "hub", "session_id": "g", "title": "Chat g", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:53:00Z"}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [], "waiting": [], "recent": ["a", "b", "c", "d", "e", "t"]}
+    },
+    {
+      "name": "tree_running_takes_no_places",
+      "description": "Chats with work running under them take none of Recent's places.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": []},
+        "running": ["t0", "t1", "t2", "t3", "t4", "t5", "t6"],
+        "conversations": [
+          {"machine_id": "hub", "session_id": "t0", "title": "Chat t0", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T10:30:00Z"},
+          {"machine_id": "hub", "session_id": "t1", "title": "Chat t1", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T10:29:00Z"},
+          {"machine_id": "hub", "session_id": "t2", "title": "Chat t2", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T10:28:00Z"},
+          {"machine_id": "hub", "session_id": "t3", "title": "Chat t3", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T10:27:00Z"},
+          {"machine_id": "hub", "session_id": "t4", "title": "Chat t4", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T10:26:00Z"},
+          {"machine_id": "hub", "session_id": "t5", "title": "Chat t5", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T10:25:00Z"},
+          {"machine_id": "hub", "session_id": "t6", "title": "Chat t6", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T10:24:00Z"},
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:59:00Z"}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [], "waiting": [], "recent": ["a", "t0", "t1", "t2", "t3", "t4", "t5", "t6"]}
+    },
+    {
+      "name": "direction_waiting_stays_a_direction",
+      "description": "A direction with something under it waiting on the owner stays in Directions.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": [], "leaders": ["t"], "conversation_pins_supported": true, "conversation_pins_orthogonal": true},
+        "needs_you": ["t"],
+        "conversations": [
+          {"machine_id": "hub", "session_id": "t", "title": "Chat t", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T10:30:00Z"},
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:59:00Z"},
+          {"machine_id": "hub", "session_id": "b", "title": "Chat b", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:58:00Z"},
+          {"machine_id": "hub", "session_id": "c", "title": "Chat c", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:57:00Z"}
+        ]
+      },
+      "expected": {"directions": ["t"], "pinned": [], "groups": [], "waiting": [], "recent": ["a", "b", "c"]}
+    },
+    {
+      "name": "pins_legacy_leaders",
+      "description": "Directions and pinned chats are not repeated in Recent.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": [], "leaders": ["dir"], "pinned_conversations": [{"conversation_id": "p1", "machine_id": "hub"}, {"conversation_id": "p2", "machine_id": "hub"}], "conversation_pins_supported": true},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "dir", "title": "Chat dir", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:20:00Z"},
+          {"machine_id": "hub", "session_id": "p1", "title": "Chat p1", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T10:30:00Z"},
+          {"machine_id": "hub", "session_id": "p2", "title": "Chat p2", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:59:00Z"},
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:58:00Z"}
+        ]
+      },
+      "expected": {"directions": ["dir"], "pinned": ["p1", "p2"], "groups": [], "waiting": [], "recent": ["a"]}
+    },
+    {
+      "name": "pinned_directions_stay_directions",
+      "description": "Every direction is in Directions, a pinned one too, which goes first; Pinned has the other pinned chats.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": [], "leaders": ["dir", "dir2"], "pinned_conversations": [{"conversation_id": "p1", "machine_id": "hub"}, {"conversation_id": "dir", "machine_id": "hub"}], "conversation_pins_supported": true, "conversation_pins_orthogonal": true},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "dir", "title": "Chat dir", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:20:00Z"},
+          {"machine_id": "hub", "session_id": "dir2", "title": "Chat dir2", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:57:00Z"},
+          {"machine_id": "hub", "session_id": "p1", "title": "Chat p1", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T10:30:00Z"},
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:58:00Z"}
+        ]
+      },
+      "expected": {"directions": ["dir", "dir2"], "pinned": ["p1"], "groups": [], "waiting": [], "recent": ["a"]}
+    },
+    {
+      "name": "pinned_task_chat",
+      "description": "A pinned chat shows whatever opened it.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": [], "pinned_conversations": [{"conversation_id": "p1", "machine_id": "hub"}], "conversation_pins_supported": true},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "p1", "title": "Chat p1", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "task", "updated_at": "2026-12-10T10:30:00Z"},
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:58:00Z"}
+        ]
+      },
+      "expected": {"directions": [], "pinned": ["p1"], "groups": [], "waiting": [], "recent": ["a"]}
+    },
+    {
+      "name": "groups_split",
+      "description": "A chat with two groups' tags is in the first of them in the list's order; one waiting on the owner stays in its group; an empty group stays.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": [], "conversation_groups": [{"tag": "travel", "color": "blue"}, {"tag": "home", "color": "amber"}, {"tag": "empty", "color": "teal"}]},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:59:00Z", "tags": ["travel"]},
+          {"machine_id": "hub", "session_id": "b", "title": "Chat b", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:58:00Z"},
+          {"machine_id": "hub", "session_id": "c", "title": "Chat c", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:57:00Z", "tags": ["home", "travel"]},
+          {"machine_id": "hub", "session_id": "d", "title": "Chat d", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:56:00Z", "tags": ["other"]},
+          {"machine_id": "hub", "session_id": "e", "title": "Chat e", "cwd": "/persona", "status": "blocked", "state": "needs_you", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:55:00Z", "pending_interactions": 1, "tags": ["home"]}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [{"tag": "travel", "color": "blue", "chats": ["a", "c"]}, {"tag": "home", "color": "amber", "chats": ["e"]}, {"tag": "empty", "color": "teal", "chats": []}], "waiting": [], "recent": ["b", "d"]}
+    },
+    {
+      "name": "groups_keep_saved_order",
+      "description": "A group keeps the owner's order.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": [], "conversation_groups": [{"tag": "travel", "color": "blue"}, {"tag": "home", "color": "amber"}, {"tag": "empty", "color": "teal"}], "conversation_order": ["b", "c", "a"]},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:59:00Z", "tags": ["travel"]},
+          {"machine_id": "hub", "session_id": "b", "title": "Chat b", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:58:00Z", "tags": ["travel"]},
+          {"machine_id": "hub", "session_id": "c", "title": "Chat c", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:57:00Z"}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [{"tag": "travel", "color": "blue", "chats": ["b", "a"]}, {"tag": "home", "color": "amber", "chats": []}, {"tag": "empty", "color": "teal", "chats": []}], "waiting": [], "recent": ["c"]}
+    },
+    {
+      "name": "groups_empty_list_saved",
+      "description": "A saved empty list is no groups, whatever the filters are.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": [], "conversation_groups": [], "conversation_tag_filters": ["travel"], "conversation_groups_conditional": true},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:59:00Z", "tags": ["travel"]},
+          {"machine_id": "hub", "session_id": "b", "title": "Chat b", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:58:00Z"}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [], "waiting": [], "recent": ["a", "b"]}
+    },
+    {
+      "name": "groups_from_filters_old_hub",
+      "description": "A hub from before groups: its filter entries, trimmed and each once.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": [], "conversation_tag_filters": [" travel ", "travel"]},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:59:00Z", "tags": ["travel"]},
+          {"machine_id": "hub", "session_id": "b", "title": "Chat b", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:58:00Z"}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [{"tag": "travel", "color": "blue", "chats": ["a"]}], "waiting": [], "recent": ["b"]}
+    },
+    {
+      "name": "groups_pinned_chat_stays_pinned",
+      "description": "A pinned chat stays in Pinned.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": [], "conversation_groups": [{"tag": "travel", "color": "blue"}, {"tag": "home", "color": "amber"}, {"tag": "empty", "color": "teal"}], "pinned_conversations": [{"conversation_id": "a", "machine_id": "hub"}], "conversation_pins_supported": true},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:59:00Z", "tags": ["travel"]},
+          {"machine_id": "hub", "session_id": "b", "title": "Chat b", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:58:00Z", "tags": ["travel"]}
+        ]
+      },
+      "expected": {"directions": [], "pinned": ["a"], "groups": [{"tag": "travel", "color": "blue", "chats": ["b"]}, {"tag": "home", "color": "amber", "chats": []}, {"tag": "empty", "color": "teal", "chats": []}], "waiting": [], "recent": []}
+    },
+    {
+      "name": "continuations_and_sources",
+      "description": "Every source but the Inbox's is listed, and chats carried on from an earlier main chat.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": []},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:59:00Z", "continued_from": "old"},
+          {"machine_id": "hub", "session_id": "b", "title": "旧主对话 · 至 12月1日", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:58:00Z"},
+          {"machine_id": "hub", "session_id": "c", "title": "Chat c", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:57:00Z"},
+          {"machine_id": "hub", "session_id": "d", "title": "Chat d", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "inbox", "updated_at": "2026-12-10T11:56:00Z"},
+          {"machine_id": "hub", "session_id": "e", "title": "Chat e", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "spawned", "updated_at": "2026-12-10T11:55:00Z"}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [], "waiting": [], "recent": ["a", "b", "c", "e"]}
+    },
+    {
+      "name": "groups_never_saved_conditional",
+      "description": "Never saved, on a hub that takes edits: the filter entries as they are.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": [], "conversation_groups": null, "conversation_tag_filters": ["books", "travel"], "conversation_groups_conditional": true},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:59:00Z", "tags": ["books"]},
+          {"machine_id": "hub", "session_id": "b", "title": "Chat b", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:58:00Z"}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [{"tag": "books", "color": "blue", "chats": ["a"]}, {"tag": "travel", "color": "green", "chats": []}], "waiting": [], "recent": ["b"]}
+    },
+    {
+      "name": "groups_first_twenty_filters",
+      "description": "At most twenty groups come from the filter entries.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": [], "conversation_tag_filters": ["tag 0", "tag 1", "tag 2", "tag 3", "tag 4", "tag 5", "tag 6", "tag 7", "tag 8", "tag 9", "tag 10", "tag 11", "tag 12", "tag 13", "tag 14", "tag 15", "tag 16", "tag 17", "tag 18", "tag 19", "tag 20", "tag 21", "tag 22", "tag 23"], "conversation_groups_conditional": true},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:59:00Z", "tags": ["tag 19"]},
+          {"machine_id": "hub", "session_id": "b", "title": "Chat b", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:58:00Z", "tags": ["tag 20"]}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [{"tag": "tag 0", "color": "blue", "chats": []}, {"tag": "tag 1", "color": "green", "chats": []}, {"tag": "tag 2", "color": "amber", "chats": []}, {"tag": "tag 3", "color": "orange", "chats": []}, {"tag": "tag 4", "color": "pink", "chats": []}, {"tag": "tag 5", "color": "purple", "chats": []}, {"tag": "tag 6", "color": "teal", "chats": []}, {"tag": "tag 7", "color": "gray", "chats": []}, {"tag": "tag 8", "color": "blue", "chats": []}, {"tag": "tag 9", "color": "green", "chats": []}, {"tag": "tag 10", "color": "amber", "chats": []}, {"tag": "tag 11", "color": "orange", "chats": []}, {"tag": "tag 12", "color": "pink", "chats": []}, {"tag": "tag 13", "color": "purple", "chats": []}, {"tag": "tag 14", "color": "teal", "chats": []}, {"tag": "tag 15", "color": "gray", "chats": []}, {"tag": "tag 16", "color": "blue", "chats": []}, {"tag": "tag 17", "color": "green", "chats": []}, {"tag": "tag 18", "color": "amber", "chats": []}, {"tag": "tag 19", "color": "orange", "chats": ["a"]}], "waiting": [], "recent": ["b"]}
+    },
+    {
+      "name": "groups_leave_recents_places",
+      "description": "Grouped chats take none of Recent's places.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": [], "conversation_groups": [{"tag": "travel", "color": "blue"}, {"tag": "home", "color": "amber"}, {"tag": "empty", "color": "teal"}]},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "g0", "title": "Chat g0", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:59:00Z", "tags": ["travel"]},
+          {"machine_id": "hub", "session_id": "g1", "title": "Chat g1", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:58:00Z", "tags": ["travel"]},
+          {"machine_id": "hub", "session_id": "g2", "title": "Chat g2", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:57:00Z", "tags": ["travel"]},
+          {"machine_id": "hub", "session_id": "g3", "title": "Chat g3", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:56:00Z", "tags": ["travel"]},
+          {"machine_id": "hub", "session_id": "g4", "title": "Chat g4", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:55:00Z", "tags": ["travel"]},
+          {"machine_id": "hub", "session_id": "g5", "title": "Chat g5", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:54:00Z", "tags": ["travel"]},
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:40:00Z"},
+          {"machine_id": "hub", "session_id": "b", "title": "Chat b", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:39:00Z"},
+          {"machine_id": "hub", "session_id": "c", "title": "Chat c", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:38:00Z"},
+          {"machine_id": "hub", "session_id": "d", "title": "Chat d", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:37:00Z"},
+          {"machine_id": "hub", "session_id": "e", "title": "Chat e", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:36:00Z"},
+          {"machine_id": "hub", "session_id": "f", "title": "Chat f", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:35:00Z"}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [{"tag": "travel", "color": "blue", "chats": ["g0", "g1", "g2", "g3", "g4", "g5"]}, {"tag": "home", "color": "amber", "chats": []}, {"tag": "empty", "color": "teal", "chats": []}], "waiting": [], "recent": ["a", "b", "c", "d", "e"]}
+    },
+    {
+      "name": "groups_task_chat_stays_out",
+      "description": "A scheduled task's chat is in no group while Recent leaves those out.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": [], "conversation_groups": [{"tag": "travel", "color": "blue"}, {"tag": "home", "color": "amber"}, {"tag": "empty", "color": "teal"}]},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "t", "title": "Chat t", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "task", "updated_at": "2026-12-10T11:59:00Z", "tags": ["travel"]},
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:58:00Z", "tags": ["travel"]}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [{"tag": "travel", "color": "blue", "chats": ["a"]}, {"tag": "home", "color": "amber", "chats": []}, {"tag": "empty", "color": "teal", "chats": []}], "waiting": [], "recent": []}
+    },
+    {
+      "name": "no_chats",
+      "description": "Nothing to list.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": []},
+        "conversations": []
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [], "waiting": [], "recent": []}
+    },
+    {
+      "name": "reply_that_asks",
+      "description": "A reply that asked something nobody answered yet waits on the owner.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": []},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "q", "title": "Chat q", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:30:00Z", "awaits_reply": true},
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:59:00Z"}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [], "waiting": ["q"], "recent": ["a"]}
+    },
+    {
+      "name": "archived_left_out",
+      "description": "Archived and deleted chats are in no section.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": []},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:59:00Z", "archived": true},
+          {"machine_id": "hub", "session_id": "b", "title": "Chat b", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:58:00Z"},
+          {"machine_id": "hub", "session_id": "c", "title": "Chat c", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:57:00Z", "deleted": true}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [], "waiting": [], "recent": ["b"]}
+    },
+    {
+      "name": "groups_old_hub_blank_and_many",
+      "description": "An older hub's blank filter entries are no groups, and none of the others is cut.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": [], "conversation_tag_filters": ["  ", "tag 0", "tag 1", "tag 2", "tag 3", "tag 4", "tag 5", "tag 6", "tag 7", "tag 8", "tag 9", "tag 10", "tag 11", "tag 12", "tag 13", "tag 14", "tag 15", "tag 16", "tag 17", "tag 18", "tag 19", "tag 20", "tag 21"]},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:59:00Z", "tags": ["tag 21"]}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [{"tag": "tag 0", "color": "blue", "chats": []}, {"tag": "tag 1", "color": "green", "chats": []}, {"tag": "tag 2", "color": "amber", "chats": []}, {"tag": "tag 3", "color": "orange", "chats": []}, {"tag": "tag 4", "color": "pink", "chats": []}, {"tag": "tag 5", "color": "purple", "chats": []}, {"tag": "tag 6", "color": "teal", "chats": []}, {"tag": "tag 7", "color": "gray", "chats": []}, {"tag": "tag 8", "color": "blue", "chats": []}, {"tag": "tag 9", "color": "green", "chats": []}, {"tag": "tag 10", "color": "amber", "chats": []}, {"tag": "tag 11", "color": "orange", "chats": []}, {"tag": "tag 12", "color": "pink", "chats": []}, {"tag": "tag 13", "color": "purple", "chats": []}, {"tag": "tag 14", "color": "teal", "chats": []}, {"tag": "tag 15", "color": "gray", "chats": []}, {"tag": "tag 16", "color": "blue", "chats": []}, {"tag": "tag 17", "color": "green", "chats": []}, {"tag": "tag 18", "color": "amber", "chats": []}, {"tag": "tag 19", "color": "orange", "chats": []}, {"tag": "tag 20", "color": "pink", "chats": []}, {"tag": "tag 21", "color": "purple", "chats": ["a"]}], "waiting": [], "recent": []}
+    },
+    {
+      "name": "groups_match_tags_exactly",
+      "description": "Tags are compared byte by byte: one name written in two ways is two tags.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": [], "conversation_groups": [{"tag": "Café", "color": "blue"}]},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:59:00Z", "tags": ["Café"]},
+          {"machine_id": "hub", "session_id": "b", "title": "Chat b", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:58:00Z", "tags": ["Café"]}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [{"tag": "Café", "color": "blue", "chats": ["b"]}], "waiting": [], "recent": ["a"]}
+    },
+    {
+      "name": "side_chat_left_out",
+      "description": "A side chat is its conversation's and in no section, whatever its state and tags.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": [], "conversation_groups": [{"tag": "travel", "color": "blue"}]},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "s", "title": "Chat s", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "aside", "updated_at": "2026-12-10T11:59:00Z", "tags": ["travel"]},
+          {"machine_id": "hub", "session_id": "w", "title": "Chat w", "cwd": "/persona", "status": "blocked", "state": "needs_you", "agent": "claude", "assistant": true, "origin": "aside", "updated_at": "2026-12-10T11:58:00Z"},
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:57:00Z"}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [{"tag": "travel", "color": "blue", "chats": []}], "waiting": [], "recent": ["a"]}
+    },
+    {
+      "name": "two_tagged_chats_leave_recent",
+      "description": "Two chats tagged with a group's name are under it, whatever they are doing, and take none of Recent's five places; a group nobody is in keeps its place.",
+      "input": {
+        "assistant": {"machine_id": "hub", "launcher": "claude", "cwd": "/persona", "main": "main", "conversations": [], "conversation_groups": [{"tag": "travel", "color": "teal"}, {"tag": "family", "color": "pink"}]},
+        "conversations": [
+          {"machine_id": "hub", "session_id": "a", "title": "Chat a", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:59:00Z"},
+          {"machine_id": "hub", "session_id": "t1", "title": "Chat t1", "cwd": "/persona", "status": "working", "state": "working", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:58:00Z", "tags": ["travel"]},
+          {"machine_id": "hub", "session_id": "b", "title": "Chat b", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:57:00Z"},
+          {"machine_id": "hub", "session_id": "t2", "title": "Chat t2", "cwd": "/persona", "status": "done", "state": "unread", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:56:00Z", "tags": ["other", "travel"]},
+          {"machine_id": "hub", "session_id": "c", "title": "Chat c", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:55:00Z"},
+          {"machine_id": "hub", "session_id": "d", "title": "Chat d", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:54:00Z"},
+          {"machine_id": "hub", "session_id": "e", "title": "Chat e", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:53:00Z"},
+          {"machine_id": "hub", "session_id": "f", "title": "Chat f", "cwd": "/persona", "status": "idle", "state": "idle", "agent": "claude", "assistant": true, "origin": "user", "updated_at": "2026-12-10T11:52:00Z"}
+        ]
+      },
+      "expected": {"directions": [], "pinned": [], "groups": [{"tag": "travel", "color": "teal", "chats": ["t1", "t2"]}, {"tag": "family", "color": "pink", "chats": []}], "waiting": [], "recent": ["a", "b", "c", "d", "e"], "folded": {"travel": {"needs_you": 0, "working": 1, "bg_waiting": 0, "unread": 1}, "family": {"needs_you": 0, "working": 0, "bg_waiting": 0, "unread": 0}}}
+    }
+  ]
+}

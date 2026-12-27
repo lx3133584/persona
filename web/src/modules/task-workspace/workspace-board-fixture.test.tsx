@@ -64,6 +64,16 @@ describe("the task board (spec/fixtures/todo-board/workspace.json)", () => {
     expect(got).toEqual(Object.fromEntries(c.expected.directions.map((d) => [d.id, { open: [...d.open].sort(), count: String(d.open.length) }])));
   });
 
+  it.each(fixture.cases.map((c) => [c.name, c] as const))("in order, subtasks under their parents: %s", async (_name, c) => {
+    await board(c);
+    const got = [...host.querySelectorAll('[data-testid="tw-direction-section"]')].map((el) => {
+      const id = el.getAttribute("data-direction-id")!;
+      const rows = [...el.querySelectorAll("[data-tw-task]")].map((row) => ({ id: row.getAttribute("data-tw-task"), depth: Number(row.closest("[data-depth]")?.getAttribute("data-depth")) }));
+      return { id: id === "__uncategorized__" ? "" : id, rows };
+    });
+    expect(got).toEqual(c.expected.outline);
+  });
+
   it.each(fixture.cases.map((c) => [c.name, c] as const))("by status: %s", async (_name, c) => {
     localStorage.setItem("persona.task-workspace.grouping", "status");
     await board(c);

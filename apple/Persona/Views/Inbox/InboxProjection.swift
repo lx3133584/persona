@@ -34,7 +34,7 @@ final class InboxProjection {
             } else if !source.isEmpty && item.account != source && item.source != source && !(source == Self.lark && item.isLarkSource) {
                 return false
             }
-            if !kind.isEmpty && !(item.kind == kind || kind == "group" && item.kind == "bot" || kind == "mention" && (item.kind == "doc" || item.kind == "moment" && item.kindLabel == mentionLabel)) { return false }
+            if !kind.isEmpty && !(item.kind == kind || kind == "mention" && (item.kind == "doc" || item.kind == "moment" && item.kindLabel == mentionLabel)) { return false }
             if query.isEmpty { return true }
             return item.title.localizedCaseInsensitiveContains(query)
                 || (item.where ?? "").localizedCaseInsensitiveContains(query)
@@ -55,6 +55,8 @@ final class InboxProjection {
 
     let openItems: [InboxItem]
     let byTier: [InboxItem.Tier: [InboxItem]]
+    /// Needs You's and FYI's chats with several items, one row each; the other sections list every item.
+    let stacks: [InboxItem.Tier: InboxStacks]
     let doneItems: [InboxItem]
     let connectorSources: [Source]
     let hasAnyFiledItem: Bool
@@ -109,6 +111,7 @@ final class InboxProjection {
         }
         openItems = open
         byTier = tiers
+        stacks = Dictionary(uniqueKeysWithValues: [.action, .fyi].map { ($0, InboxStacks(tiers[$0] ?? [])) })
         doneItems = done
         connectorSources = sources
         hasAnyFiledItem = anyFiled

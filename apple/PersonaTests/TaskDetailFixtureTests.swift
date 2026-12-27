@@ -1,12 +1,13 @@
 import Foundation
 import PersonaWire
 import TasksKernel
+import TaskWorkspace
 import Testing
 @testable import Persona
 
 /// Replays spec/fixtures/task-detail/cases.json, which the web's task page (`TaskDetailView.fixture.test.tsx`) replays too:
 /// which linked Agents are still there and where each stands, whether the task can be handed over, and whether the page
-/// says that its question was put off. What only the app does is under it.
+/// says that its question was put off, and how its subtasks stand. What only the app does is under it.
 @MainActor struct TaskDetailFixtureTests {
     private struct Fixture: Decodable { var agents: [AgentsCase] }
 
@@ -54,6 +55,50 @@ import Testing
     private static func data() throws -> Data {
         let repo = URL(filePath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         return try Data(contentsOf: repo.appending(path: "spec/fixtures/task-detail/cases.json"))
+    }
+
+    /// What the page says of a task's subtasks, from the answer its request gets (`TaskWorkspaceClient.subtasks`).
+    @Test func thePageSaysHowTheSubtasksStand() async throws {
+        struct Subtasks: Decodable {
+            struct Case: Decodable {
+                struct Shows: Decodable { var done: Int, total: Int, needs_you: Int }
+                var name: String, shows: Shows?
+            }
+            var subtasks: [Case]
+        }
+        let cases = try JSON.decoder.decode(Subtasks.self, from: Self.data()).subtasks
+        let raw = try #require((JSONSerialization.jsonObject(with: Self.data()) as? [String: Any])?["subtasks"] as? [[String: Any]])
+        #expect(cases.count >= 4)
+        for (c, input) in zip(cases, raw) {
+            let children = try #require(input["child_items"] as? [[String: Any]])
+            let answer = try JSONSerialization.data(withJSONObject: [
+                "task_id": "todo_0", "part_of": "", "children": children.compactMap { $0["id"] }, "child_items": children,
+            ] as [String: Any])
+            let transport = TaskTransport(baseURL: URL(string: "https://hub.example")!) { request in
+                let url = try #require(request.url)
+                #expect(url.path == "/api/v1/modules/task-workspace/hierarchy/todo_0")
+                return (answer, try #require(HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)))
+            }
+            let read = try await TaskWorkspaceClient(transport: transport, manager: TaskManagerID("assistant")).subtasks(of: TaskID("todo_0"))
+            let want = c.shows.flatMap { SubtaskProgress(TodoChildSummary(total: $0.total, needsYou: $0.needs_you, done: $0.done)) }
+            #expect(SubtaskProgress(read) == want, "\(c.name)")
+            #expect((want == nil) == (c.shows == nil), "\(c.name)")
+        }
+    }
+
+    /// The to-do's page says the hub's own count, which comes with the list and stays when a write's answer leaves it out.
+    @Test func aToDoKeepsTheHubsCountOfItsSubtasks() throws {
+        func todo(_ fields: String) throws -> TodoItem {
+            try JSON.decoder.decode(TodoItem.self, from: Data(#"{"id":"t","title":"T"\#(fields)}"#.utf8))
+        }
+        let listed = try todo(#","child_summary":{"total":5,"open":3,"needs_you":1,"working":1,"done":2}"#)
+        let progress = try #require(SubtaskProgress(listed.childSummary))
+        #expect(progress.done == 2 && progress.total == 5 && progress.needsYou == 1)
+        var renamed = try todo("")
+        #expect(SubtaskProgress(renamed.childSummary) == nil)
+        renamed.keepListClassification(from: listed)
+        #expect(renamed.childSummary == listed.childSummary)
+        #expect(try SubtaskProgress(todo(#","child_summary":{"total":0}"#).childSummary) == nil)
     }
 
     private static func agents() throws -> [AgentsCase] { try JSON.decoder.decode(Fixture.self, from: data()).agents }

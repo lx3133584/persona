@@ -214,6 +214,11 @@ nonisolated enum ForwardTargets {
         var sessions: [Session]
     }
 
+    /// One of the sidebar's groups. Its tag is named by its bytes, as the hub tells tags apart (`ExactText`).
+    static func section(_ group: ConversationGroups.Section) -> Section {
+        Section(id: "group-" + Data(group.group.tag.utf8).base64EncodedString(), title: group.group.tag, sessions: group.sessions)
+    }
+
     /// Whether `s` can take a forward from the chat `from`: another chat on the same hub that takes messages; an Agent
     /// on an online computer, live or (`ended`) one the send resumes; never Health's conversations.
     static func takes(_ s: Session, from: SessionKey, ended: Bool, online: (MachineRef) -> Bool) -> Bool {
@@ -283,17 +288,19 @@ extension ForwardTargets {
     }
 
     /// The lists for a forward on `group`'s hub: Persona's chats as the sidebar lists them (`AssistantSidebarGroups.chats`:
-    /// Directions under their names, ordinary Pinned chats, Waiting for You, Recent, and the rest; what the attention
-    /// limit folds away in its place), the Agents as the Agents list does (`AgentListSections`).
+    /// Directions under their names, ordinary Pinned chats, the owner's groups, Waiting for You, Recent, and the rest; what
+    /// the attention limit folds away in its place), the Agents as the Agents list does (`AgentListSections`).
     @MainActor static func lists(_ model: AppModel, group: String) -> Lists {
         let chats = AssistantSidebarGroups.chats(model.assistantConversations, model: model,
                                                  tasks: AssistantTaskChatsStore.shared.known(on: model.api), open: true)
         let names = model.directionNames
         let order = AgentListSettings.projection(model).order
+        let groups = chats.groups.map(section)
         return Lists(
             persona: [
                 Section(id: "directions", title: String(localized: "Directions [Conversation Pins]"), sessions: chats.directions.compactMap(\.session)),
                 Section(id: "pinned", title: String(localized: "Pinned [Conversation Pins]"), sessions: chats.pinned),
+            ] + groups + [
                 Section(id: "waiting", title: AssistantSidebarGroups.Attention.waitingTitle, sessions: chats.sections.waiting),
                 Section(id: "recent", title: String(localized: "Recent"), sessions: chats.sections.recent),
             ],

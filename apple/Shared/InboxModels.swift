@@ -120,6 +120,8 @@ nonisolated struct InboxItem: Codable, Identifiable, Hashable, Sendable {
     var linkedPersonalTodos: [InboxLinkedPersonalTodo]? = nil
     /// Bindable external entities projected onto this item (`external_entities`). Older hubs omit it.
     var externalEntities: [InboxExternalEntity]? = nil
+    /// Where the item is in its source, outermost first (`external_path`). Older hubs omit it.
+    var externalPath: [InboxExternalRef]? = nil
     /// Whether the hub offers to draft a reply (`can_draft`): never since the AI twin was retired; nil from a hub before it.
     var canDraft: Bool? = nil
     /// Whether a reply typed here can go out (`can_reply`); nil from an older hub.
@@ -197,9 +199,17 @@ nonisolated struct InboxItem: Codable, Identifiable, Hashable, Sendable {
         var avatarURL: String?
         /// Objective thread lifecycle state (`open` | `merged` | `closed` | `draft`). Older hubs omit it.
         var threadState: String? = nil
+        /// The conversation the thread is in, when its source says (docs/assistant/inbox.md "Channels and scopes").
+        var channel: Channel? = nil
+
+        nonisolated struct Channel: Codable, Hashable, Sendable {
+            var id: String
+            var kind: String // direct | group | topic | … ; the hub records any other kind as "other"
+            var name: String?
+        }
 
         enum CodingKeys: String, CodingKey {
-            case thread, label, url
+            case thread, label, url, channel
             case openURL = "open_url", replyTo = "reply_to", canReply = "can_reply", avatarURL = "avatar_url"
             case threadState = "thread_state"
         }
@@ -278,11 +288,14 @@ nonisolated struct InboxItem: Codable, Identifiable, Hashable, Sendable {
         var atAll: Bool?
         /// The Feishu account the chat is in, to pass as `ol_account`; nil: the hub's own (older hubs: always).
         var olAccount: Int?
+        /// The Feishu account number the hub keeps with the chat; nil: the first.
+        var accountID: Int? = nil
 
         enum CodingKeys: String, CodingKey {
             case feedID = "feed_id", isGroup = "is_group", isTopic = "is_topic", startPosition = "start_position"
             case readPosition = "read_position", mentionPosition = "mention_position", atAll = "at_all"
             case olAccount = "ol_account"
+            case accountID = "account_id"
         }
     }
 
@@ -392,6 +405,7 @@ nonisolated struct InboxItem: Codable, Identifiable, Hashable, Sendable {
         case linkedTasks = "linked_tasks"
         case linkedPersonalTodos = "linked_personal_todos"
         case externalEntities = "external_entities"
+        case externalPath = "external_path"
         case mailBodyClipping = "mail_body_truncated"
         case accountName = "account_name", startedAt = "started_at", updatedAt = "updated_at", doneAt = "done_at", doneBy = "done_by"
         case chainCount = "chain_count"

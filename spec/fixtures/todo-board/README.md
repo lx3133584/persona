@@ -26,8 +26,9 @@ only among its direction's `todo_ids` and its parent's `folded_child_ids`, and i
   held to the projection by `TestProjectWritesTheSharedWorkspaceBoards`
   (`server/internal/assistant/task/workspace/shared_board_test.go`), which prints the board when it differs.
 - `expected.directions` lists each direction with an open task and its open tasks in the hub's order (`id` is empty for
-  tasks in no direction); `expected.sections` the same by status. Compare the directions by id: the clients order them
-  differently.
+  tasks in no direction); `expected.sections` the same by status.
+- `expected.outline` is the board by direction as both clients draw it: tasks in no direction first, then the directions in
+  the hub's order, each task under its open parent in the same direction (`depth` 1, 2, …), siblings in the hub's order.
 - Run: `theBoardShowsTheSharedCases` in `apple/PersonaTests/TaskWorkspaceBoardTests.swift` and
   `web/src/modules/task-workspace/workspace-board-fixture.test.tsx`. Both answer the case's board only to a request that
   asks for open children.

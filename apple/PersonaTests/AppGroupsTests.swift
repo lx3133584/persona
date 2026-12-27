@@ -228,7 +228,7 @@ struct AppGroupsTests {
     }
 
     @MainActor @Test func byAppIsOfferedAfterByMachineAndTheDefaultStays() {
-        #expect(DevGrouping.standard == .repo)
+        #expect(DevGrouping.standard == .machine)
         let offered = DevGrouping.offered(supportsTodos: true)
         #expect(offered.firstIndex(of: .app) == offered.firstIndex(of: .machine).map { $0 + 1 })
         #expect(DevGrouping(rawValue: "app") == .app)

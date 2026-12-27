@@ -2052,7 +2052,10 @@ final class AppModel {
         editDrafts = [:]
         editDraftVersions = [:]
         draftWriter.cancel()
+        // Drafts and the outbox are all fenced and deleted in serial barriers before the empty pairing is persisted:
+        // a kill between any deletion and the registry write must not leave old files for the next hub reusing the ids.
         Self.removeDraftFilesSynchronously(in: stateFolder)
+        discardOutboxNow()
         saveRegistry(registry)
         // The watch drops the credential it holds only when told (#1870): an empty push, as `removeGroup` sends for one group.
         pushWatchConfigs()
@@ -2070,9 +2073,6 @@ final class AppModel {
         // What was picked for a next message goes with the hubs it was for (#2626).
         heldAttachments = [:]
         starterDrafts = [:]
-        // The outbox is derived from the chats just discarded; cancel its debounced write and remove the file before
-        // returning, mirroring the draft files so a queued replacement cannot survive a kill into the next pairing.
-        discardOutboxNow()
     }
 
     /// The PUT response updates immediately; subsequent machines pushes remain authoritative.
@@ -6070,9 +6070,14 @@ final class AppModel {
     @ObservationIgnored var editDraftVersions: [SessionKey: [String: UInt64]] = [:]
     @ObservationIgnored var nextEditDraftVersion: UInt64 = 0
 
-    /// Bumped at every full sign-out (`unpair`): an in-flight edit rewind whose response lands afterwards belongs to
-    /// the dead pairing and must not start a replacement send on the next hub.
+    /// Bumped at every full sign-out (`unpair`): every send enqueued under the old pairing — edit rewind, replacement,
+    /// retry, outbox flush — must not reach the next hub that reuses the same group and ids.
     @ObservationIgnored var pairingGeneration: UInt64 = 0
+
+    /// Whether a send queued under `generation` still belongs to the current pairing.
+    func pairingStillCurrent(_ generation: UInt64) -> Bool {
+        generation == pairingGeneration
+    }
 
     /// A child's unsent text belongs to the parent page. A parent that already has a draft keeps it.
     func moveDraft(from: SessionKey, to: SessionKey) {
@@ -6421,6 +6426,8 @@ final class AppModel {
 
     func retry(_ key: SessionKey, _ msg: PendingMessage, clearDraft: String? = nil) {
         guard allowSend(key, forMessage: true) else { return }
+        // Captured before the receipt GET and the send queue wait: an unpair while either runs invalidates this retry.
+        let generation = pairingGeneration
         let store = chat(key)
         guard let i = store.pending.firstIndex(where: { $0.id == msg.id }) else { return }
         guard store.pending[i].mayHaveArrived == true else {
@@ -6445,7 +6452,7 @@ final class AppModel {
                 #endif
             }
             if refused || retryingEffort || retryingSwitch { saveOutbox() }
-            if store.pending[i].state == .waiting { flushOutbox() } else { deliver(key, store.pending[i], clearDraft: clearDraft) }
+            if store.pending[i].state == .waiting { flushOutbox() } else { deliver(key, store.pending[i], clearDraft: clearDraft, pairingGeneration: generation) }
             return
         }
         chat(key).pending[i].state = .sending
@@ -6474,7 +6481,7 @@ final class AppModel {
             agentSwitch.clearUncertainSending(key, id: msg.id)
             readyAgain(&chat(key).pending[j])
             saveOutbox()
-            deliver(key, chat(key).pending[j], clearDraft: clearDraft)
+            deliver(key, chat(key).pending[j], clearDraft: clearDraft, pairingGeneration: generation)
         }
     }
 
@@ -6506,11 +6513,18 @@ final class AppModel {
         if msg.state == .waiting { flushOutbox() }
     }
 
-    private func deliver(_ key: SessionKey, _ msg: PendingMessage, clearDraft: String? = nil) {
+    private func deliver(_ key: SessionKey, _ msg: PendingMessage, clearDraft: String? = nil,
+                         pairingGeneration: UInt64? = nil) {
+        let generation = pairingGeneration ?? self.pairingGeneration
         chat(key).beginSendFeedback(msg)
         let turn = sendTurns.take(key)
         Task {
             await sendTurns.run(turn) {
+                // Sign-out while queued behind an earlier turn: drop the bubble and never reach the next pairing.
+                guard self.pairingStillCurrent(generation) else {
+                    if let current = existingChat(key) { current.pending.removeAll { $0.id == msg.id } }
+                    return
+                }
                 guard !isDeletedConversation(key) else { return }
                 if msg.editGroupID == nil, waitsBehindAnother(key, msg.id) {
                     holdBehind(key, msg.id)
@@ -6555,8 +6569,12 @@ final class AppModel {
         )
         directSendRetries[retryKey] = op
         let socket = socket(key.group)
+        let generation = pairingGeneration
         do {
             try await sendTurns.run(sendTurns.take(key)) {
+                guard self.pairingStillCurrent(generation) else {
+                    throw APIError(status: 503, message: "Can't reach the hub")
+                }
                 try await OpRetry.untilDelivered(keepTrying: { socket?.takesWrites == true }) {
                     try await api.send(key, text: text, images: images, launcher: op.delivery.launcher, model: op.delivery.model,
                                        clientMsgID: op.id.uuidString, opID: op.id, steer: op.delivery.steer)

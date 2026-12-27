@@ -156,7 +156,12 @@ extension AppModel {
     }
 
     private func sendInTurn(_ key: SessionKey, _ msg: PendingMessage) async -> SendOutcome? {
-        await sendTurns.run(sendTurns.take(key)) {
+        let generation = pairingGeneration
+        return await sendTurns.run(sendTurns.take(key)) {
+            guard pairingStillCurrent(generation) else {
+                if let current = existingChat(key) { current.pending.removeAll { $0.id == msg.id } }
+                return SendOutcome.failed
+            }
             guard !waitsBehindAnother(key, msg.id) else { return holdBehind(key, msg.id) }
             return settleSend(key, msg.id, await sendPending(key, msg))
         }
@@ -303,11 +308,16 @@ extension AppModel {
         outboxWriter.run { [weak self] in self?.writeOutbox() }
     }
 
-    /// Sign-out of every hub (`unpair`): cancel the debounced write and delete the outbox file synchronously, so a kill
-    /// immediately after sign-out cannot restore old pending bubbles into the next pairing that reuses the group/ids.
+    /// Sign-out of every hub (`unpair`): cancel the debounced write and delete the outbox file in the same serial
+    /// write barrier as the draft files, before the empty pairing is persisted. A kill immediately after sign-out
+    /// then cannot restore old pending bubbles into the next pairing that reuses the group/ids.
     func discardOutboxNow() {
         outboxWriter.cancel()
-        StateCache.removeNow(Self.outboxName, in: stateFolder)
+        let folder = stateFolder
+        let name = Self.outboxName
+        CacheWrites.syncBarrier {
+            StateCache.removeNow(name, in: folder)
+        }
     }
 
     /// The chat's row lists the messages the hub keeps to send later (`kept`). Its bubble, with its Delete, covers this

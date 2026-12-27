@@ -688,7 +688,12 @@ extension AppModel {
         }
         chat(key).pending.append(msg)
         saveOutbox()
+        let generation = pairingGeneration
         let outcome = await sendTurns.run(sendTurns.take(key)) {
+            guard pairingStillCurrent(generation) else {
+                if let current = existingChat(key) { current.pending.removeAll { $0.id == msg.id } }
+                return SendOutcome.failed
+            }
             let outcome = await sendPending(key, msg)
             settleSend(key, msg.id, outcome)
             return outcome

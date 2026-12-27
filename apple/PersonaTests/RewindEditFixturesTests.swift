@@ -1374,4 +1374,139 @@ struct RewindEditFixturesTests {
         #expect(hub.sent("POST", "/api/v1/sessions/hub/conv-1/messages").count == 1,
                 "the queue still sends the replacement when the pairing is unchanged")
     }
+
+    /// Installs a turn that blocks the conversation's send queue until `release`.
+    private func heldSendTurn(_ model: AppModel, _ key: SessionKey) async -> (release: () -> Void, task: Task<Void, Never>) {
+        var release: (() -> Void)?
+        let turn = model.sendTurns.take(key)
+        let task = Task {
+            await model.sendTurns.run(turn) {
+                await withCheckedContinuation { continuation in
+                    release = { continuation.resume() }
+                }
+            }
+        }
+        for _ in 0..<100 where release == nil {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        return (release: { release?() }, task: task)
+    }
+
+    /// Phase 2 fails once and leaves a retry bubble; the Retry turn is then blocked behind a held queue turn.
+    private func failedEditRetrySetup(model: AppModel, key: SessionKey, store: ChatStore, hub: FakeHub) async throws {
+        hub.on("POST", "/api/v1/sessions/hub/conv-1/rewind", json: #"{"branch_group_id":"bg_1"}"#)
+        var attempts = 0
+        hub.on("POST", "/api/v1/sessions/hub/conv-1/messages") { _ in
+            attempts += 1
+            if attempts == 1 { throw APIError(status: 500, message: "temporary") }
+            return Data(#"{"delivered":"sent"}"#.utf8)
+        }
+        let session = try decodeSession(Self.editSessionJSON)
+        let item = try #require(editItems().first)
+        let controller = ChatRewindEditController()
+        beginEdit(controller, key: key, item: item, session: session, store: store, model: model)
+        controller.type("First half", model: model)
+        await controller.submitEdit(model: model, items: store.itemsWithBranchGroups,
+                                     currentHistory: store.history, currentTailID: store.items.last?.id)
+        for _ in 0..<100 where store.pending.isEmpty || store.pending.first?.state != .failed {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(store.pending.first?.state == .failed)
+        #expect(hub.sent("POST", "/api/v1/sessions/hub/conv-1/messages").count == 1)
+    }
+
+    /// A Retry queued behind an earlier turn is dropped when unpair + re-pair happen before the turn runs.
+    @Test func retryQueuedBehindTurnAfterUnpairIsDroppedToNewHub() async throws {
+        let (model, folder) = try pairedDraftModel(groups: [""])
+        model.saveRegistryForTests = { _ in }
+        let session = try decodeSession(Self.editSessionJSON)
+        let oldHub = FakeHub(url: "https://old-hub.invalid")
+        model.apiForTests = oldHub.client
+        model.handle(.sessions(machineID: session.machineID, [session]), group: session.group)
+        model.landPendingSessions()
+        let key = session.key
+        let store = model.chat(key)
+        store.replace(with: editItems(), hasMore: false, span: ItemSpan(history: "hist-1", from: nil, to: 2))
+
+        try await failedEditRetrySetup(model: model, key: key, store: store, hub: oldHub)
+        let failedID = try #require(store.pending.first?.id)
+        let blocker = await heldSendTurn(model, key)
+        model.retry(key, store.pending[0])
+        for _ in 0..<100 where store.pending.first?.state != .sending {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        model.unpair()
+
+        let newHub = FakeHub(url: "https://new-hub.invalid")
+        newHub.on("POST", "/api/v1/sessions/hub/conv-1/messages", json: #"{"delivered":"sent"}"#)
+        model.apiForTests = newHub.client
+        model.handle(.sessions(machineID: session.machineID, [session]), group: session.group)
+        model.landPendingSessions()
+        let newStore = model.chat(key)
+        newStore.replace(with: editItems(), hasMore: false, span: ItemSpan(history: "hist-1", from: nil, to: 2))
+
+        blocker.release()
+        for _ in 0..<75 where newHub.sent("POST", "/api/v1/sessions/hub/conv-1/messages").isEmpty {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        #expect(oldHub.sent("POST", "/api/v1/sessions/hub/conv-1/messages").count == 1, "the old attempt is the only old-hub request")
+        #expect(newHub.sent("POST", "/api/v1/sessions/hub/conv-1/messages").isEmpty,
+                "a queued Retry must not reach the new pairing")
+        #expect(newStore.pending.isEmpty, "the old retry bubble is not rebuilt in the new pairing")
+        _ = failedID
+        _ = folder
+    }
+
+    /// Positive side: with the same pairing, a Retry that waited behind an earlier turn still sends once the queue frees.
+    @Test func retryQueuedBehindTurnWithoutUnpairStillSends() async throws {
+        let (model, _) = try pairedDraftModel(groups: [""])
+        model.saveRegistryForTests = { _ in }
+        let session = try decodeSession(Self.editSessionJSON)
+        let hub = FakeHub(url: "https://hub.invalid")
+        model.apiForTests = hub.client
+        model.handle(.sessions(machineID: session.machineID, [session]), group: session.group)
+        model.landPendingSessions()
+        let key = session.key
+        let store = model.chat(key)
+        store.replace(with: editItems(), hasMore: false, span: ItemSpan(history: "hist-1", from: nil, to: 2))
+
+        try await failedEditRetrySetup(model: model, key: key, store: store, hub: hub)
+        let blocker = await heldSendTurn(model, key)
+        model.retry(key, store.pending[0])
+        for _ in 0..<100 where store.pending.first?.state != .sending {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        blocker.release()
+        for _ in 0..<100 where hub.sent("POST", "/api/v1/sessions/hub/conv-1/messages").count < 2 {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(hub.sent("POST", "/api/v1/sessions/hub/conv-1/messages").count == 2,
+                "the queued Retry sends when the pairing is unchanged")
+        #expect(hub.sent("POST", "/api/v1/sessions/hub/conv-1/rewind").count == 1, "Retry never rewinds again")
+    }
+
+    /// The outbox file is gone at the exact moment the empty pairing is persisted (a debounced rewrite was queued).
+    @Test func unpairDeletesOutboxBeforePersistingEmptyPairing() async throws {
+        let (model, folder) = try pairedDraftModel(groups: [""])
+        let key = SessionKey(machineID: "hub", sessionID: "conv-1")
+        model.chat(key).pending.append(PendingMessage(text: "queued", images: []))
+        model.writeOutbox()
+        await CacheWrites.drain()
+        let outboxFile = folder.appending(path: "outbox.json")
+        #expect(FileManager.default.fileExists(atPath: outboxFile.path), "seed outbox reached disk")
+
+        model.saveOutbox() // queue a debounced rewrite that unpair must cancel
+
+        var outboxGoneAtRegistrySave = false
+        model.saveRegistryForTests = { _ in
+            outboxGoneAtRegistrySave = !FileManager.default.fileExists(atPath: outboxFile.path)
+        }
+        model.unpair()
+
+        #expect(outboxGoneAtRegistrySave, "outbox must be deleted before the empty registry is saved")
+        #expect(!FileManager.default.fileExists(atPath: outboxFile.path))
+    }
 }

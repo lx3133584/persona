@@ -2871,6 +2871,9 @@ var errCardHandedToOwner = errors.New("this interaction was handed to the user")
 // restart is not kept: a question that may have rung then only goes back on the apps when its time is up, while an
 // approval rings (ringAsks). True when it was routed.
 func (s *Service) restoreRoute(ctx context.Context, ix proto.Interaction) bool {
+	if s.roleCardSessionFenced(ix.MachineID, ix.SessionID) {
+		return true // consumed by the same old-review fence as routeCard; never fall through to another recipient
+	}
 	if s.restoreOnChain(ctx, ix) {
 		return true // a dispatched agent's card climbs its custody chain again (card_route.go)
 	}

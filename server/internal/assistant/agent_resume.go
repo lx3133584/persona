@@ -338,6 +338,7 @@ func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c p
 	}
 	if task != nil {
 		if err := task.revalidateActiveLinkBeforeSend(sctx, s, self, am, c); err != nil {
+			sendNote.sent(sctx, rpc.NotSent(err), task.followupRef())
 			return "", task.sendFailed(sctx, s, err)
 		}
 		sctx = context.WithValue(sctx, placementTaskKey{}, task.todo.ID)
@@ -348,13 +349,13 @@ func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c p
 		if full && sendUnknown(err) {
 			// This start carried no prompt. Keep supervision of the possibly resumed agent, but no turn is
 			// attributed to text that the second call never sent.
-			sendNote.sent(sctx, rpc.NotSent(err))
+			sendNote.sent(sctx, rpc.NotSent(err), task.followupRef())
 			if task != nil && task.made {
 				s.taskCard(sctx, task.self, task.todo.ID, task.wake)
 			}
 			return "", rpc.NotSent(fmt.Errorf("%w (the agent may have resumed without a first message; check with agent_read before resuming again)", err))
 		}
-		sendNote.sent(sctx, err)
+		sendNote.sent(sctx, err, task.followupRef())
 		if sendUnknown(err) {
 			return "", task.sendFailed(sctx, s, err)
 		}
@@ -367,6 +368,7 @@ func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c p
 	if full || goalBeforeText {
 		if task != nil {
 			if err := task.revalidateActiveLinkBeforeSend(sctx, s, self, am, c); err != nil {
+				sendNote.sent(sctx, rpc.NotSent(err), task.followupRef())
 				return "", task.sendFailed(sctx, s, err)
 			}
 		}
@@ -377,7 +379,7 @@ func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c p
 			Compacted bool `json:"compacted"`
 		}
 		err = s.call(sctx, am.ID, DeviceSessionSend, send, &sent)
-		sendNote.sent(sctx, err)
+		sendNote.sent(sctx, err, task.followupRef())
 		if err != nil {
 			if sendUnknown(err) {
 				return "", task.sendFailed(sctx, s, err)
@@ -392,7 +394,7 @@ func (s *Service) resumeAndSend(ctx context.Context, self string, am Device, c p
 			compacted = fmt.Sprintf(" Its context was nearly full (%d of %d tokens), so it compacted it with its own /compact first.", c.ContextTokens, c.ContextWindow)
 		}
 	} else {
-		sendNote.sent(sctx, err)
+		sendNote.sent(sctx, err, task.followupRef())
 	}
 	if task != nil {
 		task.observeActiveLinkAfterSend(s, am.ID, c.SessionID)

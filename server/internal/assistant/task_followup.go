@@ -5,9 +5,27 @@ import (
 	"time"
 )
 
-// Only a confirmed send from this task's supervisor resets its unattended-stop clock.
-func (s *Service) noteTaskFollowup(ctx context.Context, self, mid, sid string) {
-	t, ok := s.taskOf(ctx, mid, sid)
+// Only a confirmed send from this task's supervisor resets its unattended-stop clock. When a task send
+// supplies a validated route, accounting stays on that exact to-do and link generation instead of looking up
+// whichever to-do owns the session after the node call.
+func (s *Service) noteTaskFollowup(ctx context.Context, self, mid, sid string, route ...taskFollowupRef) {
+	var t Todo
+	var ok bool
+	if len(route) > 0 && route[0].todoID != "" {
+		want := route[0]
+		current, active := s.openTodoOfAgent(mid, sid)
+		switch {
+		case want.detached && active:
+			return // the validated route had no active link; any link now is a different generation
+		case !want.detached && (!active || current.ID != want.todoID):
+			return
+		case !want.detached && !want.linkedAt.IsZero() && !todoAgentLinkAt(current, mid, sid, want.linkedAt):
+			return
+		}
+		t, ok = s.todoNow(want.todoID)
+	} else {
+		t, ok = s.taskOf(ctx, mid, sid)
+	}
 	if !ok || t.Supervision == nil || t.Supervision.Supervisor != self {
 		return
 	}
@@ -37,4 +55,13 @@ func (s *Service) noteTaskFollowup(ctx context.Context, self, mid, sid string) {
 	}
 	s.todos.mu.Unlock()
 	s.todosChanged(ctx)
+}
+
+func todoAgentLinkAt(t Todo, mid, sid string, linkedAt time.Time) bool {
+	for _, a := range t.Agents {
+		if a.MachineID == mid && a.SessionID == sid && a.ReleasedAt == nil && a.DismissedAt == nil && a.LinkedAt.Equal(linkedAt) {
+			return true
+		}
+	}
+	return false
 }

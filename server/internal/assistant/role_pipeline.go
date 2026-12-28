@@ -267,8 +267,8 @@ func (s *Service) saveRolePipeline(ctx context.Context, p *assistantwire.RolePip
 			return nil, errRolePipelineConflict
 		}
 		p.Revision = expected + 1
+		s.publishRolePipelineCacheLocked(p)
 		s.rolePipelines.mu.Unlock()
-		s.publishRolePipelineCache(p)
 		s.todosChanged(ctx)
 		return rolepipeline.Clone(p), nil
 	}
@@ -539,8 +539,27 @@ type pipelineReworkWrite struct {
 }
 
 // preparePipelineRework validates the live document and applies the rework to a clone for the write boundary.
-func preparePipelineRework(p *assistantwire.RolePipeline, note string, now time.Time) (*pipelineReworkWrite, error) {
+// from is the currently linked verdict session; legacy documents backfill it into the existing StageSessions
+// history so the old reviewer's fence survives a restart without adding a new wire field.
+func preparePipelineRework(p *assistantwire.RolePipeline, note string, now time.Time, from *assistantwire.RolePipelineStageSession) (*pipelineReworkWrite, error) {
 	doc := rolepipeline.Clone(p)
+	if from != nil && from.SessionID != "" && p.Current >= 0 && p.Current < len(p.Stages) {
+		ss := *from
+		ss.StageIndex = p.Current
+		if ss.At.IsZero() {
+			ss.At = now
+		}
+		found := false
+		for _, old := range doc.StageSessions {
+			if old.StageIndex == ss.StageIndex && old.MachineID == ss.MachineID && old.SessionID == ss.SessionID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			doc.StageSessions = append(doc.StageSessions, ss)
+		}
+	}
 	changed, _, err := rolepipeline.SyncTaskReview(doc, reviewRework, note, now)
 	if err != nil {
 		return nil, err
@@ -553,11 +572,11 @@ func preparePipelineRework(p *assistantwire.RolePipeline, note string, now time.
 	if err != nil {
 		return nil, err
 	}
-	from := -1
+	fromStage := -1
 	if n := len(doc.Reworks); n > 0 {
-		from = doc.Reworks[n-1].FromStage
+		fromStage = doc.Reworks[n-1].FromStage
 	}
-	return &pipelineReworkWrite{doc: doc, raw: raw, expectedRevision: p.Revision, fromStage: from}, nil
+	return &pipelineReworkWrite{doc: doc, raw: raw, expectedRevision: p.Revision, fromStage: fromStage}, nil
 }
 
 // publishRolePipelineCache is the sole cache overwrite entry point. A slow store read carrying an older revision must
@@ -566,9 +585,15 @@ func (s *Service) publishRolePipelineCache(p *assistantwire.RolePipeline) {
 	if p == nil {
 		return
 	}
-	id := string(p.TodoID)
 	s.rolePipelines.mu.Lock()
 	defer s.rolePipelines.mu.Unlock()
+	s.publishRolePipelineCacheLocked(p)
+}
+
+// publishRolePipelineCacheLocked is publishRolePipelineCache with rolePipelines.mu already held. The storeless
+// CAS path uses it in the same critical section as its revision check, so equal expected revisions have one winner.
+func (s *Service) publishRolePipelineCacheLocked(p *assistantwire.RolePipeline) {
+	id := string(p.TodoID)
 	if s.rolePipelines.byTodo == nil {
 		s.rolePipelines.byTodo = map[string]*assistantwire.RolePipeline{}
 	}
@@ -637,9 +662,26 @@ func (s *Service) roleStageSessionFenced(ctx context.Context, todoID, machine, s
 			}
 		}
 	}
+	if !durable && rolepipeline.StageBoundToAgent(p, assistantwire.RolePipelineMachineID(machine), assistantwire.RolePipelineSessionID(session)) {
+		s.unfenceRoleStageSession(todoID, machine, session)
+		return false
+	}
 	if !durable {
-		// The durable document no longer contains the old assignment (it was legally rebound); drop a stale
-		// in-memory fence as well.
+		// Missing legacy history is not evidence of a new assignment. Keep an in-memory fence unless a
+		// recorded StageSession explicitly proves a later generation; new reworks also backfill that history.
+		if inMemory && len(p.Reworks) > 0 {
+			rwAt, _ := rolepipeline.LatestReworkAt(p)
+			later := false
+			for _, ss := range p.StageSessions {
+				if string(ss.MachineID) == machine && string(ss.SessionID) == session && ss.At.After(rwAt) {
+					later = true
+					break
+				}
+			}
+			if !later {
+				return true
+			}
+		}
 		s.unfenceRoleStageSession(todoID, machine, session)
 		return false
 	}
@@ -733,12 +775,16 @@ func (s *Service) applyPipelineReworkWrite(ctx context.Context, t Todo, w *pipel
 		// findings in place. The link itself is released when the writer handoff settles (success or failure);
 		// dispatchRoleStageStatus reports whether that asynchronous handoff was started.
 		var fencedAgent *TodoAgent
-		if agent, active := rolePipelineAgent(cur); active &&
-			!rolepipeline.StageBoundToAgent(w.doc, assistantwire.RolePipelineMachineID(agent.MachineID), assistantwire.RolePipelineSessionID(agent.SessionID)) {
-			s.fenceRoleStageSession(t.ID, agent.MachineID, agent.SessionID)
-			s.interruptRoleStageAgent(ctx, agent)
-			a := agent
-			fencedAgent = &a
+		if agent, active := rolePipelineAgent(cur); active {
+			target, recorded := rolepipeline.StageSessionFor(w.doc, w.doc.Current)
+			ownsTarget := recorded && target.MachineID == assistantwire.RolePipelineMachineID(agent.MachineID) &&
+				target.SessionID == assistantwire.RolePipelineSessionID(agent.SessionID)
+			if !ownsTarget {
+				s.fenceRoleStageSession(t.ID, agent.MachineID, agent.SessionID)
+				s.interruptRoleStageAgent(ctx, agent)
+				a := agent
+				fencedAgent = &a
+			}
 		}
 		if w.fromStage >= 0 && w.fromStage < len(w.doc.Stages) {
 			s.releaseSeats(ctx, t.ID, w.doc.Stages[w.fromStage].VerifySeats)
@@ -751,9 +797,24 @@ func (s *Service) applyPipelineReworkWrite(ctx context.Context, t Todo, w *pipel
 			// No handoff operation owns the previous session (no prior stage binding, or it was rejected before
 			// claim): detach it now. A failed unlink keeps the fence and the link in memory; the durable pipeline
 			// record fences it after a restart.
-			if relErr := s.releaseRoleStageAgent(ctx, t.ID, fencedAgent.MachineID, fencedAgent.SessionID); relErr != nil {
+			if relErr := s.releaseReworkedRoleStageAgent(ctx, t.ID, w.doc, fencedAgent.MachineID, fencedAgent.SessionID); relErr != nil {
 				s.logf("task %s: release reviewer after rework failed: %v", t.ID, relErr)
 				status = roleDispatchFailed
+			} else {
+				cur, lerr := s.loadRolePipeline(ctx, t.ID)
+				if lerr == nil && cur != nil && cur.State == assistantwire.RolePipelineStateRework {
+					// Preparation failed before ClaimDelivery. If the first unlink failed, this successful retry must
+					// also finish the blocked receipt; otherwise no Delivery exists for the poll loop to reconcile.
+					reason := "the producing worker could not start"
+					saved, _, applyErr := s.applyRolePipelineReceipt(ctx, t.ID, assistantwire.RolePipelineReceipt{
+						StageIndex: cur.Current, Kind: assistantwire.RoleReceiptBlocked, Summary: reason,
+					}, cur.Revision, time.Now())
+					if applyErr != nil {
+						s.logf("task %s: settle handoff after release retry: %v", t.ID, applyErr)
+					} else if saved != nil && saved.State == assistantwire.RolePipelineNeedsUser {
+						s.notifyPipelineHandoffBlocked(t, reason, "prepare-retry@"+fmt.Sprint(cur.Revision))
+					}
+				}
 			}
 		}
 		return status
@@ -772,7 +833,7 @@ func pipelineReworkDeliveryWords(status string) string {
 	case roleDispatchStarting, roleDispatchParallel, roleDispatchPersonal, roleDispatchIdle, "":
 		return "The producing-stage worker is being handed off (a fresh worker in the existing workspace), so delivery is pending; if it cannot start, the task becomes needs_user and you are told"
 	case roleDispatchFailed:
-		return "The producing-stage handoff could not start; the task is marked needs_user and the failure is reported"
+		return "The producing-stage handoff could not start; its final state is not confirmed here, so check the task and whether the old review session was detached before retrying"
 	default:
 		return "Delivery to the producing stage is pending; if it cannot start, the task becomes needs_user"
 	}
@@ -965,17 +1026,80 @@ func (s *Service) startRoleWorker(ctx context.Context, t Todo, resolved assistan
 // database unlink failure is returned without clearing the report fence or the in-memory link: callers must not
 // pretend the session is detached, and the durable pipeline rework record keeps it fenced after a restart.
 func (s *Service) releaseRoleStageAgent(ctx context.Context, todoID, machine, session string) error {
+	return s.releaseRoleStageAgentGeneration(ctx, todoID, machine, session, time.Time{}, false)
+}
+
+type roleStageGenerationStore interface {
+	UnlinkTodoAgentIfLinkedAtOrBefore(ctx context.Context, todoID, machineID, sessionID string, linkedAt time.Time) (bool, error)
+}
+
+// releaseRoleStageAgentForRework releases only the link generation that the current rework observed. A legal
+// reassignment after that timestamp is a new generation and survives a late delivery finish, in PostgreSQL and in
+// the in-memory test/legacy stores alike.
+func (s *Service) releaseRoleStageAgentForRework(ctx context.Context, todoID, machine, session string, reworkAt time.Time) error {
+	return s.releaseRoleStageAgentGeneration(ctx, todoID, machine, session, reworkAt, true)
+}
+
+func (s *Service) releaseReworkedRoleStageAgent(ctx context.Context, todoID string, p *assistantwire.RolePipeline, machine, session string) error {
+	if p != nil && len(p.Reworks) > 0 {
+		return s.releaseRoleStageAgentForRework(ctx, todoID, machine, session, p.Reworks[len(p.Reworks)-1].At)
+	}
+	return s.releaseRoleStageAgent(ctx, todoID, machine, session)
+}
+
+func (s *Service) releaseRoleStageAgentGeneration(ctx context.Context, todoID, machine, session string, reworkAt time.Time, generationGuard bool) error {
 	if machine == "" || session == "" {
 		return nil
 	}
-	if st := s.todoDB(); st != nil {
-		if err := st.UnlinkTodoAgent(ctx, todoID, machine, session); err != nil {
-			s.logf("task %s: unlink finished stage agent: %v", todoID, err)
-			return err
+	s.todos.writing.Lock()
+	released := true
+	var err error
+	newGeneration := generationGuard && s.roleStageLinkAfter(todoID, machine, session, reworkAt)
+	if newGeneration {
+		released = false
+	} else if st := s.todoDB(); st != nil {
+		guarded, ok := st.(roleStageGenerationStore)
+		switch {
+		case generationGuard && ok:
+			released, err = guarded.UnlinkTodoAgentIfLinkedAtOrBefore(ctx, todoID, machine, session, reworkAt)
+		default:
+			err = st.UnlinkTodoAgent(ctx, todoID, machine, session)
 		}
 	}
+	if err == nil && released {
+		s.markRoleStageAgentReleased(todoID, machine, session, time.Now().UTC())
+	}
+	s.todos.writing.Unlock()
+	if err != nil {
+		s.logf("task %s: unlink finished stage agent: %v", todoID, err)
+		return err
+	}
+	if !released {
+		s.unfenceRoleStageSession(todoID, machine, session)
+		return nil
+	}
+	s.linksChanged(ctx)
+	s.todosChanged(ctx)
+	return nil
+}
+
+// roleStageLinkAfter is called with todos.writing held, so a local relink cannot pass the check and commit
+// before the corresponding unlink. PostgreSQL additionally carries the predicate across hub processes.
+func (s *Service) roleStageLinkAfter(todoID, machine, session string, at time.Time) bool {
+	t, ok := s.todoNow(todoID)
+	if !ok {
+		return false
+	}
+	for _, a := range t.Agents {
+		if a.MachineID == machine && a.SessionID == session && a.ReleasedAt == nil && a.DismissedAt == nil && a.LinkedAt.After(at) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Service) markRoleStageAgentReleased(todoID, machine, session string, now time.Time) {
 	s.unfenceRoleStageSession(todoID, machine, session)
-	now := time.Now().UTC()
 	s.todos.mu.Lock()
 	if target := s.todos.todos[todoID]; target != nil {
 		for i := range target.Agents {
@@ -991,9 +1115,6 @@ func (s *Service) releaseRoleStageAgent(ctx context.Context, todoID, machine, se
 		delete(s.todos.activeBySession, [2]string{machine, session})
 	}
 	s.todos.mu.Unlock()
-	s.linksChanged(ctx)
-	s.todosChanged(ctx)
-	return nil
 }
 
 // handoffRoleStage starts a fresh Agent for a stage the live session cannot satisfy. It returns the delivery state:
@@ -1018,12 +1139,23 @@ func (s *Service) handoffRoleStage(ctx context.Context, t Todo, p *assistantwire
 	stage.Worktree = stage.Worktree && s.taskWorkspacePreference(ctx) != preferNone
 	reworkBack := p.State == assistantwire.RolePipelineStateRework &&
 		len(p.Reworks) > 0 && p.Reworks[len(p.Reworks)-1].ToStage == stageIndex
+	// A rework returns to an earlier producing stage while the review session is still linked. Only reuse the
+	// linked session when it is that target stage's own worker; otherwise always hand off so the findings never
+	// get delivered back to the review session. Compute this before resolution so a failed in-place preparation
+	// cannot accidentally release the current producing worker as if it were the old reviewer.
+	activeIsTarget := false
+	if reworkBack && active {
+		if target, ok := rolepipeline.StageSessionFor(p, stageIndex); ok &&
+			string(target.MachineID) == agent.MachineID && string(target.SessionID) == agent.SessionID {
+			activeIsTarget = true
+		}
+	}
 	block := func(err error) {
 		s.logf("task %s: stage %d handoff: %v", t.ID, stageIndex+1, err)
-		if reworkBack && active {
+		if reworkBack && active && !activeIsTarget {
 			// Do not persist needs_user until the old review session is durably detached; a failed unlink keeps the
 			// fence and link and leaves reconciliation to retry the release.
-			if relErr := s.releaseRoleStageAgent(ctx, t.ID, agent.MachineID, agent.SessionID); relErr != nil {
+			if relErr := s.releaseReworkedRoleStageAgent(ctx, t.ID, p, agent.MachineID, agent.SessionID); relErr != nil {
 				s.logf("task %s: release reviewer after rejected handoff failed: %v", t.ID, relErr)
 				return
 			}
@@ -1041,16 +1173,6 @@ func (s *Service) handoffRoleStage(ctx context.Context, t Todo, p *assistantwire
 		return roleDispatchFailed
 	}
 	launch := rolepipeline.ResolvedStage(stage, resolved)
-	// A rework returns to an earlier producing stage while the review session is still linked. Only reuse the
-	// linked session when it is that target stage's own worker; otherwise always hand off so the findings never
-	// get delivered back to the review session.
-	activeIsTarget := false
-	if reworkBack && active {
-		if target, ok := rolepipeline.StageSessionFor(p, stageIndex); ok &&
-			string(target.MachineID) == agent.MachineID && string(target.SessionID) == agent.SessionID {
-			activeIsTarget = true
-		}
-	}
 	if active && !rolepipeline.NeedsHandoff(p, prev, launch) && !(reworkBack && !activeIsTarget) {
 		outcome, sendErr := s.sendRoleStageMessage(ctx, t, p, stageIndex)
 		if sendErr != nil {
@@ -1101,7 +1223,7 @@ func (s *Service) handoffRoleStage(ctx context.Context, t Todo, p *assistantwire
 		if sendUnknown(err) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || err == nil && c.SessionID == "" {
 			if reworkBack && previous != "" {
 				// The node outcome is unknown: do not leave the old review session live under the rewound pipeline.
-				if relErr := s.releaseRoleStageAgent(ctx, t.ID, string(prev.MachineID), string(previous)); relErr != nil {
+				if relErr := s.releaseReworkedRoleStageAgent(ctx, t.ID, p, string(prev.MachineID), string(previous)); relErr != nil {
 					s.logf("task %s: release reviewer after unknown start failed: %v", t.ID, relErr)
 				}
 			}
@@ -1945,7 +2067,10 @@ func (h personalHost) Call(ctx context.Context, machine, method string, params, 
 func (h personalHost) Link(ctx context.Context, ss assistantwire.RolePipelineStageSession) error {
 	return h.s.linkTodoAgentMembership(ctx, h.t.ID, string(ss.MachineID), string(ss.SessionID), h.t.Title, ss.Cwd, ss.Agent, "", "role-stage", "", todoAgentLinkMode{})
 }
-func (h personalHost) Release(ctx context.Context, machine assistantwire.RolePipelineMachineID, session assistantwire.RolePipelineSessionID) error {
+func (h personalHost) Release(ctx context.Context, machine assistantwire.RolePipelineMachineID, session assistantwire.RolePipelineSessionID, reworkAt ...time.Time) error {
+	if len(reworkAt) > 0 && !reworkAt[0].IsZero() {
+		return h.s.releaseRoleStageAgentForRework(ctx, h.t.ID, string(machine), string(session), reworkAt[0])
+	}
 	return h.s.releaseRoleStageAgent(ctx, h.t.ID, string(machine), string(session))
 }
 
@@ -1967,7 +2092,9 @@ func (s *Service) pollRoleDeliveries(ctx context.Context) {
 				continue
 			}
 			if cur, lerr := s.loadRolePipeline(ctx, id); lerr == nil && cur != nil &&
-				cur.State == assistantwire.RolePipelineNeedsUser && cur.Delivery == nil {
+				cur.State == assistantwire.RolePipelineNeedsUser {
+				// Timeout keeps Delivery so a late receipt can still claim it. The stable operation key makes this
+				// wake idempotent across later polls; retaining the operation must not suppress the supervisor wake.
 				s.notifyPipelineHandoffBlocked(t, "the stage handoff was not confirmed", key)
 			}
 		}

@@ -16,7 +16,7 @@ type DeliveryHost interface {
 	Save(context.Context, *assistantwire.RolePipeline, int64, time.Time) (*assistantwire.RolePipeline, error)
 	Call(context.Context, string, string, any, any) error
 	Link(context.Context, assistantwire.RolePipelineStageSession) error
-	Release(context.Context, assistantwire.RolePipelineMachineID, assistantwire.RolePipelineSessionID) error
+	Release(context.Context, assistantwire.RolePipelineMachineID, assistantwire.RolePipelineSessionID, ...time.Time) error
 }
 
 // StillClaimed checks cancellation again after slow workspace preparation.
@@ -39,6 +39,31 @@ func settled(p *assistantwire.RolePipeline) bool {
 
 func delivering(p *assistantwire.RolePipeline) bool {
 	return p != nil && p.Current >= 0 && p.Current < len(p.Stages) && (p.State == assistantwire.RolePipelineRunning || p.State == assistantwire.RolePipelineStateRework)
+}
+
+// deliveryReworkAt binds Release to the generation observed by this exact return-to-production operation.
+// A zero timestamp means an ordinary stage handoff (or target cleanup), whose release has no generation guard.
+func deliveryReworkAt(p *assistantwire.RolePipeline, op *assistantwire.RoleStageDelivery) time.Time {
+	if p == nil || op == nil || op.Previous == "" || len(p.Reworks) == 0 {
+		return time.Time{}
+	}
+	rework := p.Reworks[len(p.Reworks)-1]
+	if rework.ToStage != op.Target.StageIndex {
+		return time.Time{}
+	}
+	for i := len(p.StageSessions) - 1; i >= 0; i-- {
+		ss := p.StageSessions[i]
+		if ss.StageIndex != rework.FromStage || ss.MachineID != op.Target.MachineID || ss.SessionID != op.Previous {
+			continue
+		}
+		if ss.At.After(rework.At) {
+			return time.Time{}
+		}
+		return rework.At
+	}
+	// A later operation on the target stage has a target-stage Previous, not the old FROM-stage reviewer.
+	// It must use ordinary release; applying the old rework timestamp would strand its current worker.
+	return time.Time{}
 }
 
 // ClaimDelivery fences concurrent dispatchers before the node sees any work.
@@ -92,7 +117,7 @@ func FinishDelivery(ctx context.Context, h DeliveryHost, op *assistantwire.RoleS
 		// fails, do not save needs_user and do not clear the fence: the delivery stays claimed for reconciliation,
 		// and the durable rework record keeps the old session out after a restart.
 		if wasRework && op.Previous != "" {
-			if relErr := h.Release(ctx, target.MachineID, assistantwire.RolePipelineSessionID(op.Previous)); relErr != nil {
+			if relErr := h.Release(ctx, target.MachineID, assistantwire.RolePipelineSessionID(op.Previous), deliveryReworkAt(p, op)); relErr != nil {
 				return relErr
 			}
 		}
@@ -115,7 +140,7 @@ func FinishDelivery(ctx context.Context, h DeliveryHost, op *assistantwire.RoleS
 		}
 	}
 	if op.Previous != "" && op.Previous != target.SessionID {
-		if relErr := h.Release(ctx, target.MachineID, assistantwire.RolePipelineSessionID(op.Previous)); relErr != nil {
+		if relErr := h.Release(ctx, target.MachineID, assistantwire.RolePipelineSessionID(op.Previous), deliveryReworkAt(p, op)); relErr != nil {
 			return relErr
 		}
 	}
@@ -140,7 +165,8 @@ func FinishDelivery(ctx context.Context, h DeliveryHost, op *assistantwire.RoleS
 }
 
 // ReconcileDelivery uses read-only receipts on restart and after a lost reply.
-// A missing receipt alone cannot establish that the write never ran.
+// A missing receipt alone cannot establish that the write never ran. Proof of failure finishes the operation;
+// a timeout instead becomes needs_user while retaining the key so a late receipt can still finish it.
 func ReconcileDelivery(ctx context.Context, h DeliveryHost, p *assistantwire.RolePipeline, now time.Time) error {
 	if !h.On(ctx) || p == nil || p.Delivery == nil {
 		return nil
@@ -148,56 +174,64 @@ func ReconcileDelivery(ctx context.Context, h DeliveryHost, p *assistantwire.Rol
 	op := p.Delivery
 	target := op.Target
 	age := now.Sub(target.At)
-	// Never write needs_user directly: FinishDelivery owns the blocked decision and releases the previous session
-	// before Save. A failed Release leaves Delivery claimed, so the next poll can retry instead of observing a lost
-	// handoff.
 	read, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
+	var queryErr error
+	provenFailed := false
 	if target.SessionID != "" {
 		var echo proto.SessionEchoStatus
-		err := h.Call(read, string(target.MachineID), proto.MethodSessionEchoStatus, proto.SessionEchoParams{SessionID: wireids.SessionID(target.SessionID), ClientMsgID: wireids.ClientMsgID(op.Key)}, &echo)
-		if err != nil {
-			return err
-		}
-		if echo.State == proto.EchoSeen {
-			return FinishDelivery(ctx, h, op, target.SessionID, "", nil, now)
-		}
-		if age >= 5*time.Minute && delivering(p) {
-			if op.Previous != "" {
-				// A rework handoff must detach the old reviewer before the blocked decision is visible.
-				return FinishDelivery(ctx, h, op, "", "", errors.New("the computer did not receive the stage handoff"), now)
+		queryErr = h.Call(read, string(target.MachineID), proto.MethodSessionEchoStatus, proto.SessionEchoParams{SessionID: wireids.SessionID(target.SessionID), ClientMsgID: wireids.ClientMsgID(op.Key)}, &echo)
+		if queryErr == nil {
+			switch {
+			case echo.State == proto.EchoSeen:
+				return FinishDelivery(ctx, h, op, target.SessionID, "", nil, now)
+			case echo.State == proto.EchoKnownUnseen && age >= time.Minute:
+				provenFailed = true
 			}
-			return markUnconfirmedNeedsUser(ctx, h, p, now)
-		}
-		if echo.State != proto.EchoKnownUnseen || age < time.Minute {
-			return nil
 		}
 	} else {
 		var status proto.StartStatus
-		err := h.Call(read, string(target.MachineID), proto.MethodStartStatus, proto.StartStatusParams{IdempotencyKey: op.Key}, &status)
-		if err != nil {
-			return err
-		}
-		if status.State == proto.StartStatusStarted && status.SessionID != "" {
-			return FinishDelivery(ctx, h, op, assistantwire.RolePipelineSessionID(status.SessionID), "", nil, now)
-		}
-		if age >= 5*time.Minute && delivering(p) {
-			if op.Previous != "" {
-				return FinishDelivery(ctx, h, op, "", "", errors.New("the computer did not receive the stage handoff"), now)
+		queryErr = h.Call(read, string(target.MachineID), proto.MethodStartStatus, proto.StartStatusParams{IdempotencyKey: op.Key}, &status)
+		if queryErr == nil {
+			switch {
+			case status.State == proto.StartStatusStarted && status.SessionID != "":
+				return FinishDelivery(ctx, h, op, assistantwire.RolePipelineSessionID(status.SessionID), "", nil, now)
+			case status.State == proto.StartStatusUnknown && status.RetrySafe:
+				provenFailed = true
 			}
-			return markUnconfirmedNeedsUser(ctx, h, p, now)
-		}
-		if status.State != proto.StartStatusUnknown || !status.RetrySafe {
-			return nil
 		}
 	}
-	return FinishDelivery(ctx, h, op, "", "", errors.New("the computer did not receive the stage handoff"), now)
+	if provenFailed {
+		return FinishDelivery(ctx, h, op, "", "", errors.New("the computer did not receive the stage handoff"), now)
+	}
+	if age >= 5*time.Minute && (delivering(p) || p.State == assistantwire.RolePipelineNeedsUser) {
+		return markUnconfirmedNeedsUser(ctx, h, p, now)
+	}
+	if queryErr != nil {
+		return queryErr
+	}
+	return nil
 }
 
-// markUnconfirmedNeedsUser keeps the operation claimed while the stage may still echo late. It is used for an
-// ordinary queue/start without a previous session to detach; rework handoffs go through FinishDelivery so the old
-// reviewer's Release is durable before the blocked state becomes visible.
+// markUnconfirmedNeedsUser keeps the operation claimed while the stage may still echo late. A rework first
+// detaches its old reviewer, as the failed handoff path does, but timeout alone neither clears Delivery nor records
+// proof of failure. Once needs_user is durable, repeated polls leave the document and notification key unchanged.
 func markUnconfirmedNeedsUser(ctx context.Context, h DeliveryHost, p *assistantwire.RolePipeline, now time.Time) error {
+	if p.State == assistantwire.RolePipelineNeedsUser {
+		return nil
+	}
+	if !delivering(p) {
+		return ErrConflict
+	}
+	if p.Delivery.Previous != "" {
+		if reworkAt := deliveryReworkAt(p, p.Delivery); !reworkAt.IsZero() {
+			// Only a return-to-production timeout detaches the old reviewer. An ordinary Running handoff
+			// keeps the previous stage's membership exactly as before while retaining its own Delivery.
+			if err := h.Release(ctx, p.Delivery.Target.MachineID, p.Delivery.Previous, reworkAt); err != nil {
+				return err
+			}
+		}
+	}
 	waiting := Clone(p)
 	waiting.State = assistantwire.RolePipelineNeedsUser
 	_, err := h.Save(ctx, waiting, p.Revision, now)

@@ -2042,6 +2042,41 @@ func (d *DB) UnlinkTodoAgent(ctx context.Context, todoID, machineID, sessionID s
 	})
 }
 
+// UnlinkTodoAgentIfLinkedAtOrBefore releases only the assignment generation that a rework observed.
+// A later relink of the same session is left active. The membership lock and UPDATE predicate make the
+// generation check atomic with concurrent relinks; false means the durable link belonged to a newer generation.
+func (d *DB) UnlinkTodoAgentIfLinkedAtOrBefore(ctx context.Context, todoID, machineID, sessionID string, linkedAt time.Time) (bool, error) {
+	conn, err := d.pool.Acquire(ctx)
+	if err != nil {
+		return false, err
+	}
+	defer conn.Release()
+	released := false
+	err = pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		if _, err := lockTodoAgentMembership(ctx, tx, todoID, machineID, sessionID); err != nil {
+			return err
+		}
+		now := time.Now().UTC()
+		tag, err := tx.Exec(ctx, `INSERT INTO todo_agents (todo_id, machine_id, session_id, linked_at, released_at, dismissed_at)
+			VALUES ($1, $2, $3, $4, $4, $4)
+			ON CONFLICT (todo_id, machine_id, session_id) DO UPDATE SET
+				released_at = $4,
+				dismissed_at = $4
+			WHERE todo_agents.linked_at <= $5`,
+			todoID, machineID, sessionID, now, linkedAt.UTC())
+		if err != nil {
+			return err
+		}
+		released = tag.RowsAffected() != 0
+		if !released {
+			return nil
+		}
+		_, err = tx.Exec(ctx, `UPDATE todos SET updated_at = $2 WHERE id = $1`, todoID, now)
+		return err
+	})
+	return released, err
+}
+
 // UpdateTodoAgentSnapshot updates the title and start_error snapshot of an active agent link. A link already holding
 // them is not rewritten (no dead tuple, no WAL).
 func (d *DB) UpdateTodoAgentSnapshot(ctx context.Context, machineID, sessionID, title, startError string) error {

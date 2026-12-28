@@ -190,13 +190,13 @@ const (
 )
 
 // sent is how the noted send went (err: the send call's; the top of this file says what each outcome does).
-func (n *agentSendNote) sent(ctx context.Context, err error) {
+func (n *agentSendNote) sent(ctx context.Context, err error, route ...taskFollowupRef) {
 	if n == nil {
 		return
 	}
 	if n.task == "" {
 		if err == nil {
-			n.s.noteTaskFollowup(ctx, n.from, n.key[0], n.key[1])
+			n.s.noteTaskFollowup(ctx, n.from, n.key[0], n.key[1], route...)
 		}
 		return
 	}
@@ -211,7 +211,7 @@ func (n *agentSendNote) sent(ctx context.Context, err error) {
 	defer cancel()
 	n.s.sendAnswered(ctx, n, how)
 	if err == nil {
-		n.s.noteTaskFollowup(ctx, n.from, n.key[0], n.key[1])
+		n.s.noteTaskFollowup(ctx, n.from, n.key[0], n.key[1], route...)
 	}
 }
 

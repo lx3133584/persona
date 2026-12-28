@@ -1,3 +1,5 @@
+//go:build !assistant_shard || assistant_task
+
 package assistant
 
 import (
@@ -98,6 +100,17 @@ func (st *round3UnlinkFailStore) UnlinkTodoAgent(ctx context.Context, todoID, ma
 		return errors.New("injected unlink failure")
 	}
 	return st.DB.UnlinkTodoAgent(ctx, todoID, machine, session)
+}
+
+func (st *round3UnlinkFailStore) UnlinkTodoAgentIfLinkedAtOrBefore(ctx context.Context, todoID, machine, session string, linkedAt time.Time) (bool, error) {
+	if st.failOnce.CompareAndSwap(true, false) {
+		select {
+		case st.unlinked <- struct{}{}:
+		default:
+		}
+		return false, errors.New("injected unlink failure")
+	}
+	return st.DB.UnlinkTodoAgentIfLinkedAtOrBefore(ctx, todoID, machine, session, linkedAt)
 }
 
 // After a failed DB unlink and a full service reload, the durable rework record keeps the old reviewer fenced.

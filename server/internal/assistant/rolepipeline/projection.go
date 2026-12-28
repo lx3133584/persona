@@ -352,9 +352,6 @@ func ReviewRework(p *assistantwire.RolePipeline) (target int, handled bool, err 
 	if p == nil || p.State == assistantwire.RolePipelineCancelled {
 		return 0, false, nil
 	}
-	if p.Delivery != nil {
-		return 0, false, ErrReviewHandoffBusy
-	}
 	if p.Current < 0 || p.Current >= len(p.Stages) {
 		return 0, false, nil
 	}
@@ -369,7 +366,17 @@ func ReviewRework(p *assistantwire.RolePipeline) (target int, handled bool, err 
 	default:
 		return 0, false, nil
 	}
+	// Only pipeline-owned review paths wait for a handoff. A Running non-verdict producing step returned
+	// handled=false above and keeps its ordinary supervisor feedback route even while its own Delivery is queued.
+	if p.Delivery != nil {
+		return 0, false, ErrReviewHandoffBusy
+	}
 	if p.Current == 0 {
+		if !stageIsVerdict(p.Stages[p.Current]) {
+			// A blocked first producing stage historically reworks in place; it is not a first review
+			// with no producing target. Preserve that existing dispatch and accounting path.
+			return 0, true, nil
+		}
 		return 0, false, ErrNoReviewReworkTarget
 	}
 	target = PreviousProducingStageStrict(p, p.Current)

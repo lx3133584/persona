@@ -1041,6 +1041,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			}
 			if task != nil {
 				if err := task.revalidateActiveLinkBeforeSend(ctx, s, self, am, c); err != nil {
+					note.sent(ctx, rpc.NotSent(err), task.followupRef())
 					return "", task.sendFailed(ctx, s, err)
 				}
 			}
@@ -1050,12 +1051,14 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			} else {
 				err = s.call(lctx, am.ID, DeviceSessionSend, params, &sent)
 			}
-			note.sent(lctx, err) // an unknown answer counts for the agent's next turn: it may still arrive
-			if err == nil && task != nil {
-				// A new active link may have appeared while the node call was in flight. The delivery stays filed under
-				// the pre-send route; do not rebind or mutate the newly discovered task after the fact.
-				task.observeActiveLinkAfterSend(s, am.ID, c.SessionID)
-				s.progressMade(am.ID, c.SessionID, time.Now()) // the supervisor told it something: a new stretch (supervise_progress.go)
+			note.sent(lctx, err, task.followupRef()) // an unknown answer counts for the agent's next turn: it may still arrive
+			if err == nil {
+				if task != nil {
+					// A new active link may have appeared while the node call was in flight. The delivery stays filed under
+					// the pre-send route; do not rebind or mutate the newly discovered task after the fact.
+					task.observeActiveLinkAfterSend(s, am.ID, c.SessionID)
+				}
+				s.progressMade(am.ID, c.SessionID, time.Now()) // every confirmed send starts a new stretch, with or without task
 			}
 			if err != nil {
 				if northstar.ErrCode(err) == proto.CodeCompactFailed && !sendUnknown(err) {
@@ -1092,7 +1095,7 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 			return "", task.sendFailed(sctx, s, err)
 		}
 		err = s.call(sctx, am.ID, DeviceSessionSend, params, nil)
-		note.sent(sctx, err)
+		note.sent(sctx, err, task.followupRef())
 		if err != nil {
 			return "", task.sendFailed(sctx, s, err)
 		}

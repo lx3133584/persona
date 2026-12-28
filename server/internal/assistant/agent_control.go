@@ -709,6 +709,28 @@ type handedTask struct {
 	pipelineAttach bool // the to-do was found through a pipeline's recorded stage session, not an active link
 }
 
+// taskFollowupRef binds post-send accounting to the exact route approved before the node call. linkedAt is
+// the active assignment generation; detached marks a released pipeline session for which no active link existed.
+type taskFollowupRef struct {
+	todoID   string
+	linkedAt time.Time
+	detached bool
+}
+
+func (h *handedTask) followupRef() taskFollowupRef {
+	if h == nil {
+		return taskFollowupRef{}
+	}
+	ref := taskFollowupRef{todoID: h.todo.ID, detached: h.pipelineAttach}
+	for _, a := range h.todo.Agents {
+		if a.MachineID == h.run.MachineID && a.SessionID == h.run.SessionID && a.ReleasedAt == nil && a.DismissedAt == nil {
+			ref.linkedAt = a.LinkedAt
+			break
+		}
+	}
+	return ref
+}
+
 // sendTaskAllowed refuses agent_send's task before anything is sent: an agent working for the user's own todo or
 func (s *Service) sendTaskAllowed(ctx context.Context, self string, am Device, c proto.Session, task sendTask, text string) error {
 	if exitText(text) {
@@ -815,7 +837,7 @@ func (s *Service) handTask(ctx context.Context, self string, am Device, c proto.
 					}
 					otherWorkNote = fmt.Sprintf(" Note: %s is already working on your task %s (%q); your message was routed under that task.", agentLabel(c), pt.ID, pt.Title)
 				}
-				return &handedTask{todo: pt, self: self, supervisor: supervisor, run: SessionRef{MachineID: am.ID, SessionID: c.SessionID},
+				return &handedTask{todo: pt, self: self, supervisor: supervisor, task: task, run: SessionRef{MachineID: am.ID, SessionID: c.SessionID},
 					otherWorkNote: otherWorkNote, pipelineAttach: true}, nil
 			}
 		}

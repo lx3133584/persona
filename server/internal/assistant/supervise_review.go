@@ -491,6 +491,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	// no ordinary fallback message is sent to the review session. The write-boundary closure re-checks and attaches
 	// the pipeline CAS write to the same ledger transaction.
 	pipelineReworkHandled := false
+	pipelineReworkInPlace := false
 	pipelineDelivery := "" // roleDispatch* state of the producing-stage delivery, for the truthful receipt
 	if a.Verdict == reviewRework && t.Supervision != nil && !reworkBlocked {
 		if s.rolePipelinesStarting(t.ID) {
@@ -517,16 +518,16 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			returnedCriteria[i] = criterionView(t, prior)
 		}
 	}
-	// The producing stage gets the reviewer's complete rework brief built from the ORIGINAL arguments: unbounded
-	// note/evidence, every check with Met and artifact ids. PrepareReviewChecks below bounds and enriches the
-	// ledger-facing copy and must not truncate what the writer receives.
-	pipelineReviewNote := taskapp.ReviewReplyFull(a.Note, a.Checks)
+	// PrepareReviewChecks below bounds and enriches the ledger-facing copy. It also writes normalized artifacts back
+	// into a.Checks before clipping, so the full writer prompt must be rendered only after that normalization succeeds.
 	checks, err := taskapp.PrepareReviewChecks(a.Checks, returnedCriteria, func(artifacts []assistantwire.CriterionArtifact) ([]assistantwire.CriterionArtifact, error) {
 		return cleanCriterionArtifacts(t, toolCallerMachine(ctx), artifacts)
 	})
 	if err != nil {
 		return "", err
 	}
+	// Complete note/evidence and every normalized artifact reach the writer without the ledger's length limits.
+	pipelineReviewNote := taskapp.ReviewReplyFull(a.Note, a.Checks)
 	verdict, note := a.Verdict, clip(a.Note, 2000)
 	checkSource := scheduledCheckOf(ctx)
 	// A covered-by park is a wait on another task's terminal state, not the supervisor's own date postponement:
@@ -1037,7 +1038,19 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 						return false
 					}
 					if handled {
-						rewrite, perr := preparePipelineRework(p, pipelineReviewNote, time.Now().UTC())
+						reworkAt := time.Now().UTC()
+						var from *assistantwire.RolePipelineStageSession
+						if cur, ok := s.todoNow(t.ID); ok {
+							if agent, active := rolePipelineAgent(cur); active {
+								ss := rolepipeline.LiveStageSession(p, assistantwire.RolePipelineMachineID(agent.MachineID), assistantwire.RolePipelineSessionID(agent.SessionID), agent.Agent, agent.Cwd)
+								ss.At = agent.LinkedAt
+								if ss.At.IsZero() {
+									ss.At = reworkAt
+								}
+								from = &ss
+							}
+						}
+						rewrite, perr := preparePipelineRework(p, pipelineReviewNote, reworkAt, from)
 						if perr != nil {
 							pipelineGuardErr = perr
 							return false
@@ -1195,6 +1208,10 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 			// The ledger and pipeline revision already committed in one transaction. Publish the document, fence the
 			// old review session, and hand off to the producing stage only now, after the commit.
 			pipelineDelivery = s.applyPipelineReworkWrite(ctx, t, pipelineRewrite, reviewedAt)
+			if n := len(pipelineRewrite.doc.Reworks); n > 0 {
+				rw := pipelineRewrite.doc.Reworks[n-1]
+				pipelineReworkInPlace = rw.FromStage == rw.ToStage
+			}
 			pipelineReworkHandled = true
 		} else if verdict == reviewRework {
 			handled, syncErr := s.syncRolePipelineTaskReview(ctx, t, verdict, pipelineReviewNote, reviewedAt)
@@ -1673,6 +1690,12 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		// asked to stop before the producing-stage handoff. Report the real delivery state, never claim the writer
 		// was reached or the review session stopped when its start may still fail.
 		stalled := v.stalledReworkRounds()
+		if pipelineReworkInPlace {
+			clause := "recorded on the collaboration pipeline for its current producing stage; the current producing worker was retained. " +
+				pipelineReworkDeliveryWords(pipelineDelivery)
+			return reworkescalation.Reply(v.Round, reworkCap, maxTotalReworkRounds, clause,
+				a.ReworkKind, stalled, modelLed), nil
+		}
 		clause := "recorded on the collaboration pipeline, which returned the findings to its previous producing stage; " +
 			"the old review session is fenced off and was asked to stop, and its late reports are refused while the " +
 			"producing stage is handed off. " +

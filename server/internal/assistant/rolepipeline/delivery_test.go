@@ -20,6 +20,7 @@ type deliveryFixture struct {
 	onRelease       func()
 	call            func(string, any, any) error
 	links, releases int
+	releaseAts      []time.Time
 	linkErr         error
 	releaseErr      error
 	off             bool
@@ -40,8 +41,13 @@ func (h *deliveryFixture) Link(context.Context, assistantwire.RolePipelineStageS
 	}
 	return h.linkErr
 }
-func (h *deliveryFixture) Release(context.Context, assistantwire.RolePipelineMachineID, assistantwire.RolePipelineSessionID) error {
+func (h *deliveryFixture) Release(_ context.Context, _ assistantwire.RolePipelineMachineID, _ assistantwire.RolePipelineSessionID, reworkAt ...time.Time) error {
 	h.releases++
+	if len(reworkAt) > 0 {
+		h.releaseAts = append(h.releaseAts, reworkAt[0])
+	} else {
+		h.releaseAts = append(h.releaseAts, time.Time{})
+	}
 	if h.onRelease != nil {
 		h.onRelease()
 	}

@@ -39,6 +39,7 @@ extension AppModel {
         guard let api = api(key.group) else {
             return .refused(String(localized: "Can't reach the hub"))
         }
+        let generation = pairingGeneration
         let outcome = await agentSwitch.pick(
             key: key,
             session: session,
@@ -48,7 +49,10 @@ extension AppModel {
             effort: effort,
             api: api
         ) { [weak self] targetKey, epoch in
-            await self?.refreshSwitchSessionRow(targetKey, expectedEpoch: epoch)
+            guard let self else { return }
+            let targetStore = self.chat(targetKey)
+            await self.refreshSwitchSessionRow(targetKey, expectedEpoch: epoch,
+                                               pairingGeneration: generation, targetStore: targetStore)
         }
         switch outcome {
         case .acknowledged(let changed):
@@ -140,7 +144,10 @@ extension AppModel {
             msg.state = .waiting
             msg.waitsForSwitch = true
             let epoch = agentSwitch.currentEpoch(for: key)
-            Task { await self.refreshSwitchSessionRow(key, expectedEpoch: epoch) }
+            let generation = pairingGeneration
+            let targetStore = chat(key)
+            Task { await self.refreshSwitchSessionRow(key, expectedEpoch: epoch,
+                                                      pairingGeneration: generation, targetStore: targetStore) }
             return true
         case .handoff(let intent):
             msg.switchIntent = AgentSwitchAdapter.encodeIntent(intent)
@@ -156,7 +163,8 @@ extension AppModel {
         let msgID = store.pending[index].id
         if latest(key)?.isCompleteRow != true || agentSwitch.isBusy(for: key) {
             let epoch = agentSwitch.currentEpoch(for: key)
-            await refreshSwitchSessionRow(key, expectedEpoch: epoch)
+            await refreshSwitchSessionRow(key, expectedEpoch: epoch,
+                                          pairingGeneration: pairingGeneration, targetStore: store)
         }
         guard let currentIndex = store.pending.firstIndex(where: { $0.id == msgID }) else { return false }
         let plan = agentSwitch.planSend(
@@ -309,7 +317,9 @@ extension AppModel {
             if case .refresh(let refreshSession) = finishEffect {
                 let refreshKey = SessionKey(group: key.group, machineID: refreshSession.machineID.rawValue, sessionID: refreshSession.sessionID.rawValue)
                 let epoch = agentSwitch.currentEpoch(for: refreshKey)
-                Task { await self.refreshSwitchSessionRow(refreshKey, expectedEpoch: epoch) }
+                let refreshStore = chat(refreshKey)
+                Task { await self.refreshSwitchSessionRow(refreshKey, expectedEpoch: epoch,
+                                                          pairingGeneration: pairingGeneration, targetStore: refreshStore) }
             }
 
             switch switchResult {
@@ -351,7 +361,9 @@ extension AppModel {
             if case .refresh(let s) = effect {
                 let rk = SessionKey(group: key.group, machineID: s.machineID.rawValue, sessionID: s.sessionID.rawValue)
                 let epoch = agentSwitch.currentEpoch(for: rk)
-                Task { await self.refreshSwitchSessionRow(rk, expectedEpoch: epoch) }
+                let refreshStore = chat(rk)
+                Task { await self.refreshSwitchSessionRow(rk, expectedEpoch: epoch,
+                                                          pairingGeneration: pairingGeneration, targetStore: refreshStore) }
             }
             let reason = String(localized: "It may have reached the computer already. Check the chat before sending it again.")
             noteFailure(key, msg.id, reason)
@@ -367,7 +379,9 @@ extension AppModel {
             if case .refresh(let s) = effect {
                 let rk = SessionKey(group: key.group, machineID: s.machineID.rawValue, sessionID: s.sessionID.rawValue)
                 let epoch = agentSwitch.currentEpoch(for: rk)
-                Task { await self.refreshSwitchSessionRow(rk, expectedEpoch: epoch) }
+                let refreshStore = chat(rk)
+                Task { await self.refreshSwitchSessionRow(rk, expectedEpoch: epoch,
+                                                          pairingGeneration: pairingGeneration, targetStore: refreshStore) }
             }
             return .waiting
         } catch {
@@ -376,7 +390,9 @@ extension AppModel {
             if case .refresh(let s) = effect {
                 let rk = SessionKey(group: key.group, machineID: s.machineID.rawValue, sessionID: s.sessionID.rawValue)
                 let epoch = agentSwitch.currentEpoch(for: rk)
-                Task { await self.refreshSwitchSessionRow(rk, expectedEpoch: epoch) }
+                let refreshStore = chat(rk)
+                Task { await self.refreshSwitchSessionRow(rk, expectedEpoch: epoch,
+                                                          pairingGeneration: pairingGeneration, targetStore: refreshStore) }
             }
             if let i = chat(key).pending.firstIndex(where: { $0.id == msg.id }) {
                 chat(key).pending[i].mayHaveArrived = true

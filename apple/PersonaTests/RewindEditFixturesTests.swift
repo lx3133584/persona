@@ -2,6 +2,9 @@ import Foundation
 import Testing
 @testable import Persona
 import PersonaWire
+#if canImport(PersonaAgentSwitch)
+import PersonaAgentSwitch
+#endif
 
 /// Shared contract fixture replay (`spec/fixtures/rewind-edit/`) and behavioral tests for iOS
 /// in-place message editing, Assistant rewind, and read-only historical branches (#18238).
@@ -1827,4 +1830,135 @@ struct RewindEditFixturesTests {
 
         #expect(hub.sent("POST", path).count == 1, "the batch stops when the first send waits")
     }
+
+    #if canImport(PersonaAgentSwitch)
+    /// Real engine-switch handoff: the POST accepted receipt finishes the send and the coordinator asks for a
+    /// complete row refresh. Returns the model plus a release hook for the detail GET.
+    private func switchHandoffModel(hangDetail: Bool) async throws
+        -> (model: AppModel, key: SessionKey, ref: MachineRef, hub: FakeHub,
+            releaseDetail: (() -> Void)?) {
+        let hub = FakeHub(url: "https://switch.invalid")
+        let model = AppModel(stateFolder: FileManager.default.temporaryDirectory
+            .appending(path: "switch-handoff-\(UUID().uuidString)"))
+        model.forgetRestoredForTests()
+        let socket = SyncSocket()
+        model.linkHooksForTests = (transport: try #require(hub.client.transport), socket: { socket })
+        model.connectOnly(.demo)
+        socket.deliver?(Data(#"{"type":"hello","features":["engine_switch","sessions_list"]}"#.utf8))
+        model.apiForTests = hub.client
+        for _ in 0..<100 where !model.features("").contains(SwitchAccess.feature) {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let session = try decodeSession(#"""
+        {
+          "machine_id": "m1", "session_id": "s-claude", "title": "Before",
+          "cwd": "/repo", "status": "idle", "agent": "claude", "launcher": "claude",
+          "pane_id": "herdr:1",
+          "capabilities": {"read": true, "send": true, "model": true},
+          "pending_switch": {"launcher": "codex", "agent": "codex", "at": "2026-11-12T10:00:00Z"}
+        }
+        """#)
+        model.applySessions([session.key.machineRef: [session]])
+        model.agentSwitch.reopen(session.key, session: session,
+                                hubFeatures: [SwitchAccess.feature])
+
+        let path = "/api/v1/sessions/m1/s-claude/messages"
+        var releasePost: (() -> Void)?
+        hub.onAsync("POST", path) { _ in
+            await withCheckedContinuation { continuation in
+                releasePost = { continuation.resume(returning: Data(#"{"ok":true}"#.utf8)) }
+            }
+        }
+        let detailJSON = #"""
+        {"sessions":[{"machine_id":"m1","session_id":"s-claude","title":"Detail Marker",
+          "cwd":"/repo","status":"idle","agent":"claude","launcher":"claude","pane_id":"herdr:1",
+          "capabilities":{"read":true,"send":true,"model":true},
+          "pending_switch":{"launcher":"codex","agent":"codex","at":"2026-11-12T10:00:00Z"}}]}
+        """#
+        var detailCalls = 0
+        var releaseDetail: (() -> Void)?
+        hub.onAsync("GET", "/api/v1/sessions") { _ in
+            detailCalls += 1
+            // The first GET is the pre-dispatch row refresh; the second is the receipt-triggered one.
+            if hangDetail, detailCalls > 1 {
+                return await withCheckedContinuation { continuation in
+                    releaseDetail = { continuation.resume(returning: Data(detailJSON.utf8)) }
+                }
+            }
+            return Data(detailJSON.utf8)
+        }
+
+        let msgID = UUID()
+        guard case .handoff(let intent) = model.agentSwitch.planSend(
+            session.key, origin: .ownerComposer, id: msgID, session: session,
+            hubFeatures: [SwitchAccess.feature]) else {
+            Issue.record("expected a handoff plan")
+            throw CancellationError()
+        }
+        var msg = PendingMessage(text: "handoff", images: [])
+        msg.id = msgID
+        msg.switchIntent = AgentSwitchAdapter.encodeIntent(intent)
+        let generation = model.pairingGeneration
+        let targetStore = model.chat(session.key)
+        let task = Task {
+            await model.sendSwitchHandoff(session.key, msg, intent: intent,
+                                          pairingGeneration: generation, targetStore: targetStore)
+        }
+        for _ in 0..<100 where hub.sent("POST", path).isEmpty {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        releasePost?()
+        let outcome = await task.value
+        #expect(outcome == .sent)
+        if hangDetail {
+            for _ in 0..<100 where hub.sent("GET", "/api/v1/sessions").count < 2 {
+                try await Task.sleep(for: .milliseconds(20))
+            }
+        }
+        return (model, session.key, MachineRef(group: session.group, id: session.machineID),
+                hub, releaseDetail)
+    }
+
+    /// A row refresh started by the accepted switch-send receipt must not patch the new pairing's row after
+    /// unpair + same-URL, same-key re-pair, even though the URL check alone would pass.
+    @Test func switchHandoffRowRefreshAfterUnpairDoesNotPatchNewRow() async throws {
+        let setup = try await switchHandoffModel(hangDetail: true)
+        let model = setup.model
+        let key = setup.key
+        let ref = setup.ref
+        // The detail GET is already suspended in the old pairing; tear down and re-pair first.
+        model.unpair()
+        let newHub = FakeHub(url: "https://switch.invalid")
+        model.apiForTests = newHub.client
+        let row = try decodeSession(#"""
+        {"machine_id":"m1","session_id":"s-claude","title":"Before",
+         "status":"idle","state":"idle","capabilities":{"read":true,"send":true}}
+        """#)
+        model.applySessions([ref: [row]])
+
+        // Only now resume the old pairing's detail answer.
+        setup.releaseDetail?()
+        try await Task.sleep(for: .milliseconds(300))
+
+        let landed = model.sessionsByMachine[ref]?.first { $0.sessionID == key.sessionID }
+        #expect(landed?.title != "Detail Marker", "the old pairing's refresh must not overwrite the new row")
+        #expect(newHub.sent("POST", "/api/v1/sessions/m1/s-claude/messages").isEmpty)
+        #expect(newHub.sent("GET", "/api/v1/sessions").isEmpty)
+    }
+
+    /// Positive side: with no unpair the receipt-triggered refresh patches the row.
+    @Test func switchHandoffRowRefreshOnSamePairingPatchesRow() async throws {
+        let setup = try await switchHandoffModel(hangDetail: false)
+        let model = setup.model
+        let key = setup.key
+        let ref = setup.ref
+        for _ in 0..<100 {
+            let row = model.sessionsByMachine[ref]?.first { $0.sessionID == key.sessionID }
+            if row?.title == "Detail Marker" { break }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        let row = model.sessionsByMachine[ref]?.first { $0.sessionID == key.sessionID }
+        #expect(row?.title == "Detail Marker")
+    }
+    #endif
 }

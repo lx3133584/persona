@@ -17,6 +17,7 @@
         "interaction_id": "ix-1"
       },
       "opens": "/s/mac-1/s-1",
+      "web_opens": "/s/mac-1/s-1?view=chat",
       "next": [
         "/requests/ix-1"
       ]

@@ -98,6 +98,13 @@ describe("backgroundTurn (#7341)", () => {
     expect(backgroundTurn({ ...session, background_working: false, background: [shell] }, undefined, quiet)).toBeNull();
     expect(backgroundTurn(undefined, undefined, quiet)).toBeNull();
   });
+
+  it("an unresolved foreground tool call keeps the turn live even when the hub flags background work (#40410)", () => {
+    const s = { ...session, background_working: true, background: [shell] };
+    expect(backgroundTurn(s, undefined, { ...quiet, foregroundPending: true })).toBeNull();
+    // The same flag without a pending tool still folds as background-only.
+    expect(backgroundTurn(s, undefined, quiet)).toEqual({ kind: "command", line: { what: "Build release", more: 0, since: shell.started_at } });
+  });
 });
 
 describe("backgroundStall (#13744)", () => {

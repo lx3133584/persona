@@ -3,7 +3,7 @@
 // screen. The heights follow the visible viewport (`--kb-h`, lib/viewport.ts), so they shrink with the keyboard.
 import { interactionAskLine, interactionTitle } from "../../lib/inbox";
 import type { AgentState, Interaction } from "../../lib/types";
-import type { Segment, Step } from "../../lib/turns";
+import type { ForegroundTurn, Segment, Step } from "../../lib/turns";
 
 /** A share of the visible height, capped at `cap` px, as a CSS length. */
 export function visibleShare(share: number, cap?: number): string {
@@ -93,36 +93,32 @@ export function turnStart(seg: Pick<Segment, "user" | "start"> | undefined): str
   return seg?.user?.ts ?? seg?.start;
 }
 
-/** How long a message of yours, the newest thing in the chat, counts as the start of a turn the hub has not reported yet. */
+/** How long a turn's transcript opener can precede the hub reporting it as working. */
 export const AWAIT_MS = 60_000;
 /** Give the status stream time to catch up before reporting an empty echoed turn. */
 export const RETRY_IDLE_GRACE_MS = 2_000;
 
-/**
- * A message of yours is the newest thing and nothing has answered it, while the session's state still says it is not
- * at work (#3654): the transcript has the message before the node's next sessions push says working, and in between the
- * chat showed nothing. True for AWAIT_MS after the message; never while offline or waiting on you.
- */
 /** Background task notices (e.g., task completions or server-restart stops) are not assistant output. */
 export function isTaskNoticeStep(step: Step): boolean {
   return step.kind === "notice" && Boolean(step.item?.task);
 }
 
+/** A user message or a resumed turn can reach the transcript before the next working status push (#3654). */
 export function awaitingTurn(
-  last: Pick<Segment, "user" | "steps" | "answer"> | undefined,
+  last: ForegroundTurn | undefined,
   state: AgentState,
   now: number,
   /** The session's failure, if it has one: when its state last changed (the turn the host stopped, botmux). */
   failure?: { since?: string },
   settled = false,
 ): boolean {
-  if (!last?.user || last.answer || settled) return false;
+  if (!last?.input || last.answer || settled) return false;
   // Opening a completed exchange must not revive it. Background task notices are not assistant work,
   // and an unanswered tool/thought can precede the hub's working state.
   const assistantSteps = last.steps.filter((s) => !isTaskNoticeStep(s));
   if (assistantSteps.length && !assistantSteps.some(s => s.kind === "thinking" || (s.kind === "tool" && !s.result))) return false;
   if (state !== "idle" && state !== "unread" && state !== "unknown") return false;
-  const at = last.user.ts ? Date.parse(last.user.ts) : NaN;
+  const at = last.input.ts ? Date.parse(last.input.ts) : NaN;
   if (Number.isNaN(at) || now - at >= AWAIT_MS) return false;
   // the turn failed before writing anything: its FailureNote says so, nothing is worked on (#3935). A failure
   // without a time, or from before the message (the hub clears it once a message goes in), is taken as this one's

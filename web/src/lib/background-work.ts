@@ -74,13 +74,15 @@ export interface BackgroundActivity {
   streaming: boolean;
   outgoing: boolean;
   awaiting: boolean;
+  /** A pending tool or thought in the current foreground turn takes precedence over a stale background flag (#40410). */
+  foregroundPending?: boolean;
 }
 
 /** The one background kind that represents an ended turn, in display priority order. Null leaves the turn live. A
  *  command requires the hub's explicit background_working flag: a foreground turn, and an older hub without the flag,
  *  keep their old rendering even when background tasks are listed. */
 export function backgroundTurn(s: Session | undefined, subagents: Subagent[] | undefined, activity: BackgroundActivity): { kind: BackgroundTurnKind; line?: WaitLine } | null {
-  if (!s || activity.streaming || activity.outgoing || activity.awaiting) return null;
+  if (!s || activity.streaming || activity.outgoing || activity.awaiting || activity.foregroundPending) return null;
   if (waitingOnWorkflow(s)) return { kind: "workflow" };
   if (waitingOnSubagents(s, subagents)) return { kind: "subtasks" };
   const wait = backgroundWaitLine(s);

@@ -7,6 +7,8 @@ interface PushOpenCase {
   name: string;
   push: Record<string, unknown>;
   opens: string;
+  /** The same page with the view the web adds to it. */
+  web_opens?: string;
 }
 
 const fixture = JSON.parse(readFileSync(new URL("../../../spec/fixtures/push-open/cases.json", import.meta.url), "utf8")) as { version: number; cases: PushOpenCase[] };
@@ -16,7 +18,8 @@ describe("spec/fixtures/push-open", () => {
 
   for (const c of fixture.cases) {
     it(c.name, () => {
-      expect(pushUrl(readPushMessage(c.push), "https://hub.example/")).toBe(`https://hub.example${c.opens}`);
+      if (c.web_opens) expect(c.web_opens.split("?")[0]).toBe(c.opens);
+      expect(pushUrl(readPushMessage(c.push), "https://hub.example/")).toBe(`https://hub.example${c.web_opens ?? c.opens}`);
     });
   }
 });

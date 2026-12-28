@@ -7,6 +7,7 @@ import { defaultManager } from "../../lib/manager-choice";
 import type {
   CoreTaskPhase,
   CoreTaskWait,
+  TaskDetailRow,
   TaskDetailsResponse,
   TaskListCounts,
   TaskSummary,
@@ -179,6 +180,34 @@ export function getCachedTaskDetail(manager: string | undefined, id: string): Ta
   return detailCache.get(taskCompositeKey(manager, id));
 }
 
+/** Projects the authoritative `TaskSummary` embedded in `TaskDetailRow` onto a clean list cache row. */
+function projectDetailToTaskSummary(existing: TaskSummary, task: TaskDetailRow): TaskSummary {
+  const next: TaskSummary = {
+    id: task.id,
+    manager: task.manager,
+    title: task.title,
+    phase: task.phase,
+    updated_at: task.updated_at,
+  };
+
+  if (task.wait !== undefined) next.wait = task.wait;
+  if (task.idle !== undefined) next.idle = task.idle;
+  if (task.role_pipeline !== undefined) next.role_pipeline = task.role_pipeline;
+  const createdAt = task.created_at || existing.created_at;
+  if (createdAt) next.created_at = createdAt;
+  if (typeof task.done_at === "string" && task.done_at) next.done_at = task.done_at;
+  if (typeof task.cancelled_at === "string" && task.cancelled_at) next.cancelled_at = task.cancelled_at;
+  if (task.due_at) next.due_at = task.due_at;
+  if (task.project) next.project = task.project;
+  if (task.effective_direction_id) next.effective_direction_id = task.effective_direction_id;
+  if (task.effective_direction_name) next.effective_direction_name = task.effective_direction_name;
+  if (task.ask_pending !== undefined) next.ask_pending = task.ask_pending;
+  if (task.quiet) next.quiet = true;
+  if (task.priority !== undefined) next.priority = task.priority;
+
+  return next;
+}
+
 export function setCachedTaskDetail(
   manager: string | undefined,
   id: string,
@@ -194,20 +223,12 @@ export function setCachedTaskDetail(
     fetchedAt: Date.now(),
   };
   detailCache.set(key, entry);
-  // Keep any matching summary row in sync with fresh title/phase/wait/idle/updated_at.
+  // Keep any matching summary row in sync with the authoritative TaskSummary embedded in detail.task.
   for (const [scopeKey, cachedList] of listCache) {
     const idx = cachedList.tasks.findIndex((row) => taskCompositeKey(row.manager, row.id) === key);
     if (idx >= 0) {
       const updatedTasks = cachedList.tasks.slice();
-      updatedTasks[idx] = {
-        id: detail.task.id,
-        manager: detail.task.manager,
-        title: detail.task.title,
-        phase: detail.task.phase,
-        updated_at: detail.task.updated_at,
-        ...(detail.task.wait ? { wait: detail.task.wait } : {}),
-        ...(detail.task.idle ? { idle: detail.task.idle } : {}),
-      };
+      updatedTasks[idx] = projectDetailToTaskSummary(cachedList.tasks[idx]!, detail.task);
       listCache.set(scopeKey, { ...cachedList, tasks: updatedTasks });
     }
   }

@@ -3,7 +3,7 @@
 // interruption (its reply and the "Interrupted" notice) is drawn as before.
 import { describe, expect, it } from "vitest";
 import { awaitingTurn } from "../views/chat/dock";
-import { chatLines, segments } from "./turns";
+import { chatLines, foregroundTurnOf, segments } from "./turns";
 import type { Item } from "./types";
 
 const now = Date.parse("2026-12-06T10:00:30Z");
@@ -32,9 +32,9 @@ describe("a withdrawn message (#24231)", () => {
 
   it("makes nothing wait for a reply: no Thinking, no empty-response note, even right after it was written", () => {
     const items = [...earlier, ...taken()];
-    expect(awaitingTurn(segments(items).at(-1), "idle", now)).toBe(false);
+    expect(awaitingTurn(foregroundTurnOf(segments(items).at(-1)), "idle", now)).toBe(false);
     // the same message not withdrawn is a turn waiting to start
-    expect(awaitingTurn(segments([...earlier, ...taken({ withdrawn: undefined })]).at(-1), "idle", now)).toBe(true);
+    expect(awaitingTurn(foregroundTurnOf(segments([...earlier, ...taken({ withdrawn: undefined })]).at(-1)), "idle", now)).toBe(true);
     // the first message of a chat taken back: an empty chat, not a turn
     expect(segments(taken())).toEqual([]);
     expect(chatLines(taken(), { live: false, statusUnknown: true })).toEqual([]);

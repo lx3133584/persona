@@ -15,6 +15,8 @@ describe("which view an agent's page draws", () => {
   it("takes the address's, then the one remembered, then the conversation", () => {
     expect(resolveView("term", "chat", true)).toBe("term");
     expect(resolveView(undefined, "term", true)).toBe("term");
+    // a card's link says chat (#42540): the remembered terminal does not take its place
+    expect(resolveView("chat", "term", true)).toBe("chat");
     expect(resolveView(undefined, undefined, true)).toBe("chat");
   });
   it("keeps an explicit terminal address while unavailable, without restoring a remembered terminal", () => {

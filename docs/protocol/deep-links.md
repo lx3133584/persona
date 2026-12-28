@@ -197,8 +197,9 @@ checks; none of them is ever written by the hub's link builder.
   messages and cards open the same pages (#9930).
 - **A tapped push** (the web's service worker and the iPhone, `spec/fixtures/push-open`): the page its `link` names, else its
   conversation, the card of no conversation (`interaction_id`), the to-do. A `link` that is not an app path counts as
-  absent. The web has a page for each. The iPhone passes over a page it has none for (it does not open the web card here)
-  and says so when nothing is left; the page opens as a link from outside the app does, and the hub on screen stays.
+  absent. The web has a page for each, and opens a conversation that waits for an answer in its chat (`view=chat`).
+  The iPhone passes over a page it has none for (it does not open the web card here) and says so when nothing is left;
+  the page opens as a link from outside the app does, and the hub on screen stays.
 - **The hub**: one builder writes every path in the table, and the web link from `public_url` (#9927). Push payloads
   keep their typed keys (`machine_id`, `session_id`, `todo`, …), which each app maps to the same pages.
 

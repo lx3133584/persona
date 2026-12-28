@@ -129,8 +129,8 @@ describe("child sessions counted once, under their parent (#5120, #14323)", () =
     const pending = sidebarPending(shown, [card, crossCard], {});
     expect(pending.map((p) => [p.session?.session_id, p.cards.length, p.to])).toEqual([["lead", 2, { name: "session", mid: "m", sid: "lead", view: "chat", work: true }]]);
     expect(inboxWaiting(interactions, { m: raw }, mutes, { source: "", kind: "", query: "" }).map((ix) => ix.id)).toEqual(["ix-1"]);
-    expect(requestRoute(card)).toEqual({ name: "session", mid: "m", sid: "lead" });
-    expect(requestRoute(crossCard)).toEqual({ name: "session", mid: "m", sid: "lead" });
+    expect(requestRoute(card)).toEqual({ name: "session", mid: "m", sid: "lead", view: "chat" });
+    expect(requestRoute(crossCard)).toEqual({ name: "session", mid: "m", sid: "lead", view: "chat" });
   });
 
   it("the parent's row says how many subagents run", () => {

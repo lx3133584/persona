@@ -13,6 +13,7 @@ import (
 
 	"github.com/nwverse/persona/server/internal/agentprompt"
 	"github.com/nwverse/persona/server/internal/apierr"
+	"github.com/nwverse/persona/server/internal/assistant/agentdelivery"
 	"github.com/nwverse/persona/server/internal/assistant/askround"
 	"github.com/nwverse/persona/server/internal/assistant/ownerwait"
 	"github.com/nwverse/persona/server/internal/assistant/todo/visual"
@@ -475,8 +476,8 @@ func (s *Service) todoHandoffDecisionsContext(ctx context.Context, todoID string
 	return s.renderTodoDecisionsContext(ctx, todoID, s.continuationTodos(todoID))
 }
 
-// renderTodoDecisionsContext renders the effective decisions of ids (oldest first), globally in time order. A read
-// failure omits only that todo's decisions and is logged; the handoff still goes on with the rest.
+// renderTodoDecisionsContext renders the effective decisions of ids (oldest first), in time order and cut to fit a prompt
+// (agentdelivery.RenderDecisions). A read failure omits only that todo's decisions, logged; the handoff goes on with the rest.
 func (s *Service) renderTodoDecisionsContext(ctx context.Context, todoID string, ids []string) string {
 	st := s.todoDB()
 	if st == nil || todoID == "" {
@@ -511,8 +512,8 @@ func (s *Service) renderTodoDecisionsContext(ctx context.Context, todoID string,
 		}
 	}
 	loc := s.location(ctx)
-	d := prompts.TodoDecisions{Language: answerLanguage(s.hello(ctx).Locale), Title: contextText(todos[todoID].Title)}
-	for i, r := range list {
+	language := answerLanguage(s.hello(ctx).Locale)
+	return agentdelivery.RenderDecisions(list, language, contextText(todos[todoID].Title), func(r db.TodoDecisionRow) prompts.TodoDecision {
 		var source, asker, ancestor string
 		switch r.Source {
 		case db.DecisionOutcome: // todo_outcome.go: pulled out of a reply, the user did not make it
@@ -537,11 +538,10 @@ func (s *Service) renderTodoDecisionsContext(ctx context.Context, todoID string,
 			}
 			ancestor = contextText(oneLine(ancestor))
 		}
-		d.Decisions = append(d.Decisions, prompts.TodoDecision{N: i + 1, Question: contextText(r.Question),
+		return prompts.TodoDecision{Question: contextText(r.Question),
 			Choice: contextText(r.Choice), Reason: contextText(r.Reason), When: r.CreatedAt.In(loc).Format("01-02 15:04"),
-			Source: source, Asker: asker, Ancestor: ancestor})
-	}
-	return prompts.RenderTodoDecisions(d)
+			Source: source, Asker: asker, Ancestor: ancestor}
+	})
 }
 
 // contextText keeps a text from closing the context block it is put in (prompts.ContextBody), and indents its later lines under the item, so a text cannot pass for a

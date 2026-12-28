@@ -130,6 +130,10 @@ export interface Segment {
   /** The exchange ended in a model API error or an interruption after everything in it (turnLines, lineError): its last
    *  words are not a finished reply, and say so (cindy's "This reply did not complete", #5314). */
   cut?: boolean;
+  /** The latest explicit close or idle wake within this segment. Foreground work starts after this record. */
+  foregroundBoundary?: Item;
+  /** Its message did not start a turn (a queued follow-up, a task notice): the segment before it is in the same turn. */
+  joinsTurn?: true;
   /** The turn is still running and a later segment owns its live activity. */
   turnContinues?: true;
   /** The turn is still running and no later segment has work or a reply yet. */
@@ -555,6 +559,37 @@ export function segments(items: Item[], results?: ReadonlyMap<string, Item>): Se
   let cur: Segment | null = null;
   let lastUserEntry = "";
   const tools = new Map<string, Extract<Step, { kind: "tool" }>>();
+  // Match settledInputGroup.observe and WithoutEarlierTurnEnds independently of bubble grouping.
+  // A non-input breaks adjacency but leaves the opener available for a later duration.
+  let ids: Set<string> | undefined;
+  let previousInput: Item | undefined;
+  let groupStart = 0;
+  const observe = (it: Item) => {
+    if (!it.queued && (isWake(it) || (isUserMessage(it) && !it.task && !it.tool_use_id))) {
+      const hash = it.id.lastIndexOf("#");
+      const continued = previousInput && it.seq === previousInput.seq && (it.seq > 0 ||
+        (it.seq === 0 && hash > 0 && !ids?.has(it.id) &&
+          previousInput.id.lastIndexOf("#") === hash && it.id.slice(0, hash) === previousInput.id.slice(0, hash)));
+      if (!continued) {
+        ids = new Set();
+        groupStart = out.length - 1;
+        if (isWake(it)) out[groupStart].foregroundBoundary = it;
+      }
+      ids!.add(it.id);
+      previousInput = it;
+      return;
+    }
+
+    const duration = (it.kind as string) === "turn_duration";
+    const uid = (it as { turn_duration?: { user_item_id?: string } }).turn_duration?.user_item_id;
+    // Legacy unbound ends and pages without an opener close in place. Skip earlier ends entirely.
+    if (duration && uid && ids && !ids.has(uid) && !it.compact) return;
+    previousInput = undefined;
+    if (it.queued && it.role === "user") ids?.add(it.id);
+    if (duration || it.compact || isInterruptNotice(it)) {
+      for (let i = groupStart; i < out.length; i++) out[i].foregroundBoundary = it;
+    }
+  };
 
   const open = (id: string): Segment => {
     const s: Segment = { id, steps: [], tools: 0, thoughts: 0, replies: 0, folds: [] };
@@ -563,11 +598,16 @@ export function segments(items: Item[], results?: ReadonlyMap<string, Item>): Se
   };
 
   for (const it of withoutReplayedInputs(items)) {
-    if (attached.has(it.id)) continue; // what its subagent used: chatLines counts it where it was launched
+    const attachedNotice = attached.has(it.id);
+    if (attachedNotice && !isWake(it)) {
+      observe(it);
+      continue;
+    }
     const entry = it.id.split("#")[0];
     if (viewFeedbackOnly(it)) continue;
     if (isUserMessage(it)) {
       if (cur?.user?.injected && entry === lastUserEntry && !cur.steps.length && !cur.answer && !cur.user.rawInput!.some((i) => i.id === it.id)) {
+        observe(it);
         cur.user.rawInput!.push(it);
         if (it.kind === "image") cur.user.images.push(it);
         continue;
@@ -579,6 +619,7 @@ export function segments(items: Item[], results?: ReadonlyMap<string, Item>): Se
         cur.user = { id: it.id, text: injected.line, images: [], ts: it.ts, contexts: [], injected, source: turnSource(it, injected), rawInput: [it] };
         cur.start = it.ts;
         lastUserEntry = entry;
+        observe(it);
         continue;
       }
       // blocks of one transcript line (text + its images) are one message
@@ -589,6 +630,7 @@ export function segments(items: Item[], results?: ReadonlyMap<string, Item>): Se
       } else {
         cur.user.rawInput!.push(it);
       }
+      observe(it);
       lastUserEntry = entry;
       cur.user!.client_msg_id ??= it.client_msg_id || undefined;
       if (it.before_compact) cur.user!.beforeCompact = true;
@@ -618,6 +660,8 @@ export function segments(items: Item[], results?: ReadonlyMap<string, Item>): Se
       cur = open(`seg:${it.id}`);
       cur.start = it.ts;
     }
+    observe(it);
+    if (attachedNotice) continue; // chatLines counts this notice with its launching tool
     if (it.ts) cur.end = it.ts;
     countUsage(cur, it);
     if (cur.ttftMs === undefined && typeof it.ttft_ms === "number" && Number.isFinite(it.ttft_ms) && it.ttft_ms >= 0) {
@@ -669,6 +713,8 @@ export function segments(items: Item[], results?: ReadonlyMap<string, Item>): Se
     }
   }
 
+  for (let i = groupStart + 1; i < out.length; i++) out[i].joinsTurn = true;
+
   // the answer: the last thing the agent said in the segment
   let previous: string | undefined;
   const clampTs = (ts: string | undefined, limit: string | undefined): string | undefined => {
@@ -705,6 +751,38 @@ export function segments(items: Item[], results?: ReadonlyMap<string, Item>): Se
     previous = continueSourceLabel(s, previous);
   }
   return out;
+}
+
+export interface ForegroundTurn {
+  input?: Pick<Item, "id" | "ts">;
+  steps: readonly Step[];
+  answer?: Item;
+}
+
+/** A segment can contain work from several turns. Older steps remain inspectable, even when a close or wake
+ *  leaves an unresolved call behind. Only steps after the latest boundary can describe the current foreground. */
+export function foregroundTurnOf(seg: Segment | undefined): ForegroundTurn | undefined {
+  if (!seg) return undefined;
+  const boundary = seg.foregroundBoundary;
+  if (!boundary) return { input: seg.user, steps: seg.steps, answer: seg.answer };
+
+  const steps = seg.steps.filter((step) => blockOrder(step.kind === "tool" ? step.use : step.item, boundary) > 0);
+  const firstWork = steps.find((step) => step.kind === "tool" || step.kind === "thinking");
+  const firstWorkItem = firstWork?.kind === "tool" ? firstWork.use : firstWork?.item;
+  const input = isWake(boundary) ? boundary : firstWorkItem;
+  const answer = seg.answer;
+  const answered = answer && blockOrder(answer, boundary) > 0 &&
+    !steps.some((step) => step.kind === "thinking" && step.item.text?.trim() && blockOrder(step.item, answer) > 0);
+  return { input, steps, answer: answered ? answer : undefined };
+}
+
+/** Whether the open turn still waits for a tool, in any of its segments. A boundary settles everything before it. */
+export function foregroundToolPending(segs: readonly Segment[]): boolean {
+  for (let i = segs.length - 1; i >= 0; i--) {
+    if (foregroundTurnOf(segs[i])!.steps.some((step) => step.kind === "tool" && !step.result)) return true;
+    if (segs[i].foregroundBoundary || !segs[i].joinsTurn) return false;
+  }
+  return false;
 }
 
 /** Keep consecutive provenance labels quiet without hiding any individual message. */

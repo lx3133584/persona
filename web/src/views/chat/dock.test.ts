@@ -115,7 +115,7 @@ describe("turnStart", () => {
 describe("awaitingTurn (#3654)", () => {
   const at = Date.parse("2026-11-05T10:00:00Z");
   const user = { id: "u1", text: "hi", images: [], contexts: [], ts: "2026-11-05T10:00:00Z" };
-  const seg = (o: Record<string, unknown> = {}) => ({ user, steps: [], ...o }) as never;
+  const seg = (o: Record<string, unknown> = {}) => ({ input: user, steps: [], ...o }) as never;
 
   it("is on while your message is the newest thing and the hub has not said working", () => {
     expect(awaitingTurn(seg(), "idle", at + 2_000)).toBe(true);

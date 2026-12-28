@@ -406,6 +406,19 @@ describe("the shell's session links", () => {
     act(() => doneSubagentPanelAsk("mac", "s2"));
   });
 
+  it.each(["chat", "term"] as const)("keeps an explicit %s view when a child opens its parent", async (view) => {
+    await open(`/s/mac/kid1?view=${view}`);
+    expect(location.pathname + location.search).toBe(`/s/mac/s1?view=${view}`);
+    expect(drawn.chatSid).toBe("s1");
+  });
+
+  it.each(["chat", "term"] as const)("keeps an explicit %s view when a worker opens its lead's tab", async (view) => {
+    await open(`/s/mac/mate?view=${view}`);
+    expect(location.pathname + location.search).toBe(`/t/mac/ts/tt/lead?view=${view}`);
+    expect(drawn.chatSid).toBe("lead");
+    act(() => doneTeamAsk("mac", "lead"));
+  });
+
   it("opens a worker's /s and /t links as its lead's page, which is asked to show the worker in its Team panel", async () => {
     let asked: ReturnType<typeof useTeamAsk>;
     function Probe() {
@@ -467,8 +480,8 @@ describe("the shell's session links", () => {
   });
 
   it("opens an earlier engine's session of a conversation as the conversation's chat", async () => {
-    await open("/s/mac/conv-claude");
-    expect(location.pathname).toBe("/s/mac/conv");
+    await open("/s/mac/conv-claude?view=chat");
+    expect(location.pathname + location.search).toBe("/s/mac/conv?view=chat");
     expect(drawn.chatSid).toBe("conv");
   });
 

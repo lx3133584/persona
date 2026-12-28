@@ -50,9 +50,8 @@ func TestContinuationTodosFollowOnlyActualAncestors(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
-		name string
-		id   string
-		want []string
+		name, id string
+		want     []string
 	}{
 		{"three generations", c, []string{a, b, c}},
 		{"branch has its own chain", branch, []string{a, branch}},
@@ -133,17 +132,19 @@ func TestContinuationDecisionsPersistAndReachFirstPrompts(t *testing.T) {
 		row.CreatedAt = base.Add(time.Duration(i+4) * time.Minute)
 		insert(row)
 	}
+	for i := range 220 { // a long history is cut to fit: the user's own older decision stays, the agent's oldest notes go
+		at := base.Add(time.Duration(i+9) * time.Minute)
+		insert(db.TodoDecisionRow{ID: "dec_note_" + at.Format("1504"), TodoID: independent, Question: "记录 " + at.Format("15:04"), Reason: strings.Repeat("只读检索放行-", 60), Source: db.DecisionAgent, CreatedAt: at})
+	}
+	if got := e.s.todoDecisionsContext(ctx, independent); len(got) > 32*1024 || !strings.Contains(got, "独立问题") || !strings.Contains(got, "记录 11:48") || strings.Contains(got, "记录 08:09") {
+		t.Errorf("a long history carries %d bytes, want at most 32 KiB with the user's decision and the newest notes: %.300s", len(got), got)
+	}
 
-	for _, prompt := range []string{
-		e.s.withTodoDecisions(ctx, c, "继续"),
-		func() string {
-			res, err := e.s.TodoHandoff(ctx, TodoHandoff{TodoID: c, Text: "继续"})
-			if err != nil {
-				t.Fatal(err)
-			}
-			return res.Text
-		}(),
-	} {
+	handoff, err := e.s.TodoHandoff(ctx, TodoHandoff{TodoID: c, Text: "继续"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, prompt := range []string{e.s.withTodoDecisions(ctx, c, "继续"), handoff.Text} {
 		assertContinuationDecisionPrompt(t, e.s, prompt)
 	}
 	// Card delegation still reads only the current to-do: carrying history to a new Agent creates no new auto-answer grant.
@@ -167,8 +168,7 @@ func TestContinuationDecisionsPersistAndReachFirstPrompts(t *testing.T) {
 		t.Fatalf("got %d Agent starts, want start, retry and successor", len(starts))
 	}
 	for _, start := range starts {
-		prompt, _ := start["prompt"].(string)
-		assertContinuationDecisionPrompt(t, e.s, prompt)
+		assertContinuationDecisionPrompt(t, e.s, start["prompt"].(string))
 	}
 	if prompt, _ := starts[2]["prompt"].(string); !strings.HasSuffix(prompt, "用户继续") {
 		t.Fatalf("successor lost the user's text: %q", prompt)

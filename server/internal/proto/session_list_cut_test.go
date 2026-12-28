@@ -101,7 +101,15 @@ func TestLegacyListCutCloseoutOnlyChangeDoesNotMutateWork(t *testing.T) {
 	long200 := strings.Repeat("c", 200)
 	origCloseout := &Closeout{Status: "waiting", Waiting: long200, Missing: "ok"}
 	origWork := &WorkState{Phase: "running", Line: "short", Closeout: origCloseout}
-	orig := Session{MachineID: "m1", SessionID: "s1", Work: origWork}
+	origHierarchy := &SessionHierarchy{QueuedUnconfirmed: []int{0}, OutputTokens: 42}
+	orig := Session{
+		MachineID:     "m1",
+		SessionID:     "s1",
+		Work:          origWork,
+		Queued:        []string{"queued", "relayed"},
+		QueuedRelayed: 1,
+		Hierarchy:     origHierarchy,
+	}
 
 	cut := orig
 	cut.CutLegacyList()
@@ -114,6 +122,15 @@ func TestLegacyListCutCloseoutOnlyChangeDoesNotMutateWork(t *testing.T) {
 	if origWork.Closeout != origCloseout || origCloseout.Waiting != long200 {
 		t.Fatalf("legacyListCut mutated origWork/origCloseout")
 	}
+	if len(cut.Queued) != 0 || cut.QueuedRelayed != 0 {
+		t.Fatalf("cut kept queued fields: queued=%v relayed=%d", cut.Queued, cut.QueuedRelayed)
+	}
+	if cut.Hierarchy == origHierarchy || cut.Hierarchy == nil || len(cut.Hierarchy.QueuedUnconfirmed) != 0 || cut.Hierarchy.OutputTokens != 42 {
+		t.Fatalf("cut.Hierarchy = %+v, want COW copy with empty QueuedUnconfirmed and OutputTokens=42", cut.Hierarchy)
+	}
+	if len(origHierarchy.QueuedUnconfirmed) != 1 || origHierarchy.QueuedUnconfirmed[0] != 0 || orig.QueuedRelayed != 1 || len(orig.Queued) != 2 {
+		t.Fatalf("legacyListCut mutated original queued or Hierarchy fields")
+	}
 
 	// Fast path: when all fields are already within bounds (and Loop.Prompt is empty), pointers are reused without allocating.
 	boundedCloseout := &Closeout{Status: "done", Waiting: "ok", Missing: ""}
@@ -121,11 +138,12 @@ func TestLegacyListCutCloseoutOnlyChangeDoesNotMutateWork(t *testing.T) {
 	boundedTodo := &TodoRef{ID: "t1", Title: "ok"}
 	boundedGoal := &GoalInfo{Objective: "ok", Reason: "ok"}
 	boundedLoop := &LoopInfo{Prompt: "", Reason: "ok"}
-	bounded := Session{MachineID: "m1", SessionID: "s2", Work: boundedWork, Todo: boundedTodo, Goal: boundedGoal, Loop: boundedLoop}
+	boundedHierarchy := &SessionHierarchy{OutputTokens: 7}
+	bounded := Session{MachineID: "m1", SessionID: "s2", Work: boundedWork, Todo: boundedTodo, Goal: boundedGoal, Loop: boundedLoop, Hierarchy: boundedHierarchy}
 	cutBounded := bounded
 	cutBounded.CutLegacyList()
 	if cutBounded.Work != boundedWork || cutBounded.Work.Closeout != boundedCloseout ||
-		cutBounded.Todo != boundedTodo || cutBounded.Goal != boundedGoal || cutBounded.Loop != boundedLoop {
+		cutBounded.Todo != boundedTodo || cutBounded.Goal != boundedGoal || cutBounded.Loop != boundedLoop || cutBounded.Hierarchy != boundedHierarchy {
 		t.Fatalf("legacyListCut unexpectedly allocated on already-bounded session")
 	}
 }

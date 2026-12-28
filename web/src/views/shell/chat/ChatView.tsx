@@ -61,7 +61,7 @@ import { conversationKey, pickedLauncher, pickedModel, usePickedLauncher, usePic
 import { splitSkillDraft } from "../../../lib/skill-mentions";
 import { openAsk, unlinkAgentFromTodo, waitsForOwner } from "../../../lib/todos";
 import { sendDraft, type CommentImagePicker } from "../../../lib/drafts";
-import { backgroundSource, projectChatLines, emptyResponseKey, exchangeSteps, freshWords, isUserInput, openRecap, parseUserText, segments, unconfirmedEmptyResponses, withoutEmptyResponses, withoutTrailingEmptyResponse, withSessionTurnError, type ChatLine, type UserMessage } from "../../../lib/turns";
+import { backgroundSource, projectChatLines, emptyResponseKey, exchangeSteps, foregroundToolPending, foregroundTurnOf, freshWords, isUserInput, openRecap, parseUserText, segments, unconfirmedEmptyResponses, withoutEmptyResponses, withoutTrailingEmptyResponse, withSessionTurnError, type ChatLine, type UserMessage } from "../../../lib/turns";
 import { collectBlockedReviewIds } from "../../../lib/internal-card-review";
 import { relayNeedsAttention } from "../../../lib/background-fold";
 import type { BackgroundTask, BranchRef, Interaction, Item, Session, Subagent } from "../../../lib/types";
@@ -991,11 +991,12 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // the message is in, the hub has not said working yet (#3654): the live row covers that wait too
   const segs = useMemo(() => segments(live.items), [live.items]);
   const lastSeg = segs[segs.length - 1];
+  const activeForeground = useMemo(() => foregroundTurnOf(lastSeg), [lastSeg]);
   // Every tool step across the session's segments, used to assign command-only approval cards once globally.
   const sessionSteps = useMemo(() => segs.flatMap((seg) => exchangeSteps(seg)), [segs]);
   const endedThrough = live.streamEndedThrough;
   const inputAfterPreview = endedThrough !== undefined && endedThrough > 0 &&
-    live.items.some((item) => item.seq > endedThrough && !item.withdrawn && isUserInput(item));
+    live.items.some((item) => item.seq > endedThrough && !item.withdrawn && (isUserInput(item) || item.wake));
   // A replay can bind to the queued follow-up even though the prior segment already shows the same words.
   const queuedUser = lastSeg?.user;
   const progress = assistant && !outgoing && queuedUser?.queued && !lastSeg.answer &&
@@ -1012,17 +1013,24 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // An existing background command can keep the row working before the next foreground turn picks up the echo.
   // background_working alone is not proof the foreground is idle; pickupStateForWait only demotes it while this turn
   // has no foreground activity yet, so a live turn keeps the real working state (review P1).
-  const foregroundActive = Boolean(live.streaming || lastSeg?.answer ||
-    lastSeg?.steps.some((step) => step.kind === "thinking" || (step.kind === "tool" && !step.result)));
+  // A follow-up that joined the running turn opens its own segment, so its tools can sit in an earlier one.
+  const toolPending = useMemo(() => foregroundToolPending(segs), [segs]);
+  const foregroundThinking = activeForeground?.steps.some((step) => step.kind === "thinking");
+  const foregroundActive = Boolean(replyPreview || activeForeground?.answer || foregroundThinking || toolPending);
+  // A new tool call or unanswered thought after a turn boundary is foreground work even while the session row
+  // still reports background work. Older unresolved tools and thoughts stay outside this check.
+  const foregroundWorkPending = Boolean(toolPending ||
+    (lastSeg?.foregroundBoundary && foregroundThinking && !activeForeground?.answer));
   const pickupState = pickupStateForWait(state, session?.background_working, foregroundActive);
-  const inputKey = lastSeg?.user ? `${mid}/${sid}/${lastSeg.user.id}` : undefined;
+  const waitInput = activeForeground?.input;
+  const inputKey = waitInput ? `${mid}/${sid}/${waitInput.id}` : undefined;
   const status = {
     chat: `${mid}/${sid}`, inputKey, since: session?.state_since, updatedAt: session?.updated_at, seenAt: session?.seen_at,
     foreground: state === "working" && !session?.background_working, idle,
   };
   const previousStatus = useRef<(typeof status & { priorWorking: boolean; priorExit: boolean; outcomeSince?: string }) | undefined>(undefined);
   const previous = previousStatus.current?.chat === status.chat ? previousStatus.current : undefined;
-  const newInput = Boolean(inputKey && inputKey !== previous?.inputKey && !lastSeg?.user?.queued);
+  const newInput = Boolean(inputKey && waitInput === lastSeg?.user && inputKey !== previous?.inputKey && !lastSeg?.user?.queued);
   // A new echo while the same foreground run is still working does not take ownership of that run.
   const priorWorking = Boolean(status.foreground && previous?.foreground && status.since === previous.since &&
     (newInput || previous.priorWorking));
@@ -1050,14 +1058,14 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // The hub can deliver its idle update with the echo or just after it. Wait for it to stay idle
   // through the handoff before offering a retry, since the input and status come from separate streams.
   const idleAt = observedInput && observedKey === inputKey && !priorExit && !live.streaming && status.idle &&
-    (hubStateAt > observedInput.hubStateAt || hubStateAt > Date.parse(lastSeg?.user?.ts ?? ""))
+    (hubStateAt > observedInput.hubStateAt || hubStateAt > Date.parse(waitInput?.ts ?? ""))
     ? observedInput.seenAt + RETRY_IDLE_GRACE_MS : undefined;
   const settled = idleAt !== undefined && awaitNow >= idleAt;
-  const awaitedTurn = awaitingTurn(lastSeg, pickupState, awaitNow, priorExit && !lastSeg?.cut ? undefined : turnFailure, settled) ? lastSeg?.user?.id : undefined;
+  const awaitedTurn = awaitingTurn(activeForeground, pickupState, awaitNow, priorExit && !lastSeg?.cut ? undefined : turnFailure, settled) ? waitInput?.id : undefined;
   const awaiting = awaitedTurn !== undefined && awaitedTurn !== stoppedTurn && !streamEnded;
   const awaitingNow = useRef<string | undefined>(undefined);
   awaitingNow.current = awaiting ? awaitedTurn : undefined;
-  const waitStart = awaitedTurn ? lastSeg?.user?.ts : undefined;
+  const waitStart = awaitedTurn ? waitInput?.ts : undefined;
   const waitUntil = Math.min(Date.parse(waitStart ?? "") + AWAIT_MS, idleAt ?? Infinity);
   useEffect(() => {
     // draw again when the wait runs out, so a message nobody picks up stops looking worked on; once something answers
@@ -1069,7 +1077,7 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
     const timer = window.setTimeout(() => setAwaitNow(Date.now()), left + 10);
     return () => clearTimeout(timer);
   }, [waitUntil]);
-  const stopped = Boolean(stoppedTurn && stoppedTurn === lastSeg?.user?.id);
+  const stopped = Boolean(stoppedTurn && stoppedTurn === waitInput?.id);
   const canShowPreview = state !== "offline" && !stopped && !turnFailure;
   const streaming = Boolean(replyPreview) && !streamEnded && (state === "working" || canShowPreview);
   const compacting = session?.compaction?.state === "running";
@@ -2991,15 +2999,15 @@ function ActiveChatView({ mid, sid, assistant, assistantManager, starting: launc
   // any run's card inside it) instead of keeping the turn's "Working…" clock going: first a workflow (#3434), then
   // background subagents (#5030), commands that only wait (#6045), and finally a real background command or Monitor
   // (#7341). A message of yours on its way, streaming, or an answer being written is a turn again.
-  const backgroundState = backgroundTurn(session, subagents, { streaming, outgoing: outgoing > 0, awaiting });
+  const backgroundState = backgroundTurn(session, subagents, { streaming, outgoing: outgoing > 0, awaiting, foregroundPending: foregroundWorkPending });
   const backgroundOnly = backgroundState !== null;
   const isAssistantMode = Boolean(assistant || session?.assistant);
   const roundInput = segs.findLast((seg) => seg.user)?.user;
   const backgroundRound = isAssistantMode && outgoing === 0 && !awaiting &&
     Boolean(roundInput?.source?.kind === "supervision" || roundInput?.rawInput?.some((item) => backgroundSource(item)));
   // Only the session's activity can settle a turn. An injected source changes how the owner's follow-up is sent.
-  const backgroundEnded = backgroundOnly ||
-    Boolean(!streaming && outgoing === 0 && !awaiting && session && (session.background_working || session.background_waiting || viewOf(session).reason?.kind === "background"));
+  const backgroundEnded = !foregroundWorkPending && (backgroundOnly ||
+    Boolean(!streaming && outgoing === 0 && !awaiting && session && (session.background_working || session.background_waiting || viewOf(session).reason?.kind === "background")));
   const foreground = !backgroundEnded && !backgroundRound;
   const foregroundWorking = !withdrawnTail && ((state === "working" && foreground) || awaiting);
   const canInterrupt = sessionCan(session, "interrupt");

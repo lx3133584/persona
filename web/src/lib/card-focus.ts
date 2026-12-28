@@ -44,8 +44,8 @@ export function focusedFirst<T extends Pick<Interaction, "id">>(cards: T[], id: 
  *  the side in its Side sessions panel, and a card of a row that belongs to a side the side's link too (#7944, App). */
 export function requestRoute(ix: Pick<Interaction, "id" | "machine_id" | "session_id" | "folded_under" | "folded_under_machine_id" | "folded_as" | "folded_side">): Route {
   if (ix.session_id === "") return { name: "request", id: ix.id };
-  if (isSide(ix)) return { name: "session", mid: ix.machine_id, sid: ix.session_id };
-  if (ix.folded_side && sideFoldOn()) return { name: "session", mid: ix.machine_id, sid: ix.folded_side };
-  if (ix.folded_as === "worker") return { name: "session", mid: ix.machine_id, sid: ix.session_id };
-  return { name: "session", mid: requestHomeMachine(ix), sid: requestHome(ix) };
+  if (isSide(ix)) return { name: "session", mid: ix.machine_id, sid: ix.session_id, view: "chat" };
+  if (ix.folded_side && sideFoldOn()) return { name: "session", mid: ix.machine_id, sid: ix.folded_side, view: "chat" };
+  if (ix.folded_as === "worker") return { name: "session", mid: ix.machine_id, sid: ix.session_id, view: "chat" };
+  return { name: "session", mid: requestHomeMachine(ix), sid: requestHome(ix), view: "chat" };
 }

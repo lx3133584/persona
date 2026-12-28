@@ -159,10 +159,12 @@ extension AppModel {
         return await sendTurns.run(sendTurns.take(key)) {
             guard pairingStillCurrent(generation) else {
                 if let current = existingChat(key) { current.pending.removeAll { $0.id == msg.id } }
-                return SendOutcome.failed
+                return SendOutcome?.none
             }
             guard !waitsBehindAnother(key, msg.id) else { return holdBehind(key, msg.id) }
-            return settleSend(key, msg.id, await sendPending(key, msg))
+            let outcome = await sendPending(key, msg, pairingGeneration: generation)
+            guard let outcome else { return SendOutcome?.none }
+            return settleSend(key, msg.id, outcome) ?? outcome
         }
     }
 

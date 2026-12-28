@@ -51,7 +51,7 @@ struct UndeliveredTests {
         let msg = PendingMessage(text: "hello", images: [])
         model.chat(key).pending = [msg]
         model.chat(key).beginSendFeedback(msg)
-        let outcome = await model.sendPending(key, msg)
+        let outcome = try #require(await model.sendPending(key, msg))
         model.settleSend(key, msg.id, outcome)
         #expect(outcome == .kept)
         #expect(model.chat(key).pending.isEmpty, "the row draws it from now on")

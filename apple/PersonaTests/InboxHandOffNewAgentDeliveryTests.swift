@@ -231,9 +231,9 @@ struct InboxHandOffNewAgentDeliveryTests {
 
         let first = PendingMessage(text: "first", images: []), second = PendingMessage(text: "second", images: [])
         app.chat(key).pending = [first]
-        app.settleSend(key, first.id, await app.sendPending(key, first))
+        app.settleSend(key, first.id, try #require(await app.sendPending(key, first)))
         app.chat(key).pending.append(second)
-        app.settleSend(key, second.id, await app.sendPending(key, second))
+        app.settleSend(key, second.id, try #require(await app.sendPending(key, second)))
         let refused = try #require(app.chat(key).pending.first { $0.id == second.id })
         #expect(refused.state == .failed)
 
@@ -253,7 +253,7 @@ struct InboxHandOffNewAgentDeliveryTests {
         app.assistantModels[key] = nil
         let third = PendingMessage(text: "default", images: [])
         app.chat(key).pending.append(third)
-        app.settleSend(key, third.id, await app.sendPending(key, third))
+        app.settleSend(key, third.id, try #require(await app.sendPending(key, third)))
 
         let requests = hub.sent("POST", path)
         #expect(requests.count == 4)

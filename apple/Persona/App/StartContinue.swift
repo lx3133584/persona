@@ -50,16 +50,18 @@ extension AppModel {
             let message = chat(key).pending[index]
             chat(key).beginSendFeedback(message)
             let generation = pairingGeneration
-            let outcome = await sendTurns.run(sendTurns.take(key)) {
-                guard pairingStillCurrent(generation) else {
+            let targetStore = chat(key)
+            let outcome: SendOutcome? = await sendTurns.run(sendTurns.take(key)) {
+                guard pairingStillCurrent(generation), existingChat(key) === targetStore else {
                     if let current = existingChat(key) { current.pending.removeAll { $0.id == message.id } }
-                    return SendOutcome.failed
+                    return SendOutcome?.none
                 }
-                let outcome = await sendPending(key, message)
+                let outcome = await sendPending(key, message, pairingGeneration: generation)
+                guard let outcome else { return SendOutcome?.none }
                 settleSend(key, message.id, outcome)
                 return outcome
             }
-            guard outcome == .sent || outcome == .kept else { return }
+            guard let outcome else { return }
         }
     }
 }

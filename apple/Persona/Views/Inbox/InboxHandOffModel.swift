@@ -689,15 +689,17 @@ extension AppModel {
         chat(key).pending.append(msg)
         saveOutbox()
         let generation = pairingGeneration
-        let outcome = await sendTurns.run(sendTurns.take(key)) {
+        let outcome: SendOutcome? = await sendTurns.run(sendTurns.take(key)) {
             guard pairingStillCurrent(generation) else {
                 if let current = existingChat(key) { current.pending.removeAll { $0.id == msg.id } }
-                return SendOutcome.failed
+                return SendOutcome?.none
             }
-            let outcome = await sendPending(key, msg)
+            let outcome = await sendPending(key, msg, pairingGeneration: generation)
+            guard let outcome else { return SendOutcome?.none }
             settleSend(key, msg.id, outcome)
             return outcome
         }
+        guard let outcome else { return .failed() }
         if outcome == .sent { return handOffSent(key, msg) }
         // Not delivered yet; the assistant sends it by itself (#10194): the sheet closes, the item stays where it is.
         if outcome == .kept { return InboxHandOffModel.AgentSendResult(delivered: true, error: nil, filed: false, kept: true) }

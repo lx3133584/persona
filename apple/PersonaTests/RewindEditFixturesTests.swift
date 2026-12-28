@@ -1585,4 +1585,79 @@ struct RewindEditFixturesTests {
         #expect(hub.sent("POST", "/api/v1/sessions/hub/conv-1/messages").count == 1,
                 "the flush sends when the pairing is unchanged")
     }
+
+    /// A "hub kept it" reply arriving after unpair must not write the held message into the new hub's same-key session.
+    @Test func lateKeptReplyAfterUnpairDoesNotLandOnNewHubSession() async throws {
+        let keptID = "kept-late-1"
+        let keptJSON = #"{"delivered":"later","undelivered":{"id":"\#(keptID)","text":"held by old hub","at":"2026-12-28T08:00:00Z","state":"waiting"}}"#
+        let (model, folder) = try pairedDraftModel(groups: [""])
+        model.saveRegistryForTests = { _ in }
+        let session = try decodeSession(Self.editSessionJSON)
+        let oldHub = FakeHub(url: "https://old-hub.invalid")
+        model.apiForTests = oldHub.client
+        model.handle(.sessions(machineID: session.machineID, [session]), group: session.group)
+        model.landPendingSessions()
+        let key = session.key
+        let store = model.chat(key)
+        var msg = PendingMessage(text: "old", images: [])
+        msg.state = .sending
+        store.pending.append(msg)
+
+        var releaseKept: (() -> Void)?
+        oldHub.onAsync("POST", "/api/v1/sessions/hub/conv-1/messages") { _ in
+            await withCheckedContinuation { continuation in
+                releaseKept = { continuation.resume(returning: Data(keptJSON.utf8)) }
+            }
+        }
+        let sendTask = Task { _ = await model.sendPending(key, msg) }
+        for _ in 0..<100 where oldHub.sent("POST", "/api/v1/sessions/hub/conv-1/messages").isEmpty {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        model.unpair()
+        let newHub = FakeHub(url: "https://new-hub.invalid")
+        newHub.on("POST", "/api/v1/sessions/hub/conv-1/messages", json: #"{"delivered":"sent"}"#)
+        model.apiForTests = newHub.client
+        model.handle(.sessions(machineID: session.machineID, [session]), group: session.group)
+        model.landPendingSessions()
+        let newStore = model.chat(key)
+
+        releaseKept?()
+        await sendTask.value
+
+        let ref = MachineRef(group: session.group, id: session.machineID)
+        let row = model.sessionsByMachine[ref]?.first { $0.sessionID == session.sessionID }
+        let leaked = row?.undelivered?.contains { $0.id == keptID } == true
+        #expect(!leaked, "the late kept reply must not patch the new hub's session row")
+        #expect(newHub.sent("POST", "/api/v1/sessions/hub/conv-1/messages").isEmpty)
+        #expect(newStore.pending.isEmpty)
+        _ = folder
+    }
+
+    /// Positive side: on the same pairing, a kept reply lands on the session row and moves the bubble to held.
+    @Test func keptReplyOnSamePairingLandsOnSession() async throws {
+        let keptID = "kept-same-1"
+        let keptJSON = #"{"delivered":"later","undelivered":{"id":"\#(keptID)","text":"held","at":"2026-12-28T08:00:00Z","state":"waiting"}}"#
+        let (model, _) = try pairedDraftModel(groups: [""])
+        model.saveRegistryForTests = { _ in }
+        let session = try decodeSession(Self.editSessionJSON)
+        let hub = FakeHub(url: "https://hub.invalid")
+        model.apiForTests = hub.client
+        model.handle(.sessions(machineID: session.machineID, [session]), group: session.group)
+        model.landPendingSessions()
+        let key = session.key
+        let store = model.chat(key)
+        var msg = PendingMessage(text: "old", images: [])
+        msg.state = .sending
+        store.pending.append(msg)
+        hub.on("POST", "/api/v1/sessions/hub/conv-1/messages") { _ in Data(keptJSON.utf8) }
+
+        let outcome = await model.sendPending(key, msg)
+        #expect(outcome == .kept)
+
+        let ref = MachineRef(group: session.group, id: session.machineID)
+        let row = model.sessionsByMachine[ref]?.first { $0.sessionID == session.sessionID }
+        #expect(row?.undelivered?.contains { $0.id == keptID } == true)
+        #expect(store.held.contains { $0.id == msg.id })
+    }
 }

@@ -225,7 +225,7 @@ struct ChatSendFeedbackTests {
         #expect(model.session(key)?.status == .idle, "receipt does not alter execution state")
 
         http.respond()
-        let outcome = await task.value
+        let outcome = try #require(await task.value)
         #expect(outcome == .sent)
         model.settleSend(key, pending.id, outcome)
         #expect(store.sendFeedback?.phase == .processing)
@@ -259,7 +259,7 @@ struct ChatSendFeedbackTests {
         #expect(store.sendFeedback?.phase == .sending, "untrusted receipt must not move Sending to Processing")
 
         http.respond()
-        let outcome = await task.value
+        let outcome = try #require(await task.value)
         model.settleSend(key, pending.id, outcome)
         #expect(store.sendFeedback?.phase == .processing, "HTTP answer remains the fallback")
         #expect(store.sendFeedback?.acceptance == .http)
@@ -292,7 +292,7 @@ struct ChatSendFeedbackTests {
         #expect(store.sendFeedback?.phase == .sending)
 
         http.respond()
-        let outcome = await task.value
+        let outcome = try #require(await task.value)
         model.settleSend(key, pending.id, outcome)
         #expect(store.sendFeedback?.phase == .processing)
     }
@@ -320,7 +320,7 @@ struct ChatSendFeedbackTests {
         #expect(store.sendFeedback?.phase == .sending)
 
         http.respond()
-        let outcome = await task.value
+        let outcome = try #require(await task.value)
         model.settleSend(key, pending.id, outcome)
         #expect(store.sendFeedback?.phase == .processing)
     }
@@ -352,7 +352,7 @@ struct ChatSendFeedbackTests {
         #expect(store.sendFeedback?.phase == .finished)
 
         http.fail(APIError(status: 502, message: "refused", fields: ["code": "send_failed", "delivered": "none"]))
-        let outcome = await task.value
+        let outcome = try #require(await task.value)
         #expect(outcome == .failed)
         model.settleSend(key, pending.id, outcome)
         #expect(store.sendFeedback?.phase == .finished)
@@ -445,12 +445,12 @@ struct ChatSendFeedbackTests {
 
         if wireState == "kept" {
             http.respond(Data(#"{"delivered":"later"}"#.utf8))
-            let outcome = await task.value
+            let outcome = try #require(await task.value)
             #expect(outcome == .kept)
             model.settleSend(key, pending.id, outcome)
         } else {
             http.fail(APIError(status: 502, message: "unknown", fields: ["delivered": "unknown"]))
-            let outcome = await task.value
+            let outcome = try #require(await task.value)
             #expect(outcome == .failed)
             model.settleSend(key, pending.id, outcome)
             #expect(store.pending.first?.mayHaveArrived == true)
@@ -503,7 +503,7 @@ struct ChatSendFeedbackTests {
         #expect(store.sendFeedback?.acceptance == .receipt)
 
         http.respond()
-        let outcome = await task.value
+        let outcome = try #require(await task.value)
         model.settleSend(g2Key, pending.id, outcome)
         #expect(store.sendFeedback?.phase == .processing)
         #expect(model.sendReceipts.waiting == 0)

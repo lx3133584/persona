@@ -6522,12 +6522,13 @@ final class AppModel {
     private func deliver(_ key: SessionKey, _ msg: PendingMessage, clearDraft: String? = nil,
                          pairingGeneration: UInt64? = nil) {
         let generation = pairingGeneration ?? self.pairingGeneration
+        let targetStore = chat(key)
         chat(key).beginSendFeedback(msg)
         let turn = sendTurns.take(key)
         Task {
             await sendTurns.run(turn) {
                 // Sign-out while queued behind an earlier turn: drop the bubble and never reach the next pairing.
-                guard self.pairingStillCurrent(generation) else {
+                guard self.pairingStillCurrent(generation), existingChat(key) === targetStore else {
                     if let current = existingChat(key) { current.pending.removeAll { $0.id == msg.id } }
                     return
                 }
@@ -6542,8 +6543,9 @@ final class AppModel {
                 // A socket that dropped a moment ago (a hub restart) is coming back: send, it keeps trying through the gap.
                 // An in-place edit Phase-2 retry (`editGroupID != nil`) also attempts HTTP delivery directly so it never
                 // requires a socket handshake to retry an already-rewound message.
-                let outcome: SendOutcome = (socket?.takesWrites == true || msg.editGroupID != nil)
-                    ? await sendPending(key, msg, clearDraft: clearDraft) : .waiting
+                let outcome: SendOutcome? = (socket?.takesWrites == true || msg.editGroupID != nil)
+                    ? await sendPending(key, msg, clearDraft: clearDraft, pairingGeneration: generation) : .waiting
+                guard let outcome, self.pairingStillCurrent(generation), existingChat(key) === targetStore else { return }
                 settleSend(key, msg.id, outcome)
                 if outcome == .sent, msg.editGroupID != nil {
                     Task { await refreshBranchOverlay(key) }
@@ -7180,13 +7182,14 @@ final class AppModel {
         saveOutbox()
         let outcome: SendOutcome? = await sendTurns.run(sendTurns.take(key)) {
             // Re-check at actual dispatch: the pairing may have changed while this turn waited behind an earlier send.
-            guard pairingGeneration == self.pairingGeneration else {
+            guard pairingGeneration == self.pairingGeneration, existingChat(key) === store else {
                 if let current = existingChat(key) {
                     current.pending.removeAll { $0.id == msg.id }
                 }
                 return nil
             }
-            let sent = await sendPending(key, msg, clearDraft: clearDraft)
+            let sent = await sendPending(key, msg, clearDraft: clearDraft, pairingGeneration: pairingGeneration)
+            guard let sent else { return nil }
             return settleSend(key, msg.id, sent) ?? sent
         }
         guard let settled = outcome else { return nil }

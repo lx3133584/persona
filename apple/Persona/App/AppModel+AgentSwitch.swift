@@ -178,12 +178,17 @@ extension AppModel {
     }
 
     /// Dispatches a pending outbox message that carries a persisted `SwitchSendIntent`.
+    /// Returns nil when the pairing changed (unpair + re-pair) while a request was in flight: every write after a
+    /// reply or error is dropped, matching `sendPending`'s generation/store fence.
     func sendSwitchHandoff(
         _ key: SessionKey,
         _ msg: PendingMessage,
         intent: SwitchSendIntent,
-        clearDraft: String? = nil
-    ) async -> SendOutcome {
+        clearDraft: String? = nil,
+        pairingGeneration: UInt64,
+        targetStore: ChatStore
+    ) async -> SendOutcome? {
+        @MainActor func current() -> Bool { pairingStillCurrent(pairingGeneration) && existingChat(key) === targetStore }
         guard let api = api(key.group) else {
             noteFailure(key, msg.id, String(localized: "Can't reach the hub"))
             return .failed
@@ -192,6 +197,7 @@ extension AppModel {
         if msg.switchDispatched != true || latest(key)?.isCompleteRow != true {
             let epoch = agentSwitch.currentEpoch(for: key)
             await refreshSwitchSessionRow(key, expectedEpoch: epoch)
+            guard current() else { return nil }
         }
         guard let session = latest(key) else { return .waiting }
 
@@ -200,6 +206,7 @@ extension AppModel {
         if msg.switchDispatched == true {
             do {
                 let state = try await api.opState(msg.id)
+                guard current() else { return nil }
                 if state == "done" {
                     agentSwitch.noteSendEchoed(key, id: msg.id)
                     return .sent
@@ -289,6 +296,7 @@ extension AppModel {
                     extraHeaders: headers
                 )
             }
+            guard current() else { return nil }
             let switchResult = SwitchSendResult(status: status, body: data)
             let finishEffect = agentSwitch.finishSend(key, id: msg.id, result: switchResult)
             if case .refresh(let refreshSession) = finishEffect {
@@ -310,8 +318,9 @@ extension AppModel {
             case .refused(let failure, let restoreDraft):
                 let reason = AgentSwitchAdapter.failureMessage(failure)
                 if restoreDraft {
-                    await restoreDraftFromSwitchRefusal(key, msg: msg, reason: reason)
-                    return .failed
+                    await restoreDraftFromSwitchRefusal(key, msg: msg, reason: reason,
+                                                        pairingGeneration: pairingGeneration, targetStore: targetStore)
+                    return current() ? .failed : nil
                 }
                 handleNonRestoringSwitchRefusal(key, msg: msg, failure: failure, data: data, reason: reason)
                 return .failed
@@ -330,6 +339,7 @@ extension AppModel {
                 return .waiting
             }
         } catch let e as APIError where e.fields["delivered"] == "unknown" || e.code == OpReceipt.unknownCode || e.code == "op_id_reused" {
+            guard current() else { return nil }
             let effect = agentSwitch.finishSend(key, id: msg.id, result: .uncertain)
             if case .refresh(let s) = effect {
                 let rk = SessionKey(group: key.group, machineID: s.machineID.rawValue, sessionID: s.sessionID.rawValue)
@@ -345,6 +355,7 @@ extension AppModel {
             saveOutbox()
             return .failed
         } catch where error.isOffline || error.isTimeout || error.isGap {
+            guard current() else { return nil }
             let effect = agentSwitch.finishSend(key, id: msg.id, result: .uncertain)
             if case .refresh(let s) = effect {
                 let rk = SessionKey(group: key.group, machineID: s.machineID.rawValue, sessionID: s.sessionID.rawValue)
@@ -353,6 +364,7 @@ extension AppModel {
             }
             return .waiting
         } catch {
+            guard current() else { return nil }
             let effect = agentSwitch.finishSend(key, id: msg.id, result: .uncertain)
             if case .refresh(let s) = effect {
                 let rk = SessionKey(group: key.group, machineID: s.machineID.rawValue, sessionID: s.sessionID.rawValue)
@@ -370,13 +382,20 @@ extension AppModel {
     }
 
     /// Restores the original text and attachments to the composer after confirmed non-delivery (`restoreDraft: true`).
-    private func restoreDraftFromSwitchRefusal(_ key: SessionKey, msg: PendingMessage, reason: String) async {
+    private func restoreDraftFromSwitchRefusal(
+        _ key: SessionKey,
+        msg: PendingMessage,
+        reason: String,
+        pairingGeneration: UInt64,
+        targetStore: ChatStore
+    ) async {
         Haptics.error()
         let store = chat(key)
         store.settleSendFeedback(msg.id, state: .failed)
         store.pending.removeAll { $0.id == msg.id }
         saveOutbox()
         _ = await restoreQueued(key, QueuedDraft(msg.text, photoCount: msg.images.count), sent: msg.images, preservePayloads: true)
+        guard pairingStillCurrent(pairingGeneration), existingChat(key) === targetStore else { return }
         toast = Toast(reason, style: .error)
     }
 

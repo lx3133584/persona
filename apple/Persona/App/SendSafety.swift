@@ -185,7 +185,13 @@ extension AppModel {
     /// open dialog, a failure after typing began (it may have arrived; a retry with the same id cannot double it), or
     /// no answer at all (no network, the hub out of reach, a timeout): then it waits and goes again by itself, which
     /// the same id makes safe too.
-    func sendPending(_ key: SessionKey, _ msg: PendingMessage, clearDraft: String? = nil) async -> SendOutcome {
+    /// Returns nil when the pairing changed while the request was in flight (unpair + re-pair): the reply and every
+    /// post-send write are dropped so a late "hub kept it" answer cannot land on the next pairing's same-key session.
+    func sendPending(_ key: SessionKey, _ msg: PendingMessage, clearDraft: String? = nil,
+                     pairingGeneration: UInt64? = nil) async -> SendOutcome? {
+        let generation = pairingGeneration ?? self.pairingGeneration
+        let targetStore = chat(key)
+        @MainActor func current() -> Bool { pairingStillCurrent(generation) && existingChat(key) === targetStore }
         noteFailure(key, msg.id, nil)
         // Restored outbox entries wait for metadata; opaque IDs do not identify a writable source.
         guard let session = latest(key) else { return .waiting }
@@ -211,7 +217,9 @@ extension AppModel {
         }
         #if canImport(PersonaAgentSwitch)
         if let intent = AgentSwitchAdapter.decodeIntent(msg.switchIntent) {
-            return await sendSwitchHandoff(key, msg, intent: intent, clearDraft: clearDraft)
+            guard current() else { return nil }
+            return await sendSwitchHandoff(key, msg, intent: intent, clearDraft: clearDraft,
+                                           pairingGeneration: generation, targetStore: targetStore)
         }
         #endif
         guard let api = api(key.group) else {
@@ -227,6 +235,7 @@ extension AppModel {
             // types it once. Through a short drop (a hub restart) it keeps trying with that id instead of going to
             // the outbox's clock; once the drop's grace is over the outbox takes it (flushOutbox).
             let delivery = await pendingDelivery(key, msg)
+            guard current() else { return nil }
             #if os(iOS)
             let holds = !session.assistant && msg.requiredEffort == nil && canManageHeld(key.group)
             #else
@@ -241,9 +250,11 @@ extension AppModel {
                                                    editGroupID: msg.editGroupID, reuseImagesFromItemID: msg.reuseImagesFromItemID)
                 } catch let e as APIError where e.code == OpReceipt.pendingCode {
                     // The first try still runs: its receipt is read until it is through, and nothing goes again.
-                    return try await self.outcome(of: msg.id, pending: e, api: api) { socket?.takesWrites == true }
+                    let receiptReply = try await self.outcome(of: msg.id, pending: e, api: api) { socket?.takesWrites == true }
+                    return receiptReply
                 }
             }
+            guard current() else { return nil }
             if reply.kept {
                 // The manager kept it. Its row now carries its status to every device.
                 keptUndelivered(key, msg.id, reply.undelivered)
@@ -258,6 +269,7 @@ extension AppModel {
             }
             return .sent
         } catch let e as APIError where e.code == "effort_change_pending" {
+            guard current() else { return nil }
             // The node refused before typing. The operation receipt keeps the refusal under this ID.
             markRefused(key, msg.id, code: e.code)
             guard let effort = e.fields["effort"] else {
@@ -267,12 +279,14 @@ extension AppModel {
             holdForEffort(key, msg.id, effort: effort)
             return .effortWaiting
         } catch let e as APIError where e.code == "input_draft" {
+            guard current() else { return nil }
             Haptics.attention()
             markRefused(key, msg.id, code: e.code)
             noteFailure(key, msg.id, e.shown ?? e.localizedDescription)
             sendRefusal = SendRefusal(key: key, messageID: msg.id, draft: e.fields["draft"] ?? "", clearable: e.fields["clearable"])
             return .failed
         } catch let e as APIError where e.fields["delivered"] == "unknown" || e.code == OpReceipt.unknownCode || e.code == "op_id_reused" {
+            guard current() else { return nil }
             // op_id_reused: this id went once with other words (Clear and Send's clear_draft, then a resend of the
             // waiting message without it); what became of that try is the op's to say, as for an unknown outcome.
             let reason = Self.uncertainDelivery
@@ -282,8 +296,10 @@ extension AppModel {
             followDelivery(key, msg.id)
             return .failed
         } catch where error.isOffline || error.isTimeout || error.isGap {
+            guard current() else { return nil }
             return .waiting
         } catch let e as APIError where e.code == "dialog_open" {
+            guard current() else { return nil }
             // A dialog holds the computer's terminal (#3752): nothing was typed. Say which one, and open the terminal
             // from here: answering at the computer is no way out for someone away from it.
             Haptics.attention()
@@ -296,6 +312,7 @@ extension AppModel {
             })
             return .failed
         } catch {
+            guard current() else { return nil }
             if (error as? APIError)?.fields["delivered"] == "none" { markRefused(key, msg.id, code: (error as? APIError)?.code) } // a dialog open, say
             noteFailure(key, msg.id, error.shown ?? error.localizedDescription)
             show(error)

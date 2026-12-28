@@ -1347,7 +1347,7 @@ struct AssistantActionBar: View {
         // The pager steps aside while a tray is open (#12831).
         .onChange(of: open != nil || wrapUpOpen, initial: true) { _, tray in dock?.trayOpen = tray }
         // Keeps QuestionDockState synchronized for scroll-collapse and non-occlusion without making ChatView observe TasksStore (#22140).
-        .onChange(of: dockIDs, initial: true) { _, ids in dock?.syncCards(ids) }
+        .onChange(of: dockIDs, initial: true) { _, ids in dock?.syncCards(ids, conversation: conversation) }
         .onChange(of: inMain) { _, inMain in if !inMain { wrapUpOpen = false } }
         // A card asked for a tray of this conversation (the Today card's "N tasks in progress").
         .onChange(of: store.trayRequest, initial: true) { _, request in

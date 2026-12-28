@@ -72,6 +72,8 @@ final class ConnectionStatus {
     @ObservationIgnored var onPathChange: (() -> Void)?
     @ObservationIgnored private(set) var routeTransport: HubRoute.Transport = .other
     @ObservationIgnored private(set) var pathGeneration = 0
+    /// The last path a change was taken from: an update with the same one is not a change (#41143).
+    @ObservationIgnored private var lastPath: PathSignature?
     @ObservationIgnored private let monitor = NWPathMonitor()
     @ObservationIgnored private var due: Task<Void, Never>?
     /// What each group is still fetching after its reconnect.
@@ -129,7 +131,8 @@ final class ConnectionStatus {
             case .wiredEthernet: .wired
             default: .other
             }
-            Task { @MainActor in self?.pathChanged(up, transport: transport) }
+            let signature = PathSignature(path)
+            Task { @MainActor in self?.received(signature, up: up, transport: transport) }
         }
         monitor.start(queue: .main)
     }
@@ -217,6 +220,33 @@ final class ConnectionStatus {
         }
     }
 
+    /// An update from the path monitor. It also says the same path again (on some phones every few seconds): only a
+    /// different path rechecks the routes (#41143). Another Wi-Fi network (its gateway), a VPN on or off (its interface),
+    /// cellular, Low Data Mode or the network going down each differ.
+    func received(_ signature: PathSignature, up: Bool, transport: HubRoute.Transport) {
+        guard signature != lastPath else {
+            // The same path said again: no recheck and no redial, but the sockets are still pinged (one frame each), so
+            // a change the signature cannot see (a new cellular address, the network under a VPN) shows a dead socket
+            // within seconds, as every update did before.
+            if up { pingSockets() }
+            return
+        }
+        lastPath = signature
+        pathChanged(up, transport: transport)
+    }
+
+    #if DEBUG
+    /// Counts the pings of an unchanged path's update instead of sending them (tests).
+    @ObservationIgnored var pingSocketsForTests: (() -> Void)?
+    #endif
+
+    private func pingSockets() {
+        #if DEBUG
+        if let count = pingSocketsForTests { count(); return }
+        #endif
+        for live in lives() { live.probe() }
+    }
+
     private func pathChanged(_ up: Bool, transport: HubRoute.Transport) {
         #if DEBUG
         if offline { return }
@@ -264,5 +294,28 @@ final class ConnectionStatus {
         catchingUp = !awaiting.isEmpty
         update()
         onCaughtUp?()
+    }
+}
+
+/// What a network path is, for telling a new path from the same one said again (#41143): its status, its interfaces
+/// (type and name: a VPN adds one), its gateways (another Wi-Fi network has another), what it supports and how it is
+/// metered. Kept in memory only, never sent.
+nonisolated struct PathSignature: Hashable, Sendable {
+    var status: String
+    var interfaces: [String]
+    var gateways: [String]
+    var ipv4: Bool, ipv6: Bool, dns: Bool
+    var expensive: Bool, constrained: Bool
+
+    init(status: String, interfaces: [String], gateways: [String], ipv4: Bool, ipv6: Bool, dns: Bool,
+         expensive: Bool, constrained: Bool) {
+        self.status = status; self.interfaces = interfaces; self.gateways = gateways
+        self.ipv4 = ipv4; self.ipv6 = ipv6; self.dns = dns; self.expensive = expensive; self.constrained = constrained
+    }
+
+    init(_ path: NWPath) {
+        self.init(status: "\(path.status)", interfaces: path.availableInterfaces.map { "\($0.type):\($0.name)" },
+                  gateways: path.gateways.map { "\($0)" }, ipv4: path.supportsIPv4, ipv6: path.supportsIPv6,
+                  dns: path.supportsDNS, expensive: path.isExpensive, constrained: path.isConstrained)
     }
 }

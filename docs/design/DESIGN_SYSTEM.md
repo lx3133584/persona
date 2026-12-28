@@ -3254,6 +3254,11 @@ Kinds: questions, plan approvals, tool approvals, secret entry, MCP forms, and w
   open pager into the entry to give the reply more room, unless a control in the card has focus (#22140). Returning
   to the end or using Jump to Bottom reopens a pager folded by scrolling and keeps the newest line above it. A
   manual fold stays folded, and opening the pager by hand while reading keeps it open until the next upward scroll.
+  On Apple, entering a conversation starts the pager folded when every pending card was already shown there on this
+  device, and otherwise opens it on the first card not shown yet; while it remains folded by this entry cache, a pending
+  card with a new ID opens it again, while To Decide, a Needs You row and a voice call always open it (#40102). A card
+  counts as shown only while its page is in front. A card gone for a moment and back under the same ID finds the pager
+  as it was, open or folded. The plain main chat draws no To Decide entry, so its pager never starts folded.
   On web (#23302), the folded entry's +N counts only still-waiting cards absent when it folded, regardless of their
   position in the list. Paging away or folding keeps unsent plan feedback and permission clarification drafts for
   that decision in the current conversation. A successful submission or an invalidated request clears its draft.

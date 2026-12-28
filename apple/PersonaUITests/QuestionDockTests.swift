@@ -6,7 +6,8 @@ import XCTest
 /// - a tool approval and a question read off a terminal grey Skip and say why; the conversation's own question keeps Skip;
 /// - Collapse folds the pager into the entry and the entry opens it on the same card;
 /// - answering a card moves on to the next, the entry's count goes down;
-/// - a tray of the action bar and the pager show one at a time.
+/// - a tray of the action bar and the pager show one at a time;
+/// - cards seen and put off stay folded on the next visit, and a new one still opens (#40102).
 /// Mock hub (any free port), TEST_RUNNER_PERSONA_DOCK_HUB for xcodebuild:
 ///   MOCK_AGENTS=1 MOCK_TASKS=1 MOCK_ASK_LONG=source MOCK_CARD_SOURCE=1 MOCK_DOCK=1
 /// Screenshots: PERSONA_SHOTS=<dir>, PERSONA_SHOTS_DEVICE, PERSONA_SHOTS_EXTERNAL=1 as in QuestionCardFoldTests.
@@ -176,6 +177,73 @@ final class QuestionDockTests: XCTestCase {
         XCTAssertFalse(dock.buttons["question-skip-unavailable"].exists, "the approval draws disabled Skip")
         XCTAssertTrue(entry.label.contains("4"), "after the answer the entry says \(entry.label)")
         shot("answered-dark")
+    }
+
+    /// ☰, another conversation, ☰, the main one again.
+    @MainActor private func leaveAndReturn() {
+        for row in ["sidebar-conversation", "sidebar-main"] {
+            let menu = app.buttons["assistant-sidebar-button"].firstMatch
+            XCTAssertTrue(menu.waitForExistence(timeout: 10), "no ☰")
+            menu.tapCenter()
+            let target = app.buttons[row].firstMatch
+            XCTAssertTrue(target.waitForExistence(timeout: 10), "no \(row) in the drawer")
+            settle()
+            target.tapCenter()
+            settle(2)
+        }
+    }
+
+    /// Every card seen once and none answered: back in the conversation, and in a new launch, the pager stays folded
+    /// (#40102). To Decide still counts the cards, opens them and they are answered there; a card not seen yet opens by itself.
+    @MainActor func testCardsPutOffStayFoldedOnReturn() throws {
+        let hub = try hub()
+        continueAfterFailure = true
+        for look in ["light", "dark"] {
+            launch(hub, scheme: look)
+            XCTAssertTrue(dock.waitForExistence(timeout: 20), "no pager (\(look))")
+            dismissIconAlert()
+            settle(2)
+            dismissIconAlert() // a slow launch brings it late, over the card
+            goFirst()
+            shot("seen-1-first-visit-\(look)")
+            let next = app.buttons["question-dock.next"]
+            for _ in 0..<6 where next.exists && next.isEnabled { next.tap(); settle(0.5) }
+            expectPosition("5 / 5", "every card seen (\(look))")
+
+            leaveAndReturn()
+            XCTAssertFalse(dock.exists, "back in the conversation, the cards put off opened again (\(look))")
+            XCTAssertTrue(entry.exists && entry.label.contains("5"), "back, the entry says \(entry.exists ? entry.label : "nothing") (\(look))")
+            shot("seen-2-back-\(look)")
+            guard !dock.exists else { app.terminate(); continue }
+
+            entry.tap()
+            XCTAssertTrue(dock.waitForExistence(timeout: 3), "the entry did not open the pager (\(look))")
+            goFirst()
+            expectPosition("1 / 5", "opened from the entry (\(look))")
+            let question = text("网络层的测试用哪个框架")
+            for _ in 0..<6 where !question.exists && next.exists && next.isEnabled { next.tap(); settle(0.5) }
+            XCTAssertTrue(question.exists, "the task's question is not in the pager (\(look))")
+            shot("seen-3-opened-\(look)")
+            text("XCTest").tap()
+            settle(2)
+            let position = app.staticTexts["question-dock.position"].firstMatch
+            XCTAssertTrue(position.exists && position.label.hasSuffix("/ 4"), "answered, the pager says \(position.exists ? position.label : "nothing") (\(look))")
+            XCTAssertTrue(entry.label.contains("4"), "answered, the entry says \(entry.label) (\(look))")
+
+            app.terminate()
+            app.launchArguments = app.launchArguments.enumerated()
+                .filter { i, a in a != "-openChatsFresh" && (i == 0 || app.launchArguments[i - 1] != "-openChatsFresh") }.map(\.element)
+            app.launchPinned()
+            XCTAssertTrue(entry.waitForExistence(timeout: 20), "no To Decide entry after a new launch (\(look))")
+            settle(2)
+            XCTAssertFalse(dock.exists, "a new launch opened the cards put off (\(look))")
+
+            _ = try Data(contentsOf: URL(string: hub + "/mock/card-churn?id=scr_studio_blog_6a1d0e9c&how=swap")!)
+            XCTAssertTrue(dock.waitForExistence(timeout: 5), "a card not seen yet did not open (\(look))")
+            XCTAssertTrue(text("旧文章的固定链接").waitForExistence(timeout: 3), "the pager opened on another card (\(look))")
+            shot("seen-4-new-card-\(look)")
+            app.terminate()
+        }
     }
 
     /// A tray of the action bar and the pager show one at a time; its row for the conversation's own card opens the

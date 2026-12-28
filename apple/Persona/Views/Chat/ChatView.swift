@@ -70,6 +70,9 @@ struct ChatView: View {
     /// The pin is bringing a header up to show what opened under it (`ChatPin.onRising`): no ↓ for that moment.
     @State private var pinRising = false
     @State private var showTerminal = false
+    /// The terminal a card's View Terminal brought up (this chat's or another session's card over the composer): held here,
+    /// so a card that is withdrawn or made again under it does not take it away (#38698).
+    @State private var cardTerminal = CardTerminalPresenter()
     /// The terminal comes up to resume a stopped Agent at once (Resume in Terminal, #5521): it shows the resume's progress
     /// and connects as soon as the Agent is up.
     @State private var resumeOnOpen = false
@@ -250,7 +253,7 @@ struct ChatView: View {
     /// Where each pending card's message is in the chat, for its View in Chat (#9392).
     @State private var cardSources = CardSources()
     /// The assistant's pager over the composer and its To Decide entry (#12831).
-    @State private var dock = QuestionDockState()
+    @State private var dock = QuestionDockState(inFront: false)
     /// The composer's @ list is open (`MentionMenuOpen`): the cards over the composer step aside until it closes, as on the
     /// new conversation's page; above the keyboard the cards, the list and the composer do not fit together.
     @State private var mentionOpen = false
@@ -778,7 +781,7 @@ struct ChatView: View {
         // A different chat shown in place: its own cards decide whether another conversation needs you (#4348).
         .onChange(of: key) { _, _ in
             offeredNext = nil
-            dock = QuestionDockState()
+            dock = QuestionDockState(inFront: dock.inFront)
             scratch.scrollGesture.reset()
             scratch.visibleLines.removeAll()
             visiblePlanCallID = nil
@@ -810,6 +813,7 @@ struct ChatView: View {
                                               set: { showTerminal = $0; if !$0 { resumeOnOpen = false } })) {
             TerminalCover(key: key, switchTo: switchTo, resumeOnOpen: resumeOnOpen).presentationBackground(.clear)
         }
+        .cardTerminalHost(cardTerminal)
         .stackSegment()
         .renameSessionAlert($renaming)
         // The presenters that each hold a binding to a session (rename, link to a todo, close, delete) got one more
@@ -1022,6 +1026,7 @@ struct ChatView: View {
         .onTabVisibility(sceneAware: true, appear: {
             if style == .assistant { feedVisible = true }
             registerScrollCallbacks()
+            dock.inFront = true
             scratch.presentationActive = true
             scratch.reading.beginVisit()
             if entry != nil { landEntry(currentLines()) }
@@ -1030,6 +1035,7 @@ struct ChatView: View {
                 feedVisible = false
                 TasksStore.shared.hideFeed(key.sessionID, owner: owner)
             }
+            dock.inFront = false
             scratch.presentationActive = false
             invalidateScrollWork()
             pin.unregisterCallbacks()
@@ -6591,6 +6597,7 @@ struct ChatView: View {
             showTerminal = false
             resumeOnOpen = false // as its own dismissal does
         }
+        if cardTerminal.shown != nil { cardTerminal.close() }
     }
 
     private func appeared() {

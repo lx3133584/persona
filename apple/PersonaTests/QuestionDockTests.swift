@@ -265,4 +265,190 @@ struct QuestionDockTests {
         state.apply(.expand, now: 12.1)
         #expect(state.showing(ids) && state.isShowingCard && state.collapseReason == nil)
     }
+
+    // MARK: Previously shown cards (#40102)
+
+    @MainActor @Test func firstShowIsPersistedAndReenteringTheConversationStartsCollapsed() throws {
+        let suite = "QuestionDockShownCache.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let cache = QuestionDockShownCache(defaults: defaults)
+        let ids = ["q1", "q2"]
+
+        let first = QuestionDockState(shownCache: cache)
+        first.syncCards(ids, conversation: "conversation")
+        #expect(first.showing(ids) && first.isShowingCard)
+        #expect(cache.hasShown("q1", conversation: "conversation"))
+        #expect(!cache.hasShown("q2", conversation: "conversation"))
+
+        // Paging to the second card remembers that one too.
+        first.go(to: 1, in: ids)
+        #expect(cache.hasShown("q2", conversation: "conversation"))
+
+        // A new state, as on leaving and entering again, reads the persisted IDs and stays folded.
+        let reloaded = QuestionDockShownCache(defaults: defaults)
+        let second = QuestionDockState(shownCache: reloaded)
+        second.syncCards(ids, conversation: "conversation")
+        #expect(!second.showing(ids) && !second.isShowingCard)
+        #expect(second.collapseReason == .manual)
+        #expect(second.seen == Set(ids))
+    }
+
+    @MainActor @Test func aNewCardWhileCachedCardsWaitOpensOnThatCard() throws {
+        let suite = "QuestionDockShownCache.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let cache = QuestionDockShownCache(defaults: defaults)
+        cache.markShown("old", conversation: "conversation")
+        let state = QuestionDockState(shownCache: cache)
+        state.syncCards(["old"], conversation: "conversation")
+        #expect(!state.showing(["old"]))
+
+        let ids = ["old", "new"]
+        state.syncCards(ids, conversation: "conversation")
+        #expect(state.showing(ids) && state.isShowingCard)
+        #expect(state.collapseReason == nil && state.current == "new")
+        #expect(cache.hasShown("new", conversation: "conversation"))
+    }
+
+    @MainActor @Test func explicitShowAndInCallAreNeverBlockedByTheCache() throws {
+        let suite = "QuestionDockShownCache.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let cache = QuestionDockShownCache(defaults: defaults)
+        cache.markShown("q1", conversation: "conversation")
+
+        let opened = QuestionDockState(shownCache: cache)
+        opened.syncCards(["q1"], conversation: "conversation")
+        #expect(!opened.showing(["q1"]))
+        opened.show("q1", now: 10)
+        #expect(opened.showing(["q1"]) && opened.isShowingCard)
+        // Another ID refresh after the explicit open must not fold it again.
+        opened.syncCards(["q1"], conversation: "conversation")
+        #expect(opened.showing(["q1"]) && opened.collapseReason == nil)
+
+        let calling = QuestionDockState(shownCache: cache)
+        calling.syncCards(["q1"], inCall: true, conversation: "conversation")
+        #expect(calling.showing(["q1"]) && calling.isShowingCard && calling.collapseReason == nil)
+    }
+
+    @MainActor @Test func shownCardCacheIsConversationScopedAndBounded() throws {
+        let suite = "QuestionDockShownCache.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let cache = QuestionDockShownCache(defaults: defaults, capacity: 2)
+
+        cache.markShown("a", conversation: "one")
+        cache.markShown("b", conversation: "one")
+        cache.markShown("c", conversation: "one")
+        #expect(!cache.hasShown("a", conversation: "one"))
+        #expect(cache.hasShown("b", conversation: "one"))
+        #expect(cache.hasShown("c", conversation: "one"))
+        #expect(!cache.hasShown("b", conversation: "two"))
+    }
+
+    @MainActor private func shownCache(_ shown: [String] = []) throws -> (cache: QuestionDockShownCache, forget: () -> Void) {
+        let suite = "QuestionDockShownCache.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        let cache = QuestionDockShownCache(defaults: defaults)
+        for id in shown { cache.markShown(id, conversation: "conversation") }
+        return (cache, { defaults.removePersistentDomain(forName: suite) })
+    }
+
+    /// One card put off and one never seen: the pager opens on the new one, and the next visit starts folded.
+    @MainActor @Test func enteringOpensOnTheFirstCardNotShownYet() throws {
+        let (cache, forget) = try shownCache(["seen"])
+        defer { forget() }
+        let ids = ["seen", "new", "newer"]
+        let state = QuestionDockState(shownCache: cache)
+        state.syncCards(ids, conversation: "conversation")
+        #expect(state.showing(ids) && state.current == "new" && state.index == 1)
+        #expect(cache.hasShown("new", conversation: "conversation"))
+        #expect(!cache.hasShown("newer", conversation: "conversation"))
+        state.go(to: 2, in: ids)
+
+        let again = QuestionDockState(shownCache: cache)
+        again.syncCards(ids, conversation: "conversation")
+        #expect(!again.showing(ids))
+    }
+
+    /// The pager's first draw is of the card at the front; the sync that follows moves on to the new one, which stays.
+    @MainActor @Test func theCardDrawnFirstDoesNotTakeTheNewOnesPlace() throws {
+        let (cache, forget) = try shownCache(["seen"])
+        defer { forget() }
+        let ids = ["seen", "new"]
+        let state = QuestionDockState(shownCache: cache)
+        state.syncCards(ids, conversation: "conversation")
+        state.settle(on: "seen", in: ids)
+        #expect(state.current == "new" && state.index == 1)
+        // The one shown answered: the card drawn in its place is the one it stands on now.
+        state.syncCards(["seen"], conversation: "conversation")
+        state.settle(on: "seen", in: ["seen"])
+        #expect(state.current == "seen" && state.index == 0)
+    }
+
+    /// A terminal's question withdrawn and made again under the same id comes back as it was: open while the owner was on it,
+    /// folded when it was; a new one still opens.
+    @MainActor @Test func aCardGoneForAMomentComesBackAsItWas() throws {
+        let (cache, forget) = try shownCache()
+        defer { forget() }
+        let open = QuestionDockState(shownCache: cache)
+        open.syncCards(["q1"], conversation: "conversation")
+        open.syncCards([], conversation: "conversation")
+        #expect(!open.isShowingCard)
+        open.syncCards(["q1"], conversation: "conversation")
+        #expect(open.showing(["q1"]) && open.isShowingCard)
+
+        let folded = QuestionDockState(shownCache: cache)
+        for ids in [["q1"], [], ["q1"]] { folded.syncCards(ids, conversation: "conversation") }
+        #expect(!folded.showing(["q1"]))
+        folded.syncCards([], conversation: "conversation")
+        folded.syncCards(["q1", "q2"], conversation: "conversation")
+        #expect(folded.showing(["q1", "q2"]) && folded.current == "q2")
+    }
+
+    /// The same when the owner collapsed it just now; a round of other cards still opens.
+    @MainActor @Test func aCardCollapsedByHandAndGoneForAMomentStaysCollapsed() throws {
+        let (cache, forget) = try shownCache()
+        defer { forget() }
+        let state = QuestionDockState(shownCache: cache)
+        state.syncCards(["q1"], conversation: "conversation")
+        state.fold(["q1"])
+        state.syncCards([], conversation: "conversation")
+        #expect(!state.isShowingCard)
+        state.syncCards(["q1"], conversation: "conversation")
+        #expect(!state.showing(["q1"]) && !state.isShowingCard)
+
+        state.syncCards([], conversation: "conversation")
+        state.syncCards(["q2"], conversation: "conversation")
+        #expect(state.showing(["q2"]) && state.isShowingCard)
+        state.settle(on: "q2", in: ["q2"])
+        #expect(state.current == "q2" && state.index == 0)
+    }
+
+    /// Hidden behind another page, or the app woken by a silent push: nobody saw the card, so the next visit still opens it.
+    @MainActor @Test func aCardThatCameWhileThePageWasHiddenIsNotTakenAsShown() throws {
+        let (cache, forget) = try shownCache()
+        defer { forget() }
+        let hidden = QuestionDockState(shownCache: cache, inFront: false)
+        hidden.syncCards(["q1"], conversation: "conversation")
+        #expect(!cache.hasShown("q1", conversation: "conversation"))
+
+        let next = QuestionDockState(shownCache: cache, inFront: false)
+        next.syncCards(["q1"], conversation: "conversation")
+        #expect(next.showing(["q1"]))
+        next.inFront = true
+        #expect(cache.hasShown("q1", conversation: "conversation"))
+    }
+
+    /// Where no To Decide entry is drawn (the plain main chat names no conversation) nothing folds: it could not be opened again.
+    @MainActor @Test func withNoEntryToOpenItFromThePagerNeverStartsFolded() throws {
+        let (cache, forget) = try shownCache()
+        defer { forget() }
+        for _ in 0..<2 {
+            let state = QuestionDockState(shownCache: cache)
+            state.syncCards(["q1"], conversation: "")
+            #expect(state.showing(["q1"]) && state.isShowingCard)
+        }
+    }
 }

@@ -324,6 +324,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         // conversations reopen there too since #1666).
         if d.bool(forKey: "openChatsFresh") {
             ChatCache.removeAll()
+            QuestionDockShownCache.shared.forgetAll()
             OpenReports.shared.closeAll()
             let kept = d.persistentDomain(forName: Bundle.main.bundleIdentifier ?? "") ?? [:]
             for k in kept.keys where k.hasPrefix("chat.read.") { d.removeObject(forKey: k) }

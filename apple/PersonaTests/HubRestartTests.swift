@@ -310,6 +310,172 @@ import Testing
         #expect(probes.withLock { Array($0.dropFirst(4)) } == (upgradeWorks ? [] : [primary]))
     }
 
+    /// #41143: an alternative that does not answer on this network (a home address over cellular) waits before the next
+    /// recheck, and the route in use is not asked on its own meanwhile. The socket's own dial still asks it; coming back
+    /// to the app, Retry Now and another network each let it be asked again.
+    @Test func aFailedAlternativeWaitsForRechecksButNotForTheDial() async throws {
+        let hub = try LoopbackHub()
+        defer { hub.stop() }
+        try await hub.ready()
+        let primary = URL(string: "http://127.0.0.1:\(hub.port)")!
+        let alternative = URL(string: "http://127.0.0.1:1")!
+        let config = ServerConfig(url: primary, token: "test")
+        var paired = PairedHub(config: config, hubID: "test-hub")
+        paired.mergePairingAddresses([ServerConfig(url: alternative, token: "test")])
+
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let model = AppModel(stateFolder: folder)
+        model.registry = HubRegistry(hubs: [paired])
+        model.buildLinks()
+        let link = try #require(model.link(""))
+        link.live.onConnected = nil
+        link.live.onEvent = nil
+        link.live.prepareConnection = nil
+        let probes = Mutex<[URL]>([])
+        let answering = Mutex(primary)
+        model.routeCheckForTests = { candidate in
+            probes.withLock { $0.append(candidate.url) }
+            return candidate.url == answering.withLock { $0 } ? .answers : .unreachable
+        }
+        func asked() -> Set<URL> { probes.withLock { p in defer { p = [] }; return Set(p) } }
+        link.live.connect(config)
+        defer { model.suspendLinks() }
+        try await until { link.live.state == .connected }
+        model.routesInForeground = true
+        _ = asked()
+
+        await model.recheckDirectRoutes(link)
+        #expect(asked() == [primary, alternative])
+        for _ in 0..<5 { await model.recheckDirectRoutes(link) }
+        #expect(asked().isEmpty, "the alternative waits, and the route in use is not asked without it")
+
+        // The route in use stops answering: the socket's dial asks every address, the one waiting too.
+        answering.withLock { $0 = alternative }
+        let picked = await model.routePicker("")?()
+        #expect(picked?.url == alternative)
+        #expect(asked().contains(alternative))
+        answering.withLock { $0 = primary }
+
+        model.resumeLinks()
+        #expect(link.routeBackoff.isEmpty, "back in the app")
+        link.stopRouteRechecks()
+        await model.recheckDirectRoutes(link)
+        #expect(asked() == [primary, alternative])
+
+        link.live.reconnectNow(force: true)
+        #expect(link.routeBackoff.isEmpty, "Retry Now")
+        await model.recheckDirectRoutes(link)
+        #expect(asked() == [primary, alternative])
+
+        let vpn = PathSignature(status: "satisfied", interfaces: ["other:utun-test", "wifi:en-test"], gateways: [], ipv4: true,
+                                ipv6: true, dns: true, expensive: false, constrained: false)
+        model.connection.received(vpn, up: true, transport: .wifi)
+        #expect(link.routeBackoff.isEmpty, "another network")
+    }
+
+    /// A paired app on two addresses of one hub, connected on the first; `check` answers its route probes from then on.
+    private func connected(_ hub: LoopbackHub, alternative: URL, check: @escaping HubRoute.Check) async throws -> (model: AppModel, link: HubLink) {
+        try await hub.ready()
+        let primary = URL(string: "http://127.0.0.1:\(hub.port)")!
+        let config = ServerConfig(url: primary, token: "test")
+        var paired = PairedHub(config: config, hubID: "test-hub")
+        paired.mergePairingAddresses([ServerConfig(url: alternative, token: "test")])
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let model = AppModel(stateFolder: folder)
+        model.registry = HubRegistry(hubs: [paired])
+        model.buildLinks()
+        let link = try #require(model.link(""))
+        link.live.onConnected = nil
+        link.live.onEvent = nil
+        link.live.prepareConnection = nil
+        model.routeCheckForTests = { $0.url == primary ? .answers : .unreachable }
+        link.live.connect(config)
+        try await until { link.live.state == .connected }
+        model.routeCheckForTests = check
+        model.routesInForeground = true
+        return (model, link)
+    }
+
+    private func network(_ interface: String, up: Bool = true) -> PathSignature {
+        PathSignature(status: up ? "satisfied" : "unsatisfied", interfaces: up ? [interface] : [], gateways: [], ipv4: up, ipv6: up,
+                      dns: up, expensive: false, constrained: false)
+    }
+
+    /// The system's notice with the same network in it asks no address again; another network asks them all at once.
+    @Test func theSameNetworkSaidAgainAsksNoAddressAndAnotherOneDoes() async throws {
+        let hub = try LoopbackHub()
+        defer { hub.stop() }
+        let probes = Mutex<[URL]>([])
+        let alternative = URL(string: "http://127.0.0.1:1")!
+        let (model, link) = try await connected(hub, alternative: alternative) { candidate in
+            probes.withLock { $0.append(candidate.url) }
+            return candidate.url == alternative ? .unreachable : .answers
+        }
+        defer { model.suspendLinks() }
+        model.connection.received(network("wifi:en-test"), up: true, transport: .wifi)
+        try await until { probes.withLock { $0.count } >= 2 }
+        try await Task.sleep(for: .milliseconds(100))
+        probes.withLock { $0 = [] }
+
+        for _ in 0..<20 {
+            model.connection.received(network("wifi:en-test"), up: true, transport: .wifi)
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(probes.withLock { $0.count } == 0, "the same network said again asked the addresses again")
+
+        model.connection.received(network("cellular:pdp-test"), up: true, transport: .cellular)
+        try await until { Set(probes.withLock { $0 }) == [alternative, link.fallback.url] }
+    }
+
+    /// The network went down with the address in use, and the socket is waiting out its retries: another network coming up
+    /// dials at once, onto the address that answers there.
+    @Test func anotherNetworkReconnectsAtOnce() async throws {
+        let first = try LoopbackHub(), second = try LoopbackHub()
+        defer { first.stop(); second.stop() }
+        try await second.ready()
+        let alternative = URL(string: "http://127.0.0.1:\(second.port)")!
+        let reachable = Mutex(false)
+        let (model, link) = try await connected(first, alternative: alternative) { candidate in
+            candidate.url == alternative && reachable.withLock { $0 } ? .answers : .unreachable
+        }
+        defer { model.suspendLinks() }
+        model.connection.received(network("wifi:en-test"), up: true, transport: .wifi)
+        first.stop()
+        link.live.reroute()
+        try await until { (link.live.nextTry?.timeIntervalSinceNow ?? 0) > 1.5 }
+
+        reachable.withLock { $0 = true }
+        let before = ContinuousClock.now
+        model.connection.received(network("wifi:en-test", up: false), up: false, transport: .other)
+        model.connection.received(network("cellular:pdp-test"), up: true, transport: .cellular)
+        try await until { link.live.state == .connected && link.live.currentConfig?.url == alternative }
+        #expect(before.duration(to: .now) < .seconds(1), "the new network waited out the old one's retry")
+    }
+
+    /// The network changed while a recheck was asking: what failed on the old one does not make its address wait on this one.
+    @Test func aRoundCutShortByAnotherNetworkMakesNoAddressWait() async throws {
+        let hub = try LoopbackHub()
+        defer { hub.stop() }
+        let alternative = URL(string: "http://127.0.0.1:1")!
+        let owner = Mutex<AppModel?>(nil)
+        let other = network("cellular:pdp-test")
+        let (model, link) = try await connected(hub, alternative: alternative) { candidate in
+            guard candidate.url == alternative else { return .answers }
+            let model = owner.withLock { $0 }
+            await MainActor.run {
+                model?.connection.received(other, up: true, transport: .cellular)
+                model?.routesInForeground = false // no round on the new network: only the old one's answers are left
+            }
+            return .unreachable
+        }
+        defer { model.suspendLinks() }
+        owner.withLock { $0 = model }
+        await model.recheckDirectRoutes(link)
+        #expect(link.routeBackoff.isEmpty, "a failure on the old network waits on the new one")
+    }
+
     private func until(_ ok: () -> Bool) async throws {
         for _ in 0..<200 where !ok() { try await Task.sleep(for: .milliseconds(25)) }
         #expect(ok())

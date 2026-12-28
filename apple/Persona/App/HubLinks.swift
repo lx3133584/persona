@@ -148,6 +148,8 @@ final class HubLink: Identifiable {
     @ObservationIgnored var countsHello: (generation: Int, key: String)?
     @ObservationIgnored var routePreferences = HubRoute.Preferences()
     @ObservationIgnored var routeRechecks: Task<Void, Never>?
+    /// Addresses that failed a recheck, waiting before the next (#41143).
+    @ObservationIgnored var routeBackoff = HubRoute.Backoff()
     @ObservationIgnored var routePromotion: (sample: HubRoute.Tried, generation: Int, path: Int)?
     @ObservationIgnored var routeDial: (generation: Int, path: Int)?
 
@@ -338,6 +340,7 @@ extension AppModel {
         reportGroups() // a period in front begins for Developing Persona's connection tally
         for link in links {
             link.live.suspended = false
+            link.routeBackoff.clear() // back in the app: every address may answer again (#41143)
             link.live.ensureConnected()
             watchRoutes(link)
         }
@@ -565,11 +568,13 @@ extension AppModel {
         pushWatchConfigs()
     }
 
-    /// A new network invalidates any in-flight samples and starts a fresh streak on the new transport.
+    /// A new network invalidates any in-flight samples and starts a fresh streak on the new transport; every address is
+    /// asked again (a wait from the old network does not hold on this one, #41143).
     func recheckRoutes() {
         for link in links where !link.isDemo {
             link.stopRouteRechecks()
             link.routePromotion = nil
+            link.routeBackoff.clear()
             watchRoutes(link, immediately: true)
         }
     }
@@ -610,18 +615,30 @@ extension AppModel {
                 && candidates == HubRoute.candidates(registry, group: group)
         }
 
+        // An address that failed a recheck on this path waits (#41143); the route in use is asked only beside an
+        // address that may take its place, as the comparison needs it: none left to ask, nothing is probed.
+        let now = ContinuousClock.now
+        let waiting = Set(candidates.filter { $0 != active && link.routeBackoff.waiting($0, at: now) }.map { HubRoute.key($0.url) })
+        func free(_ c: HubRoute.Candidate) -> Bool { !waiting.contains(HubRoute.key(c.url)) }
+        // A round that another network cut short says nothing about this one: its failures make no address wait here.
+        func sameNetwork() -> Bool { !Task.isCancelled && path == connection.pathGeneration }
         if HubRoute.usesManualOrder(candidates) {
             link.routePreferences.resetRecheck()
             let preferred = candidates.filter { candidate in
                 active.map { candidate.rank < $0.rank } ?? candidate.center
+            }.filter(free)
+            let answered = await askPreferred(group, preferred, check: routeCheck) { [weak link] sample in
+                if sameNetwork() { link?.routeBackoff.record([sample], at: .now) }
             }
-            if await askPreferred(group, preferred, check: routeCheck), isCurrent() { link.live.reroute() }
+            if answered, isCurrent() { link.live.reroute() }
             return
         }
         guard let active else { link.routePreferences.resetRecheck(); return }
+        let ordered = link.routePreferences.order(candidates.filter(free), on: transport)
+        guard ordered.contains(where: { $0 != active }) else { return }
         let start = Date()
-        let ordered = link.routePreferences.order(candidates, on: transport)
         let measured = await HubRoute.measure(ordered, clock: clock, check: routeCheck)
+        if sameNetwork() { link.routeBackoff.record(measured, at: .now) }
         tried(group, measured, since: start)
         guard isCurrent(),
               let challenger = link.routePreferences.challenger(measured, active: active, on: transport),
@@ -633,13 +650,16 @@ extension AppModel {
     /// Asks `candidates` in turn until one answers, each try onto the group's lines and the tally. One attempt: a probe
     /// under way at the background notice, or asked while the app was away, was cut short; one asked after the app came
     /// back says what it came to.
-    func askPreferred(_ group: String, _ candidates: [HubRoute.Candidate], check: HubRoute.Check = HubRoute.healthCheck) async -> Bool {
+    func askPreferred(_ group: String, _ candidates: [HubRoute.Candidate], check: HubRoute.Check = HubRoute.healthCheck,
+                      each: ((HubRoute.Tried) -> Void)? = nil) async -> Bool {
         let all = HubRoute.candidates(registry, group: group)
         let start = Date()
         for c in candidates {
             let asked = Date()
             let outcome = await check(c)
-            tried(group, HubRoute.settled([.init(candidate: c, outcome: outcome, at: Date())], among: all), since: start, asked: asked)
+            let sample = HubRoute.Tried(candidate: c, outcome: outcome, at: Date())
+            each?(sample)
+            tried(group, HubRoute.settled([sample], among: all), since: start, asked: asked)
             if outcome == .answers { return true }
         }
         return false

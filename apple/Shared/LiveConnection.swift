@@ -802,6 +802,7 @@ final class LiveConnection {
     /// Pass `force: true` only for an explicit user-triggered retry (e.g. "Retry Now") to re-check after updating.
     func reconnectNow(force: Bool = false) {
         guard config != nil else { return }
+        if force { onRetry?() }
         if incompatible != .ok {
             guard force else { return }
             clearIncompatibility()
@@ -950,6 +951,9 @@ final class LiveConnection {
 
     /// The hub `route` picked for the next attempt.
     @ObservationIgnored var onRoute: ((ServerConfig) -> Void)?
+    /// The person asked to try again (`reconnectNow(force: true)`): no address waits for its next recheck (the app's
+    /// `HubRoute.Backoff`, #41143).
+    @ObservationIgnored var onRetry: (() -> Void)?
     /// What an attempt came to at the address it went to (#11390): `answers` once it connects, and when it fails before
     /// connecting, why (`HubOutcome(failure:)`), with when the attempt began. A connected socket dropping is not an
     /// attempt: the next one says.

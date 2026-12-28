@@ -106,6 +106,62 @@ nonisolated enum QuestionDockLogic {
     static let transitionGuardDuration: TimeInterval = 0.45
 }
 
+/// The decision cards already shown in each conversation (#40102). Re-entering a conversation does not pop the same
+/// unresolved cards open again. FIFO over the whole store, so both the number of conversations and cards stay bounded.
+@MainActor final class QuestionDockShownCache {
+    static let shared = QuestionDockShownCache()
+    static let defaultsKey = "questionDock.shownCards.v1"
+
+    private struct Entry: Hashable {
+        let conversation: String
+        let card: String
+    }
+
+    private let defaults: UserDefaults
+    private let capacity: Int
+    private var order: [Entry] = []
+    private var entries: Set<Entry> = []
+
+    init(defaults: UserDefaults = .standard, capacity: Int = 200) {
+        self.defaults = defaults
+        self.capacity = max(1, capacity)
+        for pair in defaults.array(forKey: Self.defaultsKey) as? [[String]] ?? [] {
+            guard pair.count == 2, !pair[0].isEmpty, !pair[1].isEmpty else { continue }
+            let entry = Entry(conversation: pair[0], card: pair[1])
+            guard entries.insert(entry).inserted else { continue }
+            order.append(entry)
+        }
+        trim()
+    }
+
+    func hasShown(_ card: String, conversation: String) -> Bool {
+        guard !card.isEmpty, !conversation.isEmpty else { return false }
+        return entries.contains(Entry(conversation: conversation, card: card))
+    }
+
+    func markShown(_ card: String, conversation: String) {
+        guard !card.isEmpty, !conversation.isEmpty else { return }
+        let entry = Entry(conversation: conversation, card: card)
+        guard entries.insert(entry).inserted else { return }
+        order.append(entry)
+        trim()
+        defaults.set(order.map { [$0.conversation, $0.card] }, forKey: Self.defaultsKey)
+    }
+
+    /// UI tests start each fresh chat run without the previous run's seen cards.
+    func forgetAll() {
+        order.removeAll()
+        entries.removeAll()
+        defaults.removeObject(forKey: Self.defaultsKey)
+    }
+
+    private func trim() {
+        while order.count > capacity {
+            entries.remove(order.removeFirst())
+        }
+    }
+}
+
 /// What the To Decide entry and its pager share in one conversation: collapsed or not, and the card shown. A class, so the
 /// pager and the entry (in the action bar) read the same one.
 @Observable final class QuestionDockState {
@@ -146,15 +202,72 @@ nonisolated enum QuestionDockLogic {
     private(set) var isShowingCard = false
     @ObservationIgnored private var knownIDs: [String] = []
     @ObservationIgnored private var inCall = false
+    @ObservationIgnored private var conversation = ""
+    @ObservationIgnored private var shownCache: QuestionDockShownCache?
+    /// Waits for the first non-empty sync after entering a conversation.
+    @ObservationIgnored private var awaitingEntry = true
+    /// This entry was collapsed only because every pending card had already been shown. A new card opens it again.
+    @ObservationIgnored private var cacheCollapsed = false
     @ObservationIgnored private var transitionGuardUntil: TimeInterval = 0
     @ObservationIgnored private var lastGap: CGFloat = 0
     @ObservationIgnored private var awayDragAnchor: CGFloat? = nil
 
+    /// The page is the one in front (`onTabVisibility`). A card that comes while it is hidden behind another page, or while a
+    /// silent push wakes the app, has not been shown: it is remembered once the page is in front again.
+    @ObservationIgnored var inFront: Bool {
+        didSet { if inFront, isShowingCard { rememberVisibleCard() } }
+    }
+
+    init(shownCache: QuestionDockShownCache? = nil, inFront: Bool = true) {
+        self.shownCache = shownCache
+        self.inFront = inFront
+    }
+
     /// Synchronizes the current card IDs from `QuestionDockSync` (outside `ChatView.body`).
-    func syncCards(_ ids: [String], inCall: Bool = false) {
+    func syncCards(_ ids: [String], inCall: Bool = false, conversation: String? = nil,
+                   cache: QuestionDockShownCache? = nil) {
+        bind(conversation: conversation, cache: cache)
         knownIDs = ids
         self.inCall = inCall
-        if collapseReason != nil, !QuestionDockLogic.collapsed(ids, folded: true, seen: seen) {
+
+        // No cards for a moment changes nothing: a terminal's question withdrawn and made again under the same id comes
+        // back as it was, open or folded.
+        if !ids.isEmpty, awaitingEntry {
+            awaitingEntry = false
+            if !inCall, !self.conversation.isEmpty {
+                guard let at = ids.firstIndex(where: { !hasShown($0) }) else {
+                    collapseReason = .manual
+                    seen = Set(ids)
+                    cacheCollapsed = true
+                    awayDragAnchor = nil
+                    refreshVisibility()
+                    return
+                }
+                // Opens on the first card not shown here yet, never on one put off before (as the web's does).
+                current = ids[at]
+                index = at
+            }
+        } else if !ids.isEmpty, cacheCollapsed {
+            let fresh = ids.first { !hasShown($0) }
+            if inCall || fresh != nil {
+                collapseReason = nil
+                seen = []
+                cacheCollapsed = false
+                awayDragAnchor = nil
+                if let fresh, let at = ids.firstIndex(of: fresh) {
+                    current = fresh
+                    index = at
+                }
+            } else {
+                // Cached cards can come and go while the entry stays folded; none is new enough to open it.
+                collapseReason = .manual
+                seen = Set(ids)
+                refreshVisibility()
+                return
+            }
+        }
+
+        if !ids.isEmpty, collapseReason != nil, !QuestionDockLogic.collapsed(ids, folded: true, seen: seen) {
             collapseReason = nil
             seen = []
             awayDragAnchor = nil
@@ -162,8 +275,32 @@ nonisolated enum QuestionDockLogic {
         refreshVisibility()
     }
 
+    private func bind(conversation: String?, cache: QuestionDockShownCache?) {
+        if let conversation, conversation != self.conversation {
+            self.conversation = conversation
+            awaitingEntry = true
+            cacheCollapsed = false
+            collapseReason = nil
+            seen = []
+            current = nil
+            index = 0
+            awayDragAnchor = nil
+        }
+        if let cache {
+            shownCache = cache
+        } else if shownCache == nil, conversation != nil {
+            shownCache = .shared
+        }
+    }
+
+    private func hasShown(_ id: String) -> Bool {
+        shownCache?.hasShown(id, conversation: conversation) == true
+    }
+
     /// Opens the pager, on `id` when given.
     func show(_ id: String? = nil, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        awaitingEntry = false
+        cacheCollapsed = false
         collapseReason = nil
         seen = []
         if let id { current = id }
@@ -174,6 +311,8 @@ nonisolated enum QuestionDockLogic {
 
     /// Collapses it into the entry (`reason` defaults to `.manual`).
     func fold(_ ids: [String], reason: CollapseReason = .manual, now: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        awaitingEntry = false
+        cacheCollapsed = false
         collapseReason = reason
         seen = Set(ids)
         transitionGuardUntil = now + QuestionDockLogic.transitionGuardDuration
@@ -190,6 +329,7 @@ nonisolated enum QuestionDockLogic {
         guard ids.indices.contains(at) else { return }
         current = ids[at]
         index = at
+        if isShowingCard { rememberVisibleCard() }
     }
 
     /// Evaluates a scroll geometry update and returns an action only when the dock should auto-collapse or auto-expand.
@@ -271,6 +411,22 @@ nonisolated enum QuestionDockLogic {
     private func refreshVisibility() {
         let next = !knownIDs.isEmpty && (inCall || showing(knownIDs))
         if isShowingCard != next { isShowingCard = next }
+        if next { rememberVisibleCard() }
+    }
+
+    /// The pager drew `id`: where it stands now. Synchronizing may just have moved on to a card not shown here yet; that
+    /// one stays, or the drawn one would open over it (Android's #40164).
+    func settle(on id: String, in ids: [String]) {
+        let stays = current.flatMap { ids.contains($0) ? $0 : nil } ?? id
+        current = stays
+        index = ids.firstIndex(of: stays) ?? index
+    }
+
+    /// Only the card actually on screen is remembered; the others wait until paged to.
+    private func rememberVisibleCard() {
+        guard inFront, let at = QuestionDockLogic.shown(knownIDs, current: current, index: index),
+              knownIDs.indices.contains(at) else { return }
+        shownCache?.markShown(knownIDs[at], conversation: conversation)
     }
 }
 
@@ -363,9 +519,9 @@ struct QuestionDock: View {
             }
             // Where it stands, so a card answered elsewhere leaves the next in its place.
             .onChange(of: card.id, initial: true) { _, id in
-                state.syncCards(ids, inCall: inCall)
-                state.current = id
-                state.index = ids.firstIndex(of: id) ?? at
+                // The plain main chat has no To Decide entry to open a folded pager from: nothing is remembered there.
+                state.syncCards(ids, inCall: inCall, conversation: NativeTemplateStore.shared.plainMainChat ? "" : conversation)
+                state.settle(on: id, in: ids)
             }
             .onDisappear { room.taskShown = 0 }
             .background {

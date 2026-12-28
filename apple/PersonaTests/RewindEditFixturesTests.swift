@@ -1660,4 +1660,171 @@ struct RewindEditFixturesTests {
         #expect(row?.undelivered?.contains { $0.id == keptID } == true)
         #expect(store.held.contains { $0.id == msg.id })
     }
+
+    private static let pngBase64 =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+
+    /// The old hub's machine photo read can outlive unpair; the restored words must not be appended to the
+    /// re-paired same-key composer draft.
+    @Test func restoreQueuedAfterUnpairDoesNotWriteNewHubDraft() async throws {
+        let (model, _) = try pairedDraftModel(groups: [""])
+        model.saveRegistryForTests = { _ in }
+        let session = try decodeSession(Self.editSessionJSON)
+        let oldHub = FakeHub(url: "https://hub-0.invalid")
+        model.apiForTests = oldHub.client
+        model.handle(.sessions(machineID: session.machineID, [session]), group: session.group)
+        model.landPendingSessions()
+        let key = session.key
+        let generation = model.pairingGeneration
+        let store = model.chat(key)
+        let fileJSON = #"""
+        {"path":"old.png","name":"old.png","size":100,"mime":"image/png","data":"\#(Self.pngBase64)","truncated":false,"is_dir":false}
+        """#
+        var release: (() -> Void)?
+        let filePath = "/api/v1/machines/\(session.machineID)/file"
+        oldHub.onAsync("GET", filePath) { _ in
+            await withCheckedContinuation { continuation in
+                release = { continuation.resume(returning: Data(fileJSON.utf8)) }
+            }
+        }
+        let draft = QueuedDraft("old words\n<attached_images>\npath: /old.png\n</attached_images>")
+        let task = Task {
+            await model.restoreQueued(key, draft, sent: [], preservePayloads: true,
+                                      pairingGeneration: generation, targetStore: store)
+        }
+        for _ in 0..<100 where oldHub.sent("GET", filePath).isEmpty {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        model.unpair()
+        let newHub = FakeHub(url: "https://hub-0.invalid") // same URL and session key after re-pair
+        model.apiForTests = newHub.client
+        model.handle(.sessions(machineID: session.machineID, [session]), group: session.group)
+        model.landPendingSessions()
+
+        release?()
+        let result = await task.value
+        #expect(result == (0, 0), "stale restoration writes nothing and counts nothing restored")
+        #expect(model.drafts[key]?.contains("old words") != true,
+                "the old hub's words must not land in the new pairing's draft")
+        #expect(model.composerAttachments(key).images.isEmpty)
+    }
+
+    /// Positive side: on the same pairing the queued words and photo are restored into the composer.
+    @Test func restoreQueuedOnSamePairingWritesDraftAndPhotos() async throws {
+        let (model, _) = try pairedDraftModel(groups: [""])
+        model.saveRegistryForTests = { _ in }
+        let session = try decodeSession(Self.editSessionJSON)
+        let hub = FakeHub(url: "https://hub-0.invalid")
+        model.apiForTests = hub.client
+        model.handle(.sessions(machineID: session.machineID, [session]), group: session.group)
+        model.landPendingSessions()
+        let key = session.key
+        let generation = model.pairingGeneration
+        let store = model.chat(key)
+        let payload = ImagePayload(mime: "image/png", data: Self.pngBase64)
+        let draft = QueuedDraft("kept words")
+
+        let result = await model.restoreQueued(key, draft, sent: [payload], preservePayloads: true,
+                                               pairingGeneration: generation, targetStore: store)
+
+        #expect(result.left == 0)
+        #expect(model.drafts[key]?.contains("kept words") == true)
+        #expect(model.composerAttachments(key).images.count == 1)
+    }
+
+    /// The switch handoff's first-dispatch row refresh can outlive unpair + same-URL re-pair; the late detail must
+    /// not patch the new pairing's session row or feed the switch state.
+    @Test func switchRowRefreshAfterUnpairDoesNotPatchNewPairingRow() async throws {
+        let (model, _) = try pairedDraftModel(groups: [""])
+        model.saveRegistryForTests = { _ in }
+        let session = try decodeSession(Self.editSessionJSON)
+        let oldHub = FakeHub(url: "https://hub-0.invalid")
+        model.apiForTests = oldHub.client
+        model.handle(.sessions(machineID: session.machineID, [session]), group: session.group)
+        model.landPendingSessions()
+        let key = session.key
+        let ref = MachineRef(group: session.group, id: session.machineID)
+        let generation = model.pairingGeneration
+        let store = model.chat(key)
+        let detailJSON = #"""
+        {"sessions":[{"machine_id":"hub","session_id":"conv-1","assistant":true,"status":"idle","state":"idle","title":"detail-marker","capabilities":{"read":true,"send":true}}]}
+        """#
+        var release: (() -> Void)?
+        oldHub.onAsync("GET", "/api/v1/sessions") { _ in
+            await withCheckedContinuation { continuation in
+                release = { continuation.resume(returning: Data(detailJSON.utf8)) }
+            }
+        }
+        let task = Task {
+            await model.refreshSwitchSessionRow(key, expectedEpoch: 0,
+                                               pairingGeneration: generation, targetStore: store)
+        }
+        for _ in 0..<100 where oldHub.sent("GET", "/api/v1/sessions").isEmpty {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+
+        model.unpair()
+        let newHub = FakeHub(url: "https://hub-0.invalid") // same URL: the old URL-only check still passes
+        model.apiForTests = newHub.client
+        model.handle(.sessions(machineID: session.machineID, [session]), group: session.group)
+        model.landPendingSessions()
+
+        release?()
+        await task.value
+        let row = model.sessionsByMachine[ref]?.first { $0.sessionID == session.sessionID }
+        #expect(row?.title != "detail-marker", "a late detail from the old pairing must not overwrite the new row")
+    }
+
+    /// Positive side: without unpair the refresh patches the complete row and observes the switch detail.
+    @Test func switchRowRefreshOnSamePairingPatchesRow() async throws {
+        let (model, _) = try pairedDraftModel(groups: [""])
+        model.saveRegistryForTests = { _ in }
+        let session = try decodeSession(Self.editSessionJSON)
+        let hub = FakeHub(url: "https://hub-0.invalid")
+        model.apiForTests = hub.client
+        model.handle(.sessions(machineID: session.machineID, [session]), group: session.group)
+        model.landPendingSessions()
+        let key = session.key
+        let ref = MachineRef(group: session.group, id: session.machineID)
+        let generation = model.pairingGeneration
+        let store = model.chat(key)
+        let detailJSON = #"""
+        {"sessions":[{"machine_id":"hub","session_id":"conv-1","assistant":true,"status":"idle","state":"idle","title":"detail-marker","capabilities":{"read":true,"send":true}}]}
+        """#
+        hub.on("GET", "/api/v1/sessions") { _ in Data(detailJSON.utf8) }
+
+        await model.refreshSwitchSessionRow(key, expectedEpoch: 0,
+                                            pairingGeneration: generation, targetStore: store)
+
+        let row = model.sessionsByMachine[ref]?.first { $0.sessionID == session.sessionID }
+        #expect(row?.title == "detail-marker")
+    }
+
+    /// A waiting outcome from the first shell-refused message stops the batch; later messages are not sent.
+    @Test func shellWaitingBatchStopsAfterWaitingOutcome() async throws {
+        let hub = FakeHub()
+        let path = "/api/v1/sessions/box/s1/messages"
+        hub.on("POST", path) { _ in throw URLError(.cannotConnectToHost) }
+        let app = AppModel(stateFolder: FileManager.default.temporaryDirectory
+            .appending(path: "shell-stop-\(UUID().uuidString)"))
+        app.forgetRestoredForTests()
+        app.apiForTests = hub.client
+        app.linksUpForTests = true
+        let row = try decodeSession(#"""
+        {"machine_id":"box","session_id":"s1","status":"idle","state":"idle","capabilities":{"read":true,"send":true}}
+        """#)
+        app.applySessions([row.key.machineRef: [row]])
+        func refused(_ text: String) -> PendingMessage {
+            var message = PendingMessage(text: text, images: [], state: .failed)
+            message.failureCode = TaskStartRemedy.shellWaiting
+            return message
+        }
+        app.chat(row.key).pending = [refused("first"), refused("second")]
+        defer { app.outboxRetry.values.forEach { $0.cancel() } }
+
+        await app.resendShellWaiting(row.key)
+
+        #expect(hub.sent("POST", path).count == 1, "the batch stops when the first send waits")
+    }
 }

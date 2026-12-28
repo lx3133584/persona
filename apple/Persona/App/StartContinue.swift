@@ -62,6 +62,8 @@ extension AppModel {
                 return outcome
             }
             guard let outcome else { return }
+            // A wait, refusal or failure stops the pass so later context cannot overtake this turn.
+            guard outcome == .sent || outcome == .kept else { return }
         }
     }
 }

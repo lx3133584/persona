@@ -6181,7 +6181,9 @@ final class AppModel {
     /// its tag). A pathless Persona photo stays in the composer even past the picker's cap, and an unreadable preview
     /// keeps its original payload: nothing is silently lost. Returns the text fallbacks and unreadable preview counts.
     func restoreQueued(_ key: SessionKey, _ draft: QueuedDraft, sent: [ImagePayload],
-                       preservePayloads: Bool) async -> (left: Int, unpreviewable: Int) {
+                       preservePayloads: Bool,
+                       pairingGeneration: UInt64? = nil,
+                       targetStore: ChatStore? = nil) async -> (left: Int, unpreviewable: Int) {
         let held = composerAttachments(key)
         // Each photo with its path on the machine (the outbox's in the order they went, as the paths are).
         var photos: [(path: String?, photo: (UIImage, ImagePayload))] = []
@@ -6202,6 +6204,12 @@ final class AppModel {
             for path in draft.imagePaths {
                 if let photo = await machinePhoto(key, path) { photos.append((path, photo)) } else { left.append(path) }
             }
+        }
+        // Image decoding/downloading awaits above can outlive unpair + re-pair to the same key: drop the whole
+        // restoration before any draft or attachment write so the old hub's words never land in the new pairing.
+        if let pairingGeneration, let targetStore,
+           !pairingStillCurrent(pairingGeneration) || existingChat(key) !== targetStore {
+            return (0, 0)
         }
         let room = imageLimits(key).roomLeft(holding: held.images.count)
         let overflow = photos.dropFirst(room)

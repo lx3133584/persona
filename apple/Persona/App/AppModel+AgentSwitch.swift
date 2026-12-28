@@ -90,12 +90,18 @@ extension AppModel {
         return ok
     }
 
-    func refreshSwitchSessionRow(_ key: SessionKey, expectedEpoch: UInt64) async {
+    func refreshSwitchSessionRow(_ key: SessionKey, expectedEpoch: UInt64,
+                                 pairingGeneration: UInt64? = nil,
+                                 targetStore: ChatStore? = nil) async {
         guard let api = api(key.group) else { return }
         do {
             let answer = try await api.sessionListDetailAnswer(key, title: latest(key)?.title ?? "")
             guard let full = answer.row, full.isCompleteRow else { return }
             guard self.api(key.group)?.config.url == api.config.url else { return }
+            // The detail GET can outlive unpair + re-pair to the same URL and key: only write the row and observe the
+            // switch state while the pairing and store are still the ones the refresh started for.
+            if let pairingGeneration, let targetStore,
+               !pairingStillCurrent(pairingGeneration) || existingChat(key) !== targetStore { return }
             patchListedSession(key) { $0 = full }
             agentSwitch.observeDetailRow(
                 full,
@@ -196,7 +202,8 @@ extension AppModel {
         // Before the first dispatch after an offline wait or relaunch, refresh the complete row first.
         if msg.switchDispatched != true || latest(key)?.isCompleteRow != true {
             let epoch = agentSwitch.currentEpoch(for: key)
-            await refreshSwitchSessionRow(key, expectedEpoch: epoch)
+            await refreshSwitchSessionRow(key, expectedEpoch: epoch,
+                                          pairingGeneration: pairingGeneration, targetStore: targetStore)
             guard current() else { return nil }
         }
         guard let session = latest(key) else { return .waiting }
@@ -394,7 +401,9 @@ extension AppModel {
         store.settleSendFeedback(msg.id, state: .failed)
         store.pending.removeAll { $0.id == msg.id }
         saveOutbox()
-        _ = await restoreQueued(key, QueuedDraft(msg.text, photoCount: msg.images.count), sent: msg.images, preservePayloads: true)
+        _ = await restoreQueued(key, QueuedDraft(msg.text, photoCount: msg.images.count), sent: msg.images,
+                                preservePayloads: true,
+                                pairingGeneration: pairingGeneration, targetStore: targetStore)
         guard pairingStillCurrent(pairingGeneration), existingChat(key) === targetStore else { return }
         toast = Toast(reason, style: .error)
     }

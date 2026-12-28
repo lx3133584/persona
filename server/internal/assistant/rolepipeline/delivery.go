@@ -19,6 +19,12 @@ type DeliveryHost interface {
 	Release(context.Context, assistantwire.RolePipelineMachineID, assistantwire.RolePipelineSessionID, ...time.Time) error
 }
 
+// DeliveryLinkCommitter atomically publishes the target membership and the document that cleared Delivery.
+// It is implemented by the service host; small package fixtures may keep the legacy Link/Save sequence.
+type DeliveryLinkCommitter interface {
+	CommitDeliveryLink(context.Context, assistantwire.RolePipelineStageSession, *assistantwire.RolePipeline) (*assistantwire.RolePipeline, error)
+}
+
 // StillClaimed checks cancellation again after slow workspace preparation.
 func StillClaimed(ctx context.Context, h DeliveryHost, op *assistantwire.RoleStageDelivery) bool {
 	p, err := h.Load(ctx)
@@ -135,6 +141,9 @@ func FinishDelivery(ctx context.Context, h DeliveryHost, op *assistantwire.RoleS
 		if agent != "" {
 			target.Agent = agent
 		}
+	}
+	committer, atomicLink := h.(DeliveryLinkCommitter)
+	if op.Target.SessionID == "" && !atomicLink {
 		if err = h.Link(ctx, target); err != nil {
 			return err
 		}
@@ -151,6 +160,11 @@ func FinishDelivery(ctx context.Context, h DeliveryHost, op *assistantwire.RoleS
 			swap.HandoffSent = true
 		}
 	}
+	if atomicLink && op.Target.SessionID == "" {
+		_, err = committer.CommitDeliveryLink(ctx, target, p)
+		return err
+	}
+	// A pre-bound target already owns its membership generation. Save only the document; never refresh LinkedAt.
 	if _, err = h.Save(ctx, p, p.Revision, now); err != nil {
 		// Cancellation can be followed by a replacement while Link is in flight.
 		if cur, e := h.Load(ctx); e == nil && cur != nil && (settled(cur) || !cur.CreatedAt.Equal(p.CreatedAt)) &&

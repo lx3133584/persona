@@ -895,6 +895,35 @@ func (s *Service) updateSupervisionGuardedLockedAtEvent(ctx context.Context, id 
 			return Supervision{}, false, taskapp.TerminalEvent{}, err
 		}
 	}
+	if len(guards) > 0 {
+		pw := guards[0].RolePipeline
+		if pw != nil && pw.Active && (s.supervisionDB() == nil || s.todoDB() == nil) {
+			// Storeless mode has no SQL transaction. Commit the pipeline CAS before publishing the ledger instead:
+			// a competing receipt therefore prevents the round from being counted or reported as returned.
+			var p assistantwire.RolePipeline
+			if err := json.Unmarshal(pw.Pipeline, &p); err != nil {
+				return Supervision{}, false, taskapp.TerminalEvent{}, err
+			}
+			var (
+				saved *assistantwire.RolePipeline
+				err   error
+			)
+			if s.rolePipelineStore() != nil {
+				// A mixed configuration still has a durable pipeline Store. Persist its CAS before the ledger;
+				// apply skips the second write through the same already-committed marker.
+				saved, err = s.saveRolePipeline(ctx, &p, pw.ExpectedRevision, pw.UpdatedAt)
+			} else {
+				saved, err = s.commitRolePipelineMemory(&p, pw.ExpectedRevision)
+			}
+			if err != nil {
+				if errors.Is(err, errRolePipelineConflict) {
+					_, _ = s.forceReloadRolePipeline(ctx, id)
+				}
+				return Supervision{}, false, taskapp.TerminalEvent{}, err
+			}
+			pw.MemoryCommitted, pw.MemoryRevision = true, saved.Revision
+		}
+	}
 	s.todos.mu.Lock()
 	if cur := s.todos.todos[id]; cur != nil {
 		next := v.clone()

@@ -1917,51 +1917,62 @@ func (d *DB) linkTodoAgentWithSource(ctx context.Context, todoID, machineID, ses
 		return nil, err
 	}
 	defer conn.Release()
-
 	var releasedTodoIDs []string
 	err = pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
-		targetDoneAt, err := lockTodoAgentMembership(ctx, tx, todoID, machineID, sessionID)
+		var err error
+		releasedTodoIDs, err = d.linkTodoAgentWithSourceTx(ctx, tx, todoID, machineID, sessionID, title, cwd, agent, startError, source, via, allowDone, linkedAt, runs...)
+		return err
+	})
+	if err != nil {
+		return nil, err
+	}
+	return releasedTodoIDs, nil
+}
+
+func (d *DB) linkTodoAgentWithSourceTx(ctx context.Context, tx pgx.Tx, todoID, machineID, sessionID, title, cwd, agent, startError, source, via string, allowDone bool, linkedAt time.Time, runs ...*TodoRun) ([]string, error) {
+	var releasedTodoIDs []string
+	targetDoneAt, err := lockTodoAgentMembership(ctx, tx, todoID, machineID, sessionID)
+	if err != nil {
+		return nil, err
+	}
+	if targetDoneAt != nil && !allowDone {
+		return nil, ErrTodoCompleted
+	}
+
+	// Find other active links for this agent and release them.
+	rows, err := tx.Query(ctx, `SELECT todo_id FROM todo_agents WHERE machine_id = $1 AND session_id = $2 AND released_at IS NULL AND todo_id != $3`,
+		machineID, sessionID, todoID)
+	if err != nil {
+		return nil, err
+	}
+	for rows.Next() {
+		var oid string
+		if err := rows.Scan(&oid); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		releasedTodoIDs = append(releasedTodoIDs, oid)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	if len(releasedTodoIDs) > 0 {
+		_, err = tx.Exec(ctx, `UPDATE todo_agents SET released_at = $3 WHERE machine_id = $1 AND session_id = $2 AND released_at IS NULL AND todo_id != $4`,
+			machineID, sessionID, linkedAt, todoID)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		if targetDoneAt != nil && !allowDone {
-			return ErrTodoCompleted
-		}
-
-		// Find other active links for this agent and release them.
-		rows, err := tx.Query(ctx, `SELECT todo_id FROM todo_agents WHERE machine_id = $1 AND session_id = $2 AND released_at IS NULL AND todo_id != $3`,
-			machineID, sessionID, todoID)
-		if err != nil {
-			return err
-		}
-		for rows.Next() {
-			var oid string
-			if err := rows.Scan(&oid); err != nil {
-				rows.Close()
-				return err
-			}
-			releasedTodoIDs = append(releasedTodoIDs, oid)
-		}
-		rows.Close()
-		if err := rows.Err(); err != nil {
-			return err
-		}
-
-		if len(releasedTodoIDs) > 0 {
-			_, err = tx.Exec(ctx, `UPDATE todo_agents SET released_at = $3 WHERE machine_id = $1 AND session_id = $2 AND released_at IS NULL AND todo_id != $4`,
-				machineID, sessionID, linkedAt, todoID)
-			if err != nil {
-				return err
-			}
-			for _, oid := range releasedTodoIDs {
-				if _, err = tx.Exec(ctx, `UPDATE todos SET updated_at = $2 WHERE id = $1`, oid, linkedAt); err != nil {
-					return err
-				}
+		for _, oid := range releasedTodoIDs {
+			if _, err = tx.Exec(ctx, `UPDATE todos SET updated_at = $2 WHERE id = $1`, oid, linkedAt); err != nil {
+				return nil, err
 			}
 		}
+	}
 
-		// Upsert link on target todo. Clears dismissed_at and sets source/via.
-		_, err = tx.Exec(ctx, `INSERT INTO todo_agents (todo_id, machine_id, session_id, linked_at, released_at, title, cwd, agent, start_error, source, via, dismissed_at)
+	// Upsert link on target todo. Clears dismissed_at and sets source/via.
+	_, err = tx.Exec(ctx, `INSERT INTO todo_agents (todo_id, machine_id, session_id, linked_at, released_at, title, cwd, agent, start_error, source, via, dismissed_at)
 			VALUES ($1, $2, $3, $4, NULL, $5, $6, $7, $8, $9, $10, NULL)
 			ON CONFLICT (todo_id, machine_id, session_id) DO UPDATE SET
 				linked_at = $4,
@@ -1973,18 +1984,16 @@ func (d *DB) linkTodoAgentWithSource(ctx context.Context, todoID, machineID, ses
 				cwd = CASE WHEN $6 != '' THEN $6 ELSE todo_agents.cwd END,
 				agent = CASE WHEN $7 != '' THEN $7 ELSE todo_agents.agent END,
 				start_error = $8`,
-			todoID, machineID, sessionID, linkedAt, title, cwd, agent, startError, source, via)
-		if err != nil {
-			return err
-		}
-
-		var expected *TodoRun
-		if len(runs) > 0 {
-			expected = runs[0]
-		}
-		return d.linkTodoRunTx(ctx, tx, todoID, startError, linkedAt, expected, false)
-	})
+		todoID, machineID, sessionID, linkedAt, title, cwd, agent, startError, source, via)
 	if err != nil {
+		return nil, err
+	}
+
+	var expected *TodoRun
+	if len(runs) > 0 {
+		expected = runs[0]
+	}
+	if err := d.linkTodoRunTx(ctx, tx, todoID, startError, linkedAt, expected, false); err != nil {
 		return nil, err
 	}
 	return releasedTodoIDs, nil

@@ -175,6 +175,10 @@ type TodoRolePipelineWrite struct {
 	Pipeline         json.RawMessage
 	ExpectedRevision int64
 	UpdatedAt        time.Time
+	// MemoryCommitted/MemoryRevision are set only by the service's storeless commit, after the CAS succeeds.
+	// They are transport-internal and never serialized into the ledger or persisted as schema.
+	MemoryCommitted bool  `json:"-"`
+	MemoryRevision  int64 `json:"-"`
 }
 
 func (e todoStateEdit) checkSupervision(prior *time.Time) error {

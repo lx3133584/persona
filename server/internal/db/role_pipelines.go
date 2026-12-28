@@ -123,6 +123,52 @@ func putTodoRolePipelineTx(ctx context.Context, tx pgx.Tx, todoID string, write 
 	return nil
 }
 
+// TodoRoleStageLink is the target membership committed with one role-stage delivery.
+type TodoRoleStageLink struct {
+	TodoID, MachineID, SessionID string
+	Title, Cwd, Agent            string
+	Source, Via                  string
+	LinkedAt                     time.Time
+}
+
+// LinkRoleStageDelivery atomically links a late target and clears its pipeline delivery. A session already active
+// on another to-do is a conflict, not a reason to release that other task's membership. The shared link transaction
+// body preserves the ordinary upsert semantics; the pipeline CAS failure rolls the membership write back too.
+func (d *DB) LinkRoleStageDelivery(ctx context.Context, link TodoRoleStageLink, pipeline json.RawMessage, expected int64, now time.Time) (*TodoRolePipelineRow, error) {
+	conn, err := d.pool.Acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer conn.Release()
+	row := &TodoRolePipelineRow{TodoID: link.TodoID, Pipeline: pipeline, Revision: expected + 1, UpdatedAt: now}
+	err = pgx.BeginFunc(ctx, conn, func(tx pgx.Tx) error {
+		if _, err := lockTodoAgentMembership(ctx, tx, link.TodoID, link.MachineID, link.SessionID); err != nil {
+			return err
+		}
+		var reassigned bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS(
+			SELECT 1 FROM todo_agents WHERE machine_id = $1 AND session_id = $2
+			  AND todo_id <> $3 AND released_at IS NULL AND dismissed_at IS NULL)`,
+			link.MachineID, link.SessionID, link.TodoID).Scan(&reassigned); err != nil {
+			return err
+		}
+		if reassigned {
+			return ErrTodoRolePipelineConflict
+		}
+		if _, err := d.linkTodoAgentWithSourceTx(ctx, tx, link.TodoID, link.MachineID, link.SessionID,
+			link.Title, link.Cwd, link.Agent, "", link.Source, link.Via, false, link.LinkedAt); err != nil {
+			return err
+		}
+		return putTodoRolePipelineTx(ctx, tx, link.TodoID, &TodoRolePipelineWrite{
+			Active: true, Pipeline: pipeline, ExpectedRevision: expected, UpdatedAt: now,
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return row, nil
+}
+
 // TodoRolePipelinesBySession returns the ids of pipelines whose recorded stage sessions include machine/session.
 // It is the bounded lookup for an agent that was unlinked from its to-do (a space unlink physically removes the
 // todo_agents row): the pipeline document is the durable record of which task it served.

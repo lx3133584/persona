@@ -257,20 +257,12 @@ func (s *Service) saveRolePipeline(ctx context.Context, p *assistantwire.RolePip
 		}
 		p.Revision = row.Revision
 	} else {
-		s.rolePipelines.mu.Lock()
-		if s.rolePipelines.byTodo == nil {
-			s.rolePipelines.byTodo = map[string]*assistantwire.RolePipeline{}
+		saved, err := s.commitRolePipelineMemory(p, expected)
+		if err != nil {
+			return nil, err
 		}
-		cur := s.rolePipelines.byTodo[string(p.TodoID)]
-		if expected == 0 && cur != nil || expected != 0 && (cur == nil || cur.Revision != expected) {
-			s.rolePipelines.mu.Unlock()
-			return nil, errRolePipelineConflict
-		}
-		p.Revision = expected + 1
-		s.publishRolePipelineCacheLocked(p)
-		s.rolePipelines.mu.Unlock()
 		s.todosChanged(ctx)
-		return rolepipeline.Clone(p), nil
+		return saved, nil
 	}
 	s.rolePipelines.mu.Lock()
 	if s.rolePipelines.byTodo == nil {
@@ -279,6 +271,27 @@ func (s *Service) saveRolePipeline(ctx context.Context, p *assistantwire.RolePip
 	s.rolePipelines.mu.Unlock()
 	s.publishRolePipelineCache(p)
 	s.todosChanged(ctx)
+	return rolepipeline.Clone(p), nil
+}
+
+// commitRolePipelineMemory performs the storeless CAS and cache publication in one critical section.
+// The test hook runs before the lock to place a deterministic competing receipt between ledger preparation and commit.
+func (s *Service) commitRolePipelineMemory(p *assistantwire.RolePipeline, expected int64) (*assistantwire.RolePipeline, error) {
+	if s.rolePipelineMemoryCommitHook != nil {
+		s.rolePipelineMemoryCommitHook()
+	}
+	s.rolePipelines.mu.Lock()
+	if s.rolePipelines.byTodo == nil {
+		s.rolePipelines.byTodo = map[string]*assistantwire.RolePipeline{}
+	}
+	cur := s.rolePipelines.byTodo[string(p.TodoID)]
+	if expected == 0 && cur != nil || expected != 0 && (cur == nil || cur.Revision != expected) {
+		s.rolePipelines.mu.Unlock()
+		return nil, errRolePipelineConflict
+	}
+	p.Revision = expected + 1
+	s.publishRolePipelineCacheLocked(p)
+	s.rolePipelines.mu.Unlock()
 	return rolepipeline.Clone(p), nil
 }
 
@@ -536,6 +549,9 @@ type pipelineReworkWrite struct {
 	raw              json.RawMessage
 	expectedRevision int64
 	fromStage        int
+	observed         TodoAgent
+	hasObserved      bool
+	memoryCommitted  bool
 }
 
 // preparePipelineRework validates the live document and applies the rework to a clone for the write boundary.
@@ -757,8 +773,8 @@ func (s *Service) applyPipelineReworkWrite(ctx context.Context, t Todo, w *pipel
 	if w == nil {
 		return roleDispatchIdle
 	}
-	if s.supervisionDB() != nil {
-		// The pipeline row was written in the same ledger transaction; the revision advanced exactly once.
+	if s.supervisionDB() != nil || w.memoryCommitted {
+		// SQL committed through the ledger transaction, or the storeless CAS already succeeded before its ledger publish.
 		w.doc.Revision = w.expectedRevision + 1
 		s.cacheRolePipeline(w.doc)
 	} else {
@@ -769,29 +785,31 @@ func (s *Service) applyPipelineReworkWrite(ctx context.Context, t Todo, w *pipel
 		}
 		w.doc = saved
 	}
-	if cur, ok := s.todoNow(t.ID); ok {
-		// Fence and interrupt the current reviewer immediately (reports are refused even before the link is
-		// released), unless the linked session already owns the target producing stage and will receive the
-		// findings in place. The link itself is released when the writer handoff settles (success or failure);
-		// dispatchRoleStageStatus reports whether that asynchronous handoff was started.
+	if _, ok := s.todoNow(t.ID); ok {
+		// Fence and interrupt exactly the reviewer observed at the write boundary, not whoever happens to be
+		// active after commit. A legal replacement must never inherit the old session's stop/unlink.
 		var fencedAgent *TodoAgent
-		if agent, active := rolePipelineAgent(cur); active {
+		if w.hasObserved {
+			agent := w.observed
 			target, recorded := rolepipeline.StageSessionFor(w.doc, w.doc.Current)
 			ownsTarget := recorded && target.MachineID == assistantwire.RolePipelineMachineID(agent.MachineID) &&
 				target.SessionID == assistantwire.RolePipelineSessionID(agent.SessionID)
 			if !ownsTarget {
 				s.fenceRoleStageSession(t.ID, agent.MachineID, agent.SessionID)
 				s.interruptRoleStageAgent(ctx, agent)
-				a := agent
-				fencedAgent = &a
+				fencedAgent = &agent
 			}
 		}
 		if w.fromStage >= 0 && w.fromStage < len(w.doc.Stages) {
 			s.releaseSeats(ctx, t.ID, w.doc.Stages[w.fromStage].VerifySeats)
 		}
 		status := roleDispatchIdle
+		var observed *TodoAgent
+		if w.hasObserved {
+			observed = &w.observed
+		}
 		if fresh, ok := s.todoNow(t.ID); ok {
-			status = s.dispatchRoleStageStatus(ctx, fresh, w.doc)
+			status = s.dispatchRoleStageStatusObserved(ctx, fresh, w.doc, observed)
 		}
 		if fencedAgent != nil && (status == roleDispatchIdle || status == roleDispatchFailed) {
 			// No handoff operation owns the previous session (no prior stage binding, or it was rejected before
@@ -1121,7 +1139,14 @@ func (s *Service) markRoleStageAgentReleased(todoID, machine, session string, no
 // sent when an existing session received the prompt synchronously, starting when a worker start is in flight, failed
 // when the handoff was rejected before starting.
 func (s *Service) handoffRoleStage(ctx context.Context, t Todo, p *assistantwire.RolePipeline, stageIndex int) string {
+	return s.handoffRoleStageObserved(ctx, t, p, stageIndex, nil)
+}
+
+func (s *Service) handoffRoleStageObserved(ctx context.Context, t Todo, p *assistantwire.RolePipeline, stageIndex int, observed *TodoAgent) string {
 	agent, active := rolePipelineAgent(t)
+	if observed != nil {
+		agent, active = *observed, true
+	}
 	var prev assistantwire.RolePipelineStageSession
 	if active {
 		prev = rolepipeline.LiveStageSession(p, assistantwire.RolePipelineMachineID(agent.MachineID), assistantwire.RolePipelineSessionID(agent.SessionID), agent.Agent, agent.Cwd)
@@ -1599,6 +1624,10 @@ func (s *Service) dispatchRoleStage(ctx context.Context, t Todo, p *assistantwir
 
 // dispatchRoleStageStatus is dispatchRoleStage with the delivery state for callers that must report it.
 func (s *Service) dispatchRoleStageStatus(ctx context.Context, t Todo, p *assistantwire.RolePipeline) string {
+	return s.dispatchRoleStageStatusObserved(ctx, t, p, nil)
+}
+
+func (s *Service) dispatchRoleStageStatusObserved(ctx context.Context, t Todo, p *assistantwire.RolePipeline, observed *TodoAgent) string {
 	if p == nil || p.Delivery != nil || !s.rolePipelineOn(ctx) || (p.State != assistantwire.RolePipelineRunning && p.State != assistantwire.RolePipelineStateRework) ||
 		p.Current < 0 || p.Current >= len(p.Stages) {
 		return roleDispatchIdle
@@ -1615,9 +1644,12 @@ func (s *Service) dispatchRoleStageStatus(ctx context.Context, t Todo, p *assist
 		return roleDispatchPersonal
 	}
 	agent, ok := rolePipelineAgent(t)
+	if observed != nil {
+		agent, ok = *observed, true
+	}
 	if !ok {
 		if _, has := rolepipeline.PriorStageSession(p, p.Current); has {
-			return s.handoffRoleStage(context.WithoutCancel(ctx), t, p, p.Current)
+			return s.handoffRoleStageObserved(context.WithoutCancel(ctx), t, p, p.Current, observed)
 		}
 		s.resumeRolePlan(ctx, t, p)
 		return roleDispatchIdle
@@ -1625,7 +1657,7 @@ func (s *Service) dispatchRoleStageStatus(ctx context.Context, t Todo, p *assist
 	if rolepipeline.StageBoundToAgent(p, assistantwire.RolePipelineMachineID(agent.MachineID), assistantwire.RolePipelineSessionID(agent.SessionID)) {
 		return roleDispatchSent
 	}
-	return s.handoffRoleStage(context.WithoutCancel(ctx), t, p, p.Current)
+	return s.handoffRoleStageObserved(context.WithoutCancel(ctx), t, p, p.Current, observed)
 }
 
 func rolePipelineAgent(t Todo) (TodoAgent, bool) {
@@ -2067,11 +2099,105 @@ func (h personalHost) Call(ctx context.Context, machine, method string, params, 
 func (h personalHost) Link(ctx context.Context, ss assistantwire.RolePipelineStageSession) error {
 	return h.s.linkTodoAgentMembership(ctx, h.t.ID, string(ss.MachineID), string(ss.SessionID), h.t.Title, ss.Cwd, ss.Agent, "", "role-stage", "", todoAgentLinkMode{})
 }
+
+type roleStageDeliveryStore interface {
+	LinkRoleStageDelivery(ctx context.Context, link db.TodoRoleStageLink, pipeline json.RawMessage, expected int64, now time.Time) (*db.TodoRolePipelineRow, error)
+}
+
+// CommitDeliveryLink commits a late target and its cleared Delivery as one operation. The SQL transaction also
+// proves the session is not active on another to-do; the in-memory path uses the same membership write boundary.
+func (h personalHost) CommitDeliveryLink(ctx context.Context, target assistantwire.RolePipelineStageSession, p *assistantwire.RolePipeline) (*assistantwire.RolePipeline, error) {
+	if err := h.s.ensureTodosLoaded(ctx); err != nil {
+		return nil, err
+	}
+	h.s.todos.writing.Lock()
+	if current, ok := h.s.openTodoOfAgent(string(target.MachineID), string(target.SessionID)); ok && current.ID != h.t.ID {
+		h.s.todos.writing.Unlock()
+		return nil, rolepipeline.ErrConflict
+	}
+	now := time.Now().UTC()
+	p.UpdatedAt = now
+	expected := p.Revision
+	var (
+		saved *assistantwire.RolePipeline
+		err   error
+	)
+	if st := h.s.todoDB(); st != nil {
+		atomic, ok := st.(roleStageDeliveryStore)
+		if !ok {
+			h.s.todos.writing.Unlock()
+			return nil, errors.New("role-stage delivery store lacks atomic link commit")
+		}
+		raw, marshalErr := json.Marshal(p)
+		if marshalErr != nil {
+			h.s.todos.writing.Unlock()
+			return nil, marshalErr
+		}
+		row, commitErr := atomic.LinkRoleStageDelivery(ctx, db.TodoRoleStageLink{
+			TodoID: h.t.ID, MachineID: string(target.MachineID), SessionID: string(target.SessionID),
+			Title: h.t.Title, Cwd: target.Cwd, Agent: target.Agent, Source: "role-stage", LinkedAt: now,
+		}, raw, expected, now)
+		if commitErr != nil {
+			h.s.todos.writing.Unlock()
+			return nil, commitErr
+		}
+		p.Revision = row.Revision
+		h.s.publishTodoAgentMembership(h.t.ID, string(target.MachineID), string(target.SessionID), h.t.Title, target.Cwd, target.Agent, "", "role-stage", "", now)
+		h.s.publishRolePipelineCache(p)
+		saved = rolepipeline.Clone(p)
+	} else if h.s.rolePipelineStore() != nil {
+		// Some test/legacy deployments keep to-dos in memory but pipelines in a separate store. Persist the CAS
+		// there before publishing membership; otherwise a later reload would resurrect the cleared Delivery.
+		saved, err = h.s.saveRolePipeline(ctx, p, expected, now)
+		if err == nil {
+			h.s.publishTodoAgentMembership(h.t.ID, string(target.MachineID), string(target.SessionID), h.t.Title, target.Cwd, target.Agent, "", "role-stage", "", now)
+		}
+	} else {
+		// CAS first: a competing receipt failure leaves neither the pipeline nor the membership changed.
+		saved, err = h.s.commitRolePipelineMemory(p, expected)
+		if err == nil {
+			h.s.publishTodoAgentMembership(h.t.ID, string(target.MachineID), string(target.SessionID), h.t.Title, target.Cwd, target.Agent, "", "role-stage", "", now)
+		}
+	}
+	h.s.todos.writing.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	h.s.bumpCardOwnershipGen()
+	h.s.linksChanged(ctx)
+	h.s.todosChanged(ctx)
+	h.s.fleet.live.trays.Linked(h.t.ID, string(target.SessionID))
+	h.s.dispatchRolePipelineForTodo(ctx, h.t.ID)
+	h.s.noteTodoCustody(ctx, h.t.ID, string(target.MachineID), string(target.SessionID), "role-stage")
+	if current, ok := h.s.todoNow(h.t.ID); ok {
+		h.s.reconcileOpenPlansForTodo(ctx, current)
+		h.s.scheduleOpenPlanSuspectedRefresh(current.Origin)
+	}
+	return saved, nil
+}
+
 func (h personalHost) Release(ctx context.Context, machine assistantwire.RolePipelineMachineID, session assistantwire.RolePipelineSessionID, reworkAt ...time.Time) error {
 	if len(reworkAt) > 0 && !reworkAt[0].IsZero() {
 		return h.s.releaseRoleStageAgentForRework(ctx, h.t.ID, string(machine), string(session), reworkAt[0])
 	}
 	return h.s.releaseRoleStageAgent(ctx, h.t.ID, string(machine), string(session))
+}
+
+// deliveryPollHost records the exact durable transition produced by this reconciliation. A nil current Delivery
+// is wake-worthy only when that Save is still the current needs_user revision; unrelated later writes do not qualify.
+type deliveryPollHost struct {
+	personalHost
+	savedRevision  int64
+	savedNeedsUser bool
+}
+
+func (h *deliveryPollHost) Save(ctx context.Context, p *assistantwire.RolePipeline, expected int64, now time.Time) (*assistantwire.RolePipeline, error) {
+	saved, err := h.personalHost.Save(ctx, p, expected, now)
+	if err == nil && saved != nil {
+		h.savedRevision = saved.Revision
+		h.savedNeedsUser = saved.State == assistantwire.RolePipelineNeedsUser
+	}
+	return saved, err
 }
 
 func (s *Service) pollRoleDeliveries(ctx context.Context) {
@@ -2087,14 +2213,17 @@ func (s *Service) pollRoleDeliveries(ctx context.Context) {
 			if p.Delivery != nil {
 				key = string(p.Delivery.Key)
 			}
-			if err := rolepipeline.ReconcileDelivery(ctx, personalHost{s, t}, p, time.Now()); err != nil {
+			host := &deliveryPollHost{personalHost: personalHost{s: s, t: t}}
+			if err := rolepipeline.ReconcileDelivery(ctx, host, p, time.Now()); err != nil {
 				s.logf("task %s: check handoff: %v", id, err)
 				continue
 			}
-			if cur, lerr := s.loadRolePipeline(ctx, id); lerr == nil && cur != nil &&
-				cur.State == assistantwire.RolePipelineNeedsUser {
-				// Timeout keeps Delivery so a late receipt can still claim it. The stable operation key makes this
-				// wake idempotent across later polls; retaining the operation must not suppress the supervisor wake.
+			if cur, lerr := s.loadRolePipeline(ctx, id); lerr == nil && cur != nil && key != "" &&
+				cur.State == assistantwire.RolePipelineNeedsUser &&
+				(cur.Delivery != nil && string(cur.Delivery.Key) == key ||
+					cur.Delivery == nil && host.savedNeedsUser && host.savedRevision == cur.Revision) {
+				// A retained Delivery must belong to this same operation. A stale snapshot must never label a
+				// newer key as its own old handoff; a nil Delivery is the just-settled failure of the snapshot key.
 				s.notifyPipelineHandoffBlocked(t, "the stage handoff was not confirmed", key)
 			}
 		}

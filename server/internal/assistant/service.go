@@ -607,6 +607,10 @@ type Service struct {
 	// askRetryHook, when set, runs as the asks route's Retry has found the failed start its ask names, before the start
 	// reads the to-do again (tests: the to-do reopens or fails anew in between).
 	askRetryHook func(id string)
+	// agentSendRouteHook runs after handTask resolves the route and before noteAgentSend/node I/O (tests only).
+	agentSendRouteHook func()
+	// rolePipelineMemoryCommitHook runs immediately before the storeless CAS critical section (tests only).
+	rolePipelineMemoryCommitHook func()
 	// sessionsSeen, when set, sees every machine's list SessionsChanged is handed (tests).
 	sessionsSeen func(DeviceSessions)
 

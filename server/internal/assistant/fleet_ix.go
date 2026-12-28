@@ -2830,6 +2830,9 @@ func (s *Service) restoreInteractionSnapshots(ctx context.Context, store Store, 
 	}
 	var unrouted []proto.Interaction
 	for _, ix := range back {
+		if s.settleFencedRestoredCard(ix) {
+			continue // includes cards already handed to the owner: the old generation must still be settled
+		}
 		if handed[ix.ID] {
 			if publish {
 				s.show(ix)
@@ -2870,9 +2873,24 @@ var errCardHandedToOwner = errors.New("this interaction was handed to the user")
 // supervisor hears of it as any card held with it (signalAsk). Whether the user was told of the card before the
 // restart is not kept: a question that may have rung then only goes back on the apps when its time is up, while an
 // approval rings (ringAsks). True when it was routed.
+// settleFencedRestoredCard formally clears one old-generation review card instead of merely suppressing its route.
+// The resolve path settles waiters, writes durable history and publishes the terminal state. Returning true keeps the
+// card out of both supervisor routing and the handed-to-owner show branch, including after a transient resolve error;
+// a still-pending row is eligible for a later restore retry rather than being exposed again.
+func (s *Service) settleFencedRestoredCard(ix proto.Interaction) bool {
+	if !s.roleCardSessionFenced(ix.MachineID, ix.SessionID) {
+		return false
+	}
+	if err := s.resolve(ix.ID, proto.Resolution{Dismiss: true, Reason: proto.DismissedCleared,
+		Message: "the collaboration pipeline returned this review stage to production"}); err != nil {
+		s.logf("clear fenced restored card %s: %v", ix.ID, err)
+	}
+	return true
+}
+
 func (s *Service) restoreRoute(ctx context.Context, ix proto.Interaction) bool {
-	if s.roleCardSessionFenced(ix.MachineID, ix.SessionID) {
-		return true // consumed by the same old-review fence as routeCard; never fall through to another recipient
+	if s.settleFencedRestoredCard(ix) {
+		return true
 	}
 	if s.restoreOnChain(ctx, ix) {
 		return true // a dispatched agent's card climbs its custody chain again (card_route.go)

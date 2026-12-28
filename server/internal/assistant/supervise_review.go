@@ -836,6 +836,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	}
 	var findingErr, parkTargetErr, autoReviewErr, resumedErr, pipelineGuardErr error
 	var pipelineRewrite *pipelineReworkWrite
+	pipelineWrite := &db.TodoRolePipelineWrite{}
 	var reviewedAt time.Time
 	withdrawGone := false // withdraw_needs_user, but the task stopped waiting for the user meanwhile: nothing is written
 	var cancelCheckedAgents []TodoAgent
@@ -953,7 +954,7 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 		// from an earlier round view (#33827 review P1).
 		// The guard struct is copied into the write boundary before change(v) runs; its RolePipeline pointer is
 		// shared so the closure can fill the CAS payload that the same transaction commits.
-		pipelineWrite := &db.TodoRolePipelineWrite{}
+		pipelineWrite = &db.TodoRolePipelineWrite{}
 		reviewGuard := db.TodoSupervisionGuard{Run: run, Delivery: pendingGuard, RolePipeline: pipelineWrite}
 		v, ledgerChanged, err = s.updateSupervisionGuardedWithClose(ctx, t.ID, guard, func(v *Supervision) bool {
 			if rechecking {
@@ -1040,8 +1041,10 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 					if handled {
 						reworkAt := time.Now().UTC()
 						var from *assistantwire.RolePipelineStageSession
+						var observed *TodoAgent
 						if cur, ok := s.todoNow(t.ID); ok {
 							if agent, active := rolePipelineAgent(cur); active {
+								observed = &agent
 								ss := rolepipeline.LiveStageSession(p, assistantwire.RolePipelineMachineID(agent.MachineID), assistantwire.RolePipelineSessionID(agent.SessionID), agent.Agent, agent.Cwd)
 								ss.At = agent.LinkedAt
 								if ss.At.IsZero() {
@@ -1058,6 +1061,9 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 						if rewrite == nil {
 							pipelineGuardErr = fmt.Errorf("%w: the review target disappeared", errRolePipelineConflict)
 							return false
+						}
+						if observed != nil {
+							rewrite.observed, rewrite.hasObserved = *observed, true
 						}
 						reviewedAt = time.Now().UTC()
 						pipelineRewrite = rewrite
@@ -1205,6 +1211,10 @@ func (s *Service) toolTaskReview(ctx context.Context, self string, args json.Raw
 	}
 	if ledgerChanged && !a.UserCheck && (verdict == reviewAccepted || verdict == reviewCancelled || verdict == reviewRework) {
 		if verdict == reviewRework && pipelineRewrite != nil {
+			if pipelineWrite.MemoryCommitted {
+				pipelineRewrite.memoryCommitted = true
+				pipelineRewrite.doc.Revision = pipelineWrite.MemoryRevision
+			}
 			// The ledger and pipeline revision already committed in one transaction. Publish the document, fence the
 			// old review session, and hand off to the producing stage only now, after the commit.
 			pipelineDelivery = s.applyPipelineReworkWrite(ctx, t, pipelineRewrite, reviewedAt)

@@ -905,6 +905,9 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 				}
 			}
 		}
+		if s.agentSendRouteHook != nil {
+			s.agentSendRouteHook()
+		}
 		persistInbox := func(ctx context.Context, result string) (string, error) {
 			if source.InboxItem == "" {
 				return result, nil
@@ -1093,6 +1096,12 @@ func (s *Service) runTool(ctx context.Context, machine, self, name string, args 
 		note, err := s.noteAgentSend(sctx, self, am.ID, c.SessionID, "", sending)
 		if err != nil {
 			return "", task.sendFailed(sctx, s, err)
+		}
+		if task != nil {
+			if err := task.revalidateActiveLinkBeforeSend(sctx, s, self, am, c); err != nil {
+				note.sent(sctx, rpc.NotSent(err), task.followupRef())
+				return "", task.sendFailed(sctx, s, err)
+			}
 		}
 		err = s.call(sctx, am.ID, DeviceSessionSend, params, nil)
 		note.sent(sctx, err, task.followupRef())

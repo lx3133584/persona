@@ -832,10 +832,9 @@ func (s *Service) handTask(ctx context.Context, self string, am Device, c proto.
 				}
 				otherWorkNote := ""
 				if err := otherWork(c, pt, task); err != nil {
-					if !s.modelLedOrchestration(ctx) {
-						return nil, err
-					}
-					otherWorkNote = fmt.Sprintf(" Note: %s is already working on your task %s (%q); your message was routed under that task.", agentLabel(c), pt.ID, pt.Title)
+					// Historical pipeline routing never turns a differently titled reassignment into permission
+					// to cross-file, including model-led orchestration.
+					return nil, err
 				}
 				return &handedTask{todo: pt, self: self, supervisor: supervisor, task: task, run: SessionRef{MachineID: am.ID, SessionID: c.SessionID},
 					otherWorkNote: otherWorkNote, pipelineAttach: true}, nil
@@ -871,7 +870,11 @@ func (h *handedTask) revalidateActiveLinkBeforeSend(ctx context.Context, s *Serv
 		return nil
 	}
 	cur, ok := s.openTodoOfAgent(am.ID, c.SessionID)
-	if !ok || cur.ID == h.todo.ID {
+	if !ok {
+		return nil
+	}
+	if cur.ID == h.todo.ID {
+		h.todo = cur // a legal same-todo relink refreshes the generation used by post-send accounting
 		return nil
 	}
 	if err := s.leadTakeAllowed(ctx, self, am, c); err != nil {
@@ -880,7 +883,7 @@ func (h *handedTask) revalidateActiveLinkBeforeSend(ctx context.Context, s *Serv
 	if err := othersTask(c, cur, self); err != nil && !s.governsSpaceTask(ctx, self, cur) {
 		return fmt.Errorf("%w; nothing was sent", err)
 	}
-	if err := otherWork(c, cur, h.task); err != nil && !s.modelLedOrchestration(ctx) {
+	if err := otherWork(c, cur, h.task); err != nil && (h.pipelineAttach || !s.modelLedOrchestration(ctx)) {
 		return fmt.Errorf("%w; nothing was sent", err)
 	}
 	h.todo = cur

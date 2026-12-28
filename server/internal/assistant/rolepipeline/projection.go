@@ -558,6 +558,9 @@ func ReworkedAwaySession(p *assistantwire.RolePipeline, machine, session string)
 		return false
 	}
 	rw := p.Reworks[len(p.Reworks)-1]
+	if rw.FromStage == rw.ToStage {
+		return false // an in-place producing rework has no rewound-away review session
+	}
 	if rw.FromStage < 0 || rw.FromStage >= len(p.Stages) {
 		return false
 	}

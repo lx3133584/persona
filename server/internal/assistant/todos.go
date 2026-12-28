@@ -2639,8 +2639,15 @@ func (s *Service) writeTodoAgentMembership(ctx context.Context, todoID, mid, sid
 		}
 	}
 
+	s.publishTodoAgentMembership(todoID, mid, sid, title, cwd, agent, startError, source, via, now)
+
+	return nil
+}
+
+// publishTodoAgentMembership publishes an already committed link to the in-memory to-do indexes. Callers hold
+// todos.writing; the helper itself takes todos.mu and never writes the database.
+func (s *Service) publishTodoAgentMembership(todoID, mid, sid, title, cwd, agent, startError, source, via string, now time.Time) {
 	s.todos.mu.Lock()
-	// mark active rows in all other todos (including completed) as released
 	for oid, other := range s.todos.todos {
 		if oid != todoID {
 			for i := range other.Agents {
@@ -2696,8 +2703,6 @@ func (s *Service) writeTodoAgentMembership(ctx context.Context, todoID, mid, sid
 		}
 	}
 	s.todos.mu.Unlock()
-
-	return nil
 }
 
 // failTodo records a launch failure and retires the failed attempt’s work.

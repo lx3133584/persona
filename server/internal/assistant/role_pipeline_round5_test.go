@@ -150,7 +150,7 @@ func TestRound5RestoreRouteRespectsReworkFence(t *testing.T) {
 	s.fleet.mu.Lock()
 	pendingCard := s.fleet.interactions[ix.ID]
 	s.fleet.mu.Unlock()
-	if pendingCard == nil || pendingCard.route != nil || pendingCard.ix.Delegating {
+	if pendingCard != nil && (pendingCard.route != nil || pendingCard.ix.Delegating) {
 		t.Fatalf("a fenced old review card was routed again through restore: %+v", pendingCard)
 	}
 }

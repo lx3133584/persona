@@ -7,8 +7,25 @@ import (
 
 // Only a confirmed send from this task's supervisor resets its unattended-stop clock. When a task send
 // supplies a validated route, accounting stays on that exact to-do and link generation instead of looking up
-// whichever to-do owns the session after the node call.
+// whichever to-do owns the session after the node call. The route check and ledger write share the membership
+// write boundary, so a relink cannot cross the follow-up commit.
 func (s *Service) noteTaskFollowup(ctx context.Context, self, mid, sid string, route ...taskFollowupRef) {
+	if s.ensureTodosLoaded(ctx) != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+	defer cancel()
+	s.todos.writing.Lock()
+	s.supervise.writeMu.Lock()
+	changed := s.noteTaskFollowupLocked(ctx, self, mid, sid, route...)
+	s.supervise.writeMu.Unlock()
+	s.todos.writing.Unlock()
+	if changed {
+		s.todosChanged(ctx)
+	}
+}
+
+func (s *Service) noteTaskFollowupLocked(ctx context.Context, self, mid, sid string, route ...taskFollowupRef) bool {
 	var t Todo
 	var ok bool
 	if len(route) > 0 && route[0].todoID != "" {
@@ -16,26 +33,22 @@ func (s *Service) noteTaskFollowup(ctx context.Context, self, mid, sid string, r
 		current, active := s.openTodoOfAgent(mid, sid)
 		switch {
 		case want.detached && active:
-			return // the validated route had no active link; any link now is a different generation
+			return false // the validated route had no active link; any link now is a different generation
 		case !want.detached && (!active || current.ID != want.todoID):
-			return
+			return false
 		case !want.detached && !want.linkedAt.IsZero() && !todoAgentLinkAt(current, mid, sid, want.linkedAt):
-			return
+			return false
 		}
 		t, ok = s.todoNow(want.todoID)
 	} else {
 		t, ok = s.taskOf(ctx, mid, sid)
 	}
 	if !ok || t.Supervision == nil || t.Supervision.Supervisor != self {
-		return
+		return false
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
-	defer cancel()
-	s.supervise.writeMu.Lock()
-	defer s.supervise.writeMu.Unlock()
 	t, ok = s.todoNow(t.ID)
 	if !ok || t.DoneAt != nil || t.Supervision == nil || t.Supervision.Supervisor != self {
-		return
+		return false
 	}
 	now := time.Now().UTC()
 	v := t.Supervision.clone()
@@ -44,7 +57,7 @@ func (s *Service) noteTaskFollowup(ctx context.Context, self, mid, sid string, r
 	if st := s.supervisionDB(); st != nil && s.todoDB() != nil {
 		if err := st.PutTodoSupervision(ctx, v.row(t.ID)); err != nil {
 			s.logf("task %s: record supervisor follow-up: %v", t.ID, err)
-			return
+			return false
 		}
 	}
 	s.todos.mu.Lock()
@@ -54,7 +67,7 @@ func (s *Service) noteTaskFollowup(ctx context.Context, self, mid, sid string, r
 		cur.Supervision = next
 	}
 	s.todos.mu.Unlock()
-	s.todosChanged(ctx)
+	return true
 }
 
 func todoAgentLinkAt(t Todo, mid, sid string, linkedAt time.Time) bool {

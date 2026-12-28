@@ -92,48 +92,6 @@ func TestParseLaunchersSkipsJunk(t *testing.T) {
 	}
 }
 
-func TestTrustKeys(t *testing.T) {
-	screen := func(lines ...string) string { return strings.Join(lines, "\n") }
-	for _, tc := range []struct {
-		name   string
-		screen string
-		want   []string
-	}{
-		{"cursor already on yes", screen(
-			"Do you trust this folder?",
-			"  > Yes, I trust this folder",
-			"    No, exit",
-		), []string{"enter"}},
-		// "❯" sits on the Yes line here, so no movement is needed.
-		{"numbered cursor on yes", screen(
-			"Do you trust this folder?",
-			"  ❯ 1. Yes, proceed",
-			"    2. No, exit",
-		), []string{"enter"}},
-		{"cursor on no moves up", screen(
-			"Do you trust this folder?",
-			"   1. Yes, I trust this folder",
-			"  ❯ 2. No, exit",
-		), []string{"up", "enter"}},
-		{"multi-step cursor", screen(
-			"So, do you trust this folder?",
-			"   1. Yes, I trust this folder",
-			"   2. No, exit",
-			"   3. Something else",
-			"  ❯ 4. Another choice",
-		), []string{"up", "up", "up", "enter"}},
-		{"no dialog: empty screen", "", nil},
-		{"no dialog: ready prompt", "⏺ Hello\n> \n  ? for shortcuts", nil},
-		{"no dialog: no yes option rendered yet", "Do you trust this folder?", nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if got := trustKeys(tc.screen); !reflect.DeepEqual(got, tc.want) {
-				t.Fatalf("screen %q: got %#v, want %#v", tc.screen, got, tc.want)
-			}
-		})
-	}
-}
-
 func TestInputBoxVisible(t *testing.T) {
 	visible := []string{
 		"⏺ done\n\n> \n  ? for shortcuts",

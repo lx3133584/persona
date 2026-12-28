@@ -323,38 +323,6 @@ func inputBoxVisible(screen string) bool {
 		strings.Contains(screen, "manual mode on") || strings.Contains(screen, "← for agents")
 }
 
-// trustKeys returns the keys that select "Yes, I trust this folder" on Claude Code's trust dialog.
-func trustKeys(screen string) []string {
-	if !strings.Contains(screen, "trust this folder") && !strings.Contains(screen, "Do you trust") {
-		return nil
-	}
-	lines := strings.Split(screen, "\n")
-	cur, yes := -1, -1
-	for i, l := range lines {
-		t := strings.TrimSpace(l)
-		if strings.HasPrefix(t, "❯") {
-			cur = i
-		}
-		if strings.Contains(t, "Yes, I trust") || strings.Contains(t, "Yes, proceed") {
-			yes = i
-		}
-	}
-	if yes < 0 {
-		return nil
-	}
-	if cur < 0 {
-		cur = yes
-	}
-	var keys []string
-	for i := cur; i < yes; i++ {
-		keys = append(keys, "down")
-	}
-	for i := cur; i > yes; i-- {
-		keys = append(keys, "up")
-	}
-	return append(keys, "enter")
-}
-
 // themePickerQuestion is the first-run style picker's prompt (Claude Code 2.1.318, "Choose the text style that looks
 // best with your terminal"). The node accepts its default so an agent can start on a machine where claude never ran.
 const themePickerQuestion = "Choose the text style that looks best with your terminal"

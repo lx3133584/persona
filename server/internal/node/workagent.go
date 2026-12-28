@@ -838,7 +838,8 @@ func (n *Node) workAgentCalls(ctx context.Context, method, id string, a host.Age
 		}
 		return res, nil, true
 	case "session.interrupt":
-		return okResult(n.sendKeys(ctx, a.PaneID, "escape")), nil, true
+		err := n.sendKeys(ctx, a.PaneID, "escape")
+		return okResult(err), err, true
 	case "session.modes":
 		if a.Agent == agyAgent {
 			err := n.agyPaneModesCall(ctx, id, a, params)

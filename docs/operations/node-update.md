@@ -364,10 +364,17 @@ node's teardown, `Settle` and `Reclaim` do. An existing socket or metadata is no
 
 Each connection sends a newline-delimited JSON handshake with `conv`, `pid`, `start_time`, `protocol` and `last_seq`.
 The host checks its own exact `osproc.ProcIdentity` (the same identity primitive used by the update watchdog) and replies
-`ready` or `error`. A new valid controller replaces the previous connection. Output events have `type: output`, a shared
-monotonically increasing `seq`, `stream` (`stdout` or `stderr`) and `data` (JSON base64 bytes, excluding the line delimiter).
-The client supplies its last applied sequence when reconnecting. The host replays strictly greater sequences and joins
-live output under the journal lock. Application-level durable acknowledgement and adoption are later phases.
+`ready` or `error`. A new valid controller replaces the previous connection, and the one it replaced does not come back:
+the host drops a controller that takes no output for five seconds, and a client whose connection is lost asks for it back
+with `reattach` and the `controller` name of its first handshake, which the host refuses when another controller attached
+since. A host that does so sets `reattach` in `ready`. To one from before these fields a client attaches again only when
+it may have been dropped: it spent five seconds or more not reading, counted over its last two stretches between moments
+when it had read all there was. If it was replaced instead at such a time, it takes the runner back, once, unless it had
+been waiting for a new output for a second; the wait for the rest of an output does not count. A closed client never
+attaches again. Output events have `type: output`, a shared monotonically increasing `seq`, `stream` (`stdout` or
+`stderr`) and `data` (JSON base64 bytes, excluding the line delimiter). The client supplies its last applied sequence
+when reconnecting. The host replays strictly greater sequences and joins live output under the journal lock.
+Application-level durable acknowledgement and adoption are later phases.
 
 The memory ring retains at most 256 records and 1 MiB of line data. The private `<id>.events` spill directory holds
 JSONL segments of approximately 1 MiB, totaling at most 64 MiB. Oldest complete segments are removed automatically.

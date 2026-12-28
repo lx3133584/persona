@@ -107,7 +107,8 @@ func (n *Node) terminalOnlyCalls(ctx context.Context, method, id string, r termi
 		return nil, refusal(r.code, r.notice+"。这次没有发送。", nil), true
 	case "session.interrupt":
 		a, _ := n.agent(id)
-		return okResult(n.sendKeys(ctx, a.PaneID, "escape")), nil, true
+		err := n.sendKeys(ctx, a.PaneID, "escape")
+		return okResult(err), err, true
 	case "session.modes", "session.queue.edit", "session.queue.send_now":
 		return nil, refusal("unsupported", r.kind+" 没有这个操作", nil), true
 	}

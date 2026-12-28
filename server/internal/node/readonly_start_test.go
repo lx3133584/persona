@@ -115,6 +115,8 @@ func wantReadonlyReports(argv []string, binary string) []string {
 		"-c", `mcp_servers.persona_reports.env={PERSONA_TOOL_SET="readonly_reports",PERSONA_ASSISTANT="0",PERSONA_SESSION_ID="",PERSONA_A2A_TOKEN="",PERSONA_MCP_EXCLUDE_A2A="0"}`,
 		"-c", `mcp_servers.persona_reports.env_vars=["PERSONA_HOME","PERSONA_READONLY_REPORT_TOKEN"]`,
 		"-c", `mcp_servers.persona_reports.enabled_tools=["a2a_report","report_to_supervisor"]`,
+		"-c", `mcp_servers.persona_reports.tools.a2a_report.approval_mode="approve"`,
+		"-c", `mcp_servers.persona_reports.tools.report_to_supervisor.approval_mode="approve"`,
 		"-c", `shell_environment_policy.set.PERSONA_READONLY_REPORT_TOKEN=""`)
 }
 

@@ -72,6 +72,21 @@ func TestRunnerChild(t *testing.T) {
 	}
 	os.Exit(0)
 }
+
+// runnerDir is a data directory of its own with a path short enough for a unix socket, and an empty runners directory.
+func runnerDir(t *testing.T) string {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "nr-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	if err = os.MkdirAll(filepath.Join(dir, "run", "runners"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func startHost(t *testing.T, orphan time.Duration) (runnerproto.Metadata, <-chan error, context.CancelFunc) {
 	t.Helper()
 	return startHostCommand(t, orphan, []string{os.Args[0], "-test.run=^TestRunnerChild$"})

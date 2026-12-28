@@ -67,6 +67,7 @@ type host struct {
 	inSeq        atomic.Uint64 // the last numbered input written to the child (runnerproto.Request.Seq)
 	mu           sync.Mutex
 	control      net.Conn
+	holder       string // the Controller that attached last, connected or not
 	idle         bool
 	detached     time.Time
 	stop         chan struct{}
@@ -83,6 +84,9 @@ type host struct {
 
 // inputLostGrace is how long an input the child could not take waits for the child's end before it is reported.
 const inputLostGrace = 5 * time.Second
+
+// controlWriteWait is how long the host waits for a controller to read before it drops it.
+const controlWriteWait = 5 * time.Second
 
 func (h *host) requestStop() { h.stopOnce.Do(func() { close(h.stop) }) }
 
@@ -381,7 +385,7 @@ func (h *host) serve(c net.Conn) {
 	send := func(e runnerproto.Event) error {
 		writeMu.Lock()
 		defer writeMu.Unlock()
-		_ = c.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		_ = c.SetWriteDeadline(time.Now().Add(controlWriteWait))
 		return json.NewEncoder(c).Encode(e)
 	}
 	identity := osproc.ProcIdentity{Start: hello.StartTime}
@@ -396,10 +400,15 @@ func (h *host) serve(c net.Conn) {
 		}
 	}
 	h.mu.Lock()
+	if hello.Reattach && hello.Controller != h.holder {
+		h.mu.Unlock()
+		_ = send(runnerproto.Event{Type: runnerproto.EventError, Message: "another controller took this one's place"})
+		return
+	}
 	if h.control != nil {
 		h.control.Close()
 	}
-	h.control = c
+	h.control, h.holder = c, hello.Controller
 	h.mu.Unlock()
 	defer func() {
 		h.mu.Lock()
@@ -410,7 +419,7 @@ func (h *host) serve(c net.Conn) {
 		h.mu.Unlock()
 	}()
 	_ = c.SetReadDeadline(time.Now().Add(90 * time.Second))
-	if send(runnerproto.Event{Type: runnerproto.EventReady, Seq: h.journal.last(), InSeq: h.inSeq.Load()}) != nil {
+	if send(runnerproto.Event{Type: runnerproto.EventReady, Seq: h.journal.last(), InSeq: h.inSeq.Load(), Reattach: true}) != nil {
 		return
 	}
 	h.attachOnce.Do(func() { close(h.firstControl) })

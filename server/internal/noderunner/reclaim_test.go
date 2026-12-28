@@ -22,19 +22,6 @@ import (
 	"github.com/nwverse/persona/server/internal/osproc"
 )
 
-func runnerDir(t *testing.T) string {
-	t.Helper()
-	dir, err := os.MkdirTemp("", "nr-")
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
-	if err = os.MkdirAll(filepath.Join(dir, "run", "runners"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	return dir
-}
-
 // TestReclaimRunnerProcess is the runner of the reclaim tests, in a process of its own as `personad runner` is:
 // Reclaim stops and kills runners by their process identity, never the test's own.
 func TestReclaimRunnerProcess(t *testing.T) {

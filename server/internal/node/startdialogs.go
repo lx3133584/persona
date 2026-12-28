@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/nwverse/persona/server/internal/agentexec/claude"
 	"github.com/nwverse/persona/server/internal/lazyre"
 	"github.com/nwverse/persona/server/internal/screen"
 )
@@ -56,10 +57,7 @@ func (p startDialogPolicy) permits(d *startDialog) bool {
 // Bypass Permissions confirmation on a start that asked for it, and the offers to make auto mode the default or
 // import external instructions.
 var claudeStartDialogs = []startDialog{
-	{Name: "claude_folder_trust", Keys: trustKeys, ChangesUserSettings: true, Started: true,
-		Shows: func(s string) bool {
-			return strings.Contains(s, "trust this folder") || strings.Contains(s, "Do you trust")
-		}},
+	{Name: "claude_folder_trust", Keys: claude.TrustKeys, ChangesUserSettings: true, Started: true, Shows: claude.TrustDialogShown},
 	{Name: "claude_theme_picker", Keys: themePickerKeys, ChangesUserSettings: true,
 		Shows: func(s string) bool { return strings.Contains(unframed(s), themePickerQuestion) }},
 	{Name: "claude_security_notes", Keys: securityNotesKeys},

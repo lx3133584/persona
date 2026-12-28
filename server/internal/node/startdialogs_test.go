@@ -82,7 +82,7 @@ func TestAutoModeDefaultLeavesOtherScreens(t *testing.T) {
 // Permissions confirmation only for a start that asked for bypass.
 func TestClaudeStartDialogsKeepTheirAnswers(t *testing.T) {
 	trust := screenFixture(t, "claude-2.1.312-trust-162.txt")
-	if d, keys := matchStartDialog(claudeStartDialogs, trust, startDialogPolicy{}); d == nil || !d.Started || !slices.Equal(keys, trustKeys(trust)) {
+	if d, keys := matchStartDialog(claudeStartDialogs, trust, startDialogPolicy{}); d == nil || !d.Started || !slices.Equal(keys, []string{"down", "enter"}) {
 		t.Errorf("trust: %s %v", dialogName(d), keys)
 	}
 	notes := "Security notes:\n 1. Claude can make mistakes\n\nPress Enter to continue…"
@@ -112,6 +112,8 @@ func TestUnknownStartDialog(t *testing.T) {
 		"input box":          screenFixture(t, "claude-2.1.312-empty-162.txt"),
 		"loading":            "Claude Code\n loading…",
 		"trust":              screenFixture(t, "claude-2.1.312-trust-162.txt"),
+		"repository trust":   screenFixture(t, "claude-2.1.354-trust-repository-162.txt"),
+		"trust, no choices":  "Trust this repository?\n\n /path/to/repo\n",
 		"bypass":             bypassConfirm(t),
 		"auto mode":          autoModeOffer(" ❯ 1. Yes", "   2. No"),
 		"theme, no cursor":   "Choose the text style that looks best with your terminal\n  Auto (match terminal)\n  Dark mode",
@@ -365,4 +367,20 @@ func TestHerdrStartStopsAnsweringPersistentAutoCompactOffer(t *testing.T) {
 	if got := f.trace("pane.close", "tab.close"); len(got) != 0 {
 		t.Errorf("closed the tab: %v", got)
 	}
+}
+
+// A start in a worktree of a repository claude does not trust yet meets "Trust this repository?", whose cursor opens on
+// "No, exit": the start moves to Yes and goes on.
+func TestHerdrStartTrustsTheRepository(t *testing.T) {
+	n, f, home := herdrNode(t)
+	withStartWaits(n, 20*time.Second, 20*time.Second)
+	f.reply("session.snapshot", snapshot(nil, nil, nil, nil))
+	f.reply("tab.create", map[string]any{"tab": map[string]any{"tab_id": "w1:t2"}, "root_pane": map[string]any{"pane_id": "w1:p2"}})
+	startHerdr(f, "w1:p2", proto.StatusIdle)
+	f.reply("pane.list", map[string]any{"panes": []any{map[string]any{"pane_id": "w1:p2", "tab_id": "w1:t2"}}})
+	f.screenSteps("w1:p2", isKeys(), screenFixture(t, "claude-2.1.354-trust-repository-162.txt"), screenFixture(t, "claude-2.1.312-empty-162.txt"))
+	if _, err := request(t, n, "session.start", map[string]any{"cwd": home, "workspace_id": "w1"}); err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	assertTrace(t, f.trace("pane.send_keys"), []string{sendKeys("w1:p2", "down", "enter")})
 }

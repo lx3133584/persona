@@ -490,7 +490,9 @@ The remaining Persona overrides serve specific launch paths (#31306):
   `service_tier` have no equivalent native flags. Networked read-only starts need `sandbox_mode`, `default_permissions`
   and `permissions.persona_readonly_network.{extends,network.enabled}` together: `--sandbox read-only` would disable
   networking. Linux reporting needs `mcp_servers.persona_reports.*` and `shell_environment_policy.set` on the same
-  local process so only the reporting helper inherits its token, not model commands.
+  local process so only the reporting helper inherits its token, not model commands. Codex asks before every MCP tool
+  that does not declare itself read-only, and approval policy `never` turns that into a refusal, so the two reporting
+  tools are approved one by one (`tools.<name>.approval_mode`); the server gets no default approval.
 - **Pose generation:** `scripts/assets/make_persona.py` uses `notify=[]` and `model_reasoning_effort=low` on
   `codex exec`. Neither has a dedicated flag. Unlike tool-free model runs, drawing needs the launcher's signed-in
   image tool and writable workspace; a replacement home would need to reproduce that setup.

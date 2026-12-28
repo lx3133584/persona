@@ -13,7 +13,8 @@ Node's `session.start`:
    launcher recorded when Persona started it → inferred from transcript gateway address and model (`inferLauncher`, externally started sessions) → New Agent launcher and model supplied by hub (only for non-running Claude sessions with unknown launchers, `hub/send.go`) → bare `claude`.
    The first two retain the original model. Previously, failure to infer meant bare `claude`; on computers normally authenticated through launchers, the session showed only “Not logged in” and could not send.
 3. `waitReady`: every 500 ms, read the screen (`pane read --source visible`) + `agent get`:
-   - Directory-trust dialog (“trust this folder”) → compute `down`/`up` + `enter` from cursor position to select “Yes, I trust”.
+   - Trust dialog (“trust this folder”, and “Trust this repository?” in a git worktree, seen on 2.1.354) → compute `down`/`up` + `enter` from cursor position to select “Yes, I trust”.
+     It opens on “No, exit” and its choices wrap around, so nothing is pressed until the cursor is on one of the choices (`agentexec/claude/trust.go`); the next look decides again.
      **Herdr reports this dialog as idle**, so Agent state alone is insufficient. Previously, immediately sending the first message fed its text into the dialog, selected “No, exit”, and Claude exited.
    - Claude Code's Bypass Permissions confirmation ("WARNING: Claude Code running in Bypass Permissions mode", `❯ No, exit` / `Yes, I accept`, shown by 2.1.322 for
      `--permission-mode bypassPermissions` and for `--allow-dangerously-skip-permissions` until the profile has accepted it once) → `down` + `enter` to "Yes, I accept",

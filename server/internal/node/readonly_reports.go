@@ -24,6 +24,8 @@ func (n *Node) localReadonlyReports(launcher string, argv []string, mode string)
 		!codexOnRemote(argv) && !codexOnRemote(managed.Args)
 }
 
+// readonlyReportArgs gives a read-only Codex the reporting tools. Codex asks before a tool that does not say it is
+// read-only, and approval policy never makes that a refusal: these two are approved by name, and nothing else is.
 func readonlyReportArgs(binary string) []string {
 	command, _ := json.Marshal(binary)
 	return []string{
@@ -32,6 +34,8 @@ func readonlyReportArgs(binary string) []string {
 		"-c", `mcp_servers.persona_reports.env={PERSONA_TOOL_SET="readonly_reports",PERSONA_ASSISTANT="0",PERSONA_SESSION_ID="",PERSONA_A2A_TOKEN="",PERSONA_MCP_EXCLUDE_A2A="0"}`,
 		"-c", `mcp_servers.persona_reports.env_vars=["PERSONA_HOME","` + nodeclient.ReadonlyReportTokenEnv + `"]`,
 		"-c", `mcp_servers.persona_reports.enabled_tools=["a2a_report","report_to_supervisor"]`,
+		"-c", `mcp_servers.persona_reports.tools.a2a_report.approval_mode="approve"`,
+		"-c", `mcp_servers.persona_reports.tools.report_to_supervisor.approval_mode="approve"`,
 		"-c", `shell_environment_policy.set.` + nodeclient.ReadonlyReportTokenEnv + `=""`,
 	}
 }

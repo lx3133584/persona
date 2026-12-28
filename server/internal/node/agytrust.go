@@ -19,7 +19,7 @@ import (
 //	  No, exit
 //
 // and nothing reaches its input box until someone answers. Persona answers it for the folder the start chose, as
-// Claude's start (claudeready.go trustKeys) and Codex's (codex_start.go codexTrustKeys: "the folder is trusted, they
+// Claude's start (agentexec/claude TrustKeys) and Codex's (codex_start.go codexTrustKeys: "the folder is trusted, they
 // chose it") do. screen.ParseDialog reads the dialog (#10778); its unnumbered `>` list carries each option's keys.
 
 // agyTrustWait bounds how long a start watches agy's pane for the dialog before the first message goes in; agyInitWait

@@ -57,6 +57,25 @@ func TestWorkAgentPaneRefusesModes(t *testing.T) {
 	}
 }
 
+// An Esc the terminal refused is an error for the caller, not a stop that worked.
+func TestPaneInterruptReportsRefusedKey(t *testing.T) {
+	for kind, row := range map[string]string{agyAgent: agyTestRow, cursorAgent: "cursor-w1-p1", opencodeAgent: "opencode-w1-p1", "gemini": "gemini-w1-p1"} {
+		t.Run(kind, func(t *testing.T) {
+			n, f, home, _ := piHerdrNode(t)
+			seedAgents(t, n, f, agentOf(kind, "", proto.StatusWorking, agyTestPane, "w1:t1", "w1", home, kind))
+			res, err := request(t, n, "session.interrupt", map[string]any{"session_id": row})
+			if err != nil || res["ok"] != true || len(f.trace("pane.send_keys")) != 1 {
+				t.Fatalf("delivered key: answer %v, err %v, keys %v", res, err, f.trace("pane.send_keys"))
+			}
+			f.reply("pane.send_keys", herdrFail{Code: "internal", Message: "key refused"})
+			res, err = request(t, n, "session.interrupt", map[string]any{"session_id": row})
+			if err == nil || !strings.Contains(err.Error(), "key refused") || len(f.trace("pane.send_keys")) != 2 {
+				t.Fatalf("refused key: answer %v, err %v, keys %v", res, err, f.trace("pane.send_keys"))
+			}
+		})
+	}
+}
+
 // An agy started in Allow all says so on its row, which offers no chips, and herdr resumes it with the same flag.
 func TestAgyPaneRowAndResumeKeepStartMode(t *testing.T) {
 	n, f, home := herdrNode(t)

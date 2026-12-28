@@ -28,6 +28,8 @@ func TestCodexLegacyOverrides(t *testing.T) {
 		{"reports", readonlyReportArgs(n.bin), `
 			mcp_servers.persona_reports.command mcp_servers.persona_reports.args mcp_servers.persona_reports.env
 			mcp_servers.persona_reports.env_vars mcp_servers.persona_reports.enabled_tools
+			mcp_servers.persona_reports.tools.a2a_report.approval_mode
+			mcp_servers.persona_reports.tools.report_to_supervisor.approval_mode
 			shell_environment_policy.set.PERSONA_READONLY_REPORT_TOKEN`},
 		{"managed", launchArgv("codex", nil, nil, "", "", managed, "https://models.example/v1/models"), `
 			model_provider model_providers.persona-launcher.name model_providers.persona-launcher.base_url

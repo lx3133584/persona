@@ -694,6 +694,157 @@ func TestManagedGatewaySettingsKeepExplicitModelSettings(t *testing.T) {
 	}
 }
 
+// userTierModels is a tier mapping as a user keeps it in settings.json, in their gateway's own model names.
+var userTierModels = map[string]string{
+	"ANTHROPIC_DEFAULT_OPUS_MODEL": "relay/opus[1m]", "ANTHROPIC_DEFAULT_SONNET_MODEL": "relay/sonnet",
+	"ANTHROPIC_DEFAULT_HAIKU_MODEL": "relay/haiku", "ANTHROPIC_DEFAULT_FABLE_MODEL": "relay/fable",
+	"ANTHROPIC_SMALL_FAST_MODEL": "relay/small",
+}
+
+// writeUserTierSettings writes home's ~/.claude/settings.json: userTierModels, a main model and other model choices,
+// for the gateway at base ("" names none).
+func writeUserTierSettings(t *testing.T, home, base string) {
+	t.Helper()
+	env := map[string]string{"ANTHROPIC_MODEL": "relay/main", "CLAUDE_CODE_SUBAGENT_MODEL": "relay/subagent",
+		"ANTHROPIC_CUSTOM_MODEL_OPTION": "relay/custom", "CLAUDE_CODE_MODEL_CAPABILITIES": "relay/main"}
+	for key, model := range userTierModels {
+		env[key] = model
+	}
+	if base != "" {
+		env["ANTHROPIC_BASE_URL"] = base
+	}
+	raw, err := json.Marshal(map[string]any{"model": "relay/main", "env": env,
+		"modelPicker": map[string]any{"options": []map[string]string{{"model": "relay/main"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(home, ".claude", "settings.json"), string(raw))
+}
+
+// effectiveTier is the model Claude Code runs for key: the --settings env, else the user's settings.json.
+func effectiveTier(settings map[string]any, key string) string {
+	env, _ := settings["env"].(map[string]any)
+	if value, set := env[key]; set {
+		model, _ := value.(string)
+		return model
+	}
+	return userTierModels[key]
+}
+
+// A sub-Agent that names sonnet or haiku runs that tier's variable. Cleared on the gateway the user wrote the mapping
+// for, it sent Claude Code's own ID instead, which the gateway answered with 400.
+func TestManagedGatewaySettingsKeepTheUsersTiersForTheSameGateway(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	const gateway = "https://relay.example.com/team"
+	for _, tc := range []struct {
+		name, base, userBase string
+		keep                 bool
+	}{
+		{name: "same gateway", base: gateway, userBase: gateway, keep: true},
+		{name: "same gateway spelled differently", base: gateway + "/v1", userBase: " HTTPS://Relay.Example.com/team/ ", keep: true},
+		{name: "same gateway with its default port", base: gateway, userBase: "https://relay.example.com:443/team", keep: true},
+		{name: "another gateway", base: gateway, userBase: "https://other.example.com/team"},
+		{name: "another path of the host", base: gateway, userBase: "https://relay.example.com/other"},
+		{name: "an encoded slash in the path", base: gateway + "/blue", userBase: gateway + "%2Fblue"},
+		{name: "another port of the host", base: gateway, userBase: "https://relay.example.com:8443/team"},
+		{name: "another scheme", base: "http://127.0.0.1:8317", userBase: "https://127.0.0.1:8317"},
+		{name: "user settings name no gateway", base: gateway},
+		{name: "user settings name no usable gateway", base: gateway, userBase: "relay.example.com/team"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			n := &Node{home: home, dir: filepath.Join(home, ".persona")}
+			writeUserTierSettings(t, home, tc.userBase)
+			launcher := proto.ManagedLauncher{Name: "gateway", BaseURL: tc.base}
+			n.setManaged([]proto.ManagedLauncher{launcher})
+			base := n.claudeSettings(t.Context(), launcher.Name, "", home)
+			perStart, _, err := n.claudeModelAliasSettings(t.Context(), launcher.Name, home, base, nil, "relay/picked")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, path := range []string{base, perStart} {
+				s := readSettings(t, path)
+				for key, model := range userTierModels {
+					want := ""
+					if tc.keep {
+						want = model
+					}
+					if got := effectiveTier(s, key); got != want {
+						t.Errorf("%s: %s runs %q, want %q", filepath.Base(path), key, got, want)
+					}
+				}
+			}
+			// The session's own model and the picker stay Persona's choice on every gateway.
+			s := readSettings(t, base)
+			env := s["env"].(map[string]any)
+			for _, key := range []string{"ANTHROPIC_MODEL", "CLAUDE_CODE_SUBAGENT_MODEL", "ANTHROPIC_CUSTOM_MODEL_OPTION", "CLAUDE_CODE_MODEL_CAPABILITIES"} {
+				if value, set := env[key]; !set || value != "" {
+					t.Errorf("settings env %s = %v (set %v), want an empty override", key, value, set)
+				}
+			}
+			if model, set := s["model"]; !set || model != "" {
+				t.Errorf("model = %v (set %v), want an empty override", model, set)
+			}
+			if picker, err := json.Marshal(s["modelPicker"]); err != nil || string(picker) != `{"options":[]}` {
+				t.Errorf("modelPicker = %s (error: %v), want an empty options array", picker, err)
+			}
+		})
+	}
+}
+
+func TestManagedGatewaySettingsLauncherTiersBeatTheUsers(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	const gateway = "https://relay.example.com"
+	for _, tc := range []struct {
+		name     string
+		launcher proto.ManagedLauncher
+		want     map[string]string // the rest run the user's
+	}{
+		{name: "a tier of its own", launcher: proto.ManagedLauncher{SonnetModel: "own/sonnet"},
+			want: map[string]string{"ANTHROPIC_DEFAULT_SONNET_MODEL": "own/sonnet"}},
+		{name: "a default model fills every tier", launcher: proto.ManagedLauncher{Model: "own/main"},
+			want: map[string]string{"ANTHROPIC_DEFAULT_OPUS_MODEL": "own/main", "ANTHROPIC_DEFAULT_SONNET_MODEL": "own/main",
+				"ANTHROPIC_DEFAULT_HAIKU_MODEL": "own/main", "ANTHROPIC_DEFAULT_FABLE_MODEL": "own/main", "ANTHROPIC_SMALL_FAST_MODEL": "own/main"}},
+		{name: "a tier it clears", launcher: proto.ManagedLauncher{Env: "ANTHROPIC_DEFAULT_HAIKU_MODEL=\nANTHROPIC_SMALL_FAST_MODEL="},
+			want: map[string]string{"ANTHROPIC_DEFAULT_HAIKU_MODEL": "", "ANTHROPIC_SMALL_FAST_MODEL": ""}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			n := &Node{home: home, dir: filepath.Join(home, ".persona")}
+			writeUserTierSettings(t, home, gateway)
+			tc.launcher.Name, tc.launcher.BaseURL = "gateway", gateway
+			n.setManaged([]proto.ManagedLauncher{tc.launcher})
+			s := readSettings(t, n.claudeSettings(t.Context(), "gateway", "", home))
+			for key, model := range userTierModels {
+				want, own := tc.want[key]
+				if !own {
+					want = model
+				}
+				if got := effectiveTier(s, key); got != want {
+					t.Errorf("%s runs %q, want %q", key, got, want)
+				}
+			}
+		})
+	}
+}
+
+// Behind a gateway a tier variable that holds a tier alias is sent as the model's name (withoutTierAliases).
+func TestManagedGatewaySettingsClearATierAliasInTheUsersTiers(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	home := t.TempDir()
+	n := &Node{home: home, dir: filepath.Join(home, ".persona")}
+	writeFile(t, filepath.Join(home, ".claude", "settings.json"), `{"env":{"ANTHROPIC_BASE_URL":"https://relay.example.com",
+		"ANTHROPIC_DEFAULT_OPUS_MODEL":"opus[1m]","ANTHROPIC_DEFAULT_HAIKU_MODEL":"relay/haiku"}}`)
+	n.setManaged([]proto.ManagedLauncher{{Name: "gateway", BaseURL: "https://relay.example.com"}})
+	env := readSettings(t, n.claudeSettings(t.Context(), "gateway", "", home))["env"].(map[string]any)
+	if value, set := env["ANTHROPIC_DEFAULT_OPUS_MODEL"]; !set || value != "" {
+		t.Errorf("a tier alias as the Opus tier = %v (set %v), want an empty override", value, set)
+	}
+	if value, set := env["ANTHROPIC_DEFAULT_HAIKU_MODEL"]; set {
+		t.Errorf("the Haiku tier was overridden with %v, want the user's", value)
+	}
+}
+
 func TestManagedGatewayAliasSettingsKeepModelClears(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", "")
 	home := t.TempDir()

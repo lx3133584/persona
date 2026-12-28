@@ -165,7 +165,9 @@ Measured with `claude -p` against a local fake gateway that logs each request's 
 `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` (the provider's `subagent_force`) makes `CLAUDE_CODE_SUBAGENT_MODEL` win over a
 named model too. A tier alias a sub-Agent names (`haiku`, `sonnet`) runs its `ANTHROPIC_DEFAULT_*_MODEL`; with that
 unset Claude Code sends its own ID (`claude-haiku-…`), which a gateway serving other models refuses, so the per-start
-settings of a gateway start keep every tier and the small model on a model the gateway serves. Its sub-Agent routes are
+settings of a gateway start keep every tier and the small model on a model the gateway serves: the launcher's, else the
+user's own mapping when their `settings.json` is for the same gateway (`maskUserGatewayModelSettings`). With neither, the
+tier is emptied and that sub-Agent is refused: give the launcher a model for the tier. Its sub-Agent routes are
 `inherit` instead (`claudeOverrideEnv`, `claudeModelAliasSettings`): a step that names no model runs the session's model,
 which the gateway serves and `/model` moves, and a named model is used as named. `subagent_model` (a provider field or a
 start's `model_aliases`) sets `CLAUDE_CODE_SUBAGENT_MODEL` only; the workflow variable stays `inherit` unless the

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -34,6 +35,10 @@ var overrideModelEnvVars = append(slices.Clone(tierModelVars), workflowSubagentM
 var gatewayModelSettingsEnv = append(slices.Clone(tierModelVars),
 	"ANTHROPIC_CUSTOM_MODEL_OPTION", "ANTHROPIC_CUSTOM_MODEL_OPTION_NAME", "ANTHROPIC_CUSTOM_MODEL_OPTION_DESCRIPTION",
 	"CLAUDE_CODE_MODEL_CAPABILITIES")
+
+// tierMappingEnv says which model each tier alias, and Claude Code's small model, runs.
+var tierMappingEnv = []string{"ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_FABLE_MODEL",
+	"ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL"}
 
 // legacyDispatchFallback is the non-Claude model older nodes wrote into a dispatch's settings when none was named.
 // It is only recognized in such a file as an inherited route, never chosen: a gateway need not serve it.
@@ -703,7 +708,24 @@ func managedClaudeUsesDefaultGatewayProfile(l proto.ManagedLauncher) bool {
 	})
 }
 
-func (n *Node) maskUserGatewayModelSettings(mine, env map[string]any, configDir ...string) {
+// sameGateway reports whether two Base URLs name one gateway. A path can select a channel of a host, so it counts.
+func sameGateway(a, b string) bool {
+	x, errX := url.Parse(proto.MessagesBaseURL(a))
+	y, errY := url.Parse(proto.MessagesBaseURL(b))
+	if errX != nil || errY != nil || x.Host == "" {
+		return false
+	}
+	port := func(u *url.URL) string {
+		return cmp.Or(u.Port(), map[string]string{"http": "80", "https": "443"}[u.Scheme])
+	}
+	return x.Scheme == y.Scheme && strings.EqualFold(x.Hostname(), y.Hostname()) && port(x) == port(y) &&
+		x.EscapedPath() == y.EscapedPath() && x.RawQuery == y.RawQuery
+}
+
+// maskUserGatewayModelSettings empties the model settings the user's settings.json would add to a launch of l: they
+// name another gateway's models. The user's tier mapping stays when their settings are for l's own gateway. Emptied, a
+// sub-Agent asking for sonnet or haiku sends Claude Code's own ID, which the gateway may not route.
+func (n *Node) maskUserGatewayModelSettings(mine, env map[string]any, l proto.ManagedLauncher, configDir ...string) {
 	dir := n.defaultClaudeDir()
 	if len(configDir) > 0 {
 		legacyDir := filepath.Join(n.home, ".claude")
@@ -733,8 +755,15 @@ func (n *Node) maskUserGatewayModelSettings(mine, env map[string]any, configDir 
 		}
 	}
 	userEnv, _ := user["env"].(map[string]any)
+	userBase, _ := userEnv["ANTHROPIC_BASE_URL"].(string)
+	keepTiers := sameGateway(userBase, managedBaseURL(l))
 	for _, key := range gatewayModelSettingsEnv {
-		if _, inherited := userEnv[key]; !inherited {
+		value, inherited := userEnv[key]
+		if !inherited {
+			continue
+		}
+		// A tier alias here would go to the gateway as the model's name (withoutTierAliases).
+		if model, _ := value.(string); keepTiers && slices.Contains(tierMappingEnv, key) && !isTierAlias(model) {
 			continue
 		}
 		if _, set := env[key]; !set {
@@ -808,7 +837,7 @@ func (n *Node) mergeManagedStartSettings(launcher string, l proto.ManagedLaunche
 		n.logf("launcher %s: the proxy in Claude's settings.json (%s) does not answer; it runs without it", launcher, k)
 	}
 	if managedClaudeUsesDefaultGatewayProfile(l) {
-		n.maskUserGatewayModelSettings(mine, env, configDir...)
+		n.maskUserGatewayModelSettings(mine, env, l, configDir...)
 	}
 	if l.AgentType() == "claude" && !l.Withheld {
 		env[managedSettingsConfigEnv] = managedClaudeFingerprint(l)

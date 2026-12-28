@@ -477,3 +477,78 @@ func TestMachineRouteAPIMessagesLauncher(t *testing.T) {
 		}
 	})
 }
+
+// The launch command rewrites Persona's settings for the route. A launcher with no models of its own keeps the user's
+// tier mapping when their settings.json is for the gateway this computer is routed to, and only then.
+func TestMachineRouteKeepsTheUsersTiersForItsGateway(t *testing.T) {
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	const home, relay = "https://home.example.com", "https://relay.example.com"
+	for _, tc := range []struct {
+		name, userBase string
+		keep           bool
+	}{
+		{name: "user settings for the routed gateway", userBase: relay, keep: true},
+		{name: "user settings for the launcher's original gateway", userBase: home},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			n := &Node{home: dir, dir: filepath.Join(dir, ".persona"), state: newState(), logger: log.New(io.Discard, "", 0)}
+			writeUserTierSettings(t, dir, tc.userBase)
+			if err := os.WriteFile(filepath.Join(dir, "key"), []byte("test-relay-key\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			t.Setenv("PERSONA_LAUNCHER_CREDENTIALS", `{"work":{"origin":"`+relay+`","file":"~/key"}}`)
+			l := proto.ManagedLauncher{Name: "gateway", BaseURL: home, Delivery: proto.DeliveryOnDemand, Rev: "v1"}
+			var route json.RawMessage = []byte(`{"base_url":"` + relay + `/v1","credential_ref":"work","model_prefix":"relay/"}`)
+			withPullHub(t, n, &pullHub{answer: func(string) (any, error) {
+				return map[string]any{"launcher": l, "route": route}, nil
+			}})
+			if _, err := nodeCall(t, n, "launchers.catalog", map[string]any{"launchers": []proto.ManagedLauncher{l.Public()}}); err != nil {
+				t.Fatal(err)
+			}
+			wire, err := json.Marshal(n.launcherEnv(l.Name))
+			if err != nil {
+				t.Fatal(err)
+			}
+			base := n.claudeSettings(t.Context(), l.Name, "", dir)
+			perStart, model, err := n.claudeModelAliasSettings(t.Context(), l.Name, dir, base, nil, "picked")
+			if err != nil || model != "relay/picked" {
+				t.Fatalf("per-start settings run %q (%v), want relay/picked", model, err)
+			}
+			for name, args := range map[string][]string{
+				"launcher default": {"--settings", base},
+				"picked model":     {"--settings", perStart, "--model", model},
+				"typed model":      {"--settings", base, "--model", model},
+			} {
+				var resp launcherEnvResponse
+				if err := json.Unmarshal(wire, &resp); err != nil {
+					t.Fatal(err)
+				}
+				if resp.Error != "" {
+					t.Fatal(resp.Error)
+				}
+				argv, err := resp.claudeArgs(args, n.dir, func(string) {})
+				if err != nil {
+					t.Fatal(err)
+				}
+				path, _ := settingsArgIndex(argv[1:])
+				if strings.HasPrefix(filepath.Base(path), "gateway-") {
+					t.Fatalf("%s: launched with %s, want settings rewritten for the route", name, filepath.Base(path))
+				}
+				s := readSettings(t, path)
+				for key, user := range userTierModels {
+					want := ""
+					if tc.keep {
+						want = user
+					}
+					if got := effectiveTier(s, key); got != want {
+						t.Errorf("%s: %s runs %q, want %q", name, key, got, want)
+					}
+				}
+				if got := s["env"].(map[string]any)["ANTHROPIC_BASE_URL"]; got != relay {
+					t.Errorf("%s: ANTHROPIC_BASE_URL = %v, want %s", name, got, relay)
+				}
+			}
+		})
+	}
+}

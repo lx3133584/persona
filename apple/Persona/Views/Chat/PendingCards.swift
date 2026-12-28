@@ -133,10 +133,11 @@ struct PendingCards: View {
                 VStack(spacing: Theme.Space.m) {
                     ForEach(over ? Self.urgentFirst(cards) : cards) { card in
                         VStack(alignment: .leading, spacing: Theme.Space.s) {
-                            InteractionPanel(interaction: card.interaction, from: card.from).disabled(!card.enabled)
+                            InteractionPanel(interaction: card.interaction, from: card.from)
+                                .disabled(!card.enabled)
                                 .environment(\.cardLocalOnly, card.localOnly)
                                 .chatMark("chat.card." + card.interaction.id)
-                            if let blocked = card.blocked {
+                            if card.interaction.kind != .screen, let blocked = card.blocked {
                                 CardBlockedLine(block: blocked, key: card.interaction.sessionKey)
                             }
                         }
@@ -305,6 +306,7 @@ struct CardBlockedLine: View {
     @Environment(AppModel.self) private var model
     var block: AnswerBlock
     var key: SessionKey
+    var messageID = "chat.card.blocked.message"
     /// The attach is on its way: a second tap doesn't send another.
     @State private var attaching = false
 
@@ -318,6 +320,7 @@ struct CardBlockedLine: View {
         // The interface stops at xxxLarge (RootView): there the words wrap beside the button.
         HStack(spacing: Theme.Space.s) {
             Text(block.message)
+                .accessibilityIdentifier(messageID)
                 .font(Theme.Font.caption).foregroundStyle(Theme.cautionText)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)

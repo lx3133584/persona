@@ -144,7 +144,15 @@ final class HubLink: Identifiable {
     /// answer is shown, and the last asked itself while it is out.
     @ObservationIgnored var interactionsAsked = 0
     @ObservationIgnored var interactionsShown = 0
-    @ObservationIgnored var interactionsRead: Task<Bool, any Error>?
+    @ObservationIgnored var interactionsRead: (generation: Int, task: Task<Bool, any Error>)?
+    // Each in-flight read tracks cards changed after it started, including withdrawals no longer in the pending list.
+    @ObservationIgnored var interactionsChangedWhileReading: [Int: Set<String>] = [:]
+
+    func noteLiveInteractionChange(_ uid: String) {
+        for read in Array(interactionsChangedWhileReading.keys) {
+            interactionsChangedWhileReading[read]?.insert(uid)
+        }
+    }
     @ObservationIgnored var countsHello: (generation: Int, key: String)?
     @ObservationIgnored var routePreferences = HubRoute.Preferences()
     @ObservationIgnored var routeRechecks: Task<Void, Never>?

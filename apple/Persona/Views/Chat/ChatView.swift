@@ -4067,8 +4067,10 @@ struct ChatView: View {
             // A stopped Agent's work card stays open for putting it off or dismissing it, which send the Agent nothing (#6839).
             let answerable = model.canAnswer(ix)
             let localOnly = !answerable && ix.isManagerWork
-            let blocked = answerable ? nil : model.answerBlock(ix)
-            let enabled = answerable || localOnly || blocked == nil
+            // The panel gates terminal answers itself so its explanation and authorized terminal entry stay usable.
+            let console = ix.kind == .screen
+            let blocked = answerable || console ? nil : model.answerBlock(ix)
+            let enabled = answerable || localOnly || console || blocked == nil
             // A side session's card (#7944), here by its `folded_under` as every folded child's: "From Side Session ·
             // <title>", and not while that side's own page is the one shown, which has it.
             if parentPage, ix.sessionKey != key, let side = model.sideChat(of: ix) {

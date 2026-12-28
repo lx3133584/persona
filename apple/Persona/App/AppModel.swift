@@ -4654,33 +4654,40 @@ final class AppModel {
             link.live.send(subscribeMessage(key))
         }
         guard plan.refetch else { return }
-        // Questions answered on the computer while the socket was down are gone from the hub: drop their cards.
+        // Clear cards handled while offline; only this connection can complete its own catch-up.
+        let generation = link.live.generation
         Task {
+            guard self.link(group) === link, link.live.generation == generation else { return }
             try? await rereadInteractions(link)
-            guard self.link(group) === link else { return } // the group's new link catches up by itself
+            guard self.link(group) === link, link.live.generation == generation else { return }
             summariesChanged()
             connection.caughtUp(Self.interactionsPart(group))
         }
     }
 
-    /// `link`'s pending interactions as its hub has them now; nothing once the link is no longer its group's. Two reads of
-    /// a link can be out at once, and an answer asked before the one shown does not replace it. `sharing`: the read that is
-    /// out will do, as for a snapshot, which a new link's first hello asks for along with the catch-up. Whether its answer
-    /// is the one shown.
+    /// A snapshot belongs to its pairing and socket generation and must not undo a later applied read.
+    /// Share reads only within a generation so a reconnect never waits for the old connection.
     @discardableResult
     func rereadInteractions(_ link: HubLink, sharing: Bool = false) async throws -> Bool {
-        if sharing, let out = link.interactionsRead { return try await out.value }
+        let generation = link.live.generation
+        if sharing, let out = link.interactionsRead, out.generation == generation { return try await out.task.value }
         link.interactionsAsked += 1
-        let read = link.interactionsAsked, asked = Date.now
+        let read = link.interactionsAsked
         let task = Task {
-            defer { if read == link.interactionsAsked { link.interactionsRead = nil } }
+            defer {
+                link.interactionsChangedWhileReading[read] = nil
+                if read == link.interactionsAsked { link.interactionsRead = nil }
+            }
+            guard self.link(link.group) === link, link.live.generation == generation else { return false }
+            let asked = Date.now
+            link.interactionsChangedWhileReading[read] = []
             let ixs = try await link.api.interactions()
-            guard self.link(link.group) === link, read > link.interactionsShown else { return false }
+            guard self.link(link.group) === link, link.live.generation == generation, read > link.interactionsShown else { return false }
             link.interactionsShown = read
-            replaceInteractions(link.group, ixs, askedAt: asked)
+            replaceInteractions(link.group, ixs, askedAt: asked, changedAfterRequest: link.interactionsChangedWhileReading[read])
             return true
         }
-        link.interactionsRead = task
+        link.interactionsRead = (generation, task)
         return try await task.value
     }
 
@@ -4790,15 +4797,13 @@ final class AppModel {
         }
     }
 
-    /// One group's pending interactions (the other groups' stay). `askedAt`: when the hub was asked for this list; the
-    /// pushes delivered before then that it does not have are over (#3513), and a card that came after then stays: the
-    /// list may be from before it.
-    func replaceInteractions(_ group: String, _ list: [Interaction], askedAt: Date? = nil) {
+    /// Reconcile this group only; preserve live changes and withdrawals observed after the request.
+    func replaceInteractions(_ group: String, _ list: [Interaction], askedAt: Date? = nil, changedAfterRequest: Set<String>? = nil) {
         let sourceObservedAt = askedAt ?? .now
         var all = interactions.filter { uid, ix in
-            ix.group != group || interactionSourceObservedAt[uid].map { $0 > sourceObservedAt } == true
+            ix.group != group || (changedAfterRequest?.contains(uid) ?? (interactionSourceObservedAt[uid].map { $0 > sourceObservedAt } == true))
         }
-        for ix in list where !endedInteraction(ix) {
+        for ix in list where changedAfterRequest?.contains(ix.uid) != true && !endedInteraction(ix) {
             // The current group was filtered out of `all`: compare with the displayed value too, or an older
             // snapshot would look like a new card and replace the newer occurrence already installed.
             if let current = all[ix.uid] ?? interactions[ix.uid] {
@@ -5677,6 +5682,7 @@ final class AppModel {
             } else {
                 answerDeliveryChangedAt[ix.uid] = ix.answerDelivery == nil ? nil : .now
             }
+            link(group)?.noteLiveInteractionChange(ix.uid)
             interactionSourceObservedAt[ix.uid] = .now
             interactions[ix.uid] = ix
             noteScreenCard(ix, live: true)
@@ -5685,6 +5691,7 @@ final class AppModel {
         case .interactionResolved(let id, let assistant):
             if withdrawTodoAsk(id, group: group) { return }
             let uid = group.isEmpty ? id : group + "|" + id
+            link(group)?.noteLiveInteractionChange(uid)
             endedInteractionIDs.insert(uid)
             answering.hubEnded(uid)
             if answerAttempts.progress(uid) != .sending { answerAttempts.finishEvent(uid) }
@@ -5729,6 +5736,7 @@ final class AppModel {
         let uid = group.isEmpty ? id : group + "|" + id
         let ended = InteractionOccurrence(wire: createdAt, date: JSON.parseDate(createdAt))
         if hasLaterOccurrence(uid, than: ended) { return }
+        link(group)?.noteLiveInteractionChange(uid)
         markEndedOccurrence(uid, ended)
         answering.hubEnded(uid, occurrence: createdAt)
         if answerAttempts.progress(uid) != .sending { answerAttempts.finishEvent(uid, occurrence: createdAt) }
@@ -5855,6 +5863,29 @@ final class AppModel {
     /// Why the app can't answer the card, said under it (#6868); nil where it can.
     func answerBlock(_ ix: Interaction) -> AnswerBlock? { ix.answerBlock(session: session(ix.sessionKey)) }
 
+    /// The list, pager, detail and submit path share this check. The hub still authorizes the answer and checks the screen.
+    func screenAnswerBlock(_ ix: Interaction) -> AnswerBlock? {
+        if ix.supervisorHeld { return .supervisor }
+        if let block = ix.codexSourceBlock { return block }
+        if link(ix.group)?.hello.readOnly == true { return .readOnlyHub }
+        let source = session(ix.sessionKey)
+        guard !ix.isSessionless, let source else { return .missingSourceSession }
+        guard source.canApprove else { return source.canAttach ? .attach : .computer }
+        guard connection.networkUp else { return .noNetwork }
+        return api(ix.group) == nil ? .noHub : nil
+    }
+
+    /// The terminal is not an alternate answer route for supervisor-held cards or read-only connections.
+    func canOpenScreenTerminal(_ ix: Interaction) -> Bool {
+        !ix.supervisorHeld && !ix.answerLocked && connection.networkUp && link(ix.group)?.hello.readOnly == false
+            && canUseTerminal(ix.sessionKey) && isLive(ix.group) && canStreamTerminal(ix.group) && canControlTerminal(ix.group)
+    }
+
+    private func refuseAnswer(_ message: String) {
+        toast = Toast(message, style: .error)
+        Haptics.error()
+    }
+
     /// This device's answer to the card is on its way (the card is hidden meanwhile).
     func isAnswering(_ uid: String) -> Bool { answering.contains(uid) }
 
@@ -5879,10 +5910,24 @@ final class AppModel {
         // To the hub of the interaction's own group (docs/protocol/multi-hub.md「Connections and routing」).
         // A stopped Agent's work card still takes the answers that send it nothing: put off, or dismissed (#6839).
         let current = interactions[ix.uid] ?? ix
-        guard !current.answerLocked, canAnswer(current) || current.isLocalResolution(r),
-              let api = api(ix.group) else { return }
-        if let phrase = r.ownerApprovalPhrase {
-            guard ix.ownerApprovalPhrase == phrase else { return }
+        if current.answerLocked {
+            refuseAnswer(String(localized: "This answer is already queued or awaiting confirmation."))
+            return
+        }
+        if ix.kind == .screen {
+            if let block = screenAnswerBlock(current) { refuseAnswer(block.message); return }
+            if interactions[ix.uid] == nil || endedInteraction(ix) || !sameOccurrence(occurrence(current), occurrence(ix)) {
+                refuseAnswer(String(localized: "The dialog in the terminal changed, so no keys were pressed. Check the new one and answer again."))
+                return
+            }
+        } else if !canAnswer(current) && !current.isLocalResolution(r) {
+            refuseAnswer((answerBlock(current) ?? .computer).message)
+            return
+        }
+        guard let api = api(ix.group) else { refuseAnswer(AnswerBlock.noHub.message); return }
+        if let phrase = r.ownerApprovalPhrase, ix.ownerApprovalPhrase != phrase {
+            refuseAnswer(String(localized: "The approval phrase no longer matches. Open the latest card to try again."))
+            return
         }
         let handoff = ix.isSecretHandoff && r.allow == true
         if handoff && !handoffCard {
@@ -5896,14 +5941,16 @@ final class AppModel {
         }
         // No network: the card stays as it is (taking it away and bringing it back a moment later read as "done").
         guard connection.networkUp else { notDone(); return }
-        // A stale tap must not optimistically withdraw a replacement already on screen.
-        guard !hasLaterOccurrence(ix) else { return }
-        // A question's card stays where it is, greyed and marked "Sending…", until the hub has the answer: its picks and
-        // text stay for a retry (#6279). Every other card goes at once and comes back if its answer fails.
-        let keepsCard = ix.kind == .question || r.ownerApprovalPhrase != nil || ix.usesOutboundPermissionForm
+        // A stale tap must neither remove the replacement nor apply the old choice to it.
+        guard !hasLaterOccurrence(ix) else {
+            refuseAnswer(String(localized: "This request has changed. Open the latest card to try again."))
+            return
+        }
+        // Keep terminal cards, like questions, visible until the hub acknowledges the answer.
+        let keepsCard = ix.kind == .screen || ix.kind == .question || r.ownerApprovalPhrase != nil || ix.usesOutboundPermissionForm
         let attemptOccurrence = ix.createdAtWire
         let startedAt = Date.now
-        guard let op = answerAttempts.begin(ix.uid, r, occurrence: attemptOccurrence) else { return } // its answer is on the way: a second tap sends nothing
+        guard let op = answerAttempts.begin(ix.uid, r, occurrence: attemptOccurrence) else { return } // The card already shows the flight.
         if !keepsCard {
             markEndedInteraction(ix)
             interactions[ix.uid] = nil
@@ -5941,11 +5988,13 @@ final class AppModel {
                 Haptics.success()
                 return
             }
-            let res = try await OpRetry.untilDelivered {
+            let send = {
                 try await api.resolve(ix.id, r, opID: op, occurrence: attemptOccurrence,
                                       handoffCard: (handoff || env) && handoffCard, secretRunEnv: env && handoffCard,
                                       canQueue: ix.canQueueAnswer == true)
             }
+            // Send terminal choices once per tap; do not replay keys automatically on an ambiguous result.
+            let res = if ix.kind == .screen { try await send() } else { try await OpRetry.untilDelivered { try await send() } }
             guard answerAttempts.owns(ix.uid, op: op) else { return }
             guard !hasLaterOccurrence(ix) else {
                 answerAttempts.finish(ix.uid, op: op)
@@ -5958,16 +6007,18 @@ final class AppModel {
             if res.already == true, let existing = res.resolution, existing.answeredBy == AssistantAnswer.assistant, ix.kind == .question {
                 // The assistant answered first: its answer shows in the chat, where the user may change it.
                 keepDelegated(ix, AssistantAnswer(answers: existing.answers ?? [:], reason: existing.reason ?? ""))
-            } else if res.already == true, let existing = res.resolution {
-                // Resolved already on server, show what was effective
-                let lines = Answered.answerLines(ix, existing)
-                let text = (lines.first?.answer.isEmpty == false) ? String(localized: "Already answered: \(lines.first!.answer)") : String(localized: "Already answered")
+            } else if res.already == true, ix.kind == .screen || res.resolution != nil {
+                let answer = res.resolution.flatMap { Answered.answerLines(ix, $0).first?.answer }
+                let text = answer.flatMap { $0.isEmpty ? nil : String(localized: "Already answered: \($0)") } ?? String(localized: "Already answered")
                 toast = Toast(text, style: .success)
             }
             guard over() else { return }
             if r.cancel == true, res.already != true || res.resolution?.cancel == true, let closed = Answered.answerLines(ix, r).first {
                 // Match Android's receipt for closing a question without an answer; keep another answer's "already" receipt.
                 toast = Toast(closed.answer, style: .success)
+            }
+            if ix.kind == .screen, res.already != true {
+                toast = Toast(String(localized: "The Hub received your answer."), style: .success)
             }
             Haptics.success()
         } catch let e as APIError where e.code == "prompt_changed" {
@@ -6000,15 +6051,21 @@ final class AppModel {
             if hasLaterOccurrence(ix) || interactions[ix.uid]?.answerDeliveryState?.blocksAnswer == true {
                 // A replacement or a delivery update already superseded this request's failure.
                 answerAttempts.finish(ix.uid, op: op)
-            } else if keepsCard, answering.putsBack(ix.uid, occurrence: attemptOccurrence), interactions[ix.uid] != nil, !error.isOffline, !error.isQuiet {
-                // The card shows the error and Retry itself.
+            } else if keepsCard, answering.putsBack(ix.uid, occurrence: attemptOccurrence), interactions[ix.uid] != nil,
+                      ix.kind == .screen || (!error.isOffline && !error.isQuiet) {
+                // Keep the operation ID even when the terminal's receipt was lost; manual retry must not create a second operation.
                 let message = OutboundSenderError.localizedMessage(for: error) ?? error.localizedDescription
                 answerAttempts.fail(ix.uid, message, occurrence: attemptOccurrence)
                 Haptics.error()
             } else {
                 answerAttempts.finish(ix.uid, op: op)
-                putBack(ix, occurrence: attemptOccurrence)
-                show(error)
+                if ix.kind == .screen {
+                    // Show even an interrupted terminal submission rather than quietly reenabling the buttons.
+                    refuseAnswer(error.localizedDescription)
+                } else {
+                    putBack(ix, occurrence: attemptOccurrence)
+                    show(error)
+                }
             }
         }
     }

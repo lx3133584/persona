@@ -21,7 +21,7 @@ struct QuestionSendingTests {
         let model = AppModel(stateFolder: folder)
         model.forgetRestoredForTests()
         model.apiForTests = hub.client
-        model.replaceInteractions("", [ix])
+        model.replaceInteractions(ix.group, [ix])
         return model
     }
 
@@ -307,6 +307,70 @@ struct QuestionSendingTests {
         #expect(model.pendingInteractions.isEmpty && model.answerProgress(ix.uid) == nil)
         let ops = hub.sent("POST", path).map { $0.headers[OpRetry.header] }
         #expect(ops.count == 2 && ops[0] != nil && ops[0] == ops[1])
+    }
+
+    @Test func terminalDialogShowsSendingAndOneHubReceipt() async throws {
+        let hub = FakeHub()
+        let ix = Interaction(id: "scr_fixture", machineID: "desk", sessionID: "agent", kind: .screen)
+        let desk = try JSON.decoder.decode(Session.self, from: Data(#"{"machine_id":"desk","session_id":"agent","state":"needs_you"}"#.utf8))
+        let model = model(hub, ix)
+        model.applySessions([desk.machineRef: [desk]])
+        let path = "/api/v1/interactions/scr_fixture/resolve"
+        hub.onAsync("POST", path) { [unowned hub] _ in
+            guard hub.sent("POST", path).count == 1 else { return Data(#"{"ok":true}"#.utf8) }
+            #expect(model.answerProgress(ix.uid) == .sending)
+            #expect(model.hasInteraction(ix.id, group: ix.group))
+            await model.resolve(ix, Resolution(option: "2"))
+            return Data(#"{"ok":true}"#.utf8)
+        }
+
+        await model.resolve(ix, Resolution(option: "1"))
+
+        #expect(hub.sent("POST", path).count == 1)
+        #expect(!model.hasInteraction(ix.id, group: ix.group))
+        #expect(model.toast?.style == .success)
+    }
+
+    @Test func aRefusedTerminalChoiceStaysVisibleWithTheHubError() async throws {
+        let hub = FakeHub()
+        let ix = Interaction(id: "scr_fixture", machineID: "desk", sessionID: "agent", kind: .screen)
+        let desk = try JSON.decoder.decode(Session.self, from: Data(#"{"machine_id":"desk","session_id":"agent","state":"needs_you"}"#.utf8))
+        let model = model(hub, ix)
+        model.applySessions([desk.machineRef: [desk]])
+        let path = "/api/v1/interactions/scr_fixture/resolve"
+        hub.on("POST", path) { _ in throw APIError(status: 403, message: "Permission denied by Hub") }
+
+        await model.resolve(ix, Resolution(option: "3"))
+
+        #expect(hub.sent("POST", path).count == 1)
+        #expect(model.hasInteraction(ix.id, group: ix.group))
+        #expect(model.answerFailure(ix.uid)?.contains("Permission denied by Hub") == true)
+    }
+
+    @Test(arguments: ["supervisor", "missing", "read-only", "locked", "no-hub"])
+    func terminalDialogExplainsWhyAnAnswerWasNotSent(_ state: String) async throws {
+        let hub = FakeHub()
+        var ix = Interaction(id: "scr_fixture", machineID: "desk", sessionID: "agent", kind: .screen)
+        if state == "supervisor" { ix.delegating = true }
+        if state == "locked" { ix.answerDelivery = "queued" }
+        if state == "no-hub" { ix.group = "absent-fixture-group" }
+        var desk = try JSON.decoder.decode(Session.self, from: Data((state == "read-only"
+            ? #"{"machine_id":"desk","session_id":"agent","state":"needs_you","source_kind":"codex_history"}"#
+            : #"{"machine_id":"desk","session_id":"agent","state":"needs_you"}"#).utf8))
+        desk.group = ix.group
+        let model = model(hub, ix)
+        if state != "missing" { model.applySessions([desk.machineRef: [desk]]) }
+        if state == "no-hub" {
+            model.apiForTests = nil
+            #expect(model.link(ix.group) == nil)
+        }
+        hub.on("POST", "/api/v1/interactions/scr_fixture/resolve", json: #"{"ok":true}"#)
+
+        await model.resolve(ix, Resolution(option: "1"))
+
+        #expect(hub.sent("POST", "/api/v1/interactions/scr_fixture/resolve").isEmpty)
+        #expect(model.hasInteraction(ix.id, group: ix.group))
+        #expect(model.toast?.style == .error)
     }
 
     @Test func aSecondTapWhileSendingSendsNothing() async {

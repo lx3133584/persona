@@ -195,6 +195,11 @@ nonisolated enum AnswerBlock: Equatable, Sendable {
     case computer
     case codexTerminal
     case sourceUnavailable
+    case supervisor
+    case missingSourceSession
+    case readOnlyHub
+    case noHub
+    case noNetwork
 
     var message: String {
         switch self {
@@ -202,6 +207,11 @@ nonisolated enum AnswerBlock: Equatable, Sendable {
         case .computer: String(localized: "This session can't be answered from here. Answer it on the computer.")
         case .codexTerminal: String(localized: "Review the hooks in the original Codex terminal.")
         case .sourceUnavailable: String(localized: "Waiting for the original Codex question to become available again.")
+        case .supervisor: String(localized: "Supervisor is handling this")
+        case .missingSourceSession: String(localized: "The source session hasn't loaded. You can't answer this dialog yet.")
+        case .readOnlyHub: String(localized: "This Hub connection is read-only.")
+        case .noHub: String(localized: "This card's Hub is not connected.")
+        case .noNetwork: String(localized: "No network. That action didn't go through.")
         }
     }
 }

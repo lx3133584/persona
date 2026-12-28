@@ -544,7 +544,7 @@ struct QuestionDock: View {
                 .disabled(!c.enabled)
                 .environment(\.cardLocalOnly, c.localOnly)
                 .chatMark("chat.card." + c.id)
-            if let blocked = c.blocked { CardBlockedLine(block: blocked, key: c.interaction.sessionKey) }
+            if c.interaction.kind != .screen, let blocked = c.blocked { CardBlockedLine(block: blocked, key: c.interaction.sessionKey) }
         }
         .environment(\.cardResize, resize)
         .environment(\.cardDock, dock)

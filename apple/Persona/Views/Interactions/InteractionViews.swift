@@ -160,7 +160,7 @@ struct InteractionPreviewCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Theme.Space.m) {
-            if interaction.contextView != nil || interaction.hasQuestionBody {
+            if interaction.kind == .screen || interaction.contextView != nil || interaction.hasQuestionBody {
                 Button(action: open) { previewHeader }
                     .buttonStyle(.plain)
             } else {
@@ -173,14 +173,24 @@ struct InteractionPreviewCard: View {
             if let context = interaction.contextView {
                 QuestionContextEvidence(context: context).id(interaction.uid)
             }
-            quickActions.disabled(interaction.answerDeliveryState?.blocksAnswer == true)
+            if interaction.kind == .screen {
+                if let block = model.screenAnswerBlock(interaction) {
+                    CardBlockedLine(block: block, key: interaction.sessionKey).modifier(UnderTitle())
+                } else {
+                    quickActions.disabled(interaction.answerLocked || model.answerProgress(interaction.uid) == .sending)
+                }
+                ScreenAnswerProgress(interaction: interaction)
+            } else {
+                quickActions.disabled(interaction.answerLocked)
+            }
             if let delivery = interaction.answerDeliveryState {
                 AnswerDeliveryRow(delivery: delivery)
             }
         }
         .modifier(PreviewChrome(on: !inCell))
         .contentShape(.rect)
-        .gesture(TapGesture().onEnded { _ in open() }, isEnabled: interaction.contextView == nil && !interaction.hasQuestionBody)
+        .gesture(TapGesture().onEnded { _ in open() },
+                 isEnabled: interaction.kind != .screen && interaction.contextView == nil && !interaction.hasQuestionBody)
     }
 
     private var previewHeader: some View {
@@ -485,7 +495,8 @@ struct InteractionPanel: View {
     /// Hand back where it is drawn under the body: every card but a question (whose header has it) and a form this app
     /// cannot fill (which has it in Submit's place).
     private var handBackUnderBody: CardActions.Drawn? {
-        guard interaction.kind != .question, !ElicitationForm.handsBackInPlace(interaction) else { return nil }
+        guard interaction.kind != .question, !ElicitationForm.handsBackInPlace(interaction),
+              interaction.kind != .screen || model.screenAnswerBlock(interaction) == nil else { return nil }
         return actions.handBack
     }
 
@@ -518,7 +529,9 @@ struct InteractionPanel: View {
         switch interaction.kind {
         case .question, .plan: true
         case .permission: !interaction.requiresFieldInput && !interaction.isSecretHandoff
-        case .screen: interaction.heldMessage != nil || (!AppStyle.current.usesBeautifulUI && interaction.screenDialog != nil)
+        case .screen:
+            model.screenAnswerBlock(interaction) != nil || interaction.heldMessage != nil
+                || (!AppStyle.current.usesBeautifulUI && interaction.screenDialog != nil)
         case .elicitation: false
         }
     }
@@ -573,8 +586,14 @@ struct InteractionPanel: View {
                 // Hand back to the computer under the body (#24224; a question has it in its header).
                 if let back = handBackUnderBody {
                     HandBackButton(sending: handingBack) { handBack() }
-                        .disabled(back.disabled || answerLocked || handingBack)
+                        .disabled(back.disabled || answerLocked || handingBack || (interaction.kind == .screen && model.answerProgress(interaction.uid) == .sending))
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { handBackHeight = $0 }
+                }
+                if interaction.kind == .screen {
+                    if model.screenAnswerBlock(interaction) != nil, model.canOpenScreenTerminal(interaction) {
+                        ScreenTerminalEntry(interaction: interaction)
+                    }
+                    ScreenAnswerProgress(interaction: interaction)
                 }
                 if let delivery {
                     AnswerDeliveryRow(delivery: delivery)
@@ -735,13 +754,14 @@ struct InteractionPanel: View {
     /// Why the card's Skip is greyed, in the pager only (#12831); nil where it keeps today's Skip.
     private var noSkip: QuestionDockLogic.NoSkip? {
         guard dock != nil else { return nil }
+        if interaction.kind == .screen, model.screenAnswerBlock(interaction) != nil { return nil }
         return QuestionDockLogic.noSkip(kind: interaction.kind, command: interaction.screenDialog?.commandAsk != nil,
                                         canSkip: headerSkip != nil || interaction.canCancel == true)
     }
 
     static func noSkipReason(_ reason: QuestionDockLogic.NoSkip) -> String {
         switch reason {
-        case .terminal: String(localized: "This request can't be skipped here. Choose Reply in Chat to answer it.")
+        case .terminal: String(localized: "This request can't be skipped. Choose an option here to answer.")
         case .permission: String(localized: "This request can't be skipped. Choose Deny to stop it.")
         case .plan: String(localized: "This is a plan approval. Send it back to stop it from going ahead.")
         }
@@ -755,8 +775,13 @@ struct InteractionPanel: View {
     }
 
     @ViewBuilder private var form: some View {
-        // A card its task's supervisor holds (`Interaction.supervisorHeld`): no form to answer it, a line saying who has it.
-        if !interaction.answerableHere {
+        if interaction.kind == .screen {
+            if let block = model.screenAnswerBlock(interaction) {
+                CardBlockedLine(block: block, key: interaction.sessionKey, messageID: "screen-answer-blocked")
+            } else {
+                answerForm.disabled(answerLocked || model.answerProgress(interaction.uid) == .sending)
+            }
+        } else if !interaction.answerableHere {
             SupervisorHeldNote()
         } else {
             answerForm.disabled(answerLocked)
@@ -1321,6 +1346,45 @@ struct SendingMark: View {
             Text("Sending…").font(Theme.Font.caption).foregroundStyle(.secondary).lineLimit(1)
         }
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// The same pending and failed answer receipt in the list, pager and detail.
+private struct ScreenAnswerProgress: View {
+    @Environment(AppModel.self) private var model
+    var interaction: Interaction
+
+    var body: some View {
+        switch model.answerProgress(interaction.uid) {
+        case .sending:
+            Text("Sending…")
+                .font(Theme.Font.caption).foregroundStyle(.secondary)
+                .accessibilityIdentifier("screen-answer-sending")
+        case .failed(let message):
+            AnswerFailureRow(message: message) { Task { await model.retryAnswer(interaction) } }
+        case nil:
+            EmptyView()
+        }
+    }
+}
+
+private struct ScreenTerminalEntry: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.cardTerminalPresenter) private var presenter
+    @State private var shown = false
+    var interaction: Interaction
+
+    var body: some View {
+        Button {
+            guard model.canOpenScreenTerminal(interaction) else { return }
+            Haptics.tap()
+            if let presenter { presenter.open(interaction.sessionKey) } else { shown = true }
+        } label: {
+            Label("Open Terminal", systemImage: Theme.Icon.terminal).tapTargetHeight()
+        }
+        .themedButton()
+        .accessibilityIdentifier("screen-card-open-terminal")
+        .terminalCover($shown, for: interaction)
     }
 }
 

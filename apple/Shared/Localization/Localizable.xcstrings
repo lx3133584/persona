@@ -76688,6 +76688,182 @@
       },
       "extractionState": "manual"
     },
+    "The Hub received your answer.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Hub received your answer."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hub が回答を受け取りました。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hub 已收到你的答复。"
+          }
+        }
+      }
+    },
+    "The approval phrase no longer matches. Open the latest card to try again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The approval phrase no longer matches. Open the latest card to try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "承認フレーズが一致しません。最新のカードを開いてやり直してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确认短语已不匹配，请打开最新卡片重试。"
+          }
+        }
+      }
+    },
+    "The source session hasn't loaded. You can't answer this dialog yet.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The source session hasn't loaded. You can't answer this dialog yet."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "元のセッションがまだ読み込まれていないため、このダイアログにはまだ回答できません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "源会话还没载入，暂时不能回答这个对话框。"
+          }
+        }
+      }
+    },
+    "This Hub connection is read-only.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Hub connection is read-only."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "この Hub 接続は読み取り専用のため、回答できません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前 Hub 连接为只读，无法提交答复。"
+          }
+        }
+      }
+    },
+    "This answer is already queued or awaiting confirmation.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This answer is already queued or awaiting confirmation."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "回答はすでにキューに入っているか、確認待ちです。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "答复已排队或正在等待确认，请勿重复提交。"
+          }
+        }
+      }
+    },
+    "This card's Hub is not connected.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This card's Hub is not connected."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このカードの Hub に接続されていません。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "这张卡片所属的 Hub 未连接。"
+          }
+        }
+      }
+    },
+    "This request can't be skipped. Choose an option here to answer.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This request can't be skipped. Choose an option here to answer."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "このリクエストはスキップできません。ここで選択肢を選んで回答してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此请求不能跳过，请直接在此选择。"
+          }
+        }
+      }
+    },
+    "This request has changed. Open the latest card to try again.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This request has changed. Open the latest card to try again."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "リクエストが変わりました。最新のカードを開いてやり直してください。"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请求已变化，请打开最新卡片重试。"
+          }
+        }
+      }
+    },
     "Weekly exhausted": {
       "localizations": {
         "en": {

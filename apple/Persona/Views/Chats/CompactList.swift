@@ -118,6 +118,7 @@ struct CompactQuietSpaceRow: View {
 /// Compact List: something waiting for you (a plan, a question, a permission) as one row like an agent's: its kind's mark in
 /// Needs You red, what it is, which agent and machine, when. Tapping opens the chat, which answers it.
 struct CompactInteractionRow: View {
+    @Environment(AppModel.self) private var model
     var interaction: Interaction
     var machine: String?
     /// Its session's other cards (`AgentsNeedsYou`): one line per session, "+N" for the rest, which its chat answers.
@@ -126,6 +127,17 @@ struct CompactInteractionRow: View {
     var sessionTitleOverride: String? = nil
 
     var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Space.xxs) {
+            summary
+            if interaction.kind == .screen, let block = model.screenAnswerBlock(interaction) {
+                Text(block.message).font(CompactList.meta).foregroundStyle(Theme.cautionText)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var summary: some View {
         HStack(spacing: CompactList.gap) {
             ThemedIcon(interaction.symbol)
                 .font(CompactList.metaStrong)
@@ -147,6 +159,5 @@ struct CompactInteractionRow: View {
             }
             .fixedSize()
         }
-        .accessibilityElement(children: .combine)
     }
 }

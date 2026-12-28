@@ -2637,9 +2637,6 @@ taskLoop:
 		}
 		for _, c := range s.taskAgentsIn(ctx, t, lists) {
 			c.State = c.FoldedState()
-			if silentRow(c) || upstreamRow(c) || unverifiedAgyTurn(c) {
-				continue
-			}
 			_, _ = s.noProgressSignal(t, c, now)
 			if truth.AgentLive(c, now, superviseAllStoppedAfter) || truth.Pending(c) {
 				working = true

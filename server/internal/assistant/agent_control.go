@@ -1433,13 +1433,36 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 			}
 		}
 	}
-	if a.Kind == upReportDone {
+	var doneWhen []string // checked in full before rolePipelineReport: a refused report must not have moved the pipeline
+	if t.Supervision != nil {
+		doneWhen = t.Supervision.DoneWhen
+	}
+	reports, err := cleanCriterionReports(a.Criteria, doneWhen)
+	if err != nil {
+		return "", err
+	}
+	var findings []investigationFinding
+	if a.Findings != nil {
+		if findings, err = cleanInvestigationFindings(*a.Findings); err != nil {
+			return "", err
+		}
+	}
+	if a.Watch != nil && a.Kind != upReportBlocked {
+		return "", errors.New("watch is allowed only on a blocked report")
+	}
+	if a.Kind == upReportDone || len(findings) != 0 {
 		readonly, err := s.readonlyStage(ctx, t.ID)
 		if err != nil {
 			return "", err
 		}
-		if err := gate.RequireReport(readonly && supervised, t.Supervision != nil && t.Supervision.Investigation != nil, a.Findings != nil); err != nil {
+		investigated := t.Supervision != nil && t.Supervision.Investigation != nil
+		if err := supervisequeue.AdmitInvestigationOptIn(len(findings), readonly, investigated); err != nil {
 			return "", err
+		}
+		if a.Kind == upReportDone {
+			if err := gate.RequireReport(readonly && supervised, investigated, a.Findings != nil); err != nil {
+				return "", err
+			}
 		}
 	}
 	if s.rolePipelineOn(ctx) && (a.Kind == upReportDone || a.Kind == upReportBlocked) {
@@ -1468,21 +1491,7 @@ func (s *Service) reportToSupervisor(ctx context.Context, machine, session strin
 		}
 	}
 	if a.Watch != nil {
-		if a.Kind != upReportBlocked {
-			return "", errors.New("watch is allowed only on a blocked report")
-		}
 		return s.parkAgentWatch(ctx, t, machine, session, *a.Watch, text, now)
-	}
-	reports, err := cleanCriterionReports(a.Criteria, t.Supervision.DoneWhen)
-	if err != nil {
-		return "", err
-	}
-	var findings []investigationFinding
-	if a.Findings != nil {
-		findings, err = cleanInvestigationFindings(*a.Findings)
-		if err != nil {
-			return "", err
-		}
 	}
 	allowed, retryAfter := s.upReports.AllowRetry(machine, session, now, reportLimit, reportWindow)
 	if !allowed {

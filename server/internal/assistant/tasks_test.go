@@ -786,7 +786,7 @@ func TestTaskPlanStartsWithoutACard(t *testing.T) {
 			if err != nil || !strings.Contains(res, fmt.Sprintf("Queued %d task(s) for dispatch without asking", len(tasks))) {
 				t.Fatalf("result = %q %v", res, err)
 			}
-			waitFor(t, "the agents to start", func() bool { return fakeStarts(f) == len(tasks) && s.taskStarting.Load() == 0 })
+			waitFor(t, "the agents to start", func() bool { return startCount(f) == len(tasks) && s.taskStarting.Load() == 0 })
 			f.mu.Lock()
 			defer f.mu.Unlock()
 			if aliases, _ := json.Marshal(f.starts[0]["model_aliases"]); string(aliases) != `{"haiku_model":"vendor/fast"}` {

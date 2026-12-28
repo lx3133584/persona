@@ -1465,7 +1465,7 @@ A child session (an Agent another Agent started, folded under a listed parent; w
 
 A side session folded into its parent (#7944, `parent_agent_id`, with `sessions_side_fold`) is the same: its parent's row carries it in the folded state, and the parent's chat header carries a needs-you dot on its Side sessions control while one waits, so a waiting side is visible without opening anything. An older hub that does not fold sides leaves each a row with its own state mark, counted on its own.
 
-A herdr tab's workers are the same (web, #5180; the owner asked on 2026-11-12 that this follow cindy's Team exactly). In a tab with several Agents the lead is the Agent in its first pane and the tab's other running Agents are its workers, folded under it by the hub. A worker is never a row, dock entry or count of its own; the lead's row carries it as above. The lead's chat shows no strip of pane tabs any more: its workers are in the **Team** side panel (section 3.3). A tab whose first pane is a shell has no lead, and its Agents stay rows of their own.
+A herdr tab's workers are the same (web, #5180; the owner asked on 2026-11-12 that this follow cindy's Team exactly). In a tab with several Agents the lead is the Agent in its first pane and the tab's other running Agents that an Agent or Persona started (`agent_introduced`) are its workers, folded under it by the hub; an Agent the user opened in a split pane is a row of its own (#42305). A worker is never a row, dock entry or count of its own; the lead's row carries it as above. The lead's chat shows no strip of pane tabs any more: its workers are in the **Team** side panel (section 3.3). A tab whose first pane is a shell has no lead, and its Agents stay rows of their own.
 
 A row read from Unread or Just finished and held in that place ("Rows read during a visit" below) does not need the user: it is drawn and counted as Seen, so it never stands in for, or hides, one that does.
 
@@ -1903,7 +1903,9 @@ For people who manage Agents in herdr, Settings › Agents uses the same `Row` a
 `Switch` for **Use the herdr tab name as the session name** (#11576). It is off
 by default and uses the hub-confirmed value. When the tab name is primary, the
 sidebar and chat header keep the CLI title in the hover text, and search can
-show it on the secondary line. The existing Rename dialog uses one **Name**
+show it on the secondary line. An Agent outside its tab's first pane adds its
+CLI title after the tab name (`Plan · Review the export`), so the Agents of one
+tab do not read the same (#42321). The existing Rename dialog uses one **Name**
 field for these sessions.
 
 ### 3.7.1.1 Segmented choices (web, #24539)

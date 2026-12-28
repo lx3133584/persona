@@ -185,3 +185,21 @@ func TestJoinedReportWordsLeaveNoneOut(t *testing.T) {
 		}
 	}
 }
+
+func TestAdmitInvestigationOptIn(t *testing.T) {
+	for _, tc := range []struct {
+		name            string
+		findings        int
+		readonly, optIn bool
+		wantErr         bool
+	}{
+		{"writable without opt-in rejects", 1, false, false, true},
+		{"writable with opt-in allows", 1, false, true, false},
+		{"readonly without opt-in allows", 1, true, false, false},
+		{"an empty list needs no opt-in", 0, false, false, false},
+	} {
+		if err := AdmitInvestigationOptIn(tc.findings, tc.readonly, tc.optIn); (err != nil) != tc.wantErr {
+			t.Errorf("%s: %v, want error %t", tc.name, err, tc.wantErr)
+		}
+	}
+}

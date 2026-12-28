@@ -64,6 +64,15 @@ func StaleParkedReport(key string, latest, parkedAt time.Time, needsSeparateChec
 	return !at.IsZero() && !at.After(parkedAt)
 }
 
+// AdmitInvestigationOptIn refuses findings from a task that keeps none. A read-only task needs no opt-in: its list is
+// opened when the findings are recorded.
+func AdmitInvestigationOptIn(findings int, readonly, hasInvestigation bool) error {
+	if findings > 0 && !readonly && !hasInvestigation {
+		return errors.New("report_to_supervisor findings require a task started with multi_issue_report: true")
+	}
+	return nil
+}
+
 func reportTime(key string, latest time.Time) time.Time {
 	if !latest.IsZero() {
 		return latest

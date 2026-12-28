@@ -3,6 +3,7 @@ package truth
 import (
 	"time"
 
+	"github.com/nwverse/persona/server/internal/assistant/dispatchguard"
 	"github.com/nwverse/persona/server/internal/assistant/todo/runtime"
 	"github.com/nwverse/persona/server/internal/proto"
 )
@@ -14,6 +15,16 @@ import (
 // missing carrier. A cleanly stopped session gets a short settling grace so
 // turn completion and handoff can catch up.
 func AgentLive(session proto.Session, now time.Time, settle time.Duration) bool {
+	if runtime.SilentRow(session) || runtime.UpstreamRow(session) {
+		return false
+	}
+	// What runs or waits to run is a carrier even before the native turn is verified.
+	if dispatchguard.Executing(session) || session.QueuedRelayed > 0 || session.Compaction.Running() {
+		return true
+	}
+	if runtime.UnverifiedAgyTurn(session) {
+		return false
+	}
 	if runtime.SessionActive(session) {
 		return true
 	}

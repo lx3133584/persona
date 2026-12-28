@@ -373,7 +373,7 @@
     },
     {
       "name": "a_side_wins_over_a_tab_worker",
-      "description": "A row in a tab's second pane that is a side folds under the row it was started from, as a side, not under the tab's lead; the tab's other Agent stays the lead's worker.",
+      "description": "A row in a tab's second pane that is a side folds under the row it was started from, as a side, not under the tab's lead; the tab's other Agent, started by an Agent (#42305), stays the lead's worker.",
       "source": [
         "server/internal/assistant/fleet_fold.go: foldSessions",
         "server/internal/proto/session_hierarchy.go: Session.FoldedState",
@@ -414,7 +414,8 @@
             "space_kind": "herdr",
             "space_id": "w1",
             "slot_id": "t1",
-            "pane_index": 2
+            "pane_index": 2,
+            "agent_introduced": true
           },
           {
             "machine_id": "studio",

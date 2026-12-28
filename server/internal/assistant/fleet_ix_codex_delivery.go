@@ -79,14 +79,6 @@ func (c codexCard) LogWait(reason string) {
 	c.s.logf("Codex answer waiting session=%s card=%s reason=%s", c.ix.SessionID, c.ix.ID, reason)
 }
 
-func (c codexCard) MarkGone() {
-	c.s.fleet.mu.Lock()
-	if c.s.fleet.interactions[c.ix.ID] == c.p {
-		c.p.answerDelivery = c.p.answerDelivery.AfterAttempt(proto.AnswerUnconfirmed)
-	}
-	c.s.fleet.mu.Unlock()
-}
-
 func (c codexCard) MarkFailure(ctx context.Context, code string) {
 	c.s.fleet.mu.Lock()
 	if c.s.fleet.interactions[c.ix.ID] == c.p {

@@ -530,7 +530,7 @@ func TestInboxVisibilityRejectedHandoffVetoBeforeModel(t *testing.T) {
 		}
 		recvWithin(t, fresh, 3*time.Second, "the rejected handoff notice never re-read fresh visibility")
 		synctest.Wait()
-		if notes := strings.Join(notesOf(h.f, "m1"), "\n"); strings.Contains(notes, "SECRET-HANDOFF-SUGGESTION") || strings.Contains(notes, "SECRET-HANDOFF-TITLE") {
+		if notes := strings.Join(deliveredTo(h.f, "m1"), "\n"); strings.Contains(notes, "SECRET-HANDOFF-SUGGESTION") || strings.Contains(notes, "SECRET-HANDOFF-TITLE") {
 			t.Fatalf("fresh visibility did not stop rejected handoff notice: %s", notes)
 		}
 	})

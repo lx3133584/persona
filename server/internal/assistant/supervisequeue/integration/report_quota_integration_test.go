@@ -184,6 +184,22 @@ func TestWorkerReportReceiptRetryKeepsOneEntry(t *testing.T) {
 	}
 }
 
+// A read-only task needs no opt-in to report findings: the same report is refused only of a writable one.
+func TestReadonlyTaskReportsFindingsWithoutOptIn(t *testing.T) {
+	const raw = `{"kind":"done","text":"Found one.","findings":[{"id":"f1","summary":"bug","next":"fix","source":"log"}]}`
+	for _, readonly := range []bool{false, true} {
+		st, report := reportClient(t)
+		st.seedSetting("assistant.todo_stages", map[string]any{"todo_agy_quota": map[string]any{"readonly": readonly}})
+		res := report(raw)
+		if text, _ := json.Marshal(res.Content); res.IsError == readonly || !readonly && !strings.Contains(string(text), "multi_issue_report") {
+			t.Fatalf("readonly=%v: %s", readonly, text)
+		}
+		if got := st.reportCount(); (got == 1) != readonly {
+			t.Fatalf("readonly=%v: the supervisor has %d reports", readonly, got)
+		}
+	}
+}
+
 func TestReportToSupervisorRejectedCallsDoNotBurnQuotaAndRateLimitIsStructured(t *testing.T) {
 	_, report := reportClient(t)
 	// Repeated malformed and late-rejected reports must return actionable errors and must NOT consume the 10-in-10m quota.

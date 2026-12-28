@@ -862,15 +862,18 @@ func (c *Cache) storeLatestLocked(key Key, session Session, q Query, p Page, ite
 				return
 			}
 			// A push advanced the cache while this read was in flight: keep the newer tail and refresh
-			// the items this page covers.
-			if p.hasMore && next.coveredFrom > e.coveredTo {
+			// the items this page covers, without splicing a disjoint older window across a gap.
+			if next.coveredTo < e.coveredFrom {
 				return
 			}
 			e.items = mergeItems(e.items, items, next.coveredTo)
-			if p.hasMore && next.coveredFrom < e.coveredFrom {
+			switch {
+			case next.coveredFrom < e.coveredFrom:
 				e.coveredFrom = next.coveredFrom
+				e.older = next.older
+			case next.coveredFrom == e.coveredFrom:
+				e.older = e.older && next.older
 			}
-			e.older = e.older || older
 			sortItems(e.items)
 			c.insertLocked(e)
 			return
@@ -1112,7 +1115,7 @@ func (c *Cache) storeAfterLocked(key Key, session Session, q Query, p Page, item
 			}
 			e.items = mergeItems(e.items, items, e.coveredTo)
 			e.coveredFrom = from
-			e.older = e.older || older
+			e.older = e.coveredFrom > 0 && (e.older || older)
 			if to >= e.coveredTo {
 				e.coveredTo = to
 				e.atEnd = atEnd

@@ -431,7 +431,7 @@ func TestInboxGroupStateOnAWaitingItem(t *testing.T) {
 			if replied := tc.done == connector.DoneReplied; it.open() == replied || !replied && it.Handling.State != HandlingWaiting {
 				t.Fatalf("after the report: open %v, done_by %q, handling %+v", it.open(), it.DoneBy, it.Handling)
 			}
-			if notes := notesOf(h.f, "session-1"); len(notes) != 0 {
+			if notes := deliveredTo(h.f, "session-1"); len(notes) != 0 {
 				t.Fatalf("a conversation was told: %q", notes)
 			}
 			assertInboxGroupStateContent(t, before, it)
@@ -626,7 +626,7 @@ func TestInboxGroupStateOwnSendReadIsNotTheOwnersRead(t *testing.T) {
 	if it.Handling.State != HandlingWaiting {
 		t.Fatalf("the waiting event was woken and moved: handling=%+v agent=%+v", it.Handling, it.Agent)
 	}
-	if notes := notesOf(h.f, "session-1"); len(notes) != 0 {
+	if notes := deliveredTo(h.f, "session-1"); len(notes) != 0 {
 		t.Fatalf("the conversation was told the owner read it: %q", notes)
 	}
 }

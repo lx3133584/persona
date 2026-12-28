@@ -49,7 +49,7 @@ func TestTaskPlanReportsEachTaskStartDisposition(t *testing.T) {
 					t.Errorf("receipt missing %q for %s:\n%s", want, task.Title, out)
 				}
 			}
-			waitFor(t, "the starts", func() bool { return fakeStarts(f) == wantStarts && s.taskStarting.Load() == 0 })
+			waitFor(t, "the starts", func() bool { return startCount(f) == wantStarts && s.taskStarting.Load() == 0 })
 		})
 	}
 }

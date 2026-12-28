@@ -289,7 +289,7 @@ export function externalLink(s?: Pick<Session, "external_url">): string | undefi
   return safeWebURL(s?.external_url, true);
 }
 
-type SessionNameFields = Pick<Session, "title" | "cwd" | "assistant" | "slot_name" | "slot_id" | "tab_id" | "space_kind" | "host">;
+type SessionNameFields = Pick<Session, "title" | "cwd" | "assistant" | "slot_name" | "slot_id" | "tab_id" | "space_kind" | "host"> & Partial<Pick<Session, "pane_index">>;
 
 export function herdrTabName(s: SessionNameFields): string {
   const kind = s.space_kind || s.host;
@@ -305,7 +305,11 @@ export function sessionDisplayTab(s: SessionNameFields, preferTab = false): stri
   return preferTab || !title || SHELL_PROMPT_TITLE.test(title) ? herdrTabName(s) : "";
 }
 
+/** With the tab's name as the session name, an Agent outside its tab's first pane adds its own title: the Agents of one
+ *  tab would all read the same (#42321). */
 export function sessionTitle(s: SessionNameFields, preferTab = false): string {
+  const own = preferTab && (s.pane_index ?? 0) > 0 ? sessionTitleDetail(s, true) : "";
+  if (own && !SHELL_PROMPT_TITLE.test(own)) return `${herdrTabName(s)} · ${own}`;
   return sessionDisplayTab(s, preferTab) || s.title?.trim() || baseName(s.cwd) || t("lib-format.untitled_session");
 }
 

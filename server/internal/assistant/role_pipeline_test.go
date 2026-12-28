@@ -1221,14 +1221,19 @@ func TestRoleHotSwapWithoutStageSessionsStartsTheNewRuntime(t *testing.T) {
 		t.Fatalf("hot-swapped stage session = %+v", next)
 	}
 }
-func TestRolePipelineReportToolAdvancesASummaryOnlyStage(t *testing.T) {
+
+// stageReporter is a supervised task whose Agent box/s1 is on a turn of the first of stages.
+func stageReporter(t *testing.T, stages ...assistantwire.RolePipelineStage) (*Service, *fakeHub, Todo) {
+	t.Helper()
 	s, f, todo := newSupervisedServiceOn(t, nil)
 	enablePipelineOffline(t, s)
 	agentTurn(s, f, proto.StatusWorking, "", 0)
-	saveTestPipeline(t, s, todo, []assistantwire.RolePipelineStage{
-		{Role: "@summarizer", Prompt: "summarize the result"},
-	})
+	saveTestPipeline(t, s, todo, stages)
 	s.bindTestRoleStage(t.Context(), todo.ID, 0, "box", "s1", "claude", "", "/code/app", false, false, time.Now())
+	return s, f, todo
+}
+func TestRolePipelineReportToolAdvancesASummaryOnlyStage(t *testing.T) {
+	s, _, todo := stageReporter(t, assistantwire.RolePipelineStage{Role: "@summarizer", Prompt: "summarize the result"})
 	out, err := s.reportToSupervisor(t.Context(), "box", "s1", json.RawMessage(`{"kind":"done","text":"all checks passed"}`), time.Now())
 	if err != nil || !strings.Contains(out, "pending review") {
 		t.Fatalf("summary-only report = %q %v", out, err)
@@ -1245,13 +1250,7 @@ func TestRolePipelineReportToolAdvancesASummaryOnlyStage(t *testing.T) {
 	}
 }
 func TestRolePipelineReportToolRefusesMissingContractFields(t *testing.T) {
-	s, f, todo := newSupervisedServiceOn(t, nil)
-	enablePipelineOffline(t, s)
-	agentTurn(s, f, proto.StatusWorking, "", 0)
-	saveTestPipeline(t, s, todo, []assistantwire.RolePipelineStage{
-		{Role: "@codeinsight", Prompt: "find and hand on the artifact"},
-	})
-	s.bindTestRoleStage(t.Context(), todo.ID, 0, "box", "s1", "claude", "", "/code/app", false, false, time.Now())
+	s, _, todo := stageReporter(t, assistantwire.RolePipelineStage{Role: "@codeinsight", Prompt: "find and hand on the artifact"})
 	out, err := s.reportToSupervisor(t.Context(), "box", "s1", json.RawMessage(`{"kind":"done","text":"finished without the artifact"}`), time.Now())
 	if err != nil || !strings.Contains(out, "receipt not accepted") {
 		t.Fatalf("missing contract fields = %q %v", out, err)
@@ -1268,13 +1267,7 @@ func TestRolePipelineReportToolRefusesMissingContractFields(t *testing.T) {
 	}
 }
 func TestRolePipelineReportToolDoesNotInterceptWhileOff(t *testing.T) {
-	s, f, todo := newSupervisedServiceOn(t, nil)
-	enablePipelineOffline(t, s)
-	agentTurn(s, f, proto.StatusWorking, "", 0)
-	saveTestPipeline(t, s, todo, []assistantwire.RolePipelineStage{
-		{Role: "@codeinsight", Prompt: "find it"},
-	})
-	s.bindTestRoleStage(t.Context(), todo.ID, 0, "box", "s1", "claude", "", "/code/app", false, false, time.Now())
+	s, _, todo := stageReporter(t, assistantwire.RolePipelineStage{Role: "@codeinsight", Prompt: "find it"})
 	off := false
 	setSettings(t, s, func(v *Settings) { v.CollaborationRoles = &off })
 	if out := s.rolePipelineReport(t.Context(), todoNow(s, todo.ID), "", "", upReportDone, "", "", "", "done", nil, nil, time.Now()); out.Handled {
@@ -1290,6 +1283,33 @@ func TestRolePipelineReportToolDoesNotInterceptWhileOff(t *testing.T) {
 	enablePipelineOffline(t, s)
 	if p := mustRolePipeline(t, s, todo.ID); p.State != assistantwire.RolePipelineRunning || p.Current != 0 || len(p.Attempts) != 0 {
 		t.Fatalf("off report changed the pipeline: %+v", p)
+	}
+}
+
+// A report whose arguments are refused leaves the pipeline where it was: the supervisor hears of no step it took. A
+// read-only task's findings are not refused.
+func TestRolePipelineReportToolChecksArgumentsBeforePipelineMutation(t *testing.T) {
+	s, _, todo := stageReporter(t, assistantwire.RolePipelineStage{Role: "@summarizer", Prompt: "sum up"}, assistantwire.RolePipelineStage{Role: "@review", Prompt: "review"})
+	const findings = `"findings":[{"id":"f1","summary":"env broken","next":"fix env","source":"test"}]}`
+	before := mustRolePipeline(t, s, todo.ID)
+	for want, raw := range map[string]string{
+		"multi_issue_report": `{"kind":"blocked","text":"Blocked on environment setup.",` + findings,
+		"criteria: number":   `{"kind":"done","text":"Finished.","criteria":[{"number":9,"state":"met","evidence":"ok"}]}`,
+		"needs evidence":     `{"kind":"blocked","text":"Blocked.","criteria":[{"number":1,"state":"not_met"}]}`,
+		"watch is allowed":   `{"kind":"done","text":"Finished.","watch":{"target":"CI"}}`,
+	} {
+		_, err := s.reportToSupervisor(t.Context(), "box", "s1", json.RawMessage(raw), time.Now())
+		if p := mustRolePipeline(t, s, todo.ID); err == nil || !strings.Contains(err.Error(), want) || p.Revision != before.Revision || p.State != before.State || len(p.Attempts) != 0 {
+			t.Errorf("%s: err=%v, pipeline %+v", want, err, p)
+		}
+	}
+	s.reports.mu.Lock()
+	s.reports.loaded, s.reports.stages = true, map[string]todoStage{todo.ID: {Readonly: true}}
+	s.reports.mu.Unlock()
+	_, err := s.reportToSupervisor(t.Context(), "box", "s1", json.RawMessage(`{"kind":"blocked","text":"Blocked on environment setup.",`+findings), time.Now())
+	kept := todoNow(s, todo.ID).Supervision.Investigation
+	if p := mustRolePipeline(t, s, todo.ID); err != nil || kept == nil || len(kept.Items) != 1 || p.State == before.State || len(pendingKinds(s, todo.ID)) == 0 {
+		t.Fatalf("read-only report with findings: err=%v kept=%+v pipeline=%+v", err, kept, p)
 	}
 }
 func TestOwnerUserCheckPassCompletesThePipelineAndCompletedCannotBeCancelled(t *testing.T) {

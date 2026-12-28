@@ -79,14 +79,14 @@ func TestMainConversationAttentionLeavesTheNodeReadLoop(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("the attention scan never read the main conversation")
 	}
-	if row := listedRow(ft.lastList("server"), "conv1"); row.State != proto.StateUnread {
+	if row := rowByID(ft.lastList("server"), "conv1"); row.State != proto.StateUnread {
 		t.Fatalf("before the scan answered, the main conversation was published as %q, want unread", row.State)
 	}
 
 	free()
 	waitFor(t, "the silent round to be classified and the row published again as idle", func() bool {
 		entry, ok := ft.s.conversationAttention().CachedVerdict("server", "conv1", 11)
-		return ok && entry.Silent && listedRow(ft.lastList("server"), "conv1").State == proto.StateIdle
+		return ok && entry.Silent && rowByID(ft.lastList("server"), "conv1").State == proto.StateIdle
 	})
 }
 
@@ -139,7 +139,7 @@ func TestMainConversationAttentionClassifiesEachRevision(t *testing.T) {
 	list(1, history(silent(t0, true)))
 	waitFor(t, "revision 1's verdict", func() bool { e, ok := verdict(1); return ok && e.Silent && !e.HasVisible })
 	waitFor(t, "revision 1's row published again as idle", func() bool {
-		return listedRow(ft.lastList("server"), "conv1").State == proto.StateIdle
+		return rowByID(ft.lastList("server"), "conv1").State == proto.StateIdle
 	})
 	ended("revision 1's run to end")
 
@@ -179,16 +179,6 @@ func TestMainConversationAttentionClassifiesEachRevision(t *testing.T) {
 	}
 }
 
-// listedRow is session's row in list (zero when it is not there).
-func listedRow(list []proto.Session, session string) proto.Session {
-	for _, row := range list {
-		if row.SessionID == session {
-			return row
-		}
-	}
-	return proto.Session{}
-}
-
 // While compaction is running, the node may keep a silent compaction row disguised as StatusDone / StatusIdle while
 // /compact and CHECKPOINT steps advance Rev. The scan a list starts (convattention's Refresh) must skip it until
 // CompactionRunning clears, then resume normal classification once compaction settles. The row decoration's own check
@@ -222,7 +212,7 @@ func TestMainConversationAttentionSkipsWhileCompactionRunning(t *testing.T) {
 	ft.sessions("server", settled)
 	waitFor(t, "settled revision 12 classified once compaction finishes", func() bool {
 		e, ok := ft.s.conversationAttention().CachedVerdict("server", "conv1", 12)
-		return ok && e.Silent && listedRow(ft.lastList("server"), "conv1").State == proto.StateIdle
+		return ok && e.Silent && rowByID(ft.lastList("server"), "conv1").State == proto.StateIdle
 	})
 	if got := itemReads(ft.f); got != 1 {
 		t.Fatalf("after compaction settled, got %d session.items RPCs, want 1", got)

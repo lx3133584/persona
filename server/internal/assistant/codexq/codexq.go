@@ -277,9 +277,7 @@ type DeliveryHooks interface {
 	SetWait(reason string) bool
 	// LogWait logs a changed wait reason.
 	LogWait(reason string)
-	// MarkGone marks the delivery unconfirmed once the node no longer has the native question.
-	MarkGone()
-	// MarkFailure records the code of an attempt that failed for good.
+	// MarkFailure records a stopped delivery, including a native question awaiting its final receipt.
 	MarkFailure(ctx context.Context, code string)
 	// Finish ends the card with the answer, who gave it, and the failure code ("" once delivered).
 	Finish(r proto.Resolution, by, failure string)
@@ -314,6 +312,21 @@ func Recheck(ch chan<- struct{}) {
 	select {
 	case ch <- struct{}{}:
 	default:
+	}
+}
+
+// RecheckOnIdle wakes a queued answer when a turn ends without changing the
+// question inventory. A reconnect can put an unknown snapshot between the two.
+// This is only a hint: the node still checks the original occurrence and writer.
+func RecheckOnIdle(ch chan<- struct{}, ix *proto.Interaction, machine, previous, current string) {
+	if current != proto.StatusIdle && current != proto.StatusDone {
+		return
+	}
+	if previous != proto.StatusWorking && previous != proto.StatusBlocked && previous != proto.StatusUnknown {
+		return
+	}
+	if ix.MachineID == machine && ix.IsNativeCodexQuestion() {
+		Recheck(ch)
 	}
 }
 
@@ -360,6 +373,11 @@ func Deliver(ctx context.Context, ix proto.Interaction, r proto.Resolution, by s
 			case <-timer.C:
 			case <-recheckCh:
 				timer.Stop()
+				// The session list can turn idle just before the rollout or send lock
+				// catches up. Don't carry the busy turn's full delay across that edge.
+				if ix.IsNativeCodexQuestion() {
+					pace = retryPace{}
+				}
 			case <-interruptCh:
 				timer.Stop()
 				pace = retryPace{}
@@ -369,7 +387,8 @@ func Deliver(ctx context.Context, ix proto.Interaction, r proto.Resolution, by s
 			}
 		case proto.CodexAnswerGone, screen.PromptChanged:
 			if ix.IsNativeCodexQuestion() {
-				h.MarkGone()
+				// The native receipt, not the disappearance of the prompt, determines the outcome.
+				h.MarkFailure(ctx, proto.AnswerUnconfirmed)
 				h.Show()
 				return
 			}

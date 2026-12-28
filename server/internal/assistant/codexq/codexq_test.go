@@ -210,7 +210,6 @@ type deliveryFuncs struct {
 	CallNodeF    func(ctx context.Context, params map[string]any) error
 	SetWaitF     func(reason string) bool
 	LogWaitF     func(reason string)
-	MarkGoneF    func()
 	MarkFailureF func(ctx context.Context, code string)
 	FinishF      func(r proto.Resolution, by, failure string)
 }
@@ -222,7 +221,6 @@ func (d deliveryFuncs) CallNode(ctx context.Context, params map[string]any) erro
 }
 func (d deliveryFuncs) SetWait(reason string) bool                   { return d.SetWaitF(reason) }
 func (d deliveryFuncs) LogWait(reason string)                        { d.LogWaitF(reason) }
-func (d deliveryFuncs) MarkGone()                                    { d.MarkGoneF() }
 func (d deliveryFuncs) MarkFailure(ctx context.Context, code string) { d.MarkFailureF(ctx, code) }
 func (d deliveryFuncs) Finish(r proto.Resolution, by, failure string) {
 	d.FinishF(r, by, failure)
@@ -251,11 +249,15 @@ func TestDeliverRetryInterruptAndNativeGone(t *testing.T) {
 			}
 			return &rpc.Error{Code: proto.CodexAnswerGone}
 		},
-		SetWaitF:     func(r string) bool { lastWait = r; return true },
-		LogWaitF:     func(string) {},
-		MarkGoneF:    func() { markedGone.Store(true) },
-		MarkFailureF: func(context.Context, string) { t.Fatal("unexpected failure") },
-		FinishF:      func(proto.Resolution, string, string) { t.Fatal("native gone should wait for rollout fact") },
+		SetWaitF: func(r string) bool { lastWait = r; return true },
+		LogWaitF: func(string) {},
+		MarkFailureF: func(_ context.Context, code string) {
+			if code != proto.AnswerUnconfirmed {
+				t.Fatalf("native gone: got %q, want unconfirmed until a rollout fact arrives", code)
+			}
+			markedGone.Store(true)
+		},
+		FinishF: func(proto.Resolution, string, string) { t.Fatal("native gone should wait for rollout fact") },
 	})
 	if lastWait != "draft" || !sawInterrupt.Load() || !markedGone.Load() {
 		t.Fatalf("wait=%q sawInterrupt=%v markedGone=%v", lastWait, sawInterrupt.Load(), markedGone.Load())
@@ -269,7 +271,6 @@ func TestDeliverRetryInterruptAndNativeGone(t *testing.T) {
 		CallNodeF:    func(context.Context, map[string]any) error { return &rpc.Error{Code: screen.InputDraft} },
 		SetWaitF:     func(string) bool { return false },
 		LogWaitF:     func(string) {},
-		MarkGoneF:    func() {},
 		MarkFailureF: func(_ context.Context, code string) { gotCode = code },
 		FinishF:      func(proto.Resolution, string, string) {},
 	})
@@ -336,7 +337,6 @@ func waitingDeliveryHooks(t *testing.T) deliveryFuncs {
 			return changed
 		},
 		LogWaitF:     func(string) {},
-		MarkGoneF:    func() { t.Fatal("unexpected native question withdrawal") },
 		MarkFailureF: func(_ context.Context, code string) { t.Fatalf("unexpected delivery failure: %s", code) },
 	}
 }
@@ -445,6 +445,76 @@ func TestDeliverInterruptWakesAndResetsBackoff(t *testing.T) {
 				}
 			})
 		})
+	}
+}
+
+func TestQueuedCodexAnswerWakesOnIdle(t *testing.T) {
+	for _, tc := range []struct {
+		name, previous, current, reason string
+		stillBusy                       bool
+	}{
+		{"done", proto.StatusWorking, proto.StatusDone, "working", false},
+		{"idle", proto.StatusBlocked, proto.StatusIdle, "native_unavailable", false},
+		{"reconnected", proto.StatusUnknown, proto.StatusIdle, "working", false},
+		{"rollout lags", proto.StatusWorking, proto.StatusIdle, "working", true},
+		{"send lock held", proto.StatusWorking, proto.StatusDone, "delivery_busy", true},
+		{"older peer", proto.StatusWorking, proto.StatusIdle, "older_peer", true},
+		{"no reason", proto.StatusWorking, proto.StatusDone, "", true},
+		{"multiple questions", proto.StatusWorking, proto.StatusDone, "multiple_questions", true},
+		{"writer settling", proto.StatusUnknown, proto.StatusIdle, "protocol_unavailable", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				start := time.Now()
+				ix := sampleNativeIx(start)
+				ix.CanInterruptAnswer = false
+				answer := proto.Resolution{Answers: map[string]string{"Color?": "Green"}}
+				const idleAt = 32 * time.Second // Between probes at 31s and 61s.
+				recheck := make(chan struct{}, 1)
+				time.AfterFunc(idleAt, func() { RecheckOnIdle(recheck, &ix, ix.MachineID, tc.previous, tc.current) })
+				hooks := waitingDeliveryHooks(t)
+				var attempts []time.Duration
+				hooks.CallNodeF = func(_ context.Context, params map[string]any) error {
+					r := params["resolution"].(proto.Resolution)
+					if r.Answers["Color?"] != "Green" || r.Action != "" || params["id"] != ix.ID || params["created_at"] != ix.CreatedAt {
+						t.Fatalf("changed answer or occurrence: %v", params)
+					}
+					elapsed := time.Since(start)
+					attempts = append(attempts, elapsed)
+					if elapsed < idleAt || tc.stillBusy && elapsed == idleAt {
+						return busyDeliveryError(tc.reason)
+					}
+					return nil
+				}
+				finished := false
+				hooks.FinishF = func(_ proto.Resolution, _, failure string) { finished = failure == "" }
+				Deliver(t.Context(), ix, answer, "owner", time.Minute, nil, recheck, hooks)
+				want := []time.Duration{0, time.Second, 3 * time.Second, 7 * time.Second, 15 * time.Second, 31 * time.Second, idleAt}
+				if tc.stillBusy {
+					want = append(want, idleAt+time.Second)
+				}
+				if !finished || !slices.Equal(attempts, want) {
+					t.Fatalf("finished=%v attempts=%v, want success at %v", finished, attempts, want)
+				}
+			})
+		})
+	}
+}
+
+func TestRecheckOnIdleIgnoresUnrelatedSnapshots(t *testing.T) {
+	ix := sampleNativeIx(time.Now())
+	ch := make(chan struct{}, 1)
+	RecheckOnIdle(ch, &ix, "other", proto.StatusWorking, proto.StatusIdle)
+	for _, previous := range []string{"", proto.StatusIdle, proto.StatusDone, proto.StatusInterrupted, proto.StatusOffline} {
+		RecheckOnIdle(ch, &ix, ix.MachineID, previous, proto.StatusIdle)
+	}
+	for _, current := range []string{"", proto.StatusWorking, proto.StatusBlocked, proto.StatusUnknown, proto.StatusInterrupted, proto.StatusOffline} {
+		RecheckOnIdle(ch, &ix, ix.MachineID, proto.StatusWorking, current)
+	}
+	ix.ToolName = "request_user_input"
+	RecheckOnIdle(ch, &ix, ix.MachineID, proto.StatusWorking, proto.StatusDone)
+	if len(ch) != 0 {
+		t.Fatal("unrelated session, non-idle transition or synchronous question woke delivery")
 	}
 }
 

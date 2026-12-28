@@ -1504,7 +1504,7 @@ func TestInboxGroupReopenLeavesTheTwinAlone(t *testing.T) {
 			if it.Handling.State == HandlingLooking || it.status() != StatusAction {
 				t.Fatalf("the twin was woken on a reopened event: handling %+v, status %q", it.Handling, it.status())
 			}
-			if got := notesOf(h.f, "s1"); len(got) != 0 {
+			if got := deliveredTo(h.f, "s1"); len(got) != 0 {
 				t.Fatalf("the conversation was told %v", got)
 			}
 			h.Service.handPass(context.Background()) // the twin's pass: nothing it did on the item is released
@@ -1514,7 +1514,7 @@ func TestInboxGroupReopenLeavesTheTwinAlone(t *testing.T) {
 				it.status() != StatusAction || it.Tier != TierAction {
 				t.Fatalf("after the twin's pass: event %+v, handling %+v, status %q", it, it.Handling, it.status())
 			}
-			if got := notesOf(h.f, "s1"); len(got) != 0 {
+			if got := deliveredTo(h.f, "s1"); len(got) != 0 {
 				t.Fatalf("the twin's pass told the conversation %v", got)
 			}
 		})

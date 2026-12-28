@@ -4,6 +4,12 @@ The history of the rules in `docs/design/DESIGN_SYSTEM.md`: what was decided, wh
 
 ## 2026-12
 
+- **12-26 Only an Agent that an Agent or Persona started is a herdr tab's worker** (#42305, narrows the 11-12 entry of
+  #5180). The pane's position alone made every Agent outside a tab's first pane a worker, so conversations the user had
+  opened side by side in splits were in no list and no count. A tab's worker now also has to be `agent_introduced`
+  (#19545); an Agent opened by hand stays a row of its own. The Team panel, its timing and the lead's rollup are
+  unchanged for the workers that remain. Rejected: a setting to turn the fold off, which leaves the default hiding them.
+  Limit: an Agent started through herdr without that mark is listed too. Where: 3.3, 3.4, 4.8.
 - **12-23 The app icon counts Agents and Persona's cards, without the Inbox; a missing part no longer hides a number**
   (the owner's call after the phone's icon stayed at 0 and its switcher showed no numbers): the icon is
   `agents_needs_you + persona_cards` for every paired hub. Each switcher adds the roster's open Inbox items to its

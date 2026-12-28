@@ -130,6 +130,27 @@ func CheckSkipLifecycle(t *testing.T, fleet, restarted Fleet, setWriteError func
 	}
 }
 
+// QueuedQuestion is the asynchronous card used by the fleet queue tests. The
+// native delivery tests also supply the call ID and native question indices.
+func QueuedQuestion(id string) proto.Interaction {
+	return proto.Interaction{
+		ID: id, SessionID: "s1", Kind: proto.IxQuestion, Agent: "codex",
+		CanQueueAnswer: true, CanAnswerWorking: true, CanInterruptAnswer: true,
+		ToolName: "request_user_input_async", Questions: []proto.Question{{Question: "Color?"}},
+		CreatedAt: time.Now().UTC(), ExpiresAt: time.Now().Add(time.Minute),
+	}
+}
+
+// CheckRepeatedSubmissions checks the receipt for each tap, including a changed selection.
+func CheckRepeatedSubmissions(t *testing.T, h http.Handler, id string) {
+	t.Helper()
+	for _, answer := range []string{"Green", "Red", "Green"} {
+		if body := PostQueuedAnswer(t, h, id, answer, "", http.StatusAccepted); !strings.Contains(body, `"status":"queued"`) {
+			t.Fatalf("expected queued: %s", body)
+		}
+	}
+}
+
 // PostQueuedAnswer sends an answer through the fleet HTTP handler.
 func PostQueuedAnswer(t *testing.T, h http.Handler, id, answer, action string, want int) string {
 	t.Helper()
@@ -142,6 +163,19 @@ func PostQueuedAnswer(t *testing.T, h http.Handler, id, answer, action string, w
 		t.Fatalf("%s %s: %d %s", action, answer, out.Code, out.Body.String())
 	}
 	return out.Body.String()
+}
+
+// CheckQueueAttemptCount checks the worker lifecycle and returns the expected
+// number of explicit interrupts for the recorded requests.
+func CheckQueueAttemptCount(t *testing.T, attempts int, finish string) int {
+	t.Helper()
+	if attempts != 3 {
+		t.Fatalf("expected a busy probe, recheck and delivery attempt, got %d", attempts)
+	}
+	if finish == "interrupt" {
+		return 1
+	}
+	return 0
 }
 
 // CheckQueuedAnswers verifies recorded deliveries and counts the authorized interrupts.

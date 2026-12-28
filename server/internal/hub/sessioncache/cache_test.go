@@ -1300,3 +1300,99 @@ func TestAfterSeqMissesWhenFoldSpansCursor(t *testing.T) {
 		t.Fatalf("after_seq=1 before nil-Fold KindFold hit cache with items=%+v", p.Items())
 	}
 }
+
+func TestStoreLatestAndAfterCoverageBounds(t *testing.T) {
+	s := Session{listed: true, rev: 1}
+
+	t.Run("disjoint older latest read does not splice gap into newer pushed tail", func(t *testing.T) {
+		for _, hasMore := range []bool{false, true} {
+			var c Cache
+			k := keyOf("m", fmt.Sprintf("gap-%v", hasMore))
+			// Seed a high tail via push: covers (100, 102].
+			c.ApplyPush(k, s, Span{history: "h", fromSeq: ptr(100), toSeq: ptr(102)}, false, []proto.Item{
+				userItem(101, "q101"),
+				assistantItem(102, "a102"),
+			})
+			// Older in-flight latest read finishes covering only [0, 10] (or (4, 10]): disjoint from (100, 102].
+			c.Store(k, s, Query{limit: 10}, Page{
+				items:   []proto.Item{userItem(5, "q5"), assistantItem(10, "a10")},
+				hasMore: hasMore,
+				span:    Span{history: "h", toSeq: ptr(10)},
+			})
+			// Limit 3 must miss because only 2 contiguous tail items (101, 102) exist; must never serve [5, 10, 101, 102].
+			if got, ok := c.Lookup(k, s, Query{limit: 3}); ok {
+				t.Fatalf("hasMore=%v: disjoint older latest read spliced a gap and served %+v", hasMore, got.Items())
+			}
+			got, ok := c.Lookup(k, s, Query{limit: 2})
+			if !ok || len(got.Items()) != 2 || got.Items()[0].Seq != 101 || got.Items()[1].Seq != 102 || !got.HasMore() {
+				t.Fatalf("hasMore=%v: tail after disjoint read = %+v (ok=%v, hasMore=%v), want [101, 102] hasMore=true",
+					hasMore, got.Items(), ok, got.HasMore())
+			}
+		}
+	})
+
+	t.Run("overlapping older complete latest read lowers coveredFrom to 0 and clears older", func(t *testing.T) {
+		var c Cache
+		k := keyOf("m", "overlap-complete-latest")
+		c.ApplyPush(k, s, Span{history: "h", fromSeq: ptr(50), toSeq: ptr(52)}, false, []proto.Item{
+			userItem(51, "q51"),
+			assistantItem(52, "a52"),
+		})
+		// Overlapping complete latest read covering [0, 50] with hasMore=false joins contiguously with (50, 52].
+		c.Store(k, s, Query{limit: 10}, latestPage("h", false,
+			userItem(1, "q1"),
+			assistantItem(50, "a50"),
+		))
+		got, ok := c.Lookup(k, s, Query{limit: 10})
+		if !ok || len(got.Items()) != 4 || got.HasMore() {
+			t.Fatalf("after overlapping complete latest read: ok=%v len=%d hasMore=%v items=%+v; want hit with 4 items and hasMore=false",
+				ok, len(got.Items()), got.HasMore(), got.Items())
+		}
+	})
+
+	t.Run("narrower truncated older latest read does not poison older flag on complete entry", func(t *testing.T) {
+		var c Cache
+		k := keyOf("m", "narrow-older-latest")
+		c.Store(k, s, Query{limit: 10}, latestPage("h", false,
+			userItem(1, "q1"),
+			assistantItem(2, "a2"),
+			userItem(10, "q10"),
+			assistantItem(20, "a20"),
+		))
+		// Slower truncated latest read covering (1, 10] with hasMore=true must not poison e.older=true.
+		c.Store(k, s, Query{limit: 2}, Page{
+			items:   []proto.Item{assistantItem(2, "a2"), userItem(10, "q10")},
+			hasMore: true,
+			span:    Span{history: "h", toSeq: ptr(10)},
+		})
+		got, ok := c.Lookup(k, s, Query{limit: 10})
+		if !ok || len(got.Items()) != 4 || got.HasMore() {
+			t.Fatalf("after narrower truncated older latest read: ok=%v len=%d hasMore=%v; want hit with 4 items and hasMore=false",
+				ok, len(got.Items()), got.HasMore())
+		}
+	})
+
+	t.Run("overlapping after_seq=0 starting before coveredFrom clears older", func(t *testing.T) {
+		var c Cache
+		k := keyOf("m", "after-zero-clears-older")
+		c.Store(k, s, Query{limit: 10}, Page{
+			items:   []proto.Item{userItem(6, "q6"), assistantItem(10, "a10")},
+			hasMore: true,
+			span:    Span{history: "h", toSeq: ptr(10)},
+		})
+		c.Store(k, s, Query{after: true, afterSeq: 0}, Page{
+			items: []proto.Item{
+				userItem(1, "q1"),
+				userItem(6, "q6"),
+				assistantItem(10, "a10"),
+				assistantItem(12, "a12"),
+			},
+			span: Span{history: "h", fromSeq: ptr(0), toSeq: ptr(12)},
+		})
+		got, ok := c.Lookup(k, s, Query{limit: 10})
+		if !ok || len(got.Items()) != 4 || got.HasMore() {
+			t.Fatalf("after overlapping after_seq=0: ok=%v len=%d hasMore=%v; want hit with 4 items and hasMore=false",
+				ok, len(got.Items()), got.HasMore())
+		}
+	})
+}

@@ -159,8 +159,8 @@ func TestFoldSessionsStable(t *testing.T) {
 func TestFoldSessionsTabTeam(t *testing.T) {
 	list := []proto.Session{
 		foldRow("lead", proto.StateIdle, inTab("w1", "t1", 0)),
-		foldRow("busy", proto.StateWorking, inTab("w1", "t1", 1)),
-		foldRow("asks", proto.StateNeedsYou, inTab("w1", "t1", 2)),
+		foldRow("busy", proto.StateWorking, inTab("w1", "t1", 1, introduced)),
+		foldRow("asks", proto.StateNeedsYou, inTab("w1", "t1", 2, introduced)),
 		foldRow("next-tab", proto.StateWorking, inTab("w1", "t2", 1)),
 		foldRow("other-kind", proto.StateWorking, inTab("w1", "t1", 3, func(s *proto.Session) { s.SpaceKind = "orca" })),
 		foldRow("no-tab", proto.StateWorking, nil),
@@ -183,6 +183,40 @@ func TestFoldSessionsTabTeam(t *testing.T) {
 	}
 }
 
+// introduced marks a row as started by an Agent or Persona (agent_introduced, #19545).
+func introduced(s *proto.Session) { s.SetAgentIntroduced(true) }
+
+// An Agent the user opened in a split pane is a row of its own, whatever sits in the tab's first pane; only one an Agent
+// or Persona introduced is the lead's worker. Both fold paths agree (#42305).
+func TestFoldSessionsTabKeepsHandOpenedAgents(t *testing.T) {
+	for name, tc := range map[string]struct {
+		rows []proto.Session
+		want map[string]string
+	}{
+		"all by hand": {[]proto.Session{
+			foldRow("lead", proto.StateIdle, inTab("w1", "t1", 0)),
+			foldRow("mine", proto.StateNeedsYou, inTab("w1", "t1", 1)),
+			foldRow("mine-too", proto.StateWorking, inTab("w1", "t1", 2)),
+		}, map[string]string{}},
+		"mixed": {[]proto.Session{
+			foldRow("lead", proto.StateIdle, inTab("w1", "t1", 0)),
+			foldRow("mine", proto.StateNeedsYou, inTab("w1", "t1", 1)),
+			foldRow("teammate", proto.StateWorking, inTab("w1", "t1", 2, introduced)),
+		}, map[string]string{"teammate": "lead"}},
+	} {
+		fleet := FoldFleet(map[string][]proto.Session{"m": tc.rows}, nil)["m"]
+		if one := FoldSessions(tc.rows, nil); !SameRows(one, fleet) {
+			t.Fatalf("%s: the fold paths differ: %+v, %+v", name, one, fleet)
+		}
+		if got := foldOf(tc.rows); len(got) != len(tc.want) || got["teammate"] != tc.want["teammate"] {
+			t.Fatalf("%s: folded %v, want %v", name, got, tc.want)
+		}
+		if c := rowNamed(tc.rows, "lead").Children(); c.Workers != len(tc.want) || c.NeedsYou != 0 {
+			t.Fatalf("%s: the lead counts %+v", name, c)
+		}
+	}
+}
+
 // A tab folds only with exactly one lead: its first pane a shell (no Agent there), two rows claiming the first pane,
 // an offline or hidden Agent there, or a first pane that is a child's, leave its Agents peers (#5180).
 func TestFoldSessionsTabWithoutLead(t *testing.T) {
@@ -201,13 +235,13 @@ func TestFoldSessionsTabWithoutLead(t *testing.T) {
 		"pane unknown":    {foldRow("lead", proto.StateIdle, inTab("w1", "t1", -1))},
 	} {
 		list := append(lead,
-			foldRow("a", proto.StateWorking, inTab("w1", "t1", 1)),
-			foldRow("b", proto.StateNeedsYou, inTab("w1", "t1", 2)),
+			foldRow("a", proto.StateWorking, inTab("w1", "t1", 1, introduced)),
+			foldRow("b", proto.StateNeedsYou, inTab("w1", "t1", 2, introduced)),
 		)
 		f := FoldSessions(list, map[string]bool{"reviewer": true})
 		f.Apply(list)
 		for i := range list {
-			if list[i].Hierarchy != nil {
+			if s := &list[i]; s.FoldedUnder() != "" || s.FoldedAs() != "" || s.Children() != (proto.SessionChildren{}) {
 				t.Fatalf("%s: %s folds %+v", name, list[i].SessionID, list[i].Hierarchy)
 			}
 		}
@@ -219,9 +253,9 @@ func TestFoldSessionsTabWithoutLead(t *testing.T) {
 func TestFoldSessionsTabLeavesOfflineAndAssistantOut(t *testing.T) {
 	list := []proto.Session{
 		foldRow("lead", proto.StateWorking, inTab("w1", "t1", 0)),
-		foldRow("stopped", proto.StateOffline, inTab("w1", "t1", 1)),
+		foldRow("stopped", proto.StateOffline, inTab("w1", "t1", 1, introduced)),
 		foldRow("chat", proto.StateNeedsYou, inTab("w1", "t1", 2, func(s *proto.Session) { s.Assistant = true })),
-		foldRow("worker", proto.StateIdle, inTab("w1", "t1", 3)),
+		foldRow("worker", proto.StateIdle, inTab("w1", "t1", 3, introduced)),
 	}
 	if got := foldOf(list); len(got) != 1 || got["worker"] != "lead" {
 		t.Fatalf("folded %v", got)
@@ -237,8 +271,8 @@ func TestFoldSessionsTabLeavesOfflineAndAssistantOut(t *testing.T) {
 func TestFoldSessionsTabWorkerChild(t *testing.T) {
 	list := []proto.Session{
 		foldRow("lead", proto.StateIdle, inTab("w1", "t1", 0)),
-		foldRow("worker", proto.StateIdle, inTab("w1", "t1", 1)),
-		foldRow("other", proto.StateWorking, inTab("w1", "t1", 2)),
+		foldRow("worker", proto.StateIdle, inTab("w1", "t1", 1, introduced)),
+		foldRow("other", proto.StateWorking, inTab("w1", "t1", 2, introduced)),
 		foldRow("sub", proto.StateWorking, func(s *proto.Session) {
 			s.Agent, s.IsSubagent, s.ParentSessionID, s.RootSessionID = "codex", true, "worker", "worker"
 		}),
@@ -293,23 +327,27 @@ func TestFoldSessionsWithoutWalk(t *testing.T) {
 		}},
 		{name: "a lead and a worker in other tabs", may: true, list: []proto.Session{
 			foldRow("a", proto.StateWorking, inTab("w1", "t1", 0)),
-			foldRow("b", proto.StateIdle, inTab("w1", "t2", 1)),
+			foldRow("b", proto.StateIdle, inTab("w1", "t2", 1, introduced)),
+		}},
+		{name: "a split opened by hand", list: []proto.Session{
+			foldRow("a", proto.StateIdle, inTab("w1", "t1", 0)),
+			foldRow("b", proto.StateWorking, inTab("w1", "t1", 1)),
 		}},
 		{name: "a squad", may: true, folds: true, list: []proto.Session{
 			foldRow("lead", proto.StateIdle, inTab("w1", "t1", 0)),
-			foldRow("worker", proto.StateWorking, inTab("w1", "t1", 1)),
+			foldRow("worker", proto.StateWorking, inTab("w1", "t1", 1, introduced)),
 		}},
 		{name: "a squad without a pane index", list: []proto.Session{
-			foldRow("a", proto.StateIdle, inTab("w1", "t1", -1)),
-			foldRow("b", proto.StateWorking, inTab("w1", "t1", -1)),
+			foldRow("a", proto.StateIdle, inTab("w1", "t1", -1, introduced)),
+			foldRow("b", proto.StateWorking, inTab("w1", "t1", -1, introduced)),
 		}},
 		{name: "a squad whose lead is offline", list: []proto.Session{
 			foldRow("lead", proto.StateOffline, inTab("w1", "t1", 0)),
-			foldRow("worker", proto.StateWorking, inTab("w1", "t1", 1)),
+			foldRow("worker", proto.StateWorking, inTab("w1", "t1", 1, introduced)),
 		}},
 		{name: "a squad whose lead is hidden", hidden: map[string]bool{"lead": true}, list: []proto.Session{
 			foldRow("lead", proto.StateIdle, inTab("w1", "t1", 0)),
-			foldRow("worker", proto.StateWorking, inTab("w1", "t1", 1)),
+			foldRow("worker", proto.StateWorking, inTab("w1", "t1", 1, introduced)),
 		}},
 		{name: "a child", may: true, folds: true, list: []proto.Session{
 			foldRow("parent", proto.StateIdle, nil),
@@ -379,6 +417,9 @@ func TestFoldSessionsWithoutWalk(t *testing.T) {
 				if p := r.IntN(4) - 1; p >= 0 {
 					s.PaneIndex = &p
 				}
+			}
+			if r.IntN(2) == 0 {
+				s.SetAgentIntroduced(true)
 			}
 			switch r.IntN(6) {
 			case 0:
@@ -489,6 +530,9 @@ func TestFoldFleetMatchesFoldSessionsParity(t *testing.T) {
 				if p := r.IntN(4) - 1; p >= 0 {
 					s.PaneIndex = &p
 				}
+			}
+			if r.IntN(2) == 0 {
+				s.SetAgentIntroduced(true)
 			}
 			switch r.IntN(6) {
 			case 0:

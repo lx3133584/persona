@@ -336,8 +336,9 @@ func SameEngineHistory(a, b []EngineLeg) bool {
 	})
 }
 
-// FoldedAsWorker is SessionHierarchy.FoldedAs for a worker of a tab team: another running Agent in the tab whose first
-// pane runs the lead it folds under (docs/protocol/protocol.md "Session hierarchy", #5180).
+// FoldedAsWorker is SessionHierarchy.FoldedAs for a worker of a tab team: another running Agent, one an Agent or Persona
+// introduced, in the tab whose first pane runs the lead it folds under (docs/protocol/protocol.md "Session hierarchy",
+// #5180, #42305).
 const FoldedAsWorker = "worker"
 
 // FoldedAsSide is SessionHierarchy.FoldedAs for a side session (a Claude desktop app's side chat, /btw question or

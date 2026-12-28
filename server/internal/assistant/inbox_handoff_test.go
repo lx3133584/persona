@@ -17,26 +17,12 @@ import (
 // Hand to AI with write-back (inbox_handoff.go): the user hands an item to the main conversation, which may write
 // back to it with inbox_suggest (item); what the user does with its suggestion is told there.
 
-// notesOf are the texts the manager sent conversation sid with a plain session.send (its notes, not the user's words).
-func notesOf(f *fakeHub, sid string) []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	var out []string
-	for _, p := range f.agentSent {
-		if p["session_id"] == sid {
-			text, _ := p["text"].(string)
-			out = append(out, text)
-		}
-	}
-	return out
-}
-
 // toldMain waits for the main conversation to be told something containing want, and returns every note it got.
 func toldMain(t *testing.T, h *inboxHub, want string) []string {
 	t.Helper()
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		got := notesOf(h.f, "m1")
+		got := deliveredTo(h.f, "m1")
 		if strings.Contains(strings.Join(got, "\n"), want) {
 			return got
 		}
@@ -242,7 +228,7 @@ func TestInboxSuggestFromAHandoff(t *testing.T) {
 	if got := toMain(h.f); len(got) != 1 {
 		t.Fatalf("%d once-only sends to the main conversation, want only the hand-off", len(got))
 	}
-	for _, s := range notesOf(h.f, "s1") {
+	for _, s := range deliveredTo(h.f, "s1") {
 		if strings.Contains(s, "已经发出") {
 			t.Fatalf("the processing conversation was told of the send: %s", s)
 		}
@@ -420,7 +406,7 @@ func TestInboxHandedSuggestionNotes(t *testing.T) {
 		t.Fatalf("handback: %d %v", code, out)
 	}
 	toldMain(t, h, "交回给你去做")
-	if got := notesOf(h.f, "s1"); len(got) != 0 {
+	if got := deliveredTo(h.f, "s1"); len(got) != 0 {
 		t.Fatalf("another conversation it was handed to was told: %v", got)
 	}
 	if got := len(toMain(h.f)); got != 1 {

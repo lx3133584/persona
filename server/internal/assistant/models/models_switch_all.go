@@ -270,6 +270,9 @@ func (s *switchAllPlan) planPurposes() error {
 		if row.Inheritance == nil || row.Inheritance.Kind != assistantwire.ModelInheritanceKindChild || len(row.Inheritance.OverriddenFields) == 0 {
 			continue
 		}
+		if row.ID == PurposeAgent {
+			continue // the retired twin is configurable only by its own edit or an explicit model-profile switch
+		}
 		if IsTaskPurpose(row.ID) {
 			routines = append(routines, row)
 		} else if slices.ContainsFunc(row.Inheritance.OverriddenFields, func(f assistantwire.ModelOverrideField) bool {

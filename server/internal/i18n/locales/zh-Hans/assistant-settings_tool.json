@@ -273,6 +273,8 @@
   "model_profile_capture_note": "捕获当前用途、启动器设置和协作角色。督办巡检保留自己的设置。",
   "model_profile_save_only": "这里只保存方案；当前用途和启动器配置不变，明确切换到这个方案后才会应用。",
   "model_profile_unchanged": "模型方案 {profile} 已经完全是这些值，无需保存。",
+  "model_profile_revision": "版本 {revision}",
+  "model_profile_restart_confirmation": "此模型方案批准在重启后不可恢复，请重新检查并确认变更。",
   "title_terminal_cooldown": "终端模型不可用冷却",
   "change_terminal_cooldown": "终端模型冷却：{changes}。对后续模型不可用暂停生效。",
   "title_kb_rewrite_pacing": "知识库重写节奏",

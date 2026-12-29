@@ -1,6 +1,6 @@
 # Model profiles
 
-A model profile is an editable, named configuration. It holds default bindings for the six model categories (including Translation), selected model fields of managed launchers, and named execution tiers: the [Agent presets](#agent-presets-tiers). Launcher-backed purpose bindings and Agent presets may optionally set `permission_mode`. A profile does not hold credentials, endpoints, or the main chat's runtime.
+A model profile is an editable, named configuration. It holds default bindings for the six model categories (including Translation) and the Inbox AI twin, selected model fields of managed launchers, and named execution tiers: the [Agent presets](#agent-presets-tiers). Launcher-backed purpose bindings and Agent presets may optionally set `permission_mode`. A profile does not hold credentials, endpoints, or the main chat's runtime.
 
 Model profiles are optional. A new hub starts with an empty catalog and uses Model Configuration directly. The hub creates a profile only when you save one. Apply a saved profile when you want to use it. Hubs with saved profiles keep their catalog, active profile, presets, and switch history when they upgrade.
 
@@ -18,7 +18,9 @@ Ask Persona to switch to a profile you have saved. Persona uses:
 
 Deactivation and clearing show a phone confirmation with the affected profiles. When exact owner approval is enabled, either tool can use an `owner_action_prepare` item. The server rechecks the catalog revision and the card details before writing. Declining the card leaves the saved settings as they are.
 
-Related `model_profiles.bindings` / `model_profiles.tiers` writes and a following `model_profile_switch` can share one `owner_action_prepare` approval. Preparation builds a private sequential catalog plan, so every card and later switch sees the preceding items' after-images. Each execution checks the exact display and expected catalog revision against real storage: revisions advanced by earlier items in this batch match, while any external write causes a conflict. The first failure stops later items and reports completed and unexecuted positions. Rollback uses the same exact dry-run, rollback-point display and revision check. Ordinary direct profile switch/rollback behavior is unchanged when no exact batch item matches.
+Related `model_profiles.bindings` / `model_profiles.tiers` writes and a following `model_profile_switch` can share one `owner_action_prepare` approval. Preparation builds a private sequential catalog plan, so every card and later switch sees the preceding items' after-images. Each execution checks the exact display and expected catalog revision against real storage: revisions advanced by earlier items in this batch match, while any external write causes a conflict. The first failure stops later items and reports completed and unexecuted positions. Rollback uses the same exact dry-run, rollback-point display and revision check.
+
+Owner confirmation is based on the actual normalized write, not on the request's spelling. A profile edit, switch, rollback, deactivation or clear requires the owner's own phone confirmation whenever its live source, complete target profile, composed rollback, consumed/deleted rollback objects (including redo and bounded-stack eviction) or final differences touch `inbox.agent` or another protected model purpose. Only an operation that touches none of them can apply without that card; an older profile or an empty sparse rollback delta is not an exemption. Clear approval binds the exact profile and rollback contents it will delete, not only their names and count. Switch and rollback approvals are deliberately bound to one manager lifetime: after a restart an old independent-card approval or an already granted but unconsumed exact batch item cannot execute, and the change must be previewed and confirmed again. Other built-in exact batch operations keep their existing durable behavior. Balanced switch-all may create a profile only from its permitted batch categories and their required launchers; it never silently captures the twin slot, while explicit profile capture can still include it.
 
 With the Collaboration roles experiment enabled, the live `persona-context` snapshot lists role handles, descriptions, and execution settings on each turn. Otherwise it shows the active model profile and its tiers as before. Model calls use the changed configuration on their next invocation. Existing Agent sessions and running turns are not interrupted.
 
@@ -37,14 +39,15 @@ A capture copies the current collaboration roles into the saved profile when the
 | deploy | Model that follows a runbook reliably | Fast model for mechanical steps |
 | research | Long-context model | Economical long-context model |
 
-Profiles keep six slots for `assistant`, `agent.new`, `kb`, `inbox.triage`, `agent.delegate`, and `translate`.
+Profiles keep six category slots for `assistant`, `agent.new`, `kb`, `inbox.triage`, `agent.delegate`, and `translate`, plus the independent `inbox.agent` slot for the Inbox AI twin.
 The `assistant` slot sets Conversation defaults. Main chat, the background supervisor, and Lark /agent have separate
 overrides that keep their own records. Lark /agent follows Conversation defaults for its model and Agents for permissions
 it inherits.
 
 Information screening follows Information processing. Question delegation and Translation follow screening and apply
 their provider-specific model policies. A profile can set or clear any of the four slots independently. Omitting a slot
-keeps its current record. An empty object clears its saved model choices so it follows its default.
+keeps its current record. An empty object clears its saved model choices so it follows its default. The `inbox.agent`
+slot follows Agents when explicitly empty and remains untouched when omitted, including when switching an older profile.
 For the three background children, a model-only or effort-only binding keeps following the parent connection.
 The three root slots keep the legacy normalization of model-only records to their configured provider.
 Use `capture: true` to capture the saved bindings, or pair it with `pin_resolved: true` to capture effective model selections.

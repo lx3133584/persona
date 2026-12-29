@@ -140,7 +140,7 @@ func (p ModelPurpose) LaunchForm() string {
 	}
 	for _, id := range []string{p.ID, p.Parent} {
 		switch id {
-		case "assistant", "schedule", "lark.agent":
+		case "assistant", "schedule", "inbox.agent", "lark.agent":
 			return "headless"
 		case "agent.new", PurposeReviewCode:
 			return "engine"
@@ -152,20 +152,29 @@ func (p ModelPurpose) LaunchForm() string {
 	return ""
 }
 
-// ModelCategoryIDs is the legacy catalog and profile order. Membership does not define model inheritance.
+// ModelCategoryIDs is the legacy catalog and default-assignment order. Membership does not define model inheritance.
 var ModelCategoryIDs = []string{"assistant", "agent.new", "kb", "inbox.triage", "agent.delegate", "translate"}
 
-// The catalog also includes the uses set apart from their category: the opt-in overrides of Agents (agentsOverride),
-// in the order of Agents' uses, then the background supervisor's (#5806), then the In-meeting conversation's and
-// Meeting minutes' (#7980), then Main chat and Code review (review.code), last so the rows the apps drew before each
-// was listed keep their order; category-default assignment and model profiles must not write them.
+// PurposeAgent is the Inbox AI twin's independently configurable launcher purpose.
+const PurposeAgent = dispatchcap.PurposeAgent
+
+// ModelProfilePurposeIDs is the profile capture, edit and switch order. The AI twin is a profile purpose but not a
+// default-assignment category: saving or switching a profile may set it apart, while a missing entry leaves it unchanged.
+var ModelProfilePurposeIDs = append(slices.Clone(ModelCategoryIDs), PurposeAgent)
+
+// The catalog also includes independently configurable uses outside the six default categories: Lark /agent and its
+// guest, the background supervisor, the In-meeting conversation and Meeting minutes, Main chat, and the two review
+// purposes, in the order the apps drew them; category-default assignment must not write them.
 var ModelConfigIDs = append(slices.Clone(ModelCategoryIDs), PurposeLarkAgent, PurposeLarkxGuest, PurposeSupervise, kb.PurposeMeetingRoom, kb.PurposeMeetingMinutes, PurposeMain, PurposeReviewCode, PurposeReviewPlan)
+
+// AgentsOverride: a use of Agents the user may set apart (the AI twin, #4232). Lark /agent keeps its own record and
+// storage namespace but follows the conversation defaults, so it is not an Agents override.
+func AgentsOverride(id string) bool { return id == PurposeAgent }
 
 const PurposeMain = dispatchcap.PurposeMain
 
-// purposeInboxSession names the launcher rules a former AI twin conversation (origin:inbox) still continues under. It
-// is no model purpose: nothing starts one, and Model configuration neither lists nor sets it.
-const purposeInboxSession = dispatchcap.PurposeAgent
+// purposeInboxSession names the launcher rules an AI twin conversation (origin:inbox) continues under.
+const purposeInboxSession = PurposeAgent
 
 // LockModels remains for scheduled task grants and orphan task cleanup. Other callers use
 // ReadBinding and conditional edits owned by this component.
@@ -260,6 +269,7 @@ var ModelPurposes = []ModelPurpose{
 	// "Answering agents' questions" (delegate.go) is a category of its own, so it can run on a stronger model than the triage's (#3029).
 	{ID: "agent.delegate", Group: "group_default", Kind: "api", Uses: []modelUse{{Name: "use_delegate"}}, modelParent: "inbox.triage"},
 	{ID: PurposeTranslate, Group: "group_default", Kind: "api", Uses: []modelUse{{Name: "use_translate"}}, modelParent: "inbox.triage"},
+	inheritedModelPurpose(ModelPurpose{ID: PurposeAgent, Group: "group_agents", Kind: "launcher"}, "agent.new"),
 	// larkx's /agent and self-mention conversations run as ordinary assistant conversations unless this is set apart.
 	// It follows the conversation defaults, not interactive Agents: the unified channel pipeline already ran these
 	// on assistant before the purpose was connected (#25834).
@@ -417,14 +427,10 @@ const (
 
 func ModelKey(id string) string { return ModelKeyPrefix + id }
 
-// retiredTwinPurpose was the Inbox AI twin's use. Records stored for it stay as they were left and have no effect.
-const retiredTwinPurpose = "inbox.agent"
-
-// The AI twin, Lark /agent and a task's own use were retired with category-only settings. A fresh namespace keeps
-// dormant records (model_config.inbox.agent, model_config.lark.agent, model_config.task.<id>) inert, including their
-// revisions. Only a new user save creates such a record.
+// The AI twin, Lark /agent and a task's own use keep independent override records. The AI twin's older
+// model_config.inbox.agent records stay dormant; only a new user save creates its override record.
 func ModelRecordKey(id string) string {
-	if id == PurposeLarkAgent || IsTaskPurpose(id) {
+	if AgentsOverride(id) || id == PurposeLarkAgent || IsTaskPurpose(id) {
 		return ModelOverrideKeyPrefix + id
 	}
 	return ModelKey(id)

@@ -621,6 +621,15 @@ func (c *Component) MachineLauncherRoutes() {
 					unavailable = c.mainChatUnavailable(ctx, mid, all, list, c.host.RequestLang(r))
 				}
 			}
+		case PurposeAgent:
+			callCtx := ctx
+			if refresh {
+				callCtx = WithLauncherRefresh(ctx)
+			}
+			all, err = c.PickerLaunchersOn(callCtx, mid, "")
+			if err == nil {
+				list, err = c.inboxLaunchersOf(ctx, mid, all)
+			}
 		default:
 			callCtx := ctx
 			if refresh {
@@ -703,7 +712,7 @@ func (c *Component) MachineLauncherRoutes() {
 				out["tiers"], out["tiers_profile"] = tiers, map[string]string{"id": p.ID, "name": p.Name}
 			}
 		}
-		if purpose == "" || purpose == "agent.new" || purpose == "assistant" || purpose == PurposeSupervise {
+		if purpose == "" || purpose == "agent.new" || purpose == "assistant" || purpose == PurposeSupervise || purpose == PurposeAgent {
 			// The launchers whose latest check failed, and the providers left out here for their
 			// own-service rule (#8109), as the main chat's has them: listed off, with why
 			lang := c.host.RequestLang(r)

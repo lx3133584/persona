@@ -273,6 +273,8 @@
   "model_profile_capture_note": "Captures current purpose and launcher settings and the current collaboration roles. Supervision keeps its own setting.",
   "model_profile_save_only": "Saving changes the stored profile only; current purpose and launcher settings stay unchanged until you explicitly switch to it.",
   "model_profile_unchanged": "Model profile {profile} already has exactly those values; nothing to save.",
+  "model_profile_revision": "revision {revision}",
+  "model_profile_restart_confirmation": "This model profile approval is not recoverable after restart. Review and confirm the change again.",
   "title_terminal_cooldown": "Terminal model-unavailable cooldown",
   "change_terminal_cooldown": "Terminal model cooldown: {changes}. Applies to subsequent model-unavailable pauses.",
   "title_kb_rewrite_pacing": "Knowledge base rewrite pacing",

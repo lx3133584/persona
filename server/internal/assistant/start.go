@@ -419,6 +419,10 @@ func (s *Service) startOn(ctx context.Context, machine string, p StartParams, ma
 }
 
 func (s *Service) startOnResult(ctx context.Context, machine string, p StartParams, main bool) (proto.Session, bool, error) {
+	if p.Purpose == models.PurposeAgent {
+		// Model configuration is available to automation again, but the retired AI twin still starts no new conversation.
+		return proto.Session{}, false, models.RefusePick(http.StatusBadRequest, models.ErrModelPurposeNotFound)
+	}
 	preparing := time.Now()
 	spaceDispatchEffort := false
 	if p.Space != "" && p.Purpose == "" && p.GuestTools == nil && strings.TrimSpace(cmp.Or(p.Launcher, p.Runtime, p.Channel, p.Model)) == "" {

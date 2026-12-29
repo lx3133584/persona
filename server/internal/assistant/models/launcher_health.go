@@ -796,7 +796,7 @@ func (s *Component) HealthLoadLocked(ctx context.Context) {
 		}
 	}
 	b.Loaded = true
-	if migrated {
+	if migrated && !isReadOnlyHealth(ctx) {
 		s.healthSaveLocked(ctx)
 	}
 }

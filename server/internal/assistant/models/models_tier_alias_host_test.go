@@ -149,11 +149,12 @@ func TestChatSaveMigratesEveryPersistedRecordWithoutExtensionCatalog(t *testing.
 			t.Fatalf("%s = %+v, want model %s at revision 5", key, got, want)
 		}
 	}
-	// The retired AI twin's choice has no effect: it is left as it was, and does not stop the save.
-	for key, want := range map[string]string{ModelKey("inbox.agent"): "sonnet", ModelOverrideKeyPrefix + "inbox.agent": "haiku"} {
-		if got := aliasRecord(t, st, key); got.Binding.Model != want || got.Revision != 4 {
-			t.Fatalf("%s = %+v, want it left alone", key, got)
-		}
+	// The AI twin's dormant pre-override record stays untouched; its active override migrates like every other live record.
+	if got := aliasRecord(t, st, ModelKey("inbox.agent")); got.Binding.Model != "sonnet" || got.Revision != 4 {
+		t.Fatalf("dormant inbox.agent = %+v, want it left alone", got)
+	}
+	if got := aliasRecord(t, st, ModelOverrideKeyPrefix+"inbox.agent"); got.Binding.Model != "gw/fast" || got.Revision != 5 {
+		t.Fatalf("active inbox.agent = %+v, want model gw/fast at revision 5", got)
 	}
 	if got := aliasRecord(t, st, ModelKey("extension.unrelated")); got.Binding.Model != "sonnet" || got.Revision != 4 {
 		t.Fatalf("another provider's record changed: %+v", got)

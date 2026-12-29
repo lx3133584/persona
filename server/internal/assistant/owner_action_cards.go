@@ -170,6 +170,12 @@ func (s *Service) toolOwnerActionPrepare(ctx context.Context, machine, self stri
 		return "", err
 	}
 	batchSummary := i18n.T(s.lang(ctx), "assistant-owner_actions.batch", i18n.Args{"count": len(batch.Items), "phrases": strings.Join(phrases, " / "), "id": batch.ID})
+	for _, item := range batch.Items {
+		if item.Tool == "model_profile_switch" || item.Tool == "model_profile_rollback" {
+			batchSummary += "\n" + i18n.T(s.lang(ctx), "assistant-settings_tool.model_profile_restart_confirmation")
+			break
+		}
+	}
 	batchSummary += batch.BuiltinDisplays()
 	if len(batchSummary) > ownerActionMaxDisplay {
 		_ = book.CancelPending(context.Background(), batch.ID)

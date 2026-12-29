@@ -1,6 +1,6 @@
 {
   "name": "persona_settings",
-  "description": "读取或更改 Persona 设置。`list` 按 `category`/`query` 查找，`get` 读取。只改用户要求的设置，变更须经所有者确认（`autonomous` 下免卡审计），密钥在手机填写。设备设置用 `list` 加 `scope: \"device\"` 查找，选定的 `target` 传给 `get`/`set`/`reset`。遇 `unconfirmed` 先读当前值再重试。批量修改、模型和长期授权参见 `persona-settings` 技能。",
+  "description": "读取或更改 Persona 设置。`list` 按 `category`/`query` 查找，`get` 读取。停用前用 `references` 按 `key` 中的模型、启动器或 provider ID 精确反查全部引用，只读。新增模型用途及涉及 AI 分身的方案变更只能由所有者本人手机确认，不走引导自动保存或督办代答。只改用户要求的设置，变更须经所有者确认（`autonomous` 下免卡审计），密钥在手机填写。设备设置用 `list` 加 `scope: \"device\"` 查找，选定的 `target` 传给 `get`/`set`/`reset`。遇 `unconfirmed` 先读当前值再重试。批量修改、模型和长期授权参见 `persona-settings` 技能。",
   "input_schema": {
     "type": "object",
     "properties": {
@@ -9,6 +9,7 @@
         "enum": [
           "list",
           "get",
+          "references",
           "set",
           "test",
           "add",
@@ -20,7 +21,7 @@
       },
       "key": {
         "type": "string",
-        "description": "key from list"
+        "description": "key from list, or exact model/launcher/provider ID for references"
       },
       "grant_scope": {
         "type": "boolean",

@@ -41,7 +41,7 @@ Since #5806 the catalog lists `assistant.supervise` once, after the six categori
 The row matches `GET /api/v1/model-config/purposes/assistant.supervise`. It has `kind: "launcher"`,
 `launch: "headless"`, `parent` and `category_id` of `assistant`, and an independent override and revision.
 Its group is `group_assistant` and `inherited_from` names Conversation defaults when the override is empty.
-The catalog order preserves the positions older clients expect. Profiles keep their six category slots.
+The catalog order preserves the positions older clients expect. Profiles keep their six category slots plus the AI twin slot.
 
 Before #5806 the catalog left it out and each client asked for it by its ID with one more request. No client changed with #5806; each of them already draws one row when the catalog lists the purpose:
 
@@ -54,6 +54,10 @@ Before #5806 the catalog left it out and each client asked for it by its ID with
 Builds from before each client asked by ID (web before #5082, Apple before #5083, Android before #5084) draw the listed row with the name and group the hub sends, with no words of their own for it: the web and Android list every catalog purpose by `launch` or `group`; Apple lists a non-category purpose that has `fields` of its own and a `category_id` other than its ID, without the "Follow Main Chat" line, and its editor offers "Restore Default". None of them counts rows or reads the catalog by position, and the editor works from the purpose's `fields`. Done on Apple (#5806's Apple part, `docs/apple/ios.md` "Background supervisor"): no request by ID once the catalog lists the row, each purpose's `description` under its name in the list, and `MOCK_SUPERVISE_LISTED=1` makes `scripts/mock/mock_hub.py` list the row with descriptions (without the flag its catalog leaves it out, the path of a hub before #5806). Android draws `description` since #5802 and never asked by ID for a listed row. Done on the web (#5806's web part, `docs/web/web.md` "Background supervisor"): it moves a listed row up to right after Main chat, asks by ID only when the catalog leaves the row out, and shows every purpose's `description` under its name.
 
 “Triage and summary” currently runs as one call, entirely under information screening; categories do not split it into two calls. persona gets no separate model override. A voice plugin's upstream audio model stays within that plugin's scope, outside the six launcher / text-API categories; text tasks handed from voice to the main chat use the main-chat model. This does not take over external Claude Code Skills or users' existing external sessions.
+
+## Read every model or launcher reference
+
+Before retiring a model, launcher, or provider, call `persona_settings` with `{"action":"references","key":"<exact-id>"}`. The read-only JSON result contains `query` and `references`; every reference has a `kind`, its public setting `key`, and the binding, candidate, or model-field `value`. It covers active independent `model_config` overrides (including the AI twin and records whose task or extension no longer appears in the live catalog), custom extension candidates and saved supervision fallbacks, saved `model_profiles` purpose and launcher fields, saved and live collaboration-role candidates, configured purpose/quota/machine recovery routes, managed and unmanaged launcher defaults, main/legacy/review baselines, direction pins, conversation model picks with active logical-segment overrides, current device-session bindings, and rollback images. A bare launcher name also matches its `launcher.<name>` provider ID. Matching is exact, case/window-normalized, or through explicitly declared aliases, never substring or vendor-tail guessing. Inheritance, explicit aliases and normalized device echoes add `resolved:true`; rollback entries use `model_profiles.rollback.<id>…`. Dormant pre-override records, full role records, credentials, headers, and environment values are never returned.
 
 ## Providers and execution methods
 
@@ -74,7 +78,7 @@ It is returned by the model-configuration list and detail endpoints, never store
 
 | Purpose | `kind` | `launch` | Execution |
 | --- | --- | --- | --- |
-| `assistant`, `schedule`, `task.*`, `assistant.supervise`, `meeting.room`, `lark.agent` | `launcher` | `headless` | Background process, without a terminal panel (`meeting.room`: always Claude Code's CLI, #7980) |
+| `assistant`, `schedule`, `task.*`, `assistant.supervise`, `meeting.room`, `inbox.agent`, `lark.agent` | `launcher` | `headless` | Background process, without a terminal panel (`meeting.room`: always Claude Code's CLI, #7980) |
 | `agent.new` | `launcher` | `engine` | Interactive Agent in the target computer's terminal host |
 | `kb`, `inbox.triage`, `agent.delegate`, `meeting.minutes`, other API purposes, `extension.*` | `api` | omitted | HTTP requests sent directly by the assistant; with a Claude Code, Codex, or Antigravity launcher that has no Messages gateway picked, one isolated headless CLI run (`claude -p`, `codex exec`, or `agy -p`) per request on the main chat's computer (#5823, #12027) |
 | `plugin.*` | `plugin` | omitted | The plugin's own model service |
@@ -754,11 +758,11 @@ GET `/api/v1/model-config/purposes/lark.agent` returns this purpose's own revisi
 
 The web catalog includes the separate row and a reset-to-follow action. Android uses its existing `/agent` model entry and editor. The Apple editor edits a child with writable `fields` in place and redirects a read-only one to its category (#5925, #6029).
 
-## The AI twin's use (retired, #4232)
+## The AI twin's model configuration (#4232)
 
-`inbox.agent` was the model of the Inbox's AI twin, set apart from Agents. The twin is retired (`docs/assistant/inbox.md`, "The retired AI twin"): the catalog no longer lists the use, its single-item GET and PATCH answer as for an unknown one, and model profiles and Switch all models leave it out. What was saved (`model_config.overrides.v1.inbox.agent`, a profile's entry) stays stored and ignored, so an older manager could go on from it. A web or Apple client still drops the row when an older hub lists it.
+`inbox.agent` is the Inbox AI twin's model binding, set apart from Agents. Its single-item GET is available to automation again, and `persona_settings` supports `get`/`set`/`test`; every write requires the owner's own phone confirmation, never a guided automatic save or a supervisor answer. The App catalog still omits the row. Model profiles capture, edit, and apply its `inbox.agent` slot; Switch all models still leaves it out. An old profile that omits the slot leaves the current binding unchanged, while an explicitly empty binding follows Agents. New saves use `model_config.overrides.v1.inbox.agent`; the older `model_config.inbox.agent` record stays dormant and unchanged.
 
-A stored conversation of the twin that is opened again runs on the launcher it started on, always in permission mode `default` ([inbox.md](inbox.md), "The retired AI twin").
+Making the binding configurable does not revive new AI twin conversations: the launch path still refuses `inbox.agent`, and no message starts one merely because this setting exists. Existing stored conversations retain their established execution and permission boundaries.
 
 Clients find a use set apart from Agents by data, not by ID: a purpose with `parent: "agent.new"` and writable `fields` is an Agents override (web `agentsOverride`, Apple `ModelConfigurationModel.followsAgents`), shown with "Separately configured" / "Follow Agents".
 

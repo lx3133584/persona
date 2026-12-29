@@ -78,8 +78,14 @@ func TestManagedProfileBindingsSaveReadbackAndExplicitApply(t *testing.T) {
 	if event := state.Events[0]; event.Action != "save" || event.To != "performance" || event.By.Kind != "assistant" || !slices.Equal(event.Changed, wantChanges) {
 		t.Fatalf("save audit: %+v, want %v", event, wantChanges)
 	}
-	// Saving was deliberately not an apply. An explicit switch changes live settings and retains the standard rollback.
-	requireProfileMCP(t, s, "model_profile_switch", map[string]any{"id": "performance"}, nil)
+	// Saving was deliberately not an apply. A protected live purpose now needs the owner's exact approval before
+	// the explicit switch changes live settings and retains the standard rollback.
+	applied := runManagedProfileTool(t, s, "model_profile_switch", map[string]any{"id": "performance"}, true, func(card proto.Interaction) {
+		if !card.OwnerProposal {
+			t.Errorf("protected ordinary profile switch was not owner-only: %+v", card)
+		}
+	}, nil)
+	managedToolText(t, applied)
 	if current, err := s.models().ModelRecord(ctx, "agent.new"); err != nil || current.Binding.Model != "profile-new" || current.Binding.Effort != "high" {
 		t.Fatalf("explicit apply: %+v %v", current, err)
 	}
@@ -145,7 +151,12 @@ func TestManagedProfileClearPurposeRestoresInheritance(t *testing.T) {
 	if !ok || binding != (ModelBinding{}) {
 		t.Fatalf("null did not make an explicit inherit binding: %+v", p.Purposes)
 	}
-	requireProfileMCP(t, s, "model_profile_switch", map[string]any{"id": "performance"}, nil)
+	applied := runManagedProfileTool(t, s, "model_profile_switch", map[string]any{"id": "performance"}, true, func(card proto.Interaction) {
+		if !card.OwnerProposal {
+			t.Errorf("clearing a protected purpose was not owner-only: %+v", card)
+		}
+	}, nil)
+	managedToolText(t, applied)
 	if current, err := s.models().ModelRecord(ctx, "agent.new"); err != nil || current.Binding != (ModelBinding{}) {
 		t.Fatalf("apply did not restore inheritance: %+v %v", current, err)
 	}
@@ -197,7 +208,7 @@ func TestModelProfileCaptureCopiesLiveRolesAndPreservesCurrentConfiguration(t *t
 	}, nil)
 	managedToolText(t, result)
 	p := managedProfile(t, s, "performance")
-	if len(p.Purposes) != len(models.ModelCategoryIDs) || p.Purposes["agent.new"] != live.Binding {
+	if len(p.Purposes) != len(models.ModelProfilePurposeIDs) || p.Purposes["agent.new"] != live.Binding {
 		t.Fatalf("capture purposes: %+v", p.Purposes)
 	}
 	if got := p.Tiers["dev"]; got.Model != "live-new" || len(got.Candidates) != 0 || len(p.Tiers) != 5 {

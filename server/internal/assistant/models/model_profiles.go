@@ -345,7 +345,7 @@ func (e modelEvaluator) normalizeLegacyBinding(id string, b assistantwire.ModelB
 // normalizeProfilePurposes preserves absent entries, explicit empty bindings, and effort-only bindings.
 func (e modelEvaluator) normalizeProfilePurposes() (map[string]assistantwire.ModelBinding, error) {
 	var out map[string]assistantwire.ModelBinding
-	for _, id := range ModelCategoryIDs {
+	for _, id := range ModelProfilePurposeIDs {
 		b, ok := e.overlay[id]
 		if !ok {
 			continue
@@ -515,7 +515,17 @@ func (c *Component) CaptureModels(ctx context.Context) (map[string]assistantwire
 	return c.captureModelsWithOptions(ctx, false)
 }
 
+// captureModelsForSwitchAll excludes the independently controlled twin while retaining every legacy switch-all category
+// and only the launchers those categories and role tiers use. Explicit profile capture still calls CaptureModels.
+func (c *Component) captureModelsForSwitchAll(ctx context.Context) (map[string]assistantwire.ModelBinding, map[string]LauncherModels, map[string]ModelTier, error) {
+	return c.captureModelsWithFilter(ctx, false, func(id string) bool { return slices.Contains(ModelCategoryIDs, id) })
+}
+
 func (c *Component) captureModelsWithOptions(ctx context.Context, pinResolved bool) (map[string]assistantwire.ModelBinding, map[string]LauncherModels, map[string]ModelTier, error) {
+	return c.captureModelsWithFilter(ctx, pinResolved, nil)
+}
+
+func (c *Component) captureModelsWithFilter(ctx context.Context, pinResolved bool, allowPurpose func(string) bool) (map[string]assistantwire.ModelBinding, map[string]LauncherModels, map[string]ModelTier, error) {
 	stored, err := c.ReadStoredLaunchers(ctx)
 	if err != nil {
 		return nil, nil, nil, err
@@ -530,7 +540,10 @@ func (c *Component) captureModelsWithOptions(ctx context.Context, pinResolved bo
 	tiers := map[string]ModelTier{}
 	rolesEnabled := c.collaborationRolesEnabled(ctx)
 	l := c.RequestCtxLang(ctx)
-	for _, id := range ModelCategoryIDs {
+	for _, id := range ModelProfilePurposeIDs {
+		if allowPurpose != nil && !allowPurpose(id) {
+			continue
+		}
 		r, err := c.ModelRecord(ctx, id)
 		if err != nil {
 			return nil, nil, nil, err

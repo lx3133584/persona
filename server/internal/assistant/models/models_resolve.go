@@ -30,6 +30,9 @@ func (c *Component) ModelBaseline(ctx context.Context, p ModelPurpose) (assistan
 // #25834 Lark /agent's provider, model and effort follow the Conversation defaults, while its permission mode still
 // follows Agents (agent.new), as before: moving the model did not change what it may do without asking.
 func PermissionParent(p ModelPurpose) string {
+	if p.ID == PurposeAgent {
+		return "" // the AI twin never inherits its parent's permission mode
+	}
 	if p.ID == PurposeLarkAgent {
 		return "agent.new"
 	}
@@ -240,6 +243,9 @@ func MergeModel(base, over assistantwire.ModelBinding) assistantwire.ModelBindin
 
 // EffectiveModel merges a sparse binding and fills purpose defaults.
 func EffectiveModel(p ModelPurpose, base, over assistantwire.ModelBinding) assistantwire.ModelBinding {
+	if p.ID == PurposeAgent {
+		base.PermissionMode = "" // never inherit an Agent permission mode; only the twin's explicit mode may remain
+	}
 	if p.ID == "inbox.triage" && p.modelParent != "" && over.Provider != "" {
 		// An explicit triage connection owns its model and effort, even when KB uses the same connection.
 		base = assistantwire.ModelBinding{ConfigDir: base.ConfigDir}

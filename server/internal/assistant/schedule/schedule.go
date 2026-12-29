@@ -705,6 +705,7 @@ func (c *Component) LoadSchedule(ctx context.Context) *Schedule {
 	sc := &c.sched
 	sc.Mu.Lock()
 	defer sc.Mu.Unlock()
+	readOnly := models.TaskViewMemoFrom(ctx) != nil
 	if sc.Loaded {
 		return sc
 	}
@@ -750,34 +751,36 @@ func (c *Component) LoadSchedule(ctx context.Context) *Schedule {
 			return sc
 		}
 		tasks = TasksFrom(routines, fs)
-		if hasCAS {
-			newRev, saved, err := cas.CompareSettingRevision(ctx, TasksKey, tasksRev, tasks)
-			if err != nil {
+		if !readOnly {
+			if hasCAS {
+				newRev, saved, err := cas.CompareSettingRevision(ctx, TasksKey, tasksRev, tasks)
+				if err != nil {
+					c.host.ObserveStoreWriteErr(err)
+					c.host.Logf("save tasks: %v", err)
+					return sc
+				}
+				if saved {
+					tasksRev = newRev
+				} else {
+					// Another manager initialized assistant.tasks concurrently: adopt its committed list.
+					tasks = nil
+					if tasksRev, _, err = cas.SettingWithRevision(ctx, TasksKey, &tasks); err != nil {
+						c.host.Logf("reload tasks after init conflict: %v", err)
+						return sc
+					}
+				}
+			} else if err := st.PutSetting(ctx, TasksKey, tasks); err != nil {
 				c.host.ObserveStoreWriteErr(err)
 				c.host.Logf("save tasks: %v", err)
 				return sc
 			}
-			if saved {
-				tasksRev = newRev
-			} else {
-				// Another manager initialized assistant.tasks concurrently: adopt its committed list.
-				tasks = nil
-				if tasksRev, _, err = cas.SettingWithRevision(ctx, TasksKey, &tasks); err != nil {
-					c.host.Logf("reload tasks after init conflict: %v", err)
-					return sc
+			if len(fs) > 0 {
+				if err := st.PutSetting(ctx, FollowupsKey, []Followup{}); err != nil {
+					c.host.Logf("empty the old follow-ups: %v", err)
 				}
 			}
-		} else if err := st.PutSetting(ctx, TasksKey, tasks); err != nil {
-			c.host.ObserveStoreWriteErr(err)
-			c.host.Logf("save tasks: %v", err)
-			return sc
+			c.host.Logf("schedule: %d routines and %d follow-ups moved into one task list", len(routines), len(fs))
 		}
-		if len(fs) > 0 {
-			if err := st.PutSetting(ctx, FollowupsKey, []Followup{}); err != nil {
-				c.host.Logf("empty the old follow-ups: %v", err)
-			}
-		}
-		c.host.Logf("schedule: %d routines and %d follow-ups moved into one task list", len(routines), len(fs))
 	}
 	var runs []ScheduleRun
 	runsRev, _, err := readSetting(RunsKey, &runs)
@@ -808,7 +811,7 @@ func (c *Component) LoadSchedule(ctx context.Context) *Schedule {
 	sc.FailureNotices, sc.noticesRev, sc.persistedNotices = failureNotices, noticesRev, cloneFailureNoticeBook(failureNotices)
 	c.quietRuns.Restore(sc.Runs, c.host.QuietRowAt) // quiet runs' conversations stay out of Unread across a restart
 	upgraded := slices.Clone(sc.Tasks)
-	if UpgradeDefaultRoutines(upgraded) {
+	if !readOnly && UpgradeDefaultRoutines(upgraded) {
 		if err := c.SaveLocked(sc, upgraded); err == nil {
 			c.host.Logf("schedule: the default 早报 / 晚报 prompts brought up to date")
 		}

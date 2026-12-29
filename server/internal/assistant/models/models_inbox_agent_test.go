@@ -16,33 +16,41 @@ import (
 	"github.com/nwverse/persona/server/internal/rpc"
 )
 
-// The AI twin's model choice is retired: it is in no catalog and cannot be set or read as a purpose, a record stored for
-// it is left alone and keeps no launcher in use, and Inbox triage and the knowledge base keep theirs.
-func TestInboxAgentPurposeIsRetired(t *testing.T) {
+// The AI twin's model choice is configurable to automation again without adding an App catalog row. Its pre-override
+// record stays dormant and unchanged while new saves use the independent override namespace.
+func TestInboxAgentPurposeConfigurationKeepsLegacyRecord(t *testing.T) {
 	s, _, _ := modelService(t)
 	ctx := t.Context()
 	putLaunchers(t, s, StoredLauncher{ManagedLauncher: proto.ManagedLauncher{Name: "twin-fast"}})
 	stored := ModelRecord{Revision: 4, Binding: assistantwire.ModelBinding{Provider: "launcher.twin-fast", Model: "old"}}
-	if err := s.host.Store().PutSetting(ctx, ModelKey("inbox.agent"), stored); err != nil {
+	if err := s.host.Store().PutSetting(ctx, ModelKey(PurposeAgent), stored); err != nil {
 		t.Fatal(err)
 	}
-	for _, path := range []string{"/api/v1/model-config", "/api/v1/model-config?view=inheritance"} {
-		r := request(s, http.MethodGet, path, "")
-		if r.Code != http.StatusOK || strings.Contains(r.Body.String(), `"inbox.agent"`) || !strings.Contains(r.Body.String(), `"inbox.triage"`) || !strings.Contains(r.Body.String(), `"kb"`) {
-			t.Fatalf("GET %s: %d %s", path, r.Code, r.Body.String())
-		}
+	r := request(s, http.MethodGet, "/api/v1/model-config", "")
+	if r.Code != http.StatusOK || strings.Contains(r.Body.String(), `"inbox.agent"`) || !strings.Contains(r.Body.String(), `"inbox.triage"`) || !strings.Contains(r.Body.String(), `"kb"`) {
+		t.Fatalf("GET App catalog: %d %s", r.Code, r.Body.String())
 	}
-	for _, method := range []string{http.MethodPut, http.MethodPatch} {
-		if w := modelRequest(s, method, "inbox.agent", `{"revision":4,"provider":"launcher.twin-fast","model":"new"}`); w.Code != http.StatusNotFound {
-			t.Fatalf("%s inbox.agent: %d %s", method, w.Code, w.Body.String())
-		}
+	r = request(s, http.MethodGet, "/api/v1/model-config?view=inheritance", "")
+	if r.Code != http.StatusOK || !strings.Contains(r.Body.String(), `"inbox.agent"`) || !strings.Contains(r.Body.String(), `"inbox.triage"`) || !strings.Contains(r.Body.String(), `"kb"`) ||
+		strings.Contains(r.Body.String(), "assistant-models.name_inbox_agent") || strings.Contains(r.Body.String(), "assistant-models.desc_inbox_agent") || strings.Contains(r.Body.String(), "assistant-models.perm_source_safety_boundary") {
+		t.Fatalf("GET inheritance catalog: %d %s", r.Code, r.Body.String())
 	}
-	if uses, err := s.ProviderModelUses(ctx, "launcher.twin-fast"); err != nil || len(uses) != 0 {
-		t.Fatalf("the stored choice keeps its launcher in use: %v %v", uses, err)
+	if w := modelRequest(s, http.MethodPut, PurposeAgent, `{"revision":0,"provider":"launcher.twin-fast","model":"new"}`); w.Code != http.StatusOK {
+		t.Fatalf("PUT inbox.agent: %d %s", w.Code, w.Body.String())
+	}
+	if w := modelRequest(s, http.MethodPatch, PurposeAgent, `{"revision":1,"model":"next"}`); w.Code != http.StatusOK {
+		t.Fatalf("PATCH inbox.agent: %d %s", w.Code, w.Body.String())
+	}
+	if uses, err := s.ProviderModelUses(ctx, "launcher.twin-fast"); err != nil || len(uses) != 1 {
+		t.Fatalf("the active choice does not protect its launcher: %v %v", uses, err)
 	}
 	var kept ModelRecord
-	if ok, err := s.host.Store().Setting(ctx, ModelKey("inbox.agent"), &kept); err != nil || !ok || kept.Revision != 4 || kept.Binding.Model != "old" {
-		t.Fatalf("the stored choice changed: %v %v %+v", ok, err, kept)
+	if ok, err := s.host.Store().Setting(ctx, ModelKey(PurposeAgent), &kept); err != nil || !ok || kept.Revision != 4 || kept.Binding.Model != "old" {
+		t.Fatalf("the dormant record changed: %v %v %+v", ok, err, kept)
+	}
+	active, err := s.ModelRecord(ctx, PurposeAgent)
+	if err != nil || active.Revision != 2 || active.Binding.Model != "next" {
+		t.Fatalf("the active override = %+v, %v", active, err)
 	}
 }
 

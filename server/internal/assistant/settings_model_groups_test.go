@@ -17,10 +17,21 @@ import (
 )
 
 var modelGroupSettingKeys = []string{
+	"model_config.assistant",
+	"model_config.agent.new",
 	"model_config.kb",
 	"model_config.inbox.triage",
 	"model_config.agent.delegate",
 	"model_config.translate",
+	"model_config.inbox.agent",
+	"model_config.lark.agent",
+	"model_config.larkx.guest",
+	"model_config.assistant.supervise",
+	"model_config.meeting.room",
+	"model_config.meeting.minutes",
+	"model_config.assistant.main",
+	"model_config.review.code",
+	"model_config.review.plan",
 }
 
 func modelGroupArgs(t *testing.T, action, key string, value any) json.RawMessage {

@@ -124,6 +124,11 @@ func (c *Component) prepareModelGroupPatchLocked(ctx context.Context, id string,
 	if err != nil {
 		return out, err
 	}
+	if p.Kind == "launcher" && b.Model != "" {
+		if err := CheckModelID(b.Model); err != nil {
+			return out, err
+		}
+	}
 	// An explicitly named model is a local advertised-list choice: reject it before triage or launcher work and name
 	// the valid models. Effort is checked after resolution below, since a provider switch without a model lands on the
 	// new provider's default rather than the old effective model.
@@ -136,7 +141,13 @@ func (c *Component) prepareModelGroupPatchLocked(ctx context.Context, id string,
 	if err != nil {
 		return out, err
 	}
-	if b != (assistantwire.ModelBinding{}) {
+	clearsOverride := len(modelOverrideFields(p.Override)) != 0 && len(modelOverrideFields(b)) == 0
+	switch {
+	case clearsOverride:
+		if err := c.validateClearedOverride(ctx, p, b, effective, providers); err != nil {
+			return out, err
+		}
+	case b != (assistantwire.ModelBinding{}):
 		if strictList {
 			if err := ValidateBackgroundGroupEffort(providers, in, b, effective); err != nil {
 				return out, err
@@ -203,15 +214,23 @@ func (c *Component) commitModelGroupPatchLocked(ctx context.Context, approved Mo
 
 // ApplyModelGroupPatch also reads the saved view for the settings tool's receipt.
 func (c *Component) ApplyModelGroupPatch(ctx context.Context, approved ModelGroupPreparation) (string, error) {
+	id := approved.purpose.ID
+	committed := ModelRecord{Revision: approved.Revision() + 1, Binding: approved.binding}
 	c.models.Mu.Lock()
-	defer c.models.Mu.Unlock()
-	if err := c.commitModelGroupPatchLocked(ctx, approved); err != nil {
+	err := c.commitModelGroupPatchLocked(ctx, approved)
+	c.models.Mu.Unlock()
+	if err != nil {
 		return "", err
 	}
-	id := approved.purpose.ID
+	if id == PurposeSupervise || id == PurposeReviewPlan {
+		c.host.ProfileChanged(ctx) // match the single-purpose HTTP writer, once and only after a successful commit
+	}
 	text, err := c.ModelGroupSetting(c.freshModelRead(ctx), id)
 	if err != nil {
 		return fmt.Sprintf("Saved %s, but reading back the saved view failed: %v", ModelKey(id), err), nil
+	}
+	if latest, readErr := c.ModelRecord(ctx, id); readErr == nil && latest.Revision != committed.Revision {
+		return fmt.Sprintf("%s\nThis save committed revision %d; a later write is now shown (revision %d).", text, committed.Revision, latest.Revision), nil
 	}
 	return text, nil
 }

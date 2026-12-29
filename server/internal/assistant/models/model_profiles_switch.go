@@ -3,6 +3,7 @@ package models
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -16,6 +17,8 @@ import (
 
 // ---- switching ----
 
+var errModelProfileOwnerRequired = errors.New("owner confirmation is required when a model profile changes a protected model purpose")
+
 // modelProfileSwitch is what applyModelProfile and rollbackModelProfile did.
 type modelProfileSwitch struct {
 	From, To string
@@ -28,10 +31,12 @@ type ModelProfileApproval struct {
 	Revision       int64  `json:"-"`
 	Display        string `json:"-"`
 	digest, active string
+	requiresOwner  bool
 }
 
-func (a ModelProfileApproval) Digest() string { return a.digest }
-func (a ModelProfileApproval) Active() string { return a.active }
+func (a ModelProfileApproval) Digest() string      { return a.digest }
+func (a ModelProfileApproval) Active() string      { return a.active }
+func (a ModelProfileApproval) RequiresOwner() bool { return a.requiresOwner }
 
 // A preview records the proposal. A confirmed switch checks the same plan it will commit.
 type profileSwitchCheck struct {
@@ -39,12 +44,12 @@ type profileSwitchCheck struct {
 	approved *ModelProfileApproval
 }
 
-func (check profileSwitchCheck) verify(live modelEvaluator, state ModelProfileState, revision int64, display string, purposes map[string]assistantwire.ModelBinding, launchers map[string]LauncherModels) error {
+func (check profileSwitchCheck) verify(live modelEvaluator, state ModelProfileState, revision int64, display string, purposes map[string]assistantwire.ModelBinding, launchers map[string]LauncherModels, objectDigest string) error {
 	basis, err := live.profileBindingDigest(purposes, launchers)
 	if err != nil {
 		return err
 	}
-	fresh := ModelProfileApproval{Revision: revision, Display: display, digest: bindingDigest(state.RoleRevision, basis)}
+	fresh := ModelProfileApproval{Revision: revision, Display: display, digest: bindingDigest(state.RoleRevision, basis, objectDigest)}
 	if check.preview != nil {
 		*check.preview = fresh
 		return nil
@@ -113,7 +118,7 @@ func (c *Component) modelProfileSwitchLocked(ctx context.Context, id string, by 
 	writes := map[string]any{}
 	sw := modelProfileSwitch{From: state.Active, To: id}
 	providers := c.ModelProviders(next.ctx)
-	for _, cat := range ModelCategoryIDs {
+	for _, cat := range ModelProfilePurposeIDs {
 		b, ok := p.Purposes[cat]
 		if !ok {
 			continue
@@ -144,14 +149,8 @@ func (c *Component) modelProfileSwitchLocked(ctx context.Context, id string, by 
 				return sw, false, i18n.Err("assistant-models.err_api_effort")
 			}
 		}
-		if p.Purposes[cat] != (assistantwire.ModelBinding{}) {
-			if purpose.Kind == "api" {
-				purpose.MachineID = c.host.Settings(next.ctx).machineID
-			}
-			purpose.ProviderIDs = c.purposeProviderIDs(purpose, providers, snapshot, nil)
-			if err := c.ValidateModel(next.ctx, purpose, effective, providers); err != nil {
-				return sw, false, i18n.Err("assistant-model_profiles.err_cannot_run", i18n.Args{"purpose": purpose.Name, "error": err})
-			}
+		if err := c.validateModelProfilePurpose(next, purpose, r.Binding, b, effective, providers, snapshot); err != nil {
+			return sw, false, err
 		}
 		before, err := live.normalizeLegacyBinding(cat, r.Binding)
 		if err != nil {
@@ -168,14 +167,27 @@ func (c *Component) modelProfileSwitchLocked(ctx context.Context, id string, by 
 	}
 	launcherChanges := profileLauncherChangeImage(stored, snapshot, p.Launchers, image.Launchers, now)
 	sw.Changed = append(sw.Changed, launcherChanges...)
+	willWrite := len(sw.Changed) != 0 || state.Active != id
+	var deleted []ModelProfileImage
+	if willWrite {
+		deleted = modelProfileSwitchRollbackDeletions(state)
+	}
+	ownerRequired := modelProfileSwitchRequiresOwner(ps, state.Active, &p, nil, sw.Changed, deleted)
 	if check != nil {
 		display := modelProfileApprovalDisplay("switch", "", sw, image, p.Purposes, snapshot)
-		err := check.verify(live, state, ps.Revision, display, p.Purposes, p.Launchers)
-		if err != nil || check.preview != nil {
+		err := check.verify(live, state, ps.Revision, display, p.Purposes, p.Launchers, bindingDigest(state.Active, id, deleted))
+		if err != nil {
 			return sw, false, err
 		}
+		if check.preview != nil {
+			check.preview.requiresOwner = ownerRequired
+			return sw, false, nil
+		}
 	}
-	if len(sw.Changed) == 0 && state.Active == id {
+	if check == nil && by.Kind == "assistant" && ownerRequired {
+		return sw, false, errModelProfileOwnerRequired
+	}
+	if !willWrite {
 		return sw, false, nil
 	}
 	if len(launcherChanges) > 0 {
@@ -255,11 +267,14 @@ func (c *Component) modelProfileRollbackLocked(ctx context.Context, targetID str
 			return modelProfileSwitch{}, false, i18n.Err("assistant-model_profiles.err_launcher_missing", i18n.Args{"launcher": name})
 		}
 	}
+	if providers == nil {
+		providers = c.ModelProviders(next.ctx)
+	}
 	now := time.Now().UTC()
 	sw := modelProfileSwitch{From: state.Active, To: prev.Profile}
 	undo := &ModelProfileImage{Profile: state.Active, At: now, Purposes: map[string]assistantwire.ModelBinding{}, Launchers: map[string]LauncherModels{}}
 	writes := map[string]any{}
-	for _, cat := range ModelCategoryIDs {
+	for _, cat := range ModelProfilePurposeIDs {
 		b, ok := prev.Purposes[cat]
 		if !ok {
 			continue
@@ -277,6 +292,18 @@ func (c *Component) modelProfileRollbackLocked(ctx context.Context, targetID str
 		if b == liveNormalized {
 			continue
 		}
+		purpose, err := next.definition(cat)
+		if err != nil {
+			return sw, false, err
+		}
+		evaluated, err := next.evaluate(purpose, nil, nil)
+		if err != nil {
+			return sw, false, err
+		}
+		effective := evaluated.effective
+		if err := c.validateModelProfilePurpose(next, purpose, r.Binding, b, effective, providers, snapshot); err != nil {
+			return sw, false, err
+		}
 		undo.Purposes[cat] = liveNormalized
 		writes[ModelRecordKey(cat)] = ModelRecord{Revision: r.Revision + 1, Binding: b, Pool: r.Pool}
 		sw.Changed = append(sw.Changed, cat)
@@ -286,18 +313,32 @@ func (c *Component) modelProfileRollbackLocked(ctx context.Context, targetID str
 	if len(launcherChanges) > 0 {
 		writes[LaunchersManagedKey] = persistedLaunchers(snapshot)
 	}
+	ps, err := c.ModelProfilesLocked(ctx)
+	if err != nil {
+		return sw, false, err
+	}
+	willWrite := len(sw.Changed) != 0 || state.Active != prev.Profile
+	var deleted []ModelProfileImage
+	if willWrite {
+		deleted = slices.Clone(stack[idx:])
+	}
+	targetProfile := modelProfileByID(ps, prev.Profile)
+	ownerRequired := modelProfileSwitchRequiresOwner(ps, state.Active, targetProfile, &prev, sw.Changed, deleted)
 	if check != nil {
-		ps, err := c.ModelProfilesLocked(ctx)
+		display := modelProfileApprovalDisplay("rollback", rollbackEntryID(stack[idx]), sw, undo, prev.Purposes, snapshot)
+		err = check.verify(live, state, ps.Revision, display, prev.Purposes, prev.Launchers, bindingDigest(state.Active, stack[idx:]))
 		if err != nil {
 			return sw, false, err
 		}
-		display := modelProfileApprovalDisplay("rollback", rollbackEntryID(stack[idx]), sw, undo, prev.Purposes, snapshot)
-		err = check.verify(live, state, ps.Revision, display, prev.Purposes, prev.Launchers)
-		if err != nil || check.preview != nil {
-			return sw, false, err
+		if check.preview != nil {
+			check.preview.requiresOwner = ownerRequired
+			return sw, false, nil
 		}
 	}
-	if len(sw.Changed) == 0 && state.Active == prev.Profile {
+	if check == nil && by.Kind == "assistant" && ownerRequired {
+		return sw, false, errModelProfileOwnerRequired
+	}
+	if !willWrite {
 		return sw, false, nil
 	}
 	state.Active, state.At, state.By = prev.Profile, now, by
@@ -315,6 +356,41 @@ func (c *Component) modelProfileRollbackLocked(ctx context.Context, targetID str
 		return sw, false, err
 	}
 	return sw, len(launcherChanges) > 0, nil
+}
+
+func modelProfileBindingEmpty(b assistantwire.ModelBinding) bool {
+	// ConfigDir is preserved from the live record, not an independent profile choice. Every user-facing field,
+	// including PermissionMode, still requires target compatibility validation.
+	b.ConfigDir = ""
+	return b == (assistantwire.ModelBinding{})
+}
+
+// validateModelProfilePurpose is shared by forward switches, composed rollback and redo. Provider compatibility is
+// always computed from the same target launcher snapshot and attached before ValidateModel, including non-empty restores.
+func (c *Component) validateModelProfilePurpose(next modelEvaluator, purpose ModelPurpose, current, target, effective assistantwire.ModelBinding, providers []ModelProvider, snapshot []StoredLauncher) error {
+	if purpose.Kind == "api" {
+		purpose.MachineID = c.host.Settings(next.ctx).machineID
+	}
+	purpose.ProviderIDs = c.purposeProviderIDs(purpose, providers, snapshot, nil)
+	clearsOverride := !modelProfileBindingEmpty(current) && modelProfileBindingEmpty(target)
+	if clearsOverride {
+		// Preserve the legacy root/child restore contract: clearing those old template slots requires no new node
+		// inventory. The independently controlled twin has an explicit safety gate in both switch directions.
+		if purpose.ID != PurposeAgent {
+			return nil
+		}
+		if err := c.validateClearedOverride(next.ctx, purpose, target, effective, providers); err != nil {
+			return i18n.Err("assistant-model_profiles.err_cannot_run", i18n.Args{"purpose": purpose.Name, "error": err})
+		}
+		return nil
+	}
+	if modelProfileBindingEmpty(target) {
+		return nil
+	}
+	if err := c.ValidateModel(next.ctx, purpose, effective, providers); err != nil {
+		return i18n.Err("assistant-model_profiles.err_cannot_run", i18n.Args{"purpose": purpose.Name, "error": err})
+	}
+	return nil
 }
 
 // profileLauncherChangeImage records the sparse pre-image in the profile's stable order and stamps the snapshot

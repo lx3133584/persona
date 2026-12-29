@@ -815,6 +815,28 @@
         "revision": 3
       },
       {
+        "category_id": "agent.new",
+        "effective": {"provider": "launcher.unseen"},
+        "fields": ["provider", "model", "effort", "permission_mode"],
+        "group": "Agents",
+        "id": "inbox.agent",
+        "inheritance": {
+          "kind": "child",
+          "model_state": "inherited",
+          "overridden_fields": [],
+          "parent_id": "agent.new",
+          "root_id": "agent.new"
+        },
+        "kind": "launcher",
+        "launch": "headless",
+        "machine_id": "server",
+        "name": "AI twin runs",
+        "override": {},
+        "parent": "agent.new",
+        "provider_ids": ["launcher.screening", "launcher.claude"],
+        "revision": 0
+      },
+      {
         "category_id": "inbox.triage",
         "effective": {"effort": "off", "model": "claude-sonnet-5-5", "provider": "launcher.screening"},
         "fields": [],

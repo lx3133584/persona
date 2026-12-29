@@ -471,7 +471,7 @@ func (s *switchAllPlan) planBalancedTiers() error {
 		if s.in.DryRun {
 			return nil
 		}
-		purps, launchers, _, err := c.CaptureModels(ctx)
+		purps, launchers, _, err := c.captureModelsForSwitchAll(ctx)
 		if err != nil {
 			return err
 		}

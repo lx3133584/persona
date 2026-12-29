@@ -16,12 +16,12 @@ import (
 // Provider IDs, effective bindings and revisions come from modelPurpose; no credential field is part of either view.
 func (s *Service) modelGroupOwnSettings() []ownSetting {
 	actions := []string{"get", "set", "test"}
-	out := make([]ownSetting, 0, len(models.BackgroundModelGroupIDs))
-	for _, id := range append(slices.Clone(models.BackgroundModelGroupIDs), models.PurposeLarkAgent, models.PurposeLarkxGuest) {
+	out := make([]ownSetting, 0, len(models.ModelConfigIDs)+1)
+	for _, id := range append(slices.Clone(models.ModelConfigIDs), models.PurposeAgent) {
 		id := id
 		larkStyle := id == models.PurposeLarkAgent || id == models.PurposeLarkxGuest
 		canFollow := id != "kb"
-		about, value := settings.ModelGroupCatalogProse(models.PurposeName(i18n.En, id), larkStyle, canFollow)
+		about, value := settings.ModelGroupCatalogProse(models.PurposeName(i18n.En, id), larkStyle, canFollow, settings.OwnerOnlyModelConfigKey(models.ModelKey(id)))
 		out = append(out, ownSetting{
 			Setting: Setting{Key: models.ModelKey(id), Title: models.PurposeName(i18n.En, id), Actions: actions, About: about, Value: value},
 			get:     func(ctx context.Context) (string, error) { return s.models().ModelGroupSetting(ctx, id) },

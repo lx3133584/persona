@@ -107,7 +107,7 @@ func displaySetting(key string) bool {
 // authority-expansion keys are explicitly excluded.
 func fleetSetting(key string) bool {
 	key = strings.TrimSpace(key)
-	if key == "" || SensitiveKey(key) {
+	if key == "" || SensitiveKey(key) || OwnerOnlyModelConfigKey(key) {
 		return false
 	}
 	if displaySetting(key) {
@@ -188,10 +188,21 @@ func fleetSetting(key string) bool {
 		// Guarded A* keys: setters attach reversible + DecisionDirection only when deterministic payload guards pass.
 		"model_profiles.tiers",
 		"model_profiles.bindings",
+		"model_config.assistant",
+		"model_config.agent.new",
 		"model_config.kb",
+		"model_config.inbox.agent",
 		"model_config.inbox.triage",
 		"model_config.agent.delegate",
 		"model_config.translate",
+		"model_config.lark.agent",
+		"model_config.larkx.guest",
+		"model_config.assistant.supervise",
+		"model_config.meeting.room",
+		"model_config.meeting.minutes",
+		"model_config.assistant.main",
+		"model_config.review.code",
+		"model_config.review.plan",
 		"assistant.launcher",
 		"assistant.limit_fallbacks",
 		// Reversible model profile tools (never model_profile_clear).

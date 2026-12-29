@@ -9,7 +9,9 @@ import (
 	"strings"
 
 	"github.com/nwverse/persona/server/internal/assistant/models"
+	"github.com/nwverse/persona/server/internal/assistant/ownercard"
 	"github.com/nwverse/persona/server/internal/assistant/settings"
+	"github.com/nwverse/persona/server/internal/i18n"
 )
 
 type ownerBuiltinPreparation struct {
@@ -126,7 +128,11 @@ func (s *Service) prepareOwnerBuiltin(ctx context.Context, machine, session, too
 	if err != nil {
 		return ownerBuiltinPreparation{}, err
 	}
-	return ownerBuiltinPreparation{display: approval.Display, digest: approval.Digest(), revision: &approval.Revision, clearsProfiles: tool == "model_profile_clear"}, nil
+	digest := approval.Digest()
+	if tool == "model_profile_switch" || tool == "model_profile_rollback" {
+		digest += "@" + s.runtimeBootEpoch()
+	}
+	return ownerBuiltinPreparation{display: approval.Display, digest: digest, revision: &approval.Revision, clearsProfiles: tool == "model_profile_clear"}, nil
 }
 
 func ownerChangeMatches(change *ownChange, display, digest string, item ownerActionItem) bool {
@@ -149,7 +155,14 @@ func (s *Service) consumeOwnerBuiltin(ctx context.Context, machine, session, too
 		// built-in grant. Keep the ordinary direct-call path available.
 		return nil, nil
 	}
-	return book.ConsumeBuiltin(ctx, machine, session, tool, input)
+	if tool == "model_profile_switch" || tool == "model_profile_rollback" {
+		ctx = ownercard.WithBuiltinLifetime(ctx, s.runtimeBootEpoch())
+	}
+	execution, err := book.ConsumeBuiltin(ctx, machine, session, tool, input)
+	if errors.Is(err, ownercard.ErrOwnerActionRestart) {
+		return nil, errors.New(i18n.T(s.lang(ctx), "assistant-settings_tool.model_profile_restart_confirmation"))
+	}
+	return execution, err
 }
 
 type ownerActionCompletedError struct{ err error }

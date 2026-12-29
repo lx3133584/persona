@@ -17,6 +17,64 @@ import (
 
 // Profile tools expose the same operations as settings, without copying credentials into model context.
 func (s *Service) toolModelProfile(ctx context.Context, machine, self, name string, args json.RawMessage) (string, error) {
+	if name == "model_profile_switch" || name == "model_profile_rollback" {
+		execution, err := s.consumeOwnerBuiltin(ctx, machine, self, name, args)
+		if err != nil {
+			return "", err
+		}
+		if execution != nil {
+			return s.toolModelProfileApproved(ctx, machine, self, name, args, execution)
+		}
+		var in struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(args, &in); err != nil {
+			return "", err
+		}
+		var approval models.ModelProfileApproval
+		if name == "model_profile_switch" {
+			approval, err = s.models().PrepareModelProfileSwitch(ctx, in.ID)
+		} else {
+			approval, err = s.models().PrepareModelProfileRollback(ctx)
+		}
+		if err != nil {
+			return "", err
+		}
+		if approval.RequiresOwner() {
+			revision := approval.Revision
+			setting := ownSetting{Setting: Setting{Key: name, Title: "Model profile bindings"}, toolName: name,
+				cardTitle: func(l i18n.Lang) string { return i18n.T(l, "assistant-settings_tool.title_model_bindings") },
+				set: func(ctx context.Context, _ json.RawMessage) (*ownChange, error) {
+					return &ownChange{ownerOnly: true, applyChecksProposal: true, revision: &revision, proposalDigest: approval.Digest(),
+						cardText: func(l i18n.Lang) string {
+							return i18n.T(l, "assistant-settings_tool.model_profile_revision", i18n.Args{"revision": revision}) + "\n" + approval.Display + "\n" +
+								i18n.T(l, "assistant-settings_tool.model_profile_restart_confirmation")
+						},
+						apply: func(ctx context.Context) (string, error) {
+							var err error
+							if name == "model_profile_switch" {
+								_, err = s.models().ApplyApprovedModelProfileSwitch(ctx, in.ID, models.ProfileActor{Kind: "assistant"}, &revision, approval.Display, approval.Digest())
+							} else {
+								_, err = s.models().ApplyApprovedModelProfileRollback(ctx, models.ProfileActor{Kind: "assistant"}, &revision, approval.Display, approval.Digest())
+							}
+							if err != nil {
+								return "", err
+							}
+							view, err := s.models().ModelProfilesView(ctx)
+							if err != nil {
+								return "", err
+							}
+							raw, err := json.Marshal(view)
+							return string(raw), err
+						}}, nil
+				}}
+			return s.ownSettingAction(ctx, ToolCall{MachineID: machine, SessionID: self}, setting, "set", args)
+		}
+	}
+	return s.toolModelProfileApproved(ctx, machine, self, name, args, nil)
+}
+
+func (s *Service) toolModelProfileApproved(ctx context.Context, machine, self, name string, args json.RawMessage, execution *ownerActionExecution) (string, error) {
 	if name == "model_profile_capture" {
 		return s.captureModelProfile(ctx, ToolCall{MachineID: machine, SessionID: self}, args)
 	}
@@ -30,14 +88,7 @@ func (s *Service) toolModelProfile(ctx context.Context, machine, self, name stri
 		return "", err
 	}
 	by := models.ProfileActor{Kind: "assistant"}
-	var execution *ownerActionExecution
 	var err error
-	if name == "model_profile_switch" || name == "model_profile_rollback" {
-		execution, err = s.consumeOwnerBuiltin(ctx, machine, self, name, args)
-		if err != nil {
-			return "", err
-		}
-	}
 	switch name {
 	case "model_profile_switch":
 		if a.ID == "" {
@@ -179,6 +230,7 @@ func (s *Service) toolModelProfileRemoval(ctx context.Context, call ToolCall, to
 				cardText:            func(i18n.Lang) string { return proposal.Display },
 				apply:               applyFn,
 			}
+			ch.ownerOnly = proposal.RequiresOwner()
 			if tool == "model_profile_clear" {
 				ch.decisionClass = proto.DecisionIrreversible
 			} else {

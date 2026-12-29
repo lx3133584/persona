@@ -273,6 +273,8 @@
   "model_profile_capture_note": "現在の用途、ランチャー設定、コラボレーションロールを取り込みます。バックグラウンド監督は専用の設定を保持します。",
   "model_profile_save_only": "保存するのはプロファイルだけです。現在の用途とランチャー設定は、明示的に切り替えるまで変更されません。",
   "model_profile_unchanged": "モデルプロファイル {profile} はすでに指定どおりです。保存する変更はありません。",
+  "model_profile_revision": "リビジョン {revision}",
+  "model_profile_restart_confirmation": "このモデルプロファイルの承認は再起動後に復元されません。変更を再確認して、もう一度承認してください。",
   "title_terminal_cooldown": "ターミナルモデル利用不可クールダウン",
   "change_terminal_cooldown": "ターミナルモデルのクールダウン: {changes}。以降のモデル利用不可の停止に適用されます。",
   "title_kb_rewrite_pacing": "ナレッジベースの書き直しペース",

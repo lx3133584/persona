@@ -73,7 +73,7 @@ func TestConversationStartRequiresHeadless(t *testing.T) {
 			t.Fatalf("%s: headless launch missing: %v", id, send)
 		}
 	}
-	// The AI twin is retired: its purpose is unknown, so nothing starts under it.
+	// Making the AI twin's model configurable must not revive new conversation starts.
 	sent := f.sent()
 	if _, err := s.startOn(context.Background(), "server", StartParams{Purpose: "inbox.agent"}, false); err == nil || f.sent() != sent {
 		t.Fatalf("the retired AI twin's purpose still starts a conversation: err=%v, %d sent", err, f.sent()-sent)

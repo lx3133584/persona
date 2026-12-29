@@ -115,6 +115,9 @@ func (c *Component) describeModelPurpose(ctx context.Context, p ModelPurpose, pr
 		d, hasDevice := c.host.Device(ctx, p.MachineID)
 		if p.Kind == "launcher" && typeCompatible && hasDevice && !d.Online {
 			p.Status = Mc(l, "status_machine_offline")
+		} else if incompatible && p.ID == PurposeAgent {
+			p.Status = c.inboxIncompatibleStatus(ctx, l, p, providers)
+			p.ProviderIncompatible = true
 		} else if incompatible && p.ID == PurposeLarkAgent {
 			p.Status = c.larkAgentIncompatibleStatus(ctx, l, p, providers)
 			p.ProviderIncompatible = true
@@ -346,6 +349,13 @@ func (c *Component) launcherStatusLabel(ctx context.Context, machine, providerID
 		}
 	}
 	return cmp.Or(name, providerID)
+}
+
+func (c *Component) inboxIncompatibleStatus(ctx context.Context, l i18n.Lang, p ModelPurpose, providers []ModelProvider) string {
+	if p.Effective.Provider == "" {
+		return Mc(l, "status_provider_incompatible")
+	}
+	return Mc(l, "status_inbox_agent_incompatible", i18n.Args{"launcher": c.launcherStatusLabel(ctx, p.MachineID, p.Effective.Provider, providers)})
 }
 
 func (c *Component) larkAgentIncompatibleStatus(ctx context.Context, l i18n.Lang, p ModelPurpose, providers []ModelProvider) string {

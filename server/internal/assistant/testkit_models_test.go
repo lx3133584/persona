@@ -167,7 +167,7 @@ func managedBusinessSnapshot(t *testing.T, s *Service, st *downStore) map[string
 	t.Helper()
 	values, _ := profileStoreSnapshot(st.memStore)
 	keys := []string{models.ModelProfilesKey, models.ModelProfileStateKey, models.LaunchersManagedKey, settingsKey}
-	for _, id := range models.ModelCategoryIDs {
+	for _, id := range models.ModelProfilePurposeIDs {
 		keys = append(keys, models.ModelRecordKey(id))
 	}
 	out := map[string]string{}

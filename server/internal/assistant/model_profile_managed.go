@@ -83,6 +83,7 @@ func (s *Service) modelProfileOwnChange(ctx context.Context, p *models.ModelProf
 	}
 	applyFn := func(ctx context.Context) (string, error) { return s.applyModelProfileProposal(ctx, p) }
 	ch := &ownChange{applyChecksProposal: true, revision: &revision, proposalDigest: p.Digest(), modelProfileWrite: true,
+		ownerOnly:    p.RequiresOwner(),
 		profileAfter: map[string]models.ModelProfile{p.ID(): after}, cardText: func(l i18n.Lang) string {
 			lines := make([]string, 0, len(changed)+2)
 			for _, field := range changed {

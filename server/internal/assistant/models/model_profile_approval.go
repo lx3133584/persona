@@ -94,6 +94,7 @@ func (p *ModelProfileEdit) Changed() []string                   { return slices.
 func (p *ModelProfileEdit) Capture() bool                       { return p.capture }
 func (p *ModelProfileEdit) Guard() settings.PayloadGuardVerdict { return p.guard }
 func (p *ModelProfileEdit) Digest() string                      { return p.digest }
+func (p *ModelProfileEdit) RequiresOwner() bool                 { return modelProfileEditRequiresOwner(p.changed) }
 
 func (c *Component) profileEditBasis(ctx context.Context, p *ModelProfileEdit) (settings.PayloadGuardVerdict, string, error) {
 	var guard settings.PayloadGuardVerdict
@@ -150,7 +151,15 @@ func (c *Component) modelProfileRemovalApprovalLocked(ctx context.Context, tool 
 	if err != nil {
 		return ModelProfileApproval{}, err
 	}
-	proposal := ModelProfileApproval{Revision: ps.Revision, active: state.Active, digest: bindingDigest(tool, state.Active, state.RoleRevision, state.NextRollbackID)}
+	var deleted any
+	if tool == "model_profile_clear" {
+		deleted = struct {
+			Profiles  []ModelProfile      `json:"profiles"`
+			Rollbacks []ModelProfileImage `json:"rollbacks"`
+		}{Profiles: ps.Profiles, Rollbacks: state.RollbackStack()}
+	}
+	proposal := ModelProfileApproval{Revision: ps.Revision, active: state.Active, digest: bindingDigest(tool, state.Active, state.RoleRevision, state.NextRollbackID, deleted),
+		requiresOwner: modelProfileRemovalRequiresOwner(ps, state, tool)}
 	lang := c.host.Lang(ctx)
 	switch {
 	case tool == "model_profile_clear":

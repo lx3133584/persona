@@ -82,6 +82,9 @@ type ownChange struct {
 	layoutRestore json.RawMessage
 	// decisionClass optionally overrides proto.SettingDecisionClass when a setting's decision class depends on its
 	// payload (e.g. standing authorizations adding an outward message or spending grant).
+	// ownerOnly is set from the payload when a profile edit touches the AI twin; model_config owner-only keys are
+	// decided centrally by autonomy.OwnerDecidesSetting.
+	ownerOnly     bool
 	decisionClass proto.DecisionClass
 	// preview carries the full, non-sensitive before/after values for line-level diff preview and full-content
 	// inspection on approval cards. Sensitive settings leave preview nil or set redacted: true.
@@ -886,6 +889,17 @@ func (s *Service) toolPersonaSettings(ctx context.Context, call ToolCall, args j
 	if a.Action == "remove" && len(a.Value) == 0 && a.ID != "" {
 		a.Value, _ = json.Marshal(a.ID)
 	}
+	if a.Action == "references" {
+		report, err := s.models().ModelReferences(ctx, a.Key)
+		if err != nil {
+			return proto.TextResult(err.Error(), true)
+		}
+		raw, err := json.Marshal(report)
+		if err != nil {
+			return proto.TextResult(err.Error(), true)
+		}
+		return proto.TextResult(string(raw), false)
+	}
 	call.Arguments = args
 	return settings.Tool(ctx, settingsHost{s, s}, call, a.Action, func() (proto.ToolResult, bool) {
 		return s.managedSettingTool(ctx, call, a)
@@ -971,6 +985,9 @@ func (s *Service) prepareManagedSettingForBatch(ctx context.Context, action, key
 			msg = ch.summary
 		}
 		return settings.NewPreparedSettingNoop(msg), nil
+	}
+	if ch.ownerOnly {
+		return settings.PreparedSetting{}, errors.New("must be changed in its own call with owner confirmation")
 	}
 	if ch.modelProfileWrite {
 		if err := advanceOwnerProfilePlan(ctx, ownerBuiltinPreparation{revision: ch.revision, modelProfileWrite: true, profileAfter: ch.profileAfter}); err != nil {
@@ -1107,6 +1124,7 @@ func (s *Service) ownSettingActionExact(ctx context.Context, call ToolCall, o ow
 	}
 	tier := settings.SettingRiskTier(o.Key, action, sensitive, class == proto.DecisionDirection || class == proto.DecisionOwnerKnows)
 	if _, ok := s.fleetStore().(resolvedInteractionInserter); ok && change.reversible != nil && tier == settings.Tier1InternalReversible &&
+		!autonomy.OwnerDecidesSetting(o.Key) && !change.ownerOnly &&
 		!s.autonomousOrchestration(ctx) && s.trustedInternalCaller(ctx, call.MachineID, call.SessionID) {
 		source := settings.ReversibleSource(o.Key, s.reversibleSettingsEnabled(ctx), s.hello(ctx).Assistant.InternalFleetAutonomy)
 		return s.applyAutomaticReversibleSetting(ctx, call, o.Key, action, source, class, cardSummary, change.reversible)
@@ -1127,14 +1145,25 @@ func (s *Service) buildOwnSettingCardOp(ctx context.Context, call ToolCall, o ow
 	footer := settingcard.Text(ctx, l, title, o.Key, class, sensitive)
 	shown := settings.CardToolInput(toolName, o.Key, title, action, value, change.approvalPreview(l, title, footer, sensitive), sensitive)
 	card := proto.Interaction{ID: cardID, MachineID: call.MachineID, SessionID: call.SessionID, Kind: proto.IxPermission, ToolName: toolName, Summary: cardSummary + footer, ToolInput: shown, SessionTitle: "Persona", Private: s.justMeNow(call.MachineID, call.SessionID), DecisionClass: class, CreatedAt: now, ExpiresAt: now.Add(settingCardWait)}
-	ownerOnly := autonomy.OwnerDecidesSetting(o.Key)
+	ownerOnly := autonomy.OwnerDecidesSetting(o.Key) || change.ownerOnly
 	if ownerOnly {
-		card.OwnerProposal, card.Reason = true, "only_owner_knows: what chats may do in the app for the user"
+		card.OwnerProposal = true
+		if settings.OwnerOnlyModelConfigKey(o.Key) || change.ownerOnly {
+			card.Reason = "only_owner_knows: model configuration and AI twin writes require the owner's own confirmation"
+		} else {
+			card.Reason = "only_owner_knows: what chats may do in the app for the user"
+		}
 	}
 	replacement := call.MachineID + "\x00" + call.SessionID + "\x00setting\x00" + o.Key
 	deniedText := "The user declined the change: nothing changed."
 	unansweredText := prompts.RenderSettingUnanswered()
-	op := approvalops.Operation{OwnerOnly: ownerOnly, LayoutRestore: change.layoutRestore, Replacement: replacement, Denied: deniedText, Unanswered: unansweredText, Durable: s.buildAssistantSettingDurable(call, toolName, action, o.Key, value, l, proposal, expectedDigest, sensitive, change.applyChecksProposal, card, replacement, deniedText, unansweredText), Apply: func(ctx context.Context, r proto.Resolution) (string, error) {
+	var durable *approvalops.Durable
+	if o.toolName != "model_profile_switch" && o.toolName != "model_profile_rollback" {
+		durable = s.buildAssistantSettingDurable(call, toolName, action, o.Key, value, l, proposal, expectedDigest, sensitive, change.applyChecksProposal, card, replacement, deniedText, unansweredText)
+	} else {
+		unansweredText = i18n.T(l, "assistant-settings_tool.model_profile_restart_confirmation")
+	}
+	op := approvalops.Operation{OwnerOnly: ownerOnly, LayoutRestore: change.layoutRestore, Replacement: replacement, Denied: deniedText, Unanswered: unansweredText, Durable: durable, Apply: func(ctx context.Context, r proto.Resolution) (string, error) {
 		if ownerOnly && !r.UserAllowed() {
 			return "", fmt.Errorf("%w: only the user allows it", approvalops.ErrNotApplied)
 		}
@@ -2742,6 +2771,7 @@ func (s *Service) setLauncher(ctx context.Context, v json.RawMessage) (*ownChang
 		return "New Persona conversations start with " + name + ".", nil
 	}
 	ch := &ownChange{
+		ownerOnly:           true,
 		applyChecksProposal: true, revision: &revision, proposalDigest: prep.Digest(),
 		decisionClass: verdict.DecisionClass(),
 		cardText: func(l i18n.Lang) string {
@@ -2781,7 +2811,8 @@ func (s *Service) setModelTiers(ctx context.Context, raw json.RawMessage) (*ownC
 		func(launcher, model string) string { return s.models().LauncherAPIWarning(ctx, launcher, model) },
 	)
 	ch := &ownChange{
-		cardText: proposal.CardText, cardDiff: proposal.CardDiff, apply: proposal.Apply, decisionClass: verdict.DecisionClass(),
+		ownerOnly: proposal.TouchesSupervision(),
+		cardText:  proposal.CardText, cardDiff: proposal.CardDiff, apply: proposal.Apply, decisionClass: verdict.DecisionClass(),
 		revision: &revision, modelProfileWrite: !proposal.EditsLiveRoles(), profileAfter: after, applyChecksProposal: true,
 	}
 	if verdict.ReversibleOK() {

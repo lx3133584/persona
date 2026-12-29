@@ -322,7 +322,7 @@ func denyRoutineCommandRisk(risk string) string {
 // OwnerDecidesSetting says whether nobody but the owner may change setting key: its card and operation say so, whatever
 // kind of decision it is taken for, no batch carries it, and nothing approves it by itself.
 func OwnerDecidesSetting(key string) bool {
-	return strings.EqualFold(strings.TrimSpace(key), settings.AppActionsKey)
+	return strings.EqualFold(strings.TrimSpace(key), settings.AppActionsKey) || settings.OwnerOnlyModelConfigKey(key)
 }
 
 func evaluatePersonaSettingsCard(ix proto.Interaction) GateDecision {
@@ -354,8 +354,11 @@ func evaluatePersonaSettingsCard(ix proto.Interaction) GateDecision {
 		if strings.EqualFold(key, settings.CrossSpaceBorrowKey) {
 			return "", "cross_space_borrow_owner_approval_required"
 		}
-		if OwnerDecidesSetting(key) { // what a conversation may do for the owner is not its own to widen
+		if strings.EqualFold(key, settings.AppActionsKey) {
 			return "", "app_actions_owner_approval_required"
+		}
+		if OwnerDecidesSetting(key) || settings.OwnerOnlyModelProfileValue(key, it.Value) {
+			return "", "model_owner_approval_required"
 		}
 		action := strings.ToLower(strings.TrimSpace(it.Action))
 		if action != "get" && action != "list" {

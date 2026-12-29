@@ -38,7 +38,21 @@ const (
 var (
 	ErrOwnerActionProof    = errors.New("owner-action approval proof is not valid for this target")
 	ErrOwnerActionConflict = errors.New("owner-action approvals changed concurrently; try again")
+	ErrOwnerActionRestart  = errors.New("model profile approval requires a fresh preview after restart")
 )
+
+type builtinLifetimeKey struct{}
+
+// WithBuiltinLifetime binds only model-profile switch/rollback consumption to one manager lifetime. Other built-in
+// operations deliberately retain their existing durable exact-approval behavior.
+func WithBuiltinLifetime(ctx context.Context, epoch string) context.Context {
+	return context.WithValue(ctx, builtinLifetimeKey{}, epoch)
+}
+
+func builtinLifetimeFrom(ctx context.Context) string {
+	epoch, _ := ctx.Value(builtinLifetimeKey{}).(string)
+	return epoch
+}
 
 type ActionStore interface {
 	Setting(context.Context, string, any) (bool, error)
@@ -591,6 +605,14 @@ func (book *ActionBook) ConsumeBuiltin(ctx context.Context, machine, session, to
 				if item.State != ActionGranted || item.Tool != tool || item.Fingerprint != fingerprint ||
 					!bytes.Equal([]byte(item.Canonical), canonical) {
 					continue
+				}
+				if epoch := builtinLifetimeFrom(ctx); epoch != "" && (tool == "model_profile_switch" || tool == "model_profile_rollback") {
+					raw, approvedEpoch, ok := strings.Cut(item.DisplayDigest, "@")
+					if !ok || approvedEpoch != epoch {
+						return nil, ErrOwnerActionRestart
+					}
+					// Only the raw model digest reaches ApplyApproved…; the lifecycle suffix stays private to the durable book.
+					item.DisplayDigest = raw
 				}
 				if batch.FailedItem != "" {
 					return nil, fmt.Errorf("owner-action batch %s already stopped at %s: %s", batch.ID, batch.FailedItem, batch.Failure)

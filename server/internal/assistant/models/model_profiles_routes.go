@@ -27,7 +27,7 @@ import (
 // configuration has moved away from it.
 func modelProfileChanges(p ModelProfile, records map[string]ModelRecord, stored []StoredLauncher) []string {
 	changes := []string{}
-	for _, id := range ModelCategoryIDs {
+	for _, id := range ModelProfilePurposeIDs {
 		b, ok := p.Purposes[id]
 		if !ok {
 			continue
@@ -152,7 +152,7 @@ func (c *Component) modelProfileViewsLocked(ctx context.Context, profiles []Mode
 	ctx = WithManagedSnapshot(WithSettingsMemo(ctx), stored)
 	live := c.modelEvaluator(ctx)
 	normalizedRecords := map[string]ModelRecord{}
-	for _, id := range ModelCategoryIDs {
+	for _, id := range ModelProfilePurposeIDs {
 		if !slices.ContainsFunc(profiles, func(p ModelProfile) bool { _, ok := p.Purposes[id]; return ok }) {
 			continue
 		}

@@ -264,6 +264,16 @@ func (p *TierProposal) Summary() string { return p.summary }
 // Revision is the catalog revision the owner reviews.
 func (p *TierProposal) Revision() int64 { return p.revision }
 
+// TouchesSupervision reports whether this proposal changes the built-in supervision role's binding.
+func (p *TierProposal) TouchesSupervision() bool {
+	for _, change := range p.changes {
+		if change.Tier == "supervise" {
+			return true
+		}
+	}
+	return false
+}
+
 // EvaluateGuard checks the proposal's per-profile tier changes against the metered API and bypassPermissions guards.
 func (p *TierProposal) EvaluateGuard(isAPILauncher func(string) bool, apiWarning func(launcher, model string) string) PayloadGuardVerdict {
 	return evaluateTierEditGuard(p.changes, isAPILauncher, apiWarning)

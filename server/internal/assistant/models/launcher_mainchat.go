@@ -297,9 +297,23 @@ func (c *Component) WaitMainChatLauncher(ctx context.Context, machine, name stri
 // the picker and mainChatFit run the provider, so its own compatibility is the answer. A hidden one is still offered,
 // as mainChatFit has it: hiding takes it out of the pickers only.
 func (c *Component) mainChatOffers(ctx context.Context, p ModelPurpose) bool {
+	if !headlessPurpose(p) || p.ID == kb.PurposeMeetingRoom || p.ID == PurposeAgent || p.MachineID == "" {
+		return false
+	}
+	return c.purposeMachineOffersFor(ctx, p, "assistant")
+}
+
+func (c *Component) purposeMachineOffers(ctx context.Context, p ModelPurpose) bool {
 	if !headlessPurpose(p) || p.ID == kb.PurposeMeetingRoom || p.MachineID == "" {
 		return false
 	}
+	if p.ID == PurposeAgent {
+		return c.purposeMachineOffersFor(ctx, p, PurposeAgent)
+	}
+	return c.purposeMachineOffersFor(ctx, p, "assistant")
+}
+
+func (c *Component) purposeMachineOffersFor(ctx context.Context, p ModelPurpose, purposeID string) bool {
 	name, ok := strings.CutPrefix(p.Effective.Provider, "launcher.")
 	if !ok || name == "" || proto.IsExternalLauncher(name) {
 		return false
@@ -316,7 +330,7 @@ func (c *Component) mainChatOffers(ctx context.Context, p ModelPurpose) bool {
 	if !slices.ContainsFunc(picker, func(l assistantwire.ConfiguredLauncher) bool { return l.Name == name }) {
 		return false
 	}
-	allowed, err := c.purposeProviders(ctx, p.MachineID, "assistant", picker)
+	allowed, err := c.purposeProviders(ctx, p.MachineID, purposeID, picker)
 	return err == nil && allowed[name]
 }
 

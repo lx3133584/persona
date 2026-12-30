@@ -480,11 +480,15 @@ func TestHandOffIsAskedByCallerNotByWords(t *testing.T) {
 		proto.Session{SessionID: "qa-plain-1", MachineID: "qa-machine", Assistant: true, Space: "qa-plain", Status: proto.StatusIdle},
 		proto.Session{SessionID: "qa-finance-1", MachineID: "qa-machine", Assistant: true, Space: "qa-finance", Status: proto.StatusIdle},
 		proto.Session{SessionID: "qa-health-1", MachineID: "qa-machine", Assistant: true, Space: SpaceHealth, Status: proto.StatusIdle},
+		proto.Session{SessionID: "qa-health-sub", MachineID: "qa-machine", Assistant: true, Cwd: "/home/u/.persona/health/work", Status: proto.StatusIdle},
 		proto.Session{SessionID: "qa-gone-1", MachineID: "qa-machine", Assistant: true, Space: "qa-gone", Status: proto.StatusIdle},
 		proto.Session{SessionID: "agent-here", MachineID: "qa-machine", Cwd: "/code/app", Status: proto.StatusWorking},
+		proto.Session{SessionID: "agent-health-here", MachineID: "qa-machine", Cwd: "/home/u/.persona/health/work", Status: proto.StatusWorking},
+		proto.Session{SessionID: "agent-lookalike", MachineID: "qa-machine", Cwd: "/code/health/work", Status: proto.StatusWorking},
 	)
 	f.setSessions("box",
 		proto.Session{SessionID: "agent-far", MachineID: "box", Cwd: "/code/app", Status: proto.StatusWorking},
+		proto.Session{SessionID: "agent-health-far", MachineID: "box", Cwd: "/home/u/.persona/health/work", Status: proto.StatusWorking},
 		proto.Session{SessionID: "agent-sub", MachineID: "box", Cwd: "/code/app", Status: proto.StatusWorking, IsSubagent: true},
 	)
 	s.recordSubagentLink("box", "agent-sub", "qa-machine", "qa-main", proto.SubagentOriginA2A)
@@ -509,7 +513,11 @@ func TestHandOffIsAskedByCallerNotByWords(t *testing.T) {
 		{"sub-agent on another computer", "box", "agent-sub", ""},
 		{"Agent another computer does not list now", "box", "agent-unlisted", ""},
 		{"Agent the health space dispatched", "box", "agent-health", health},
+		{"Agent in a folder of the health space, on the assistant's computer", "qa-machine", "agent-health-here", health},
+		{"Agent in a folder of the health space, on another computer", "box", "agent-health-far", health},
+		{"Agent in a folder that is only named health", "qa-machine", "agent-lookalike", ""},
 		{"health space", "qa-machine", "qa-health-1", health},
+		{"conversation in a folder of the health space", "qa-machine", "qa-health-sub", health},
 		{"space with a sensitive default category", "qa-machine", "qa-finance-1", "把「qa-finance」空间里的内容交出去"},
 		{"space the registry does not have", "qa-machine", "qa-gone-1", unplaced},
 		{"nobody known", "box", "qa-stranger", unplaced},
@@ -630,7 +638,8 @@ func TestPlanWithPersonalWordsStarts(t *testing.T) {
 	f.setSessions("server", proto.Session{SessionID: "conv1", MachineID: "server", Assistant: true, Status: proto.StatusIdle},
 		proto.Session{SessionID: "reads1", MachineID: "server", Assistant: true, PermissionMode: proto.ModePlan, Status: proto.StatusIdle},
 		proto.Session{SessionID: "ledger1", MachineID: "server", Assistant: true, Space: "qa-ledger", Status: proto.StatusIdle},
-		proto.Session{SessionID: "health1", MachineID: "server", Assistant: true, Space: SpaceHealth, Status: proto.StatusIdle})
+		proto.Session{SessionID: "health1", MachineID: "server", Assistant: true, Space: SpaceHealth, Status: proto.StatusIdle},
+		proto.Session{SessionID: "healthsub1", MachineID: "server", Cwd: "/home/u/.persona/health/work", Status: proto.StatusIdle})
 	started := s.beginAssistantStartSpace("server", SpaceHealth, "health2") // its first turn, which no list or record has yet
 	s.justMeSent("server", "conv1")
 	s.justMeStarted("server", "conv1", true, false)
@@ -659,7 +668,7 @@ func TestPlanWithPersonalWordsStarts(t *testing.T) {
 	if res, task := plan("conv1"); !strings.Contains(res, "without asking") || task.ConfirmOutbound == nil || *task.ConfirmOutbound || len(task.MemoryTopic) != 0 {
 		t.Errorf("plan with personal words: %s\nconfirm %v, topic %v", res, task.ConfirmOutbound, task.MemoryTopic)
 	}
-	for _, self := range []string{"health1", "health2"} {
+	for _, self := range []string{"health1", "health2", "healthsub1"} {
 		if res, task := plan(self); !strings.Contains(res, "needs the user's Start") || task.ConfirmOutbound == nil || !*task.ConfirmOutbound || !strings.Contains(strings.Join(task.MemoryTopic, ","), categoryHealth) {
 			t.Errorf("plan of %s: %s\nconfirm %v, topic %v", self, res, task.ConfirmOutbound, task.MemoryTopic)
 		}

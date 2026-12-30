@@ -339,10 +339,10 @@ func (s *Service) ownedAgentFollowUp(ctx context.Context, machine, self string, 
 	return cmp.Or(supervisorOf(task), task.Origin) == self
 }
 
-// outboundSpace is the space of what self hands out calling from machine, and whether it could be told who self is. A
-// conversation is looked up as its tools do (selfSpace), else by the space noted for it. An Agent on another computer
-// than the assistant's is not found there: its own computer lists it or attested its directory, or a record names who
-// dispatched it, and it counts as the space that did. A conversation in its first turn may be known to its start only.
+// outboundSpace is the space of what self hands out calling from machine (a folder of a space counts as the space), and
+// whether it could be told who self is. A conversation is looked up as its tools do (selfSpace), else by the space noted
+// for it. An Agent on another computer than the assistant's is told by its computer's list, its attested directory or a
+// record of who dispatched it, as the space that did. A conversation in its first turn may be known to its start only.
 func (s *Service) outboundSpace(ctx context.Context, machine, self string) (string, bool) {
 	space, known, _ := s.outboundSpaces(ctx, machine, self)
 	return space, known
@@ -351,7 +351,7 @@ func (s *Service) outboundSpace(ctx context.Context, machine, self string) (stri
 // outboundSpaces is outboundSpace and, when it could not be told, the spaces of the starts in flight that may be self's.
 func (s *Service) outboundSpaces(ctx context.Context, machine, self string) (space string, known bool, may []string) {
 	if space, known := s.selfSpace(ctx, self); known {
-		return space, true, nil
+		return cmp.Or(space, s.agentCallerSpace(ctx, s.directionMachine(ctx, s.settings(ctx), self), self)), true, nil
 	}
 	c, _ := ctx.Value(toolCallerKey{}).(toolCaller)
 	if machine == "" && c.conversation == self {
